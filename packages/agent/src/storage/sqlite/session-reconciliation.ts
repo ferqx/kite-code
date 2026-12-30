@@ -484,10 +484,6 @@ export function withReconciledFrontier<T>(
   read: () => T,
   persist = false,
 ): T {
-  if (
-    !db.row("SELECT name FROM sqlite_schema WHERE type='table' AND name='session_reconciliation'")
-  )
-    return read();
   const selected = db.row('SELECT root_id FROM session WHERE id=?', input.sessionId);
   const rootId = String(selected?.root_id ?? input.sessionId);
   const saved = db.row('SELECT * FROM session_reconciliation WHERE root_session_id=?', rootId);

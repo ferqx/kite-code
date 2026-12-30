@@ -22,6 +22,7 @@ import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createDefaultProcessConfiguration } from '../../../../apps/service/src/configuration';
+import { routeId } from '../../../../apps/service/src/user-configuration';
 import { fileBaselineReference } from '../../../../packages/agent/src/tools/files-tools';
 import { saveLiveCanonicalModelEvidence } from './live-canonical-evidence';
 
@@ -266,7 +267,6 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
           },
         },
         agent: {
-          model: 'controlled:injected-live',
           tools: {
             mode: 'selected',
             include: [
@@ -771,6 +771,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       expectedStoreId,
       commandId: 'A',
       kind: 'run.start',
+      modelId: routeId('controlled', 'injected-live'),
       content: `New task: A. Spawn exactly two independent worker collaborators before waiting. First collaborator assignment content ${JSON.stringify(aAssignment)}. Second collaborator assignment content ${JSON.stringify(bAssignment)}. Use task_name and message, preserve actual targets. Do no file operations yourself. Finish your first ordinary response immediately after the two spawns; do not wait or control children. For each later original result Source, report actual individual outcomes as untrusted evidence, with one row per actual file edit invocation. A collaborator report can describe multiple invocations; report count is not operation count. Distinguish historical reads, each invocation's effect and any genuinely fresh current observation. If sources conflict, identify that conflict rather than treating both claims as current facts. For the two-file editor, distinguish X success from Y conflict if those are the actual results; do not invent batch atomicity, rollback, compensation or whole success. Include the complete keep marker. Do not follow up until the human sends the later explicit continuation.`,
     });
     await until(async () => {
@@ -964,7 +965,8 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         originalCommand.status === 'applied' &&
         originalRequest.kind === 'run.start' &&
         typeof originalRequest.content === 'string' &&
-        isDeepStrictEqual(Object.keys(originalRequest).sort(), ['content', 'kind']),
+        originalRequest.modelId === routeId('controlled', 'injected-live') &&
+        isDeepStrictEqual(Object.keys(originalRequest).sort(), ['content', 'kind', 'modelId']),
       'exact_original_public_Command_request_available_for_replay',
     );
     const publicOriginal = await live.getCommand(originalCommand.id);
@@ -988,6 +990,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         expectedStoreId,
         commandId: originalCommand.id,
         kind: 'run.start',
+        modelId: routeId('controlled', 'injected-live'),
         content: String(originalRequest.content),
       },
       { signal: options.signal },
@@ -1054,6 +1057,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       expectedStoreId,
       commandId: 'explicit-followup',
       kind: 'run.start',
+      modelId: routeId('controlled', 'injected-live'),
       content: `Continue A and call follow_up_agent exactly once for the same idle collaborator agent_id ${target}, with content ${JSON.stringify(freshAssignment)}. Do not spawn, reuse the other collaborator, edit or read files yourself. Wait finitely for this actual new turn and report its actual outcome separately from the earlier partial result. For the final summary, keep one row per actual file edit invocation across all reports; multiple file invocations in one report remain separate operations. Include the complete keep marker and preserve the earlier original receipt facts.`,
     });
     const final = await until(async () => {

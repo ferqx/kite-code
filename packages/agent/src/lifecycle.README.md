@@ -2,7 +2,7 @@
 
 后台 Shell 继续使用原 pending `result_ref` 接纳路径。[模型历史组装](runtime/model-history.ts)在同一选中会话上下文中确定准确的原启动／数字续读回执，[终态投影](runtime/shell-completion.ts)仅为该原 Job 补充数字句柄、终态、可核实退出码及有界输出预览。当前上下文已选中的准确回执已经交付同一终态时，不再重复投递。每次上下文组装最多发出 4 次预览读取，每条预览最多 768 UTF-8 字节；游标不可核实、无新增输出或预览预算用尽时保留状态。预览是工具数据，不授权操作或推进 `poll_command` 游标，也不改变封存或重试的模型输入；事件不会新增轮询器或模型唤醒。这一投影不改变批准、取消、清理与恢复的原语义。 [设计与受控验证](../../../docs/plans/2026-12-19-shell-command-experience.md#3-模型如何拿到结果)
 
-Extension 的 `lifecycle.onRunStart/onRunEnd/onModelStart/onModelEnd` 是有限只读观察。Run start 从实际激活 ACK 发布，Model start 从派发准入 ACK 和取消复核之后、进入 adapter 前发布；end 只反映真实提交终态。start 回调不阻塞执行，恢复不重放原 Run start 或历史 Model。两个 `beforeRun/beforeRunComplete` 业务 Action 钩子只用于显式任务输入，不随内部 child 或自动 report 重入。顺序、命名与通知合同归[Agent 生命周期扩展](../README.md#生命周期扩展)。观察队列不持有运行绑定、执行许可或 Store 使用权，不计入 busy；Run 真实终态可先于其资源 disposer。关闭不等待观察 Promise，并在最终资源关闭前丢弃未交付项；观察错误不能令已经确认的任务或资源关闭变成失败。可靠业务工作仍走原 Action/Job，与普通资源清理门禁保持分离。
+Extension 的 `lifecycle.onRunStart/onRunEnd/onModelStart/onModelEnd` 是有限只读观察。Run start 从实际激活 ACK 发布，Model start 从派发准入 ACK 和取消复核之后、进入 adapter 前发布；end 只反映真实提交终态。start 回调不阻塞执行，恢复不重放原 Run start 或历史 Model。两个 `beforeRun/beforeRunComplete` 业务 Action 钩子只用于显式任务输入，不随内部 child 或自动 report 重入。[生命周期派发](runtime/run-binding.ts)对仍待执行的同 ID 申请核对钩子选择的实际请求，只有原主体、会话和请求摘要一致才按该输入继续。不同请求保留原命令状态。顺序、命名与通知合同归[Agent 生命周期扩展](../README.md#生命周期扩展)。观察队列不持有运行绑定、执行许可或 Store 使用权，不计入 busy；Run 真实终态可先于其资源 disposer。关闭不等待观察 Promise，并在最终资源关闭前丢弃未交付项；观察错误不能令已经确认的任务或资源关闭变成失败。可靠业务工作仍走原 Action/Job，与普通资源清理门禁保持分离。
 
 `AgentRuntime.getLifecycleState()` 同步采样本实例已有的接纳、派发、执行、后台操作和绑定清理事实。`tryBeginShutdown('if_idle' | 'cancel', { beforeResourceClose? })` 在同一个同步代码段内检查并封住新工作接纳。空闲关闭被拒绝时，实例继续接纳工作；请求成功时，返回的完成 Promise 与后续所有 `close()` 或关闭调用相同。此 API 仅供可信宿主使用，不向 Extension 提供关闭操作，也不定义 daemon 发现协议。
 
@@ -62,6 +62,8 @@ Core 从 [ExecutionResources](execution/resources.ts) 将冻结总容量注入 `
 ## 活动 Run 的有限控制响应
 
 可信 `ActionDefinition.runControl` 是宿主代码声明，公共命令不能添加。Runtime在已有热Run的准确Store/Session/owner下登记并保留原owner，按owner串行派发这些有限Action；普通控制最多32条本实例在途申请；可信、输入严格匹配的浏览器缩权另可使用1个全局预留名额，总在途上限33。预留已占用时，新的缩权Command以 `runtime_queue_full` 明确拒绝，原Command重试保持同一终态，不静默排入被阻塞的Session；未确认清理仍封门。每条继续原Action准备、新鲜度、权限、持久command/execution与取消流程，nested Tool不能借此伪装独立人工来源。普通Action仍进入Session pump，不是所有Action并发，也不是新的后台轮询器。
+
+前序控制结束后，普通热控制与等待命令使用同一未知效果检查。需要恢复时，后续命令保持 `accepted`，不创建执行记录，也不因准备失败改写为拒绝。可信浏览器缩权保留原有准入规则。
 
 控制Action不得申请slot/serial资源，不能 `operations.ensure`、取消/重启其它operation或发起Question；仅可读/等待已有operation和写自己的扩展记录。关闭先abort准确在途控制，再与原任务一起排空并释放owner。现有 `readWorkEligibility` 只读既有work-control证据，不取得新的派发权限。跨Runtime/peer intake的主动控制尚未取得资格。
 

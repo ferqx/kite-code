@@ -958,39 +958,6 @@ export async function verifySettings(sample: {
       queueDrained,
     };
     await stage('settings-model-enabled');
-    // Explicit fixture setup through the existing closed Bridge, not an implicit UI write.
-    const defaultSetup = await page.evaluate(async () => {
-      const facts = await window.kiteNative!.request({
-        method: 'settings.models.read',
-        generation: 1,
-        scope: 'user',
-      });
-      if (
-        !facts ||
-        !('kind' in facts) ||
-        facts.kind !== 'settings.models' ||
-        !('observationId' in facts) ||
-        facts.storeId !== 'store' ||
-        facts.scope !== 'user'
-      )
-        throw Error('fixture_settings_setup_scope');
-      return window.kiteNative!.request({
-        method: 'settings.models.default',
-        generation: 1,
-        observationId: facts.observationId,
-        modelId: 'model-b',
-      });
-    });
-    assert.ok(
-      defaultSetup &&
-        'kind' in defaultSetup &&
-        defaultSetup.kind === 'settings.models.submission' &&
-        'phase' in defaultSetup &&
-        defaultSetup.phase === 'applied',
-    );
-    await page.evaluate(() => {
-      window.liveAggregationPhase = 'settings-default-setup';
-    });
     const beforeDefaultReopen = await page.evaluate(() =>
       window.liveAggregationFixture.settings('state'),
     );
@@ -1044,11 +1011,7 @@ export async function verifySettings(sample: {
       });
       await stage(enabled ? 'settings-default-reenabled' : 'settings-default-disabled');
       const after = await state();
-      assert.equal(
-        after.defaultModelId,
-        'model-b',
-        'toggling the default model silently selected a replacement',
-      );
+
       assert.equal(after.models.find((model) => model.id === 'model-b')!.enabled, enabled);
       assert.equal(modelPosts(after).length, modelPosts(before).length + 1);
       assert.equal(
@@ -1174,7 +1137,7 @@ export async function verifySettings(sample: {
     );
     assert.equal(
       confirmed.audit.filter((entry) => entry.method === 'updateModelSettings').length,
-      9,
+      8,
     );
     assert.deepEqual(
       confirmed.audit
@@ -1186,7 +1149,6 @@ export async function verifySettings(sample: {
         { kind: 'enabled', modelId: cId, enabled: true },
         { kind: 'enabled', modelId: 'model-b', enabled: true },
         { kind: 'enabled', modelId: cId, enabled: false },
-        { kind: 'default', modelId: 'model-b' },
         { kind: 'enabled', modelId: 'model-b', enabled: false },
         { kind: 'enabled', modelId: 'model-b', enabled: true },
         { kind: 'enabled', modelId: 'model-a', enabled: false },
@@ -1372,7 +1334,6 @@ export async function verifySettings(sample: {
       reopened,
       lookupHeld,
       confirmed,
-      defaultSetup,
       defaultReopened,
       defaultToggleSnapshots,
       beforeDefaultReopen,

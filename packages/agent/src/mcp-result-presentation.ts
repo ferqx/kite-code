@@ -11,14 +11,9 @@ export function isMcpResultDefinition(id?: string): boolean {
   );
 }
 
-export function boundedMcpHistory(content: string, executionId?: string): string {
+export function boundedMcpHistory(content: string): string {
   if (Buffer.byteLength(content) <= mcpInlineResultBytes) return content;
   const note =
     'An oversized historical MCP result was omitted to protect the model context. The original operation remains in session history; do not repeat it just to recover the result.';
-  return executionId
-    ? note +
-        ' Read the original persisted result with read_mcp_result, execution_id=' +
-        executionId +
-        ' (omit artifact_id); use image_index for an original image block.'
-    : note;
+  return note;
 }

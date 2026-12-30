@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type SourceRequest, skillKnowledgeModelContent } from '../../context';
 import type { StandaloneScope, ToolScope } from '../../execution';
-import { browserContinuationSource } from '../../execution/host-control';
+import { browserContinuationSource, isBrowserRevocation } from '../../execution/host-control';
 import { canonicalJson, semanticDigest } from '../../json';
 import { InputSchemaCompiler } from '../../schema-cache';
 import {
@@ -132,7 +132,9 @@ export class ExtensionHost {
       bindings: NonNullable<StandaloneScope['bindings']>;
       assertFresh(): Promise<void>;
     },
-    mode?: 'live-control',
+    mode?:
+      | 'live-control'
+      | { hook: 'beforeRun' | 'beforeRunComplete'; originCommandId: string; runId: string | null },
     reviewer?: {
       readonly runId: string;
       readonly context: Json;
@@ -242,6 +244,8 @@ export class ExtensionHost {
               }
             : {}),
           kind: 'action_decision',
+          ...(typeof mode === 'object' && { lifecycle: mode }),
+          ...(isBrowserRevocation(definition, request.input) && { hostRevocation: true }),
           commandId: command.id,
           extensionId: extension.id,
           actionId: definition.id,

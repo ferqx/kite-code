@@ -47,7 +47,6 @@ for (const rejectSummary of [false, true])
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        agent: { model: 'local:fixed' },
         providers: {
           local: {
             type: 'openai-compatible',

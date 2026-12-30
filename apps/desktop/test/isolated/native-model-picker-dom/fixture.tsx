@@ -78,7 +78,7 @@ export const facts: NativeModelSettingsFacts = {
   scope: 'user',
   canWrite: true,
   errors: [],
-  defaultModelId: 'a',
+
   models: [
     {
       id: 'a',

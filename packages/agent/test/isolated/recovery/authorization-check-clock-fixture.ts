@@ -79,24 +79,6 @@ export function authorizationClockBinding(
         } else yield finish;
       },
     },
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'review',
-      timeoutMs: 3000,
-      model: {
-        async *stream() {
-          counts.checks++;
-          if (!allowCheck) throw Error('settled_check_must_not_replay');
-          appendFileSync(join(directory, 'checks'), 'check\n');
-          yield {
-            type: 'text_delta',
-            text: '{"permit":"yes","explanation":"original exact operation"}',
-          } as const;
-          yield finish;
-        },
-      },
-    },
     permissions: {
       async authorize(candidate) {
         return candidate.definitionId === 'effect'
@@ -112,6 +94,6 @@ export function authorizationClockBinding(
     toolBehaviors: [behavior],
   } satisfies Pick<
     RuntimeOptions,
-    'modelId' | 'model' | 'authorizationCheck' | 'permissions' | 'extensions' | 'toolBehaviors'
+    'modelId' | 'model' | 'permissions' | 'extensions' | 'toolBehaviors'
   >;
 }

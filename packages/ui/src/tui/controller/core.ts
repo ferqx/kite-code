@@ -448,8 +448,7 @@ export class TuiController {
         message.status === 'complete' &&
         message.sessionId === start.scope.sessionId &&
         !message.originMessage &&
-        (message.originCommandId === start.commandId ||
-          message.humanInput?.publicCommandId === start.commandId),
+        message.originCommandId === start.commandId,
     );
   }
   get pendingStartMessage() {

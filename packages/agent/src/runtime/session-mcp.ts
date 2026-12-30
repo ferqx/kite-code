@@ -216,13 +216,8 @@ export function decodeMcp(
   discovery: DiscoveryCatalogue,
   gateway: ModelTool | undefined,
 ): ToolCall | undefined {
-  const searching =
-    (call.name === search.id || call.name === 'search_mcp') && binding === searchBinding;
-  if (
-    !searching &&
-    !((call.name === invoke.id || call.name === 'call_mcp') && binding === callBinding)
-  )
-    return;
+  const searching = call.name === search.id && binding === searchBinding;
+  if (!searching && !(call.name === invoke.id && binding === callBinding)) return;
   const reject = (
     error: NonNullable<ToolCall['model']>['error'] = 'invalid_tool_arguments',
   ): ToolCall => ({

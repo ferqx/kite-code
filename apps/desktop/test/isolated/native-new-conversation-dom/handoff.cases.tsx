@@ -7,76 +7,48 @@ import type {
   NativeRequest,
   NativeState,
 } from '../../../src/native-bridge';
-import { desktopConversationMessages } from '../../../src/native-presentation';
 import { nextDesktopPresentation, promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerHandoffTests() {
-  test('one human input keeps its original position before interpretation and business replies, including identical independent inputs and a cold mount', async () => {
+  test('independent identical inputs retain their own attachments and precede their replies during live updates and cold mount', async () => {
     const text = 'Identical original input with complete attachment';
     const rows: Message[] = [];
-    const expected: Message[] = [];
     for (const [index, tag] of ['first', 'second'].entries()) {
-      const base = index * 4;
-      const humanInput = { inputCommandId: `raw-${tag}`, publicCommandId: `public-${tag}` };
-      const processing: Message = {
-        id: `processing-${tag}`,
-        seq: String(base + 1),
-        sessionId: 'a',
-        runId: null,
-        role: 'user',
-        status: 'complete',
-        content: text,
-        humanInput: { ...humanInput, duplicateOfMessageId: `business-${tag}` },
-      };
-      const interpretation: Message = {
-        id: `interpretation-${tag}`,
-        seq: String(base + 2),
-        sessionId: 'a',
-        runId: null,
-        role: 'assistant',
-        status: 'complete',
-        content: `Interpretation reply for ${tag} input`,
-      };
-      const business: Message = {
-        ...processing,
-        id: `business-${tag}`,
-        seq: String(base + 3),
-        humanInput,
-        sourceIds: [`business-command-${tag}`],
-        originCommandId: `business-command-${tag}`,
-        inputKind: 'input.follow_up',
-        files: [{ name: `${tag}-complete.txt`, uri: `file:///workspace/${tag}-complete.txt` }],
-      };
-      const response: Message = {
-        ...interpretation,
-        id: `reply-${tag}`,
-        seq: String(base + 4),
-        content: `Business reply for ${tag} input`,
-      };
-      rows.push(processing, interpretation, business, response);
-      expected.push(business, interpretation, response);
+      const base = index * 2;
+      rows.push(
+        {
+          id: `user-${tag}`,
+          seq: String(base + 1),
+          sessionId: 'a',
+          runId: null,
+          role: 'user',
+          status: 'complete',
+          content: text,
+          originCommandId: `public-${tag}`,
+          files: [{ name: `${tag}-complete.txt`, uri: `file:///workspace/${tag}-complete.txt` }],
+        },
+        {
+          id: `reply-${tag}`,
+          seq: String(base + 2),
+          sessionId: 'a',
+          runId: null,
+          role: 'assistant',
+          status: 'complete',
+          content: `Reply for ${tag} input`,
+        },
+      );
     }
-    const projected = desktopConversationMessages(rows);
-    // The complete actual business Message occupies the earlier display position;
-    // its immutable identity, sequence, provenance and attachment references survive.
-    expect(projected).toEqual(expected);
-    expect(projected[0]).toBe(rows[2]);
-    expect(projected[0]?.files).toEqual([
-      { name: 'first-complete.txt', uri: 'file:///workspace/first-complete.txt' },
-    ]);
-    expect(projected[3]).toBe(rows[6]);
     const expectOrder = (host: Document) => {
       const visible = [...host.querySelectorAll('.message.user, .message.assistant')];
-      expect(visible).toHaveLength(6);
+      expect(visible).toHaveLength(4);
       expect(
         visible.map((message) => (message.classList.contains('user') ? 'user' : 'assistant')),
-      ).toEqual(['user', 'assistant', 'assistant', 'user', 'assistant', 'assistant']);
+      ).toEqual(['user', 'assistant', 'user', 'assistant']);
       for (const [index, tag] of ['first', 'second'].entries()) {
-        const start = index * 3;
+        const start = index * 2;
         expect(visible[start]?.textContent).toContain(text);
-        expect(visible[start + 1]?.textContent).toContain(`Interpretation reply for ${tag} input`);
-        expect(visible[start + 2]?.textContent).toContain(`Business reply for ${tag} input`);
+        expect(visible[start + 1]?.textContent).toContain(`Reply for ${tag} input`);
       }
     };
     const f = fixture(true, true, 'accept_edits');
@@ -110,84 +82,9 @@ export function registerHandoffTests() {
     }
   });
 
-  test('ordinary history preserves independent identical inputs and processing with clarification but no business message', async () => {
-    const user = (id: string, seq: string, inputCommandId: string, content: string): Message => ({
-      id,
-      seq,
-      sessionId: 'a',
-      runId: null,
-      role: 'user',
-      status: 'complete',
-      content,
-      humanInput: { inputCommandId, publicCommandId: `public-${inputCommandId}` },
-    });
-    const f = fixture(true, true, 'accept_edits', {
-      messages: [
-        {
-          ...user('processing-one', '1', 'raw-one', 'Identical actual input'),
-          humanInput: {
-            inputCommandId: 'raw-one',
-            publicCommandId: 'public-raw-one',
-            duplicateOfMessageId: 'business-one',
-          },
-        },
-        user('business-one', '2', 'raw-one', 'Identical actual input'),
-        user('business-two', '3', 'raw-two', 'Identical actual input'),
-        user('processing-unresolved', '4', 'raw-three', 'Please clarify which work'),
-        {
-          id: 'clarification',
-          seq: '5',
-          sessionId: 'a',
-          runId: null,
-          role: 'assistant',
-          status: 'complete',
-          content: 'Which original work should receive this input?',
-        },
-        {
-          ...user(
-            'processing-with-unread-replacement',
-            '6',
-            'raw-four',
-            'Retained while replacement is unavailable',
-          ),
-          humanInput: {
-            inputCommandId: 'raw-four',
-            publicCommandId: 'public-raw-four',
-            duplicateOfMessageId: 'business-not-in-reading',
-          },
-        },
-      ],
-    });
-    try {
-      await act(async () => f.root.render(<NativeDesktop />));
-      await f.click('Original A');
-      const users = [...f.host.querySelectorAll('.message.user')];
-      expect(users).toHaveLength(4);
-      expect(
-        users.filter((message) => message.textContent?.includes('Identical actual input')),
-      ).toHaveLength(2);
-      expect(
-        users.filter((message) => message.textContent?.includes('Please clarify which work')),
-      ).toHaveLength(1);
-      expect(
-        users.filter((message) =>
-          message.textContent?.includes('Retained while replacement is unavailable'),
-        ),
-      ).toHaveLength(1);
-      expect(f.host.querySelector('.message.assistant')?.textContent).toContain(
-        'Which original work should receive this input?',
-      );
-      expect(f.calls.some((call) => ['conversation.send', 'submit'].includes(call.method))).toBe(
-        false,
-      );
-    } finally {
-      await f.close();
-    }
-  });
-
-  test('sealed Fork history combines only its own proven processing and business copies', async () => {
-    const processing: Message = {
-      id: 'fork-processing',
+  test('sealed Fork history preserves independent messages and never merges equal text across sources', async () => {
+    const first: Message = {
+      id: 'fork-first',
       sessionId: 'a',
       runId: null,
       seq: '1',
@@ -197,36 +94,32 @@ export function registerHandoffTests() {
       originMessage: {
         storeId: 'source-store',
         sessionId: 'source-session',
-        messageId: 'source-processing',
-        runId: 'source-processing-run',
+        messageId: 'source-first',
+        runId: 'source-first-run',
       },
-      humanInput: {
-        inputCommandId: 'source-input',
-        publicCommandId: 'source-public',
-        duplicateOfMessageId: 'fork-business',
-      },
+      originCommandId: 'source-public',
     };
-    const business: Message = {
-      ...processing,
-      id: 'fork-business',
+    const second: Message = {
+      ...first,
+      id: 'fork-second',
       seq: '2',
       originMessage: {
-        ...processing.originMessage!,
-        messageId: 'source-business',
-        runId: 'source-business-run',
+        ...first.originMessage!,
+        messageId: 'source-second',
+        runId: 'source-second-run',
       },
-      humanInput: { inputCommandId: 'source-input', publicCommandId: 'source-public' },
+      originCommandId: 'second-public',
     };
-    const f = fixture(true, true, 'accept_edits', { messages: [processing, business] });
+    const f = fixture(true, true, 'accept_edits', { messages: [first, second] });
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
-      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
-      expect(f.host.querySelector('.message.user')?.textContent).toContain(processing.content);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
+      expect(f.host.querySelector('.message.user')?.textContent).toContain(first.content);
       await f.publishMessages(
         [
-          processing,
-          { ...business, originMessage: { ...business.originMessage!, storeId: 'foreign-store' } },
+          first,
+          { ...second, originMessage: { ...second.originMessage!, storeId: 'foreign-store' } },
         ],
         [],
       );
@@ -749,7 +642,7 @@ export function registerHandoffTests() {
   });
 
   test('first accepted input surfaces a later pre-Run rejection once and retries only explicitly', async () => {
-    const f = fixture(false, true, 'accept_edits', { firstHumanInput: true });
+    const f = fixture(false, true, 'accept_edits', { deferFirstRun: true });
     const bridge = f.dom.window.kiteNative! as NativeBridge,
       originalRequest = bridge.request.bind(bridge);
     const inputs = new Map<string, NativeState['inputSubmissions'][number]>();
@@ -816,11 +709,7 @@ export function registerHandoffTests() {
       await f.chooseModel();
       await f.click('发送首条消息');
       const first = await f.resolve('accepted');
-      const saved = f.snapshot();
-      await f.publishMessages(
-        saved.messages.map((message) => ({ ...message, runId: null })),
-        [],
-      );
+      expect(f.snapshot().messages).toEqual([]);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       expect(f.host.querySelector('.turn-failure[role="alert"]')).toBeNull();
       rejectReady = true;
@@ -868,7 +757,7 @@ export function registerHandoffTests() {
       expect(f.host.querySelector('.turn-failure[role="alert"]')).toBeNull();
       expect(f.host.querySelector('.native-toast-card')).toBeNull();
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('');
-      expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
     } finally {
       await f.close();
     }
@@ -890,7 +779,7 @@ export function registerHandoffTests() {
               role: 'user',
               status: 'complete',
               content: '你好',
-              humanInput: { inputCommandId: 'raw-original', publicCommandId: commandId },
+              originCommandId: commandId,
             },
           ]
         : [],

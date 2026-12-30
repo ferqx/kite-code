@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../scripts/development/node-runtime';
@@ -171,7 +172,6 @@ nativeTest(
               models: { fixture: {} },
             },
           },
-          agent: { model: 'local:fixture' },
         }),
         { mode: 0o600 },
       );
@@ -239,6 +239,7 @@ nativeTest(
         expectedStoreId,
         commandId: 'run',
         kind: 'run.start',
+        modelId: routeId('local', 'fixture'),
         content: 'DEV_SHELL_PARENT',
       });
       // The default catalog delivers child completion without a wait_agent call.
@@ -355,6 +356,7 @@ nativeTest(
         expectedStoreId,
         commandId: 'run-gui',
         kind: 'run.start',
+        modelId: routeId('local', 'fixture'),
         content: 'DEV_SHELL_GUI',
       });
       const guiDeadline = Date.now() + 15000;

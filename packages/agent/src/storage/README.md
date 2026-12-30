@@ -4,7 +4,7 @@
 
 [审批预留](sqlite/shell-review.ts)以实际执行会话为历史边界。无运行标识的 Shell 作业通过绑定的工具取得运行。主会话继续按原查询读取。[同一会话的原始输入](sqlite/shell-review-history.ts)共用问答核验、排序、筛选及摘要。子会话沿已应用的续作和委派执行的前序关系同时回溯，只接受同主体、同上下文中已成功交付的前序。原始委派、排队补充和引导保持委派身份。仅核实过的用户回答按原交付位置入列，同一工作已包含的回答不重复。失效、取消、分支、复制或不完整的交付截断更早记录。只核验执行关系，不拼接父级旧对话。旧预留摘要不匹配时停止。见[跨轮证据测试](../../../../tests/isolated/unified-agent/approval-session.test.ts)。
 
-[0027](migrations/0027-tool-review.sql)扩展既有 `shell_review` 记录。旧行的新增列为空。工具与应用子操作复用[预留、结算及事务复核](sqlite/shell-review.ts)，增加领域、目标指纹、效果及用户证据摘要。派发核执行身份、尝试、策略、上下文和批准绑定，旧写端缺少新分类标志时不能派发。这个标志用于写端兼容性检查。审核记录不能充当模型许可或 Shell 恢复记录。未派发的取消使待审记录失效，已派发仍按原回执恢复。[观察](sqlite/authorization-review.ts)把状态归给实际执行，不另起旧审批命令。
+[0027](migrations/0027-tool-review.sql)定义当前 `shell_review` 记录的扩展字段。仅接受完整的 0027 格式。工具与应用子操作复用[预留、结算及事务复核](sqlite/shell-review.ts)，增加领域、目标指纹、效果及用户证据摘要。派发核执行身份、尝试、策略、上下文和批准绑定，缺少分类标志时不能派发。审核记录不能充当模型许可或 Shell 恢复记录。未派发的取消使待审记录失效，已派发仍按原回执恢复。[观察](sqlite/authorization-review.ts)把状态归给实际执行，不另起旧审批命令。
 
 [非 Shell 业务状态核验](sqlite/action-review-history.ts)对已成功派发的结构化 MCP 结果保留未公开短状态的本地相等性依据。只允许[历史投影](../execution/review-history.ts)重新展示本次用户指令或实际回答中已有、且精确相同的安全短值。不外发摘要或未知服务文本，不改变原有查询完整度和对象唯一性证明。状态观察、执行成功与用户授权分别核对。
 
@@ -22,13 +22,17 @@
 
 [危险 Shell 历史](sqlite/shell-review-history.ts)只在主会话内追溯早期轮次。在同一存储、用户和上下文选择内，用已经应用的原始用户消息确定轮次和先后。排队的后续输入可以早于原任务的回答入队，因此先按实际消息顺序排轮次，再按轮内命令顺序排指令和回答。异步问答按实际投递位置读取。通过原答复回执、投递命令与用户消息来源核对同一用户、会话和上下文，只展示所选选项或输入的原文，跳过的问题不提供授权。早期记录用游标读取，逐项核实命令摘要并复用[回答校验](sqlite/shell-authority.ts)。不按指令个数截断历史或拒绝同一轮的追加输入。连续相同的用户文本可以合并展示，回答和修正保持原顺序。完整的输入身份和内容摘要进入[审批绑定](sqlite/shell-review.ts)。超长材料筛选后、结算时和派发前重新核对，输入变化使待审或已批准的旧提案失效。见[跨轮回归](../../test/isolated/storage/shell-review-history.test.ts)和[长会话回归](../../test/isolated/storage/shell-review-long-context.test.ts)。
 
-[0022](migrations/0022-retire-model-authorization.sql)在写事务内关闭旧审核命令及回执入口并更新恢复审计的 schema cookie。旧审核写 RPC 仅用于拒绝旧请求。历史读取、已派发操作的真实回执和取消清理仍可用。旧连接不能用旧凭据启动新 Tool 或 Job。见[模式测试](../../test/isolated/storage/trajectory-schema.test.ts)和[兼容性测试](../../test/isolated/execution/authorization-history-compatibility.test.ts)。
+[0022](migrations/0022-retire-model-authorization.sql)关闭旧审核命令及回执入口。旧审核请求明确拒绝。已派发操作继续使用原事实执行取消和清理。
 
 普通用户输入与排队输入沿用[共享额度](../../../trajectory/src/input-budget.ts)。规范引用内的原文不占正文和评论的 UTF-8 额度，完整命令仍受传输容量约束。引用内容不改变命令来源或文件权限。
 
-当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
+[连接](sqlite/connection.ts)只接受当前 `formatMajor=1`、完整 schema 与校验和。Profile 预检、只读打开、写入打开和发布连接都执行相同校验。新库在一个事务内创建当前结构，旧库拒绝读取和升级，原文件保留。
 
-[命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
+[数据库准入](sqlite/connection.ts)同时检查私有输出索引的类型和版本。打开 Store 或维护时遇到未知格式即拒绝。运行期间[输出索引](sqlite/output-file-index.ts)只核对索引头、当前页选中的子记录及待刷新键范围。
+
+[命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待根会话或子会话尚未启动的普通扩展操作时，核对原执行组的未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
+
+[原执行组的准入](sqlite/owner-dispatch.ts)也用于实时控制与普通队列的派发前检查。[创建操作](sqlite/extension-operations.ts)与最终派发分别在写事务中复核，准备失败的结算也不能拒绝已因未知效果受阻的原命令。读取等待状态不参与授权。子会话直接受理的操作沿原子任务执行取得归属，仍需核对根会话和同组子会话的未知效果。由活动 Tool 提交的嵌套操作沿其直接父执行核验。可信浏览器停止、独立输入与有原始生产记录的输出收集继续各自验明资格。已受理输入的生命周期操作必须核对原输入、阶段、命令 ID 和有效执行归属，不能以操作名代替这些事实。[同组回归](../../test/isolated/storage/execution-group-dispatch.test.ts)
 
 写入执行输出后，按执行、输出流和起始序号组成的主键取回该段。合并丢失区间时保留原起始序号，结束序号仍表示最新进度。
 
@@ -88,18 +92,16 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 ## Trajectory 事实格式与一次性边界
 
-[明确迁移](migrations/0002-trajectory-facts.sql)为原 `change_event` 新增 nullable `trajectory_fact_json`，为 `storage_meta` 新增 `trajectory_enabled_after_cursor`。写入打开在原初始化事务内从准确 baseline 升级，并以当时的全 Store `last_change_cursor` 一次性封存边界；新库为 0，重开和追加不推进边界，旧事件不补造事实。`formatMajor`、原 `payload_json` 和 Session Log envelope 保持。
+[轨迹](migrations/0002-trajectory-facts.sql)使用 `change_event.trajectory_fact_json` 和 `storage_meta.trajectory_enabled_after_cursor` 保存已封存事实及其采集范围。
 
 [模型正文迁移](migrations/0003-model-body-parts.sql)在 Core 同一 major 下增加按原正文 SHA 和序号登记的物理块。原 `blob` 和 `blob_ref` 提供逻辑身份，分块只是私有存储布局。Worker 在短事务前逐段验证原始字节和实际文件身份，并在提交前复核路径与文件身份。原 schema 继续可只读打开。老正文回收使用独占 Profile 维护入口。 [维护与恢复](../maintenance/README.md#模型请求归档的分批回收)
-[连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；临时文件以可写句柄执行 fsync，兼容 Windows 的落盘要求。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
+[连接](sqlite/connection.ts)先核对 Profile 头和数据库，再允许初始化或写入。首次初始化提交后通过临时文件、fsync 和原子替换发布 Profile checksum。
 
 当前格式的 Store 正常打开时仍核对文件所有权、Schema、迁移记录及可读元数据，但不扫描历史外键。写连接从打开时起保持 `PRAGMA foreign_keys=ON`，新写入继续受 SQLite 约束；已有孤儿记录不自动修复、不删除，也不能据此宣称库全量健康。实际发生格式迁移时仍在提交前核验外键；备份和恢复在各自维护边界独立查验物理完整性与外键。参见[普通打开与新写入回归](../../test/isolated/storage/startup-foreign-keys.test.ts)、[迁移回滚回归](../../test/isolated/storage/trajectory-schema.test.ts)和[备份校验回归](../../test/isolated/maintenance/backup.test.ts)。
 
-[格式回归](../../test/isolated/storage/trajectory-schema.test.ts)在 macOS／Bun 1.4.4 验证旧库只读字节保持、超过安全整数的精确格式边界、重开不移动、迁移失败完整回滚及明确资产清单；备份／恢复及 GC 保留范围归[维护 owner](../maintenance/README.md)。
+[格式回归](../../test/isolated/storage/trajectory-schema.test.ts)核对当前库的完整结构、旧库拒绝和文件保留。备份与恢复的校验见[维护](../maintenance/README.md)。
 
 [原事实 owner](../trajectory/README.md)维护 Command／Run 原因、活动取消 phase、Context action／revision、Interaction 决定、Recovery 和 Files 回执材料的准确映射与验证范围。原事件出处和 Run／Execution／Operation／父实体出处分别封存；恢复只改变读取 Store，不能用当前行补写旧事实。原 [flow 回归](../../test/isolated/storage/trajectory-flow.test.ts)从真实事务、原 writer SIGKILL、取消、Interaction 和 child scope 验 Reader；schema／preflight／资产构建与完整材料、备份／恢复／GC 的本轮结果集中记录在该 owner，避免以格式迁移测试代替材料或生命周期资格。
-
-只执行 `0011-startup-foreign-key-indexes` 一步的升级，仍在原写事务内利用覆盖索引核对 `change_event`、`execution` 和 `command` 的对应外键：每组复合键任何一列为 NULL 时按 SQLite 规则跳过，比较以父列为左侧，只有 TEXT 亲和度和索引覆盖符合条件才使用快路径；未知结构仍由 SQLite 原语逐表检查。跨更早版本的数据迁移保留 SQLite 原全库检查。索引构建失败或关联不符时原事务回滚，既有库和旧 profile 标记不被替换；仅携带迁移前有效的恢复校验记录。
 
 ### 桌面启动恢复候选
 
@@ -121,7 +123,7 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 [finishRun](sqlite/operations.ts)允许准确Run中已保存的Tool `outcome_unknown` 随解释性回复完成；它不改原Execution、结果、修订或效果状态。准确Run中仍planned／dispatching／running的执行，以及Model／Job unknown，仍阻止completed。独立nested Job按原run_id、资源owner及监督合同归属，不能把其他Run或已结束的业务unknown当成新全局fence，也不能因回复完成释放仍活Job的permit／binding。
 
-原Tool终态与配对消息必须先提交，无法持久保存时不向下一模型制造结果。[Loop／SQLite回归](../../test/isolated/execution/loop-tool-results.test.ts)核异常、拒绝、未知的准确配对和解释完成、未知后继零效果、真实存储终态拒绝及用户取消；当前执行和恢复的完整边界归[Agent owner](../../README.md#同一-step-的并行工具批次)。没有新增表或格式版本。
+原Tool终态与配对消息必须先提交，无法持久保存时不向下一模型制造结果。同一批并发工具的终态由[派发核心](../execution/dispatch/core.ts)限制为每批最多两项同时提交，存储控制队列的容量与拒绝条件不变。[Loop／SQLite回归](../../test/isolated/execution/loop-tool-results.test.ts)核异常、拒绝、未知的准确配对和解释完成、未知后继零效果、真实存储终态拒绝及用户取消；当前执行和恢复的完整边界归[Agent owner](../../README.md#同一-step-的并行工具批次)。没有新增表或格式版本。
 
 `setRunResultWait`复用原waiting_results_json：nested Job沿有界实际Tool父链核原Run／Store／Session／root work、原command namespace、selection及已登记不可变记录revision。自定义完成条件可以等待已终态receipt的正式接纳，不能把Job终态当作已消费；相同等待目标不产生重复事件，取消／变化沿原检查点处理。此接缝不依赖业务kind获得权限，不恢复已退役Task的operation_result自动消费。受控[结果要求回归](../../test/isolated/storage/condition-result-wait.test.ts)核准确终态等待及错误父链／work／selection／revision零事件；Browser的实际相关通知与不可重放范围归[Browser owner](../tools/browser/README.md#异步人工交接候选未发布)。
 
@@ -143,7 +145,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 首个候选页可取得同事务Session.nextSeq，后续固定`upperSeq`；它约束读取位置而非承诺可变正文快照，当前正文可领先事件上界，后续事件按原ID重放仍幂等。Runtime继续执行原公开普通输入/Agent邮件投影，Service继续生成原回应元数据。游标ahead、Store错配拒绝；低于replayFloor或范围含历史回收事件返回`cursor_expired`，由客户端建立完整基线，不能用缓存冒充覆盖。没有新增数据表、业务事件或写authority。元数据路径会重读可能受影响的依赖候选，可能仍较大；普通流式快路径不重传稳定历史。
 
-[真实Store回归](../../test/isolated/storage/message-changes.test.ts)核5001条后同seq更新、重放、新reader、依赖分页、无可见行的全局事件及失效；[输入接管](../../test/isolated/storage/human-work-control.test.ts)核旧处理记录在业务消息保存后沿增量取得准确替换证明。桌面基线、原子合并与恢复归[Native owner](../../../../apps/desktop/README.md)。
+[真实Store回归](../../test/isolated/storage/message-changes.test.ts)核5001条后同seq更新、重放、新reader、依赖分页、无可见行的全局事件及失效；[格式预检](../../test/isolated/storage/preflight.test.ts)核旧命令明确拒绝与原文件保留。桌面基线、原子合并与恢复归[Native owner](../../../../apps/desktop/README.md)。
 
 桌面会话页在同一只读事务内核对选定上下文与消息上界。该事务查询不超过页容量加一的公共消息位置，以确定确有更早记录。只物化本页正文，按页内原来源 ID 批量读取 Run、Tool、Model 创建批次和已结算计划审阅。子详情还核对该派发记录、子会话、父会话和根工作区的关系。完整工具收据超限时只带可核实的身份和状态，详细内容沿原消息或执行读取。页内事实对应返回的 Store 快照游标。分页互不持锁，完整覆盖依旧由持久变更读取保证。[Store 入口](port.ts)
 
@@ -175,15 +177,11 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 ## Session 标题写入
 
-2026-11-10，旧reader兼容性补验：未修改HEAD `4a527742c` 的readonly Store实际打开本任务已关闭的隔离Native Profile，成功读取7个新格式attempt及其原Session／Run／Execution；原数据库SHA256、Command／Execution数量和change cursor逐项保持，未运行Runtime或提交业务。这只证明该原格式下的旧只读投影可读，不授予旧Runtime接管活动新Job或直接降级写入的资格；未知执行和原owner恢复约束保持。本机原始证据已缺失。
-
 [消息写入](sqlite/operations.ts)不隐式改名。默认[命名扩展](../business/session-title/index.ts)已消费[专用 fallback 事务](sqlite/session-title-operations.ts)：核当前 Store／根 Session／主体、准确首输入摘要、空历史／无 Run／无手动命名／旧 marker，原子写 fallback、稳定 session.rename 收据和私有 automatic-title-attempt 版本1。自动 fallback／发布不推进 controlRevision；公共 rename 保持原 CAS／递增，两个入口不能复用对方 namespace 的同 ID 收据。旧 marker 和恢复到其他 Store 的记录不被重新接纳。
 
 [资格证明](sqlite/session-title-proof.ts)仅认可准确 beforeRun fallback Action 下由稳定 namespace／operation key 登记的 detached Job，绑定固定原首 Run。异步 factory 和事务共用[来源解析](../business/session-title/source.ts)。发布核原 Run 正式成功、准确内部 Model 完整收据／bounded 正文、原 record CAS、无手动覆盖／删除／取消；标题、稳定收据和 published record 同事务提交。关闭／发布共用终结性 CAS；同名 ABA 不冒充无手动改名，旧收据重查不覆盖后来标题。
 
 2026-11-10 Windows真实私有Profile备份／恢复补验包含待发布和已发布两种记录：[发布整文件](../../test/isolated/storage/session-title-publication.test.ts)24项／144断言通过。替换Store保原标题、完整私有record、已提交原收据及Run／Execution的旧origin；旧owner先由物理门禁拒绝，新owner下的旧Store及改填新Store的旧来源分别拒绝，且不推进cursor、不重写标题或record。记录保留不构成新Store的自动发布资格。原先预期先报Store错误的断言已按实际前置owner门禁修正，三层边界均单独验证。
-
-同日以独立依赖的HEAD `4a527742c` Store按只读模式打开已关闭的隔离Native Profile，实际读出新私有record、runless detached命名Job及`internal_metadata`终态、4个已完成Run与11条原消息，Store身份及cursor755均不变。通用旧Store reader可读这些原事实，旧业务解释器的`automatic-title` key仍按原规则，不消费新key。只证明读取兼容，不授予旧Runtime调度、继续新命名或直接降级执行资格；不能从数据库与公开版本未变推导这些资格。本机原始证据已缺失。
 
 [效果域](sqlite/session-title-scope.ts)核完整来源，不以定义名／detached／runless／自报 purpose 授予豁免。准确 Job 的[终态投递](sqlite/job-operations.ts)为 suppressed／internal_metadata，不入业务邮箱；派发前明确拒绝的原 Job 同事务关闭资格。[owner 门禁](sqlite/owner-dispatch.ts)只忽略已关闭／发布的准确命名 Job／Model，普通未知仍阻断；按50项有界分页检查候选，普通未知仍阻断；准确输出collector在取得物理owner后按其独立来源恢复。冷 acquire 在 frontend 取得物理根锁排除旧 supervisor 后关闭准确遗留资格，普通恢复门禁失败会回滚闭合；原 running／unknown 不改写，不重发 Provider。主 Run [恢复检查](sqlite/run-resume-operations.ts)不把准确独立命名纳入主 checkpoint。显式 resume 提交在持有准确物理恢复锁并核验原配置／checkpoint 后，同事务关闭失主命名资格，保留原输入截取 fallback 和原执行事实；提交失败不留下半闭合。恢复完成后可正常释放 owner，无需关闭整个 Store 才允许其他 Runtime 接管。
 
@@ -207,9 +205,9 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 准确 owner 单次执行确认使用原 approval Interaction 和封存 binding；最终 `markDispatching` 事务核原 accepted revision／once 答案、Store／Session／work／generation、定义／attempt／输入、来源和必要 refs。内部 Job 另核实际直接父执行、附着取消、原 operation key 和完整封闭步骤输入，并拒绝同一步骤被另一已派发执行消费。证明不跨 scope、Run 或兄弟调用借用；外层派发的当前权限、来源、条件及控制读集检查继续执行。完整实现入口、有限范围和反例归 [Interaction owner](sqlite/interactions/README.md)，Core 等待与资源边界归 [Agent owner](../../README.md#入口与职责)。
 
-[0013](migrations/0013-recovery-directory-indexes.sql)为输出收集恢复、收集记录分页、工作树来源、用户输入和 Fork 时间增加五个局部索引。首次写入打开时随既有迁移事务建索引，旧库只读打开不写入。执行组检查和恢复分别按记录的根与会话归属查找活动执行，合并后按执行 ID 去重。任一路径命中都保留。[迁移与查询计划测试](../../test/isolated/storage/trajectory-schema.test.ts)
+[局部索引](migrations/0013-recovery-directory-indexes.sql)覆盖输出收集恢复、收集记录分页、工作树来源、用户输入和 Fork 时间。
 
-[0014](migrations/0014-trajectory-evidence.sql)增加按事件游标关联的 `trajectory_evidence`。新事件在原事务中保存可查询的轨迹摘要和引用，较大的证据集合满足[压缩条件](sqlite/trajectory-evidence.ts)时分开存放。升级只建空表，不读取并重写旧证据。旧内联、已归档审批输入和新记录可混合读取。删除所属事件时外键级联清除对应证据。仅当原恢复审计有效时迁移才承接其 schema cookie。参见[恢复和级联测试](../../test/isolated/storage/trajectory-schema.test.ts)及[轨迹回放测试](../../test/isolated/storage/trajectory-reader.test.ts)。
+[轨迹证据](migrations/0014-trajectory-evidence.sql)按事件游标关联 `trajectory_evidence`，与事件在同一事务中保存。
 
 [运行时取消轮询](../runtime/commands.ts)按原游标仅取事件类型。需要确认时，一条 SQL 按本次登记的 Command 和 Execution ID 读取取消标记，只返回命中的 ID。未读取到记录不会被当作取消，查询失败不推进游标。多次登记同一命令时，对本次快照中的每个控制器分别通知。[控制观察回归](../../test/isolated/execution/control-observation.test.ts)
 
@@ -217,7 +215,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 ### 正式桌面的共享历史正文
 
-[0016](migrations/0016-history-bodies.sql)只增加空表、索引和最后引用回收触发器。旧库只读兼容，写入升级不重编码已有正文。正式桌面复用原有 compactDesktopHistory 入口，命令、执行和完成通知中 2 KiB 至 8 MiB 的同一子 Agent 配置由所属命令绑定一份[不可变正文](sqlite/history-bodies.ts)。SQL 仍直接读取任务归属与通知字段。读取配置时同时核对命令身份及摘要，返回原规范 JSON，沿用原请求摘要、授权和恢复判断。完整模型请求与附件仍按原 Artifact 规则保存。
+[共享历史正文](migrations/0016-history-bodies.sql)使用独立表、索引和最后引用回收触发器。
 
 轨迹证据按顶层字段分离相同大小范围内的正文，采用 16 KiB 分块，末尾不足 2 KiB 时并入前块。块按原始字节 SHA-256 共享，仅在体积减小时压缩。每条事件独立保存块次序和材料版本，按该事件链接的主键顺序解析局部序号。禁止重新排列链接。事件、链接与正文同事务写入。读取沿用事件授权和最终材料摘要，不从其他游标或实时状态补齐。见[冷读和损坏检查](../../test/isolated/storage/trajectory-reader.test.ts)、[父子投递与空间对照](../../test/isolated/storage/context-compression-agent-inputs.test.ts)和[迁移与回收](../../test/isolated/storage/trajectory-schema.test.ts)。
 
@@ -229,9 +227,9 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 [0020](migrations/0020-event-lookup-indexes.sql)在 change_event 上为执行完成和 Agent 邮件就绪建立部分索引。等待时从索引核对水位，游标已追平时略过事件页查询。消息更新另按会话、对象和游标建立部分索引，首次写入消息无需倒查同会话其他对象。两个索引均不含正文，不改变保留范围与重放语义。
 
-[0021](migrations/0021-context-calibration.sql)新增独立校准表。每个冻结连接摘要保存数值权重、协方差、次数、用量中断标记与校验摘要，不保留输入正文。成功 Model 结算在原事务内更新，重复结算不重复学习。旧库升级后从空表开始，历史账单和已保存回合不重算。只读旧库缺表时走冷启动。
+[校准表](migrations/0021-context-calibration.sql)按冻结连接摘要记录权重、协方差、次数、用量中断标记与校验摘要，成功 Model 结算时更新。
 
-[0018](migrations/0018-event-history.sql)把原正式桌面完整轨迹拆成 change_event 游标索引和同一游标指向的不可变 event_history。旧列只保留兼容占位。时间、日志字段和轨迹在原事务内封存，历史材料仍按证据版本授权读取。recorded_event 视图兼容旧内联行。升级不扫描重写已有正文。回收只删除所属索引行，关联历史和证据随之级联释放。目录读取沿用原消息时间语义。
+[事件历史](migrations/0018-event-history.sql)按游标关联不可变历史，保存时间、日志字段和轨迹。历史材料按证据授权读取。
 
 [Worker](worker/main.ts)在提交成功后投递本次请求的公开变更，回滚、需要补查输出归属和超出通知批次的情况交给游标补读。内存通知无重放职责。见[回滚和冷读回归](../../test/isolated/storage/session-logs.test.ts)。
 
@@ -240,8 +238,6 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 ## 只读授权观察
 
 派发使用 `readRunRequirements` 和 `readExecutionAdmission` 读取本次要求、执行身份及交互关联，避免附带整个运行配置、模型输入和输出。只有父执行存在交互关联时才为执行确认读取父记录。授权继承仍由原命令和派发证据核实，写入时继续核对控制版本、取消及所有权。两项读取只在 Store 内部使用。
-
-[审核派发](sqlite/authorization-check.ts)在检查排队结束后，仅对已封存多路审核绑定的旧 Run 按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
 
 Execution 的可选 `authorization.check` 由[权限检查 owner](sqlite/authorization-check.ts)从准确原记录推导；不读取旧 child 审核回执。派发状态、原检查的有限状态／决定／原因，以及原人工答案的保存／accepted revision 分别保留，观察字段不是 grant。新检查优先沿实际 dispatch.checkExecutionId 读取，未派发只接受唯一准确候选，不猜最新。独立 prepared-input 与 completed-result digest 防止篡改单侧数据后降为仅人工放行。
 
@@ -281,7 +277,7 @@ Run resume／Job recovery lease同样分开记录SQL逻辑释放与原OS锁：�
 
 ## Worker 请求内的原生语句
 
-`SqliteOperations` 持有请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 直接使用 operation-owned `prepare`：每次 ACK 已 finalize，缓存该包装不能复用原生语句，因此不进入连接级 query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
+`SqliteOperations` 持有请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 使用当前请求持有的 `prepare`。同一请求的重复物化读取复用同一 SQL 的原生语句，每次传入本次参数。请求结束先清空引用再 finalize，语句不跨 ACK，也不进入连接级 query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
 
 Windows Electron [SQLite 写入 Worker](worker/main.ts)把年轻代配置为 2 MiB，保留原老生代限制、请求上限和调度权重。写入队列空闲 60 秒后，若没有活动模型增量通道和未结事务，尝试执行 PRAGMA shrink_memory 归还可释放缓存。此操作不关闭连接、不改 WAL 和持久数据，不影响已返回的回执。下一次读取可能需要重新填充页缓存。
 
@@ -331,13 +327,13 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 [会话状态索引](migrations/0004-session-state-indexes.sql)按会话读取首尾 Run 和最近执行。压缩卡片从准确的模型执行反查助手消息，再核实原始压缩记录。迁移保持 Core major 1；可写打开负责建索引，既有 schema 仍能只读打开和离线备份。索引迁移仅将本 Store、原 schema cookie 仍有效的恢复证明带到新 cookie；原本过期的证明继续过期。[迁移回归](../../test/isolated/storage/trajectory-schema.test.ts)
 
-读取[已封存模型输出](sqlite/model-output.ts)时，按会话和模型执行标识共同使用现有助手消息索引，避免为每个输出遍历同会话的其他助手消息。读取仍要求准确原 Run、唯一完成消息、单一文本来源，以及原执行与消息正文引用、工具调用、Artifact 证据一致。旧库没有此索引时可沿原只读路径核实。[输出回归](../../test/isolated/model-output/output.test.ts)核对实际查询计划和完整内容。
+读取[已封存模型输出](sqlite/model-output.ts)时，按会话和模型执行标识共同使用现有助手消息索引，避免为每个输出遍历同会话的其他助手消息。读取仍要求准确原 Run、唯一完成消息、单一文本来源，以及原执行与消息正文引用、工具调用、Artifact 证据一致。[输出回归](../../test/isolated/model-output/output.test.ts)核对实际查询计划和完整内容。
 
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
 
-[会话项目指令迁移](migrations/0010-session-project-instructions.sql)按会话保存默认 Service 取得的根目录系统指令。初始化写入在短事务中核会话和工作区身份，已存在的快照直接复用，空数组也表示已初始化。旧库可从原业务 Model 的已派发来源计算首份根目录记录。迁移保留此前有效恢复证明。会话历史回收一并清除对应快照。
+[会话项目指令](migrations/0010-session-project-instructions.sql)按会话保存宿主读取的根目录系统指令。初始化事务核对会话和工作区身份，已有快照直接复用。
 
-[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份，保存与读取都核实原始输入基线和预测加总关系。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
+[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份，保存与读取都核实原始输入基线和预测加总关系。当前估算版本或计数校验失败时，返回 `context_estimate_unavailable`。
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。
 
@@ -379,13 +375,13 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 
 Workspace 沿用原 profile 范围，核对 expectedStoreId；现有 Workspace 没有主体创建字段，不从 Session 推造所有权，合法空 Workspace 仍可列出。Session 仅列 root、未请求删除的记录，先核当前 Store 准入，再核对真实 `session.create` Command 的宿主主体；恢复保留的旧创建出处不要求等于当前 Store，并在 SQL 分页前执行 workspace 过滤。child 入口保持 Task/父视图的独立权限，不因目录分页扩大。旧 `listWorkspaces/listSessions` 是明确当前页内部接口，不能用它们的默认 100 项证明目录已经读完。
 
-[资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描既有 delivery、兼容文本交付和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
+[资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描当前 delivery 和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
 
 可写启动的输出投影只对存在交付或集合的会话，按会话游标索引倒查最近一个产物来源事件；不再按整个 `change_event` 聚合。产物水位落后时仍在原写事务复读准确水位并重建对应投影，旧生产者写入、同会话无关事件和无会话事件不能让过期索引变成可用。可读契约和真实文件不变。
 
-[会话首屏文件投影](sqlite/conversation-outputs.ts)在消息窗口的原读事务内按 Run 读取现有交付索引。采纳文件元数据前核对主体、原来源和存储引用。折叠后的父子来源沿后台目录的原派发及 Run 校验。迟到或过期的派生索引留给独立读取，首屏查询无需重建它。兼容的旧文件沿同一文本交付及分页逻辑读取。
+[会话首屏文件投影](sqlite/conversation-outputs.ts)在消息窗口的原读事务内按 Run 读取现有交付索引。采纳文件元数据前核对主体、原来源和存储引用。折叠后的父子来源沿后台目录的原派发及 Run 校验。迟到或过期的派生索引留给独立读取，首屏查询无需重建它。
 
-首窗也在原读事务内按已返回轮次批量取得开场用户消息。沿当前公开历史范围核对受理命令、Run、子派发执行或封存来源。兼容旧 `child.start` 记录时，由输入的原执行来源及持久的父子归属核实关联。首窗可在该事务确定会话上界，补入的开场消息仍使用原物理位置和 ID。 [SQLite 窗口投影](sqlite/agent-result-display.ts)
+首窗也在原读事务内按已返回轮次批量取得开场用户消息。沿当前公开历史范围核对受理命令、Run、子派发执行或封存来源。首窗可在该事务确定会话上界，补入的开场消息仍使用原物理位置和 ID。 [SQLite 窗口投影](sqlite/agent-result-display.ts)
 
 Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Run 的 ID/status/isActive/是否仍有必需结果，未取消且越过停止边界的 accepted run.start/follow-up、同主体当前 Store 的 pending presentation Interaction 数量。没有 Run 不伪造完成，排队不替换尚活动的 Run。时间来自原 Session 最新 `message.updated` 或 `session.forked` 事件的私人 `kite.session-log@1.occurredAt`；旧／未知／损坏／非整数时间明确 null，不用读取时钟、Run 开始时间或其他会话时间填补。只读取有限字段，不公开原事件 payload、Run config 或输入。没有新增表／列、baseline checksum、Store major 或维护资产，冷读取不写事件。日志封存理由仍归[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-bounded-session-log-observation.md)，目录取舍见[本决定](../../../../.agents/notes/implemented/architecture/2026-10-08-session-directory-activity-observation.md)。
 
@@ -431,7 +427,7 @@ Windows 原生私有 ACL 拒绝 `windows_path_security_denied` 在公开预检�
 
 只读预检和原申请回执查询先于恢复工厂。同 ID 已登记 accepted 或 applied 意图只返回原回执，不重新准备、派发或执行；同 ID 改变原 Run／epoch 等意图冲突。内部 `RunResumeInput.expectedOwnerGeneration` 做持久 epoch CAS，公开 HTTP 不接收客户端 generation，由 Service 查询原回执或当前 Session 推导。`before_model_dispatch`、`tool_calls`、`completion` checkpoint 封存当前 Run 读集摘要、原 selection 与初始化状态；Runtime 另核完整 Model 正文和原调用身份。
 
-正常写事务通过当前基线中的 recovery audit 维护增量恢复证明：trigger 保 OLD/NEW 身份及资格依赖，原子认证变更并推进单调序号。健康证明的首次冷读只审当前前沿与未认证增量，不扫描累计已认证历史；无事件 SQL、历史删除/移动和未知效果仍失效或阻挡，最终 CAS 不依赖通知 cursor。新 Model 的 version 1 continuation 保原来源请求和失败计数，大正文沿原 Artifact 完整核验；旧记录仍用私有200项历史页。新版失效证明回退仍完整审计，不提供旧库升级，B-tree、实际 live 树和必要来源成本各自保留，准确边界归[协议 owner](sqlite/run-resume.README.md)。
+恢复审计按当前前沿和未认证增量核对。Model 的持久 continuation 使用版本 2 的内联来源集合或版本 3 的增量归档，均保存准确派发失败计数。旧快照拒绝继续执行。
 
 begin 取得真实 root OS 锁并登记受限 RunResumeLease。Runtime 按实际 carrier/父 Run 顺序准备全部可信绑定、权限 ceiling 和 record read-set；最终 commit 核完整组摘要和配置后原子交接 planned/continuation frontier、child carrier 与原监督祖先的 generation。已知终态只改变监督所属 epoch，不改变状态、结果 revision、身份或 attempt；未闭合纯 Model 另保存失败结果。Host 先登记原操作，唯一 Loop 再继续；实际 Job 观察、槽位、取消与 Run binding lease 共用正常路径，子超期先结算。
 
@@ -515,6 +511,8 @@ runless Tool 操作沿用父执行的完整决策来源；只有实际 Run 中�
 
 [取消操作](sqlite/cancel-operations.ts)在首写前解析完整目标、attached 扩展、准确 child Run／Command 及待取消输入，并要求每个 effect 的 Execution／Run／source 属于当前 Store。新取消命令不能修改旧来源历史；范围混有旧来源时整项拒绝，零部分写入，期间新工作可按准确当前目标停止。既有原取消回执的相同请求仍只返回原记录，不重做效果。
 
+取消事务对已展开的 Execution 集合一次查询关联的待处理 `agent.queued_input`，逐个验证命令归属后才写入。每个载体的取消范围仍由实际执行关系确定。[大规模取消回归](../../test/isolated/storage/cancellation-history.test.ts)
+
 同一 Profile 的 SQLite Store 在投递命令写入前，以共享原生文件锁串行准入相同 Command ID。每个 ID 独立持锁，共享分片只保护锁文件的打开与回收。新停止命令持锁查无原回执后才能触发准确本地取消，并持锁到持久写入返回。已有回执沿原事务核验重放或冲突。取消事务记录实际受影响的 Run 和原 Command ID，回执的用户归因以持久停止记录为准。只取消一个 Tool 时，整轮的来源保持原有归属。[SQLite 写锁回归](../../test/isolated/execution/cancel-writer-wait.test.ts)覆盖写锁期间的本地停止、跨 Store 同 ID 竞争、重放及其他作用域。
 
 Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`、冷恢复后新输入准入和显式中断事务内复核 Run、模型输出和消息绑定。已停模型批次的未派发调用由该批次的原模型输出和调用 ID 验证，可为参数不可解析的调用补一条工具消息。普通恢复仍校验工具输入摘要。结算认原审批绑定及停止前已应用的 `interaction.answer` 回执，先保存的拒绝保留 `approval_denied`，停止后才保存的答复按停止结算。已有结果保留原证据，派发后丢失执行者按原恢复规则处理。模型按原有调用顺序取得配对回执。[Responses 请求回归](../../../../apps/service/test/isolated/responses-loop.test.ts)、[强杀历史回归](../../test/isolated/recovery/history-followup-runtime.test.ts)。
@@ -524,8 +522,6 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 用户 MCP HostMutation 的 Add 声明与认证回执沿[共享有限语法](../config/mcp-entry.ts)验证：持久记录可保结构化 argv、非秘密环境值及环境引用名称，不能携已知敏感 literal 或任意环境对象；环境引用认证只保存 `environment` 分类和有限状态，不保存实际值。闭合范围、原请求摘要、冷查询与终态一致性继续由 [host-mutation-operations](sqlite/host-mutation-operations.ts)核实，不增加 SQL 迁移或协议版本。
 
 `permission.mode` 控制只接受 `accept_edits`、`auto`、`full`。写入校验发生在创建 mutation 之前；读出既有控制、幂等回执和冷只读路径同样验证模式。旧 `ask` 记录以 `invalid_host_control` 拒绝，原行和 cursor 保持，不静默改为其他策略。`getHostMutation` 在只读事务提交前解码，保留原拒绝原因。完整 [控制测试](../../test/isolated/storage/host-controls.test.ts)与[派发测试](../../test/isolated/storage/host-control-dispatch.test.ts)核验三策略、CAS、幂等、旧模式拒绝与零 Tool 效果；用户策略由 Service 负责。
-
-暂停后的原完成订阅沿 [继续资格 owner](sqlite/job-report-continuation-README.md)处理：真实 continue 决定同事务保存有限 carrier/start/subscription 依据，旧 suppressed report 保留历史，新 `job.report.continue` 仍由既有 Source/ack 事务唯一接纳。原停止、unknown、Rewind 与 fence 不因继续而解除。
 
 ## 子 Agent 的首次激活复用
 
@@ -541,7 +537,9 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 [Runtime](../runtime.ts)以 `receivePendingInputs` 串行汇合原用户输入与[Agent 邮箱](sqlite/agent-mail-operations.ts)。用户引导继续使用 `applyInput` 与原队列／前驱校验，普通 Agent 消息和最终结果共用 `listAgentMessages/receiveAgentMessages`；用户引导等待原前台 Tool 批次收尾，低信任 inbox 保留自身接收与来源语义，Agent 数据不能撤销尚未派发决定或产生工具批准。
 
-新的 `agent_completion` 在 carrier 终态事务中，将原唯一 `job.report` Command 封存 `mailboxVersion:1` 与原邮箱目标列。`job.report.continue` 继承同一协议。两者仍保原稳定 ID、父会话准入与 Run origin，由[结果邮件证明](sqlite/result-mail.ts)核准确 child／carrier／revision／订阅；新项不进入 `listPendingJobReports` 的旧扫描，没有第二条 accepted 命令或新增表。未标记旧报告与非 Agent Job 保留原读取、应用和恢复协议，读取不补迁移或重新排队。
+`listAgentMessages` 在同一读取快照核对主体、游标和 Run。目标会话的普通邮件和结果邮件高水位为零时，直接返回空页与当前快照位置，省去邮件详情和已接收位置的关联查询。[空邮箱索引回归](../../test/isolated/storage/authorization-access-indexes.test.ts)
+
+新的 `agent_completion` 在 carrier 终态事务中，将原唯一 `job.report` Command 封存 `mailboxVersion:1` 与原邮箱目标列。报告保原稳定 ID、父会话准入与 Run origin，由[结果邮件证明](sqlite/result-mail.ts)核准确 child／carrier／revision／订阅；新项不进入 `listPendingJobReports` 的旧扫描，没有第二条 accepted 命令或新增表。未标记旧报告与非 Agent Job 保留原读取、应用和恢复协议，读取不补迁移或重新排队。
 
 [通知准入](sqlite/job-report-operations.ts)读取派发父 Run 已封存的 `snapshot.agentCompletionWake`。空闲时，同批策略等待原父轮和相关父轮直属且已受理的报告载体结算，原变更订阅在末项结算后唤醒候选报告。默认派发在控制读取核验后封存可复用的自动续轮许可。交付核对原 Tool、载体、订阅和结果修订。历史许可和保留交付复核的可信策略继续沿原授权路径。批次回执的待接纳计数和模型所见的等待状态来自同一次接纳，其中已核实的单项取消也可交付。没有空闲续轮许可的报告由符合资格的活动轮接收。用户输入优先、根停止和未知效果恢复围栏继续生效。[同批只读汇总](sqlite/child-batch-summary.ts)在同一原父轮的直属批次终态转换时核实全部成员及原交付许可。至少一项成功且一项结果未知时，按原 Store、Session、父 Run 唯一持久化只供历史展示的引用回执；查询同一结果修订并显示状态、可信失败原因及有限的成功正文。它不是报告消费、上下文 Source 或新 Run，不参与模型输入，不解除执行围栏。
 
@@ -577,7 +575,7 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 公开子结果通知的 `agentResult.name` 和 `completionBatch[].name` 均取自对应子会话的 `session.title`。空闲续作沿同一名称展示，并通过本次派发的原载体定位指令和报告。读历史时由同一投影读取名称。
 
-[输入 owner](sqlite/inputs/README.md)负责公共请求、raw 人类输入、关联/选择/control revision 和唯一业务准入的分离；[安全交接](sqlite/human-work-handoff.ts)只在原准确 Run 的必要结果、计划条件、交互和未知效果都允许时技术收束。工作选择只门禁人类工作因果，不代替显式压缩或 runless Action 的原资格。等待与解释不持有 SQL 事务；原已派发效果与 unknown 始终按原执行域处理。
+[输入事务](sqlite/inputs/README.md)直接保存用户命令、消息和原 Run。命令依据准确主体、会话、Store 与消息顺序接纳。已派发和未知效果沿原执行域处理。
 
 恢复生成新 Store 后，原 Command/Run/Message 保留真实出处并可按各自只读合同读取；当前选择、待决输入、最新输入与 Runtime 候选只取当前 Store 的人类控制事实。历史 A 不能成为新 Store 中 B 的默认目标，也不阻挡 B 的独立准入；同 Store 冷重开仍保原选择和待决边界。Fork 的封存历史证明分别核业务 origin 与 rootWork ID/序号，不将旧工作当前是否可执行作为历史只读资格。
 
@@ -587,9 +585,9 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 嵌套报告在原 child Run 已完成、但其外层 carrier 尚在真实收束时，先以完整 report/start/subject/Store/rootWork/result revision 证明核准确祖先，仅保存 `report_deferred/report_carrier_active`，不创建 Run、Source 或 ack。deferred 的有限等待指纹包含准确 carrier ancestry 的状态及取消事实，真实终态提交后才重新准入；原配置 binding 保持。普通及继续报告的派发仍由严格 sealed ancestry guard 要求合法终态，取消、unknown、错关系与过期 deadline 不取得执行资格；不通用重试 `report_unverifiable`。[嵌套整例](https://github.com/ferqx/kite-code/blob/0dc1e3b7b8a316dc9226cc4e841186cc6486d34e/packages/agent/test/isolated/business/task/nested-after-turn.test.ts)用真实 carrier 最终提交门固定该窗口，并核零提前采用与最终唯一 Source/Run。
 
-祖先origin按类型互斥证明：`job.report`／`job.report.continue` 必须以原receipt准确关联父Run并递归成功；关联损坏时立即拒绝，不从额外 `parentExecutionId` 退回child.start查找。只有准确child.start或既有follow-up分支可直接定位carrier。原整例新增两类破损report的克隆反例，同时核running准入和terminal严格入口拒绝，Run／Source零增加且原结果未被接纳；合法child.start对照仍在running时defer、终态后接纳。这是损坏记录的证明边界，不声称普通客户端已经能构造该记录。
+祖先origin按类型互斥证明：`job.report` 必须以原receipt准确关联父Run并递归成功；关联损坏时立即拒绝，不从额外 `parentExecutionId` 退回child.start查找。只有准确child.start或既有follow-up分支可直接定位carrier。原整例新增两类破损report的克隆反例，同时核running准入和terminal严格入口拒绝，Run／Source零增加且原结果未被接纳；合法child.start对照仍在running时defer、终态后接纳。这是损坏记录的证明边界，不声称普通客户端已经能构造该记录。
 
-[继续资格](sqlite/job-report-continuation-README.md)将暂停后的新资格与旧 suppressed report 分开。报告前继续绑定原 start/carrier/订阅，报告后继续引用原唯一结果；新 `job.report.continue` 仍核当前最终资格，停止/fence 不被抹去。QueueOnly 后继采用由[邮件 owner](sqlite/agent-mail-operations.ts)按准确 predecessor/selection/work 及 seq/completed_cursor 双水位保存；结果已含完整问题时只关联已接纳 Source，不制造第二份消息或 prepared 事实。
+QueueOnly 后继采用由[邮件 owner](sqlite/agent-mail-operations.ts)按准确 predecessor/selection/work 及 seq/completed_cursor 双水位保存；结果已含完整问题时只关联已接纳 Source，不制造第二份消息或 prepared 事实。
 
 [事务故障与丢响应](../../test/isolated/business/task/collaboration-report-transactions.test.ts)实际触发 Source/ack 插入故障，核 Run/Source/consume/receipt 整体回滚与准确重试；提交后返回丢失沿原 target 恢复、零重复 Model。输入优先、ack 后停止、观察队列溢出和永不结算 observer 均由同一原事实验证，可靠结果不依赖 on*。工作控制及交接的 SQL 触发器、revision 竞争与准确范围由各自测试维护；只读查询不取得接纳、执行或恢复权。
 

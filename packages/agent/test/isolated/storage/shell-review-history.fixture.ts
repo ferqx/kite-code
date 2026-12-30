@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { canonicalJson } from '../../../src/json';
-import { supportedSchemas } from '../../../src/storage/sqlite/migrations';
+import { currentSchema } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import { hash } from '../../../src/storage/sqlite/operations/contracts';
 import { shellReview } from '../../../src/storage/sqlite/shell-review';
@@ -11,7 +11,7 @@ export type TurnInput = { text: string } | { question: string; options: string[]
 // Reconstruct the durable inputs only. No runtime, job dispatcher or process adapter.
 export function reviewFixture(turns: TurnInput[][]) {
   const sql = new Database(':memory:');
-  for (const migration of supportedSchemas().at(-1)!.migrations) sql.exec(migration.sql);
+  for (const migration of currentSchema().migrations) sql.exec(migration.sql);
   const db = new SqliteOperations(sql, false);
   db.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'store',1)");
   db.run("INSERT INTO workspace(id,root_uri,name) VALUES('w','file:///project','project')");

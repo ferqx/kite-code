@@ -14,9 +14,9 @@ import {
   type RequirementRecordRead,
   type RequirementRef,
 } from '../../storage/types';
-import { AuthorizationRefreshRequired, modeControlsChanged } from '../authorization-refresh';
+import { AuthorizationRefreshRequired } from '../authorization-refresh';
 import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
-import type { ExecutionResources } from '../resources';
+import { type ExecutionResources, Semaphore } from '../resources';
 import { independentRead } from '../tool-dispatch-admission';
 import * as actionOps from './action';
 import {
@@ -36,6 +36,7 @@ export class UnifiedExecution {
   readonly options: ExecutionOptions;
   readonly interactions: InteractionGate;
   readonly authorizationDecisions = new Map<string, AcceptedAuthorization>();
+  private readonly toolSettlements = new Map<string, Semaphore>();
   private readonly jobAuthorizationTimes = new Map<string, number | null>();
   readonly unconfirmedJobs = new Map<
     string,
@@ -730,44 +731,6 @@ export class UnifiedExecution {
       } catch (error) {
         release();
         if (
-          kind === 'job' &&
-          'command' in scope &&
-          error instanceof AgentError &&
-          ['input_unresolved', 'work_not_selected', 'work_paused'].includes(error.code) &&
-          this.options.waitForChange
-        ) {
-          const execution = await this.options.store.getExecution(executionId);
-          // Only Core-managed, never-dispatched child carriers have this retry boundary.
-          // A work selection defers new effects; it does not retire an accepted assignment.
-          if (execution?.childSessionId && execution.status === 'planned') {
-            for (;;) {
-              scope.signal.throwIfAborted();
-              const state = await this.options.store.readHumanWorkEligibility({
-                expectedStoreId: work.originStoreId,
-                sessionId: execution.sessionId,
-                subjectId: scope.command.subjectId,
-                rootWorkCommandId: execution.rootWorkCommandId,
-                rootWorkSeq: execution.rootWorkSeq,
-              });
-              if (state.state === 'eligible') break;
-              if (
-                !['input_unresolved', 'work_not_selected', 'work_paused'].includes(
-                  state.reason ?? '',
-                )
-              ) {
-                const current = await this.options.store.getExecution(executionId);
-                if (!current?.cancelRequestedAt)
-                  throw new AgentError(state.reason ?? 'human_work_blocked');
-                // Let the ordinary live-execution cancellation watcher settle its
-                // exact original scope; a revoked selection alone is not cancellation.
-              }
-              await this.options.waitForChange(state.cursor, scope.signal, 30000);
-            }
-            this.resetAuthorizationForRefresh(executionId);
-            continue;
-          }
-        }
-        if (
           !(error instanceof AgentError) ||
           !['authorization_refresh_required', 'permission_control_changed'].includes(error.code)
         )
@@ -786,8 +749,11 @@ export class UnifiedExecution {
           // Re-reading a revision is not a new policy decision. Trust revocation and
           // opaque/static injected policies retain the original fail-closed boundary.
           if (
-            !modeControlsChanged(decision.controlReads, refreshed.controlReads) ||
-            refreshed.revision === decision.revision
+            !(await this.interactions.refreshPolicy(
+              this.interactionScope(scope, executionId),
+              decision,
+              refreshed,
+            ))
           )
             throw error;
         }
@@ -950,6 +916,23 @@ export class UnifiedExecution {
 
   performTool(...args: Parameters<typeof toolOps.performTool>) {
     return toolOps.performTool.call(this, ...args);
+  }
+
+  /** Bound one Model's burst of large receipts without blocking an independent
+   * completion behind a held write. A dispatched Tool must settle even on cancellation. */
+  async finishTool(sourceExecutionId: string, input: Parameters<Store['finishExecution']>[0]) {
+    let slots = this.toolSettlements.get(sourceExecutionId);
+    if (!slots) {
+      slots = new Semaphore(2);
+      this.toolSettlements.set(sourceExecutionId, slots);
+    }
+    const release = slots.tryAcquire() ?? (await slots.acquire(new AbortController().signal));
+    try {
+      return await this.options.store.finishExecution(input);
+    } finally {
+      release();
+      if (slots.idle) this.toolSettlements.delete(sourceExecutionId);
+    }
   }
 
   unavailableContext(...args: Parameters<typeof toolOps.unavailableContext>) {

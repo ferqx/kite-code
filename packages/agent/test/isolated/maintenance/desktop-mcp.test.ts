@@ -271,7 +271,7 @@ test('Native MCP accepts independent journal rows and rejects oversized individu
     big.close();
   }
 });
-test('global DB7 v2 records remain closed and coexist with legacy Session records', () => {
+test('global DB15 v2 records remain closed and coexist with Session records', () => {
   const operations = [
     { kind: 'add', name: 'global-server', entry: { type: 'http', url: 'https://example.com/mcp' } },
     { kind: 'remove', serverId },
@@ -320,7 +320,7 @@ test('global DB7 v2 records remain closed and coexist with legacy Session record
   for (const row of forged)
     expect(() => verifyDesktopMcpRecord(row, row.request.commandId)).toThrow();
 });
-test('actual Node DB7 backup v15 inspect and restore preserve all original requests and reject relabeling or damaged bytes', async () => {
+test('actual Node DB15 backup v15 inspect and restore preserve all original requests and reject relabeling or damaged bytes', async () => {
   const root = temporaryDirectory('kite-db7-maintenance-');
   const profile = { dataRoot: join(root, 'data'), profile: 'owned' };
   try {
@@ -391,7 +391,7 @@ try {data=openPrivateData(input.profilePath,lease);
       outdir: root,
       naming: 'mcp-driver.mjs',
     });
-    if (!built.success) throw new AggregateError(built.logs, 'owned Node DB7 MCP fixture build');
+    if (!built.success) throw new AggregateError(built.logs, 'owned Node DB15 MCP fixture build');
     const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
     const owner = async (action: 'seed' | 'read' | 'terminal' | 'capacity') => {
       const extra = record(1, storeId);
@@ -497,8 +497,8 @@ try {
     expect(extended.filter((row) => row.command_id !== 'additional-command')).toEqual(padded);
     const before = readFileSync(path);
     const backup = await createProfileBackup({ profile, destinationRoot: join(root, 'backups') });
-    expect(backup.manifest.version).toBe(15);
-    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(7);
+    expect(backup.manifest.version).toBe(21);
+    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
     expect(readFileSync(path)).toEqual(before);
     const restored = await restoreProfileBackup({
@@ -517,8 +517,8 @@ try {
       profile,
       destinationRoot: join(root, 'backups'),
     });
-    expect(currentBackup.manifest.version).toBe(16);
-    expect(currentBackup.manifest.assets.desktopUi.format?.userVersion).toBe(7);
+    expect(currentBackup.manifest.version).toBe(21);
+    expect(currentBackup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
     expect(currentBackup.manifest.assets.mcpConfiguration?.proof).toEqual({
       sha256: createHash('sha256').update(mcpBytes).digest('hex'),
       byteLength: String(mcpBytes.length),

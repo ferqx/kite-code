@@ -228,7 +228,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
               models: { fixed: {} },
             },
           },
-          agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: [] } },
+          agent: { tools: { mode: 'selected', include: [] } },
         }),
         { mode: 0o600 },
       );

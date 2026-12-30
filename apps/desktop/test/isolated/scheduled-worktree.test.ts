@@ -128,6 +128,7 @@ for (const outcome of [
     try {
       runner.start();
       if (outcome === 'missing-branch') {
+        await runner.tick();
         f.advance(60_000);
         await runner.tick();
       } else await runner.runNow('task');

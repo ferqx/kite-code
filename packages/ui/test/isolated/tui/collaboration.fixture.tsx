@@ -94,7 +94,7 @@ const runtime = createRuntime({
             type: 'tool_call' as const,
             id: `spawn-${tag}`,
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: `CHILD_${tag}`, task_name: tag }),
+            arguments: JSON.stringify({ message: `CHILD_${tag}`, task_name: tag }),
           };
         yield { ...finish, reason: 'tool_calls' as const };
       } else if (
@@ -105,7 +105,7 @@ const runtime = createRuntime({
           type: 'tool_call' as const,
           id: 'follow-A',
           name: 'follow_up_agent',
-          arguments: JSON.stringify({ agent_id: agentId, content: 'CHILD_A2' }),
+          arguments: JSON.stringify({ target: agentId, message: 'CHILD_A2' }),
         };
         yield { ...finish, reason: 'tool_calls' as const };
       } else {
@@ -300,7 +300,10 @@ const timer = setInterval(() => {
         !Array.isArray(row.input) &&
         row.input.content === 'CHILD_A',
     );
-    agentId ||= first?.childSessionId ?? '';
+    if (!agentId && first?.parentExecutionId) {
+      const spawn = await runtime.getExecution(first.parentExecutionId);
+      agentId = (spawn?.result as { details?: { target?: string } })?.details?.target ?? '';
+    }
     if (!controller.state.panel) await controller.select('a');
     writeFileSync(
       process.env.KITE_TUI_STATE!,

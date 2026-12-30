@@ -11,10 +11,11 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from './history-review';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
 export const settings = {
-  agent: { model: 'owned:fixture' },
+  agent: {},
   providers: {
     owned: {
       type: 'ollama',
@@ -36,20 +37,6 @@ export function hostFor(profile: ReturnType<typeof selectProfile>) {
     localCodex: false,
     browser: false,
     credentialBackend: createTemporaryCredentialBackend(),
-    authorizationCheck: {
-      id: 'owned-exact-review',
-      version: '1',
-      modelId: 'fixture',
-      model: {
-        async *stream() {
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify({ decision: 'approve_once', reason: 'Owned fixture' }),
-          };
-          yield finish('stop');
-        },
-      },
-    },
   });
 }
 export async function crashChild(directory: string) {
@@ -153,16 +140,20 @@ export async function crashChild(directory: string) {
       yield finish('stop');
     },
   };
+  const reviews = historyReview(true);
   const runtime = createRuntime({
     ...host,
     store: wrapped,
     permissions: host.permissions!,
     artifacts: createArtifactStore({ profile, store: wrapped }),
     async resolveRunConfiguration(input) {
-      return { ...(await host.resolveRunConfiguration!(input)), model: parent };
+      return { ...reviews.delegation(await host.resolveRunConfiguration!(input)), model: parent };
     },
     async resolveChildRunConfiguration(input) {
-      return { ...(await host.resolveChildRunConfiguration!(input)), model: child };
+      return {
+        ...reviews.delegation(await host.resolveChildRunConfiguration!(input)),
+        model: child,
+      };
     },
   });
   host.permissionManagement!(runtime);

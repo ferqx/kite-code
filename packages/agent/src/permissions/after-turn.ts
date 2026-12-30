@@ -42,13 +42,7 @@ export function createDefaultAfterTurnPolicy(options: {
           : undefined;
       if (
         !['request', 'apply'].includes(phase) ||
-        ![
-          'run.start',
-          'input.follow_up',
-          'child.start',
-          'job.report',
-          'job.report.continue',
-        ].includes(command.kind) ||
+        !['run.start', 'input.follow_up', 'child.start', 'job.report'].includes(command.kind) ||
         execution.kind !== 'tool' ||
         !['task.spawn', 'task.follow_up'].includes(execution.definitionId) ||
         execution.definitionVersion !== '1' ||

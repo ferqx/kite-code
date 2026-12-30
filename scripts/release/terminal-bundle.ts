@@ -1036,20 +1036,8 @@ function terminalElectronLauncher(name: string, executable: string): string {
   return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nexport ELECTRON_RUN_AS_NODE=1\nexec "${owner}/${executable}" "$root/entrypoints/${name}.js" "$@"\n`;
 }
 
-function legacyLauncher(name: 'cli' | 'tui') {
-  return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo terminal_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\nexec "$root/releases/$candidate/runtime/bun" "$root/releases/$candidate/entrypoints/standard-${name}.js" "$@"\n`;
-}
-function transitionalLauncher(name: 'cli' | 'tui') {
-  return legacyLauncher(name).replace(
-    `exec "$root/releases/$candidate/runtime/bun"`,
-    `launch="$root/releases/$candidate/entrypoints/launch-standard-${name}.sh"\nif [ -x "$launch" ]; then exec "$launch" "$@"; fi\nexec "$root/releases/$candidate/runtime/bun"`,
-  );
-}
 function launcher(name: 'cli' | 'tui') {
-  return legacyLauncher(name).replace(
-    `exec "$root/releases/$candidate/runtime/bun" "$root/releases/$candidate/entrypoints/standard-${name}.js" "$@"`,
-    `launch="$root/releases/$candidate/entrypoints/launch-standard-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"`,
-  );
+  return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo terminal_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\nlaunch="$root/releases/$candidate/entrypoints/launch-standard-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"\n`;
 }
 export interface InstalledTerminalBundle {
   root: string;
@@ -1109,9 +1097,7 @@ export function installTerminalBundle(input: {
         existsSync(path) &&
         (!lstatSync(path).isFile() ||
           lstatSync(path).isSymbolicLink() ||
-          ![body, transitionalLauncher(name), legacyLauncher(name)].includes(
-            readFileSync(path, 'utf8'),
-          ) ||
+          readFileSync(path, 'utf8') !== body ||
           (lstatSync(path).mode & 0o777) !== 0o755)
       )
         error('launcher_changed');
@@ -1172,12 +1158,7 @@ export function uninstallTerminalBundle(prefix: string) {
     ] as const) {
       const path = join(bin, file);
       privateRegular(path);
-      if (
-        ![launcher(name), transitionalLauncher(name), legacyLauncher(name)].includes(
-          readFileSync(path, 'utf8'),
-        ) ||
-        (lstatSync(path).mode & 0o777) !== 0o755
-      )
+      if (readFileSync(path, 'utf8') !== launcher(name) || (lstatSync(path).mode & 0o777) !== 0o755)
         error('launcher_changed');
     }
     ownedDirectory(join(root, 'releases'));

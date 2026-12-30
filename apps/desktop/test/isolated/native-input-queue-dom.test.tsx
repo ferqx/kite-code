@@ -179,31 +179,34 @@ for (const [phase, message] of [
   ['rejected', '排队消息已变化，操作未生效。'],
   ['unknown', '队列操作结果尚未确认，请核对原操作。'],
 ] as const)
-  test(`queue deletion reports the original ${phase} result only once`, async () => {
-    const pending = Promise.withResolvers<NativeInputQueueSubmission>();
-    const f = await fixture(async (request) => {
-      if (request.method === 'input.queue.read') return observed(request);
-      if (request.method === 'input.queue.withdraw') return pending.promise;
-      return null;
+  for (const view of ['ready', 'refreshing', 'replaced'] as const)
+    test(`queue deletion reports the original ${phase} result only once (view ${view})`, async () => {
+      const pending = Promise.withResolvers<NativeInputQueueSubmission>();
+      const f = await fixture(async (request) => {
+        if (request.method === 'input.queue.read') return observed(request);
+        if (request.method === 'input.queue.withdraw') return pending.promise;
+        return null;
+      });
+      try {
+        await f.render();
+        let action: void | Promise<void>;
+        await act(async () => {
+          action = f.state.queue!.onDelete('a');
+        });
+        if (view !== 'ready')
+          await f.render(selection(view === 'replaced' ? 'other' : 'root'), false);
+        expect(f.results).toEqual([]);
+        await act(async () => {
+          pending.resolve({ ...metadata(phase), operation: 'delete' });
+          await action;
+        });
+        await f.render();
+        expect(f.results).toEqual(view === 'replaced' ? [] : [message]);
+        expect(f.texts).toEqual([]);
+      } finally {
+        await f.close();
+      }
     });
-    try {
-      await f.render();
-      let action: void | Promise<void>;
-      await act(async () => {
-        action = f.state.queue!.onDelete('a');
-      });
-      expect(f.results).toEqual([]);
-      await act(async () => {
-        pending.resolve({ ...metadata(phase), operation: 'delete' });
-        await action;
-      });
-      await f.render();
-      expect(f.results).toEqual([message]);
-      expect(f.texts).toEqual([]);
-    } finally {
-      await f.close();
-    }
-  });
 
 test('edit waits for exact withdrawal, fills the complete original once and never submits a replacement', async () => {
   const calls: string[] = [];

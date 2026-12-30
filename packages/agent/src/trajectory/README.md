@@ -1,6 +1,6 @@
 # Trajectory 只读事实与材料
 
-正式桌面新增的精简记录只保证业务展示和增量同步。未保存轨迹的事件沿用缺失材料语义，不支持事后完整重放。以下说明适用于已经采集的轨迹。
+正式桌面新增的精简记录只保证业务展示和增量同步。缺少必要的轨迹事实时返回 `history_unavailable`。以下说明适用于已经采集的轨迹。
 
 [已有完整历史 0019](../storage/migrations/0019-indexed-facts.sql)以同一游标的不可变记录还原历史字段。[事件读取](../storage/sqlite/trajectory-reader.ts)按原证据标识筛选，不为每条候选记录展开完整事件。只有标记为精简格式的新记录使用此布局，公开轨迹协议和旧记录版本不变。
 
@@ -14,7 +14,7 @@
 
 同日完整 Native 对话复核补充：writer 仅由准确原 `Command.kind=authorization.check` 且无 Run 的 Model 封存既有 `display.operation=review`，不要求该 Command 另有规范事件，也不按模型名猜审批。公开压缩 Context 只从原 compression／compression_pending 投影覆盖上界与摘要发布消息序号，发布 0 保留为未发布；不将其混为全局事件游标。待答审批仅对准确原 `shell.execute@1` 提取 command／workdir 及有限文件、网络请求范围，不公开 env、grant、策略或凭据；未知工具和版本不猜动作。Context／Interaction 的 partial 表示有限公开预览，不代表生成仍在进行。真实 SQLite 审批分类 3 项97断言、Context／Interaction 投影 10项56断言通过；完整 Native 过程与客户端范围见[Desktop owner](../../../../apps/desktop/docs/trajectory.md#执行轨迹与离线窗口)。
 
-[原事务 writer](../storage/sqlite/trajectory-facts.ts)在原 `change_event.trajectory_fact_json` 封存规范事件及私有材料检查点；[Reader](../storage/sqlite/trajectory-reader.ts)只解释这些封存值，不从当前业务行补旧状态。当前 Store 是读取准入，事件的 `origin` 是原提交出处；恢复后两者可不同，eventId 保持原摘要。旧格式以当前 Store 的兼容命名空间生成 `legacy_local` 身份，不跨恢复副本去重。
+[原事务 writer](../storage/sqlite/trajectory-facts.ts)在原 `change_event.trajectory_fact_json` 封存规范事件及私有材料检查点；[Reader](../storage/sqlite/trajectory-reader.ts)只解释这些封存值，不从当前业务行补旧状态。当前 Store 是读取准入，事件的 `origin` 是原提交出处；恢复后两者可不同，eventId 保持原摘要。无法验证当前事件身份时拒绝读取，不按本地 Store 补造来源。
 
 Run、Execution、Operation、父 Execution 和 Model retry 的前一 Execution 另封存各自可核实的原实体 Store。事件在恢复后的新 Store 提交，不代表被观察的原实体也属于新 Store；缺失出处证明时不从当前 Store 或事件 origin 补造跨副本关联。child 关系由原 carrier Job 的 childSessionId 与子 Session 自己的事实表达，父 Session 的分页不会混入 child 正文或 Execution，准确子范围须另行读取。
 
@@ -35,9 +35,9 @@ Run、Execution、Operation、父 Execution 和 Model retry 的前一 Execution 
 
 未识别的真实来源类型仍明确是 unknown，不能据已知 envelope 宣称完整业务矩阵。Command／Run 的 reasonCode 只是语法受限原因，事实本身不构成执行、恢复或额外材料读取权。
 
-[消息封存](../storage/sqlite/trajectory-message.ts)只在原消息变更或已核实的输入决定事务中取当时版本：用户身份按原Command／Run／主体及输入原文核实，工具结果和Agent邮件不因role=user获得用户消息身份。内部压缩和标题消息仍归原模型记录；输入解释的原JSON不会作普通回复，先保存当时公开等待说明，再由原`human.input_decided`事实封存核实后的answer／clarification。消息Evidence只输出正文与公开附件描述，不透传source、reasoning、权限或URI；大回复复用原封存Model输出head和前链，读取不查询当前消息或最新回执。Fork直接复制且没有原消息事实时不补发历史消息；原关联或分类无法证明时仍保持原事实。
+[消息封存](../storage/sqlite/trajectory-message.ts)只在原消息变更事务中取当时版本：用户身份按原Command／Run／主体及输入原文核实，工具结果和Agent邮件不因role=user获得用户消息身份。内部压缩和标题消息仍归原模型记录。消息Evidence只输出正文与公开附件描述，不透传source、reasoning、权限或URI；大回复复用原封存Model输出head和前链，读取不查询当前消息或最新回执。Fork直接复制且没有原消息事实时不补发历史消息；原关联或分类无法证明时仍保持原事实。
 
-`openTrajectory` 返回固定全 Store upper 和纯值 descriptor，不登记服务端 reader。一次 SQL 汇总依据格式启用边界、原事实格式和现有历史收集标记计算 coverage，应用所选 Run／Execution／kind 过滤；它不提前投影整个历史，也不宣称已验证全部事件语义，未逐页验证的事实完整性保持 unknown。未知、缺失和坏格式分别记录原因。旧 baseline 的只读打开没有新增列，Reader 仍可解释原日志封存字段，coverage 标为 legacy。
+`openTrajectory` 返回固定全 Store upper 和纯值 descriptor，不登记服务端 reader。一次 SQL 汇总依据格式启用边界、原事实格式和现有历史收集标记计算 coverage，应用所选 Run／Execution／kind 过滤；它不提前投影整个历史，也不宣称已验证全部事件语义，未逐页验证的事实完整性保持 unknown。未知、缺失和坏格式分别记录原因。旧 Store 在打开时拒绝读取。
 
 `readTrajectoryEvents` 每次在短只读事务重新核当前 Store、原 root creator 主体、实际 Session、可选 Run／Execution、固定 upper 及真实历史收集标记。最多扫描 200 个全局来源位置，输出最多 200 项和 512 KiB；跨 Session／kind 的过滤空页仍推进 `scannedThrough`，没有 `cursor+1` 连续性假设。后续追加和通知 floor 不改变旧窗口；真实源回收明确拒绝。Abort 只取消当前上层调用，无跨请求 page lease 或 close 协议。
 
@@ -67,7 +67,7 @@ Shell 的 read／wait／stop 与原执行归属，只在回执内容一致、准
 
 Job／Tool progress 读取普通输出原行至封存 `upperOutputSeq`，gap／droppedBytes 只取封存检查点，不采用后来 coalesced gap 的累计值；正文明确标记 `retained_preview`，不宣称完整 stdout／stderr。Tool result 只提供原 outcome／content，原 `modelContent` 由准确 Execution 和 Artifact owner 展开。通用 Artifact 经原 `readArtifact` 私有 Model 拒绝路径并核完整原 ref／hash／size。Interaction 仅投影保存的展示字段与闭合回答，Context 仅投影保存的 selection 边界；两者当前明确是 partial preview，不透传 source、权限、私有 assembled request 或自由授权对象。
 
-私有 `model-body-`／`model-output-` 封装及 Model output MIME 的 Artifact 发布观察标为 `redacted`，不登记通用 Artifact Evidence binding；真实 Model 输入／输出仍只由对应 typed Evidence 读取。旧格式事实若曾将这些封装标为可用，原通用下载门禁仍拒绝，不据此开放正文。
+私有 `model-body-`／`model-output-` 封装及 Model output MIME 的 Artifact 发布观察标为 `redacted`，不登记通用 Artifact Evidence binding；真实 Model 输入／输出仍只由对应 typed Evidence 读取。无法核实原材料身份时拒绝读取。
 
 Files 的 `file_change` 读取已封存的 UTF-8 有界 text、原 before／after baseline 和 truncated 标记，复核原成功 write/edit 回执与 postimage 一致；不会读取今天的磁盘或重新计算 diff。Verification 当前也只是原检查身份／修订／结果的 partial preview，不输出自由证据或授权对象。[原 Files 回归](../../test/isolated/files/change-preview.test.ts)另经真实 Runtime Evidence 验原回执预览，失败和未知发布不能伪造成功材料。
 

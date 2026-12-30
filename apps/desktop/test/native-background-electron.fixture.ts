@@ -640,7 +640,7 @@ try {
     restoredStoreId: string;
   };
   assert.equal(baseline.originalStoreId, originalStoreId);
-  assert.equal(baseline.desktopUserVersion, 12);
+  assert.equal(baseline.desktopUserVersion, 15);
   assert.notEqual(baseline.restoredStoreId, originalStoreId);
   storeId = baseline.restoredStoreId;
   stage('restored_cold_launch', {

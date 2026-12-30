@@ -8,12 +8,11 @@ import type {
   NativeRecommendedModel,
   NativeSelection,
 } from './native-bridge';
-import { desktopUserText } from './native-presentation';
 import { readReferenceHistory, referenceComments } from './reference-history';
 
 function queuePreview(item: NativeInputQueueObservation['entries'][number]) {
   const h = readReferenceHistory(item.text, item.referenceSpan);
-  if (!h) return desktopUserText(item.text);
+  if (!h) return item.text;
   return [
     displayText('activity', h.items.length === 1 ? 'referenceCountOne' : 'referenceCount', [
       h.items.length,
@@ -276,8 +275,10 @@ export function useNativeInputQueue({
   }
   const refreshQueue = () => setRefresh((value) => value + 1);
   async function accept(result: unknown, originalScope: string) {
-    if (latest.current.scope !== originalScope || !latest.current.enabled) return;
+    if (latest.current.scope !== originalScope) return;
     const submission = result as NativeInputQueueSubmission | undefined;
+    // A withdrawal can invalidate the queue read before its own receipt arrives.
+    if (!latest.current.enabled && submission?.operation !== 'delete') return;
     if (
       submission?.kind !== 'input.queue.submission' ||
       submission.scope.storeId !== storeId ||

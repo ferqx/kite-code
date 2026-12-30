@@ -93,7 +93,7 @@ test.skipIf(process.platform !== 'darwin')(
             });
             if (path === '/maintenance') {
               expect(backup.manifest.version).toBe(21);
-              expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(13);
+              expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
               const db = new Database(join(backup.directory, 'desktop-private/data.sqlite'), {
                 readonly: true,
               });

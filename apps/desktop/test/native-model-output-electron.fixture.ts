@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
-import type { NativeModelSettingsFacts, NativeState } from '../src/native-bridge';
+import type { NativeState } from '../src/native-bridge';
 import { assertCompleteOutput, outputTail } from './native-large-output.fixture';
-import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeFixtureModelId, selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
   nativeRootPage,
   observeNativeFixtureGeneration,
@@ -221,16 +221,8 @@ try {
   expect(await count()).toBe(0);
   phase('submit_gate_ready');
   const start = await page.evaluate(
-    async ({ generation, storeId }) => {
-      // Direct bridge submissions bypass the Composer's selected model.
-      const catalog = (await window.kiteNative!.request({
-        method: 'settings.models.read',
-        generation,
-        scope: 'user',
-      })) as NativeModelSettingsFacts;
-      const local = catalog.models.find((model) => model.model === 'local' && model.enabled);
-      if (!local) throw Error('fixture_model_unavailable');
-      return window.kiteNative!.request({
+    async ({ generation, storeId, modelId }) =>
+      window.kiteNative!.request({
         method: 'submit',
         generation,
         sessionId: 's',
@@ -238,12 +230,11 @@ try {
           kind: 'run.start',
           expectedStoreId: storeId,
           commandId: 'native-original',
-          modelId: local.id,
+          modelId,
           content: 'harmless local model',
         },
-      });
-    },
-    { generation, storeId },
+      }),
+    { generation, storeId, modelId: await nativeFixtureModelId(page, generation, 'local') },
   );
   expect(start).toMatchObject({ sessionId: 's' });
   await waitForModel();
@@ -320,6 +311,7 @@ try {
   phase('automatic_full_read_begin');
   await Promise.all([
     page
+      .locator('.conversation-footer')
       .getByText('轮次：completed', { exact: true })
       .waitFor({ timeout: 30000 })
       .then(() => phase('run_completed')),
@@ -486,7 +478,7 @@ try {
       await (
         await nativeRootPage(application, 10000)
       )
-        .locator('body')
+        .locator('.conversation-footer')
         .innerText()
         .catch(() => '')
     ).slice(0, 1500),

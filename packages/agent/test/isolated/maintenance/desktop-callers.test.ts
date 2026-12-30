@@ -62,7 +62,7 @@ function mutate(path: string, work: (db: Database) => void) {
   }
 }
 
-test('actual Node DB5 keeps all five full requests and original draft/scope across v7 backup and new-Store cold read', async () => {
+test('actual Node DB15 keeps all five full requests and original draft/scope across v21 backup and new-Store cold read', async () => {
   const f = await fixture();
   try {
     const original = await nodeCallerAssets(f.root, f.profile, f.storeId);
@@ -74,10 +74,10 @@ test('actual Node DB5 keeps all five full requests and original draft/scope acro
     ).toBe(true);
     const before = readFileSync(f.path);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(7);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 5,
+      userVersion: 15,
     });
     expect(readFileSync(f.path)).toEqual(before);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
@@ -169,31 +169,27 @@ test('Native caller rows reject wrong PK, content proofs, UTF8, phase, target an
   }
 });
 
-test('whole Native Journal count and full UTF8 byte capacity are checked without clipping or evicting rows', async () => {
+test('current Desktop caller rows are preserved across the active lookup window', async () => {
   const f = await fixture();
   try {
     const rows = (await nodeCallerAssets(f.root, f.profile, f.storeId)).records;
-    for (const capacity of ['count', 'bytes']) {
-      mutate(f.path, (db) => {
-        db.exec('DELETE FROM caller_intents');
-        const base = rows[capacity === 'count' ? 3 : 1]!;
-        for (let i = 0; i < (capacity === 'count' ? 129 : 14); i++) {
-          const row = structuredClone(base);
-          row.intent.request.commandId = 'capacity-' + i;
-          delete row.intent.draft;
-          if (capacity === 'bytes') row.intent.request.content = '🙂'.repeat(310000);
-          proofs(row);
-          db.query('INSERT INTO caller_intents VALUES(?,?)').run(
-            row.intent.request.commandId,
-            JSON.stringify(row),
-          );
-        }
-      });
-      const before = readFileSync(f.path);
-      expect(await code(createProfileBackup(f))).toBe('backup_ui_invalid');
-      expect(readFileSync(f.path)).toEqual(before);
-      expect(existsSync(f.destinationRoot) ? readdirSync(f.destinationRoot) : []).toEqual([]);
-    }
+    mutate(f.path, (db) => {
+      db.exec('DELETE FROM caller_intents');
+      for (let i = 0; i < 129; i++) {
+        const row = structuredClone(rows[3]!);
+        row.intent.request.commandId = 'capacity-' + i;
+        delete row.intent.draft;
+        proofs(row);
+        db.query('INSERT INTO caller_intents VALUES(?,?)').run(
+          row.intent.request.commandId,
+          JSON.stringify(row),
+        );
+      }
+    });
+    const before = readFileSync(f.path);
+    const backup = await createProfileBackup(f);
+    expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
+    expect(readFileSync(f.path)).toEqual(before);
   } finally {
     f.close();
   }
@@ -245,50 +241,21 @@ test('a rehashed damaged Native Journal candidate cannot publish a restore or ch
   }
 });
 
-test('v2-v6 manifests retain their precise legacy UI schemas and cannot relabel current DB5', async () => {
+test('only the current manifest and DB15 may be read', async () => {
   const f = await fixture();
   try {
     await nodeCallerAssets(f.root, f.profile, f.storeId);
     const current = await createProfileBackup(f);
-    for (const version of [2, 3, 4, 5, 6] as const) {
-      const manifest = structuredClone(current.manifest);
-      manifest.version = version;
-      if (version < 6) delete manifest.assets.fileRecoveryIntents;
-      if (version === 2) delete manifest.assets.tuiRecovery;
-      if (version < 4) delete manifest.assets.callerIntents;
-      writeFileSync(join(current.directory, 'ready.json'), JSON.stringify(manifest), {
-        mode: 0o600,
-      });
+    for (let version = 2; version < 21; version++) {
+      writeFileSync(
+        join(current.directory, 'ready.json'),
+        JSON.stringify({ ...current.manifest, version }),
+        { mode: 0o600 },
+      );
       expect(await code(inspectProfileBackup(current))).toBe('backup_invalid_manifest');
-      manifest.assets.desktopUi.format!.userVersion =
-        version === 2 ? 1 : version === 6 ? 4 : version === 5 ? 3 : 2;
-      writeFileSync(join(current.directory, 'ready.json'), JSON.stringify(manifest), {
-        mode: 0o600,
-      });
-      expect(await code(inspectProfileBackup(current))).toBe('backup_asset_mismatch');
     }
-    mutate(f.path, (db) => db.exec('DROP TABLE answer_intents; PRAGMA user_version=4'));
-    const db4 = await createProfileBackup(f);
-    expect(db4.manifest.version).toBe(6);
-    expect(db4.manifest.assets.desktopUi.format!.userVersion).toBe(4);
-    expect((await inspectProfileBackup(db4)).manifest).toEqual(db4.manifest);
-    mutate(f.path, (db) => db.exec('DROP TABLE file_recovery_intents; PRAGMA user_version=3'));
-    const db3 = await createProfileBackup(f);
-    expect(db3.manifest.version).toBe(5);
-    expect(db3.manifest.assets.desktopUi.format!.userVersion).toBe(3);
-    expect((await inspectProfileBackup(db3)).manifest).toEqual(db3.manifest);
-    mutate(f.path, (db) => db.exec('DROP TABLE caller_intents; PRAGMA user_version=2'));
-    const legacy = await createProfileBackup(f);
-    expect(legacy.manifest.assets.desktopUi.format!.userVersion).toBe(2);
-    for (const version of [3, 4] as const) {
-      const manifest = structuredClone(legacy.manifest);
-      manifest.version = version;
-      if (version === 3) delete manifest.assets.callerIntents;
-      writeFileSync(join(legacy.directory, 'ready.json'), JSON.stringify(manifest), {
-        mode: 0o600,
-      });
-      expect((await inspectProfileBackup(legacy)).manifest).toEqual(manifest);
-    }
+    mutate(f.path, (db) => db.exec('PRAGMA user_version=14'));
+    await expect(createProfileBackup(f)).rejects.toThrow();
   } finally {
     f.close();
   }

@@ -431,7 +431,7 @@ for (const exit of ['eof', 'sigkill'] as const)
       entrypoints: [join(import.meta.dir, '../../../src/jobs/shell.ts')],
       outdir: join(f.root, 'jobs'),
       target: 'bun',
-      packages: 'external',
+      packages: 'bundle',
       naming: 'shell.js',
     });
     expect(leaf.success).toBe(true);

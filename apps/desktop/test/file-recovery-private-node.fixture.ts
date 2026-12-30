@@ -123,7 +123,7 @@ assert.deepEqual(
 );
 const sql = () => new DatabaseSync(join(path, 'desktop-private/data.sqlite'));
 let raw = sql();
-assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 7);
+assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 15);
 assert.equal(
   raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='mcp_intents'").get()?.sql,
   'CREATE TABLE mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
@@ -203,8 +203,8 @@ raw.exec(
 raw.close();
 access = await acquire();
 data = openPrivateData(path, access);
-assert.deepEqual(await data.fileRecoveries(), []);
-assert.deepEqual(data.creations(), []);
+await assert.rejects(data.fileRecoveries(), /draft_storage_unavailable/);
+assert.throws(() => data.creations(), /draft_storage_unavailable/);
 data.close();
 access.close();
 console.log('file-recovery-private-node-qualified');

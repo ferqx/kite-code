@@ -311,68 +311,6 @@ function toolActionTitle(message: Message): string {
   );
 }
 
-type ShellSnapshot = {
-  readonly shellId?: string;
-  readonly mode?: 'finite' | 'service';
-  readonly status?: 'running' | 'exited';
-  readonly cursor?: number;
-};
-
-export function shellSnapshot(message: Message): ShellSnapshot | undefined {
-  const shellTool =
-    message.toolName === 'shell_execute' ||
-    message.title === 'shell_read' ||
-    message.title === 'shell_stop';
-  if (!shellTool) return undefined;
-  const fromArguments = message.arguments ?? {};
-  let parsed: Record<string, unknown> | undefined;
-  for (const candidate of [message.toolResult?.stdout, message.text]) {
-    if (!candidate?.trim().startsWith('{')) continue;
-    try {
-      const value: unknown = JSON.parse(candidate);
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        parsed = value as Record<string, unknown>;
-        break;
-      }
-    } catch {
-      // Ordinary shell output is not required to be JSON.
-    }
-  }
-  const shellId =
-    typeof parsed?.shellId === 'string'
-      ? parsed.shellId
-      : typeof parsed?.shell_id === 'string'
-        ? parsed.shell_id
-        : typeof fromArguments.shell_id === 'string'
-          ? fromArguments.shell_id
-          : undefined;
-  const mode =
-    parsed?.mode === 'service' || fromArguments.mode === 'service'
-      ? ('service' as const)
-      : parsed?.mode === 'finite' || fromArguments.mode === 'finite'
-        ? ('finite' as const)
-        : undefined;
-  const status =
-    parsed?.status === 'running' || parsed?.status === 'exited' ? parsed.status : undefined;
-  const cursor = typeof parsed?.cursor === 'number' ? parsed.cursor : undefined;
-  if (!shellId && !mode && !status) return undefined;
-  return { shellId, mode, status, cursor };
-}
-
-export function shellSnapshotLabel(snapshot: ShellSnapshot): string {
-  const kind =
-    snapshot.mode === 'service'
-      ? displayText('activity', 'persistentService')
-      : displayText('activity', 'backgroundShell');
-  const state =
-    snapshot.status === 'running'
-      ? displayText('activity', 'backgroundExecutionsRunning')
-      : snapshot.status === 'exited'
-        ? displayText('activity', 'exited')
-        : displayText('activity', 'managed');
-  return `${kind} · ${state}`;
-}
-
 export function isShellMessage(message: Message): boolean {
   return (
     !!message.shell ||
@@ -531,8 +469,6 @@ export function toolTarget(message: Message): string | undefined {
       : (message.target ?? command ?? message.shell?.shellId);
   }
   if (message.toolName === 'web_fetch') {
-    const count = legacyPageCount(message.target);
-    if (count > 1) return displayText('activity', 'requestPages', [count]);
     const urls = message.arguments?.urls;
     let address = message.arguments?.url;
     if (
@@ -545,7 +481,7 @@ export function toolTarget(message: Message): string | undefined {
       if (urls.length > 1) return displayText('activity', 'requestPages', [urls.length]);
       address = urls[0];
     }
-    const raw = count === 1 ? address : (message.target ?? address);
+    const raw = address ?? message.target;
     if (typeof raw !== 'string') return undefined;
     try {
       const url = new URL(raw);
@@ -981,12 +917,7 @@ export function isMultiPageFetch(message: Message, pageCount?: number) {
     urls.every((url) => typeof url === 'string' && url.length)
   )
     return urls.length > 1;
-  return legacyPageCount(message.target) > 1;
-}
-
-// Older hosts encoded the count in a fixed, non-URL target, independent of the viewer locale.
-function legacyPageCount(target?: string) {
-  return Number(/^请求 ([1-5]) 页$/.exec(target ?? '')?.[1] ?? 0);
+  return false;
 }
 
 export function toolTextFailed(message: Message): boolean {
@@ -1049,9 +980,7 @@ function completedAction(message: Message): CompletedAction | undefined {
     case 'edit_file':
       return phrase('editedFile', 'filesModifiedCount');
     case 'view_images':
-    case 'reinspect_images':
-      if ((message.toolImageCount ?? 0) > 0) return phrase('viewedImage');
-      return message.imageSourcesListed ? phrase('viewedImageSource') : undefined;
+      return (message.toolImageCount ?? 0) > 0 ? phrase('viewedImage') : undefined;
     case 'web_fetch': {
       const batch = webFetchBatchDisplay(message);
       if (batch && batch.succeeded < batch.pages.length) return { label: batch.label };
@@ -1394,14 +1323,7 @@ export function shellResult(message: Message, diagnostics: boolean) {
     !shell?.cancelRequested
   )
     return hidden;
-  if (!shell) {
-    const snapshot = shellSnapshot(message);
-    return snapshot?.status === 'running'
-      ? result('running')
-      : snapshot?.status === 'exited'
-        ? result('exited')
-        : original;
-  }
+  if (!shell) return original;
   if (message.status === 'cancelled')
     return shell.jobStatus === 'cancelled' ? result('stopped') : result('actionCancelled');
   if (
@@ -1476,7 +1398,7 @@ export function describeShellOutput(message: Message) {
     !streams;
   let output: string;
   if (verifiedEmptyRead) output = displayText('activity', 'noNewOutput');
-  else if (shell?.output !== undefined) output = shell.output;
+  else if (shell?.output || (shell?.output === '' && !shell.outputComplete)) output = shell.output;
   else if (streams) output = streams;
   else if (showFailure || stoppedBeforeExecution) output = '';
   else if (shell) {

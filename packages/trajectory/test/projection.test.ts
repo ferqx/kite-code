@@ -239,7 +239,7 @@ test('interruption and recovery oracle keeps old unknown even after a new verifi
   ]);
 });
 
-test('missing record and material oracle separates unknown facts, legacy identity and absent evidence', () => {
+test('missing record and material oracle separates unknown facts, verified identity and absent evidence', () => {
   const ref = {
     evidenceId: 'lost',
     contentVersion: 'old',
@@ -253,8 +253,8 @@ test('missing record and material oracle separates unknown facts, legacy identit
       kind: 'unknown',
       phase: 'observed',
       recordedStatus: null,
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      identityConfidence: 'verified_origin',
+      attributes: { reason: 'unrecognized_source_type' },
     }),
   ];
   const before = projectTrajectory(events, { atCursor: '1', completePrefix: true });
@@ -263,14 +263,14 @@ test('missing record and material oracle separates unknown facts, legacy identit
   const after = projectTrajectory(events, { atCursor: '2', completePrefix: true });
   expect(after.integrity).toEqual({
     facts: 'partial',
-    identityConfidence: 'legacy_local',
-    reasons: ['unknown_event', 'identity_unverified'],
+    identityConfidence: 'verified_origin',
+    reasons: ['unknown_event'],
   });
   expect(after.steps.map((step) => step.anomalous)).toEqual([true, true]);
   expect(
     projectTrajectory(events.slice(1), {
       atCursor: '2',
-      integrity: { facts: 'complete', identityConfidence: 'legacy_local', reasons: [] },
+      integrity: { facts: 'complete', identityConfidence: 'verified_origin', reasons: [] },
     }).integrity.reasons,
   ).toContain('incomplete_prefix');
 });
@@ -385,15 +385,15 @@ test('composite child identities and opaque IDs cannot alias a scoped presentati
   );
 });
 
-test('source metadata keeps legacy records unknown and preserves the exact event type without material or inferred links', () => {
+test('source metadata keeps unrecognized records unknown and preserves the exact event type without material or inferred links', () => {
   const events = [
     fact(1, {
       kind: 'unknown',
       sourceEventType: 'execution.state_changed',
       phase: 'observed',
       recordedStatus: 'running',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      identityConfidence: 'verified_origin',
+      attributes: { reason: 'unrecognized_source_type' },
     }),
     fact(2, {
       kind: 'unknown',
@@ -407,10 +407,10 @@ test('source metadata keeps legacy records unknown and preserves the exact event
   expect(
     projection.steps.map((step) => [step.kind, step.sourceEventType, step.identityConfidence]),
   ).toEqual([
-    ['unknown', 'execution.state_changed', 'legacy_local'],
+    ['unknown', 'execution.state_changed', 'verified_origin'],
     ['unknown', 'extension.recorded', 'verified_origin'],
   ]);
-  expect(projection.integrity.identityConfidence).toBe('legacy_local');
+  expect(projection.integrity.identityConfidence).toBe('verified_origin');
   expect(projection.sourceEventIds).toEqual(events.map((event) => event.eventId));
   for (const step of projection.steps) {
     expect(step.sourceEvidenceIds).toEqual([]);

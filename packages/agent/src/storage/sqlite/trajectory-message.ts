@@ -96,97 +96,8 @@ function userCommand(db: SqliteOperations, message: Row, source: Record<string, 
     canonicalJson(request.files ?? []) !== canonicalJson(source.files ?? [])
   )
     return null;
-  if (command.target_command_id) {
-    const target = db.row('SELECT * FROM command WHERE id=?', command.target_command_id);
-    const targetRequest = json(target?.request_json);
-    const raw =
-      target?.kind === 'human.input'
-        ? target
-        : target?.kind === 'human.input.decision' &&
-            typeof targetRequest?.inputCommandId === 'string'
-          ? db.row(
-              "SELECT * FROM command WHERE id=? AND kind='human.input'",
-              targetRequest.inputCommandId,
-            )
-          : null;
-    const rawRequest = json(raw?.request_json);
-    if (
-      !raw ||
-      !rawRequest ||
-      raw.session_id !== message.session_id ||
-      raw.subject_id !== command.subject_id ||
-      raw.origin_store_id !== command.origin_store_id ||
-      !intact(raw, rawRequest) ||
-      rawRequest.content !== source.content
-    )
-      return null;
-    if (
-      target?.kind === 'human.input.decision' &&
-      (!intact(target, targetRequest) || targetRequest?.inputDigest !== raw.request_digest)
-    )
-      return null;
-  }
+  if (command.target_command_id) return null;
   return command;
-}
-
-function publicInterpretation(
-  db: SqliteOperations,
-  message: Row,
-  model: Row,
-  marker: Record<string, Json>,
-) {
-  if (typeof marker.inputCommandId !== 'string' || typeof marker.inputDigest !== 'string')
-    return null;
-  const raw = db.row(
-    "SELECT * FROM command WHERE id=? AND session_id=? AND kind='human.input'",
-    marker.inputCommandId,
-    message.session_id!,
-  );
-  if (
-    !raw ||
-    raw.origin_store_id !== model.origin_store_id ||
-    raw.request_digest !== marker.inputDigest ||
-    !intact(raw, json(raw.request_json))
-  )
-    return null;
-  const receipt = json(raw.receipt_json);
-  const observation = object(receipt?.observation);
-  const decision =
-    typeof receipt?.decisionCommandId === 'string'
-      ? db.row(
-          "SELECT * FROM command WHERE id=? AND session_id=? AND kind='human.input.decision'",
-          receipt.decisionCommandId,
-          message.session_id!,
-        )
-      : null;
-  const decisionRequest = json(decision?.request_json),
-    interpretation = object(decisionRequest?.interpretation);
-  const exact =
-    observation !== null &&
-    observation.executionId === model.id &&
-    observation.messageId === message.id &&
-    observation.runId === model.run_id &&
-    decision !== null &&
-    decisionRequest !== null &&
-    interpretation !== null &&
-    intact(decision, decisionRequest) &&
-    decision.subject_id === raw.subject_id &&
-    decision.origin_store_id === raw.origin_store_id &&
-    decisionRequest.inputCommandId === raw.id &&
-    decisionRequest.inputDigest === raw.request_digest &&
-    interpretation.executionId === model.id &&
-    interpretation.answer === observation.answer &&
-    interpretation.clarification === observation.clarification;
-  const answer = exact && typeof observation.answer === 'string' ? observation.answer : '';
-  const clarification =
-    exact && typeof observation.clarification === 'string' ? observation.clarification : '';
-  return {
-    content: exact
-      ? clarification || answer || '输入关联已记录。'
-      : message.status === 'incomplete'
-        ? '正在核实这条输入与原工作的关联…'
-        : '输入解释已保存，等待核实原输入的关联。',
-  };
 }
 
 /** Called only in the source mutation transaction. Readers never consult mutable Message/receipt rows. */
@@ -197,46 +108,8 @@ export function trajectoryMessage(
   sourceEventType: string,
   currentStoreId: string,
 ) {
-  let messageId = objectId;
-  if (sourceEventType === 'human.input_decided') {
-    const decision = db.row(
-      "SELECT * FROM command WHERE id=? AND session_id=? AND kind='human.input.decision'",
-      objectId,
-      sessionId,
-    );
-    const request = json(decision?.request_json),
-      receipt = json(decision?.receipt_json),
-      observation = object(receipt?.observation),
-      interpretation = object(request?.interpretation);
-    if (
-      !decision ||
-      !intact(decision, request) ||
-      typeof request?.inputCommandId !== 'string' ||
-      typeof observation?.messageId !== 'string'
-    )
-      return null;
-    const raw = db.row(
-      "SELECT * FROM command WHERE id=? AND session_id=? AND kind='human.input'",
-      request.inputCommandId,
-      sessionId,
-    );
-    const rawReceipt = json(raw?.receipt_json);
-    if (
-      !raw ||
-      !interpretation ||
-      !intact(raw, json(raw.request_json)) ||
-      decision.subject_id !== raw.subject_id ||
-      decision.origin_store_id !== raw.origin_store_id ||
-      interpretation?.executionId !== observation.executionId ||
-      interpretation.answer !== observation.answer ||
-      interpretation.clarification !== observation.clarification ||
-      rawReceipt?.decisionCommandId !== objectId ||
-      canonicalJson(rawReceipt.observation ?? null) !== canonicalJson(observation) ||
-      request.inputDigest !== raw.request_digest
-    )
-      return null;
-    messageId = observation.messageId;
-  } else if (sourceEventType !== 'message.updated') return null;
+  if (sourceEventType !== 'message.updated') return null;
+  const messageId = objectId;
   const message = db.row('SELECT * FROM message WHERE id=? AND session_id=?', messageId, sessionId),
     source = json(message?.source_json);
   if (
@@ -253,14 +126,13 @@ export function trajectoryMessage(
   if (!run) return null;
   let model: Row | null = null,
     command: Row | null = null;
-  let body: Record<string, Json> = {
+  const body: Record<string, Json> = {
     content: source.content,
     images: trajectoryMessageAttachments(source.images),
     files: trajectoryMessageAttachments(source.files),
   };
   let checkpoint: Record<string, Json> | null = null;
   if (message.role === 'user') {
-    if (sourceEventType !== 'message.updated') return null;
     command = userCommand(db, message, source, run);
     if (!command) return null;
   } else {
@@ -318,32 +190,25 @@ export function trajectoryMessage(
         command.kind === 'session.title'
       )
         return null;
-      const marker = object(decisionSource?.humanInputInterpretation);
-      if (decisionSource?.humanInputInterpretation !== undefined) {
-        const interpreted = marker && publicInterpretation(db, message, model, marker);
-        if (!interpreted) return null;
-        body = interpreted;
-      } else {
-        if (sourceEventType !== 'message.updated') return null;
-        checkpoint = {
-          originStoreId: String(model.origin_store_id),
-          subjectId: String(command.subject_id),
-          identity: {
-            executionId: String(model.id),
-            sessionId,
-            rootSessionId: String(model.root_session_id),
-            runId: String(run.id),
-            originCommandId: String(model.origin_command_id),
-            rootWorkCommandId: String(model.root_work_command_id),
-            rootWorkSeq: String(model.root_work_seq),
-            attempt: Number(model.attempt),
-            status: String(model.state),
-            confirmation: model.state === 'succeeded' ? 'succeeded' : 'unconfirmed',
-            modelId: String(model.adapter_id),
-          },
-          output: source,
-        };
-      }
+      if (decisionSource?.humanInputInterpretation !== undefined) return null;
+      checkpoint = {
+        originStoreId: String(model.origin_store_id),
+        subjectId: String(command.subject_id),
+        identity: {
+          executionId: String(model.id),
+          sessionId,
+          rootSessionId: String(model.root_session_id),
+          runId: String(run.id),
+          originCommandId: String(model.origin_command_id),
+          rootWorkCommandId: String(model.root_work_command_id),
+          rootWorkSeq: String(model.root_work_seq),
+          attempt: Number(model.attempt),
+          status: String(model.state),
+          confirmation: model.state === 'succeeded' ? 'succeeded' : 'unconfirmed',
+          modelId: String(model.adapter_id),
+        },
+        output: source,
+      };
     }
   }
   const parts = db.rows(
@@ -395,7 +260,6 @@ export function trajectoryMessage(
     messageOriginStoreId = currentStoreId;
   else if (
     // Earlier updates exposed the authored row in history without a Run or trajectory proof.
-    db.hasStartupWorktrees &&
     command?.kind === 'run.start' &&
     command.origin_store_id === run.origin_store_id &&
     message.id === startupWorktreeMessageId(String(command.id)) &&

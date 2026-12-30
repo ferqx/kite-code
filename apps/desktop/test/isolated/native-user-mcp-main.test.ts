@@ -293,7 +293,7 @@ test('closed global operation grammar rejects renderer project authority, secret
   expect(f.data.userMcps()).toHaveLength(0);
   expect(f.calls.filter((c) => c.method === 'post')).toHaveLength(0);
 });
-test('legacy user unknown blocks edits until explicit original lookup; old project configuration stays private', async () => {
+test('global settings reject session journal lookup without contacting the original service', async () => {
   const f = fixture();
   const request = {
     expectedStoreId: 'store',
@@ -357,31 +357,12 @@ test('legacy user unknown blocks edits until explicit original lookup; old proje
   });
   f.data.beginMcp(project);
   f.data.finishMcp(project.request.commandId, 'outcome_unknown');
-  Object.assign(f.methods, {
-    getCommand: async (id: string) => {
-      f.calls.push({ method: 'legacy-get', args: [id] });
-      return {
-        id,
-        originStoreId: 'store',
-        sessionId: 'old-session',
-        subjectId: 'owner',
-        kind: 'extension.invoke',
-        requestDigest: row.requestSha256,
-        status: 'rejected',
-      };
-    },
-  });
-  const manager = f.manager(),
-    facts = await manager.read();
-  expect(manager.submissions).toHaveLength(1);
-  expect(manager.submissions[0]!.legacyUser).toBe(true);
-  expect(f.calls.some((c) => c.method === 'legacy-get')).toBe(false);
-  expect(() => manager.submit(facts.observationId, { kind: 'remove', serverId })).toThrow(
-    'mcp_operation_pending',
-  );
-  expect((await manager.lookup('old-user')).phase).toBe('failed');
-  expect((await manager.submit(facts.observationId, { kind: 'remove', serverId })).phase).toBe(
-    'completed',
+  const manager = f.manager();
+  expect(manager.submissions).toHaveLength(0);
+  await expect(manager.lookup('old-user')).rejects.toThrow('mcp_intent_missing');
+  expect(f.calls).toHaveLength(0);
+  expect(f.data.mcps().find((r) => r.request.commandId === 'old-user')!.phase).toBe(
+    'outcome_unknown',
   );
   expect(f.data.mcps().find((r) => r.request.commandId === 'old-project')!.phase).toBe(
     'outcome_unknown',

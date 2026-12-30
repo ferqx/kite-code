@@ -1,9 +1,11 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { appendFileSync, existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { connectSharedService } from '../../../apps/cli/host/shared-service';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import {
@@ -14,6 +16,7 @@ import {
   buildTerminalBundle,
   installedElectronDist,
 } from '../../../scripts/release/terminal-bundle';
+import { askUserReply } from '../../fixtures/ask-user-reply';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -167,7 +170,6 @@ test.skipIf(process.platform !== 'darwin')(
               models: { fixed: {} },
             },
           },
-          agent: { model: 'fixed:fixed' },
         }),
         { mode: 0o600 },
       );
@@ -208,10 +210,12 @@ test.skipIf(process.platform !== 'darwin')(
       const storeId = connection.bootstrap.storeId;
       const client = connection.client;
       expect(() => uninstallNativeBundle(prefix)).toThrow('Lock is busy');
-      const invalid = `${JSON.stringify({ ...answers, q2: { text: ' \t\n ' } })}\n`;
+      const invalid = '{"q2":{"text":"   "}}\n';
       const first = await execute(
         [
           'run',
+          '--model',
+          routeId('fixed', 'fixed'),
           '--task',
           task,
           '--workspace',
@@ -275,6 +279,7 @@ test.skipIf(process.platform !== 'darwin')(
         expectedStoreId: storeId,
         commandId: original.commandId,
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         content: task,
       };
       const command = await client.getCommand(original.commandId);
@@ -294,32 +299,59 @@ test.skipIf(process.platform !== 'darwin')(
       )
         throw Error('native_run_receipt_missing');
       const runId = receipt.runId;
-      const run = await client.getRun(runId);
+      const until = async <T>(read: () => Promise<T>, done: (value: T) => boolean) => {
+        const deadline = Date.now() + 10000;
+        for (;;) {
+          const value = await read();
+          if (done(value)) return value;
+          if (Date.now() > deadline) throw Error('native_question_delivery_timeout');
+          await Bun.sleep(10);
+        }
+      };
+      const run = await until(
+        () => client.getRun(runId),
+        (value) => !value.isActive,
+      );
       expect(run).toMatchObject({
         originStoreId: storeId,
         sessionId: original.sessionId,
         originCommandId: original.commandId,
-        status: 'waiting_interaction',
-        isActive: true,
+        status: 'completed',
+        isActive: false,
       });
       const cards = (await client.listInteractions(original.sessionId, { storeId, limit: 100 }))
         .interactions;
-      expect(cards).toHaveLength(1);
-      const card = cards[0]!;
-      expect(card).toMatchObject({
-        kind: 'question',
-        definitionId: 'ask_user',
-        originStoreId: storeId,
-        sessionId: original.sessionId,
-        presentationSessionId: original.sessionId,
-        runId,
-        state: 'pending',
-        answer: null,
-        acceptedDecisionRevision: null,
+      expect(cards).toHaveLength(3);
+      const keys = cards.map((card) => {
+        expect(card).toMatchObject({
+          kind: 'question',
+          definitionId: 'ask_user',
+          originStoreId: storeId,
+          sessionId: original.sessionId,
+          presentationSessionId: original.sessionId,
+          runId,
+          state: 'pending',
+          answer: null,
+          acceptedDecisionRevision: null,
+          executionId: cards[0]!.executionId,
+        });
+        const required = (card.request as { schema: { oneOf: { required: string[] }[] } }).schema
+          .oneOf[0]!.required;
+        expect(required).toHaveLength(1);
+        return required[0]! as keyof typeof answers;
       });
+      expect([...keys].sort()).toEqual(['q1', 'q2', 'q3']);
+      expect(requests).toHaveLength(2);
+      const pending = {
+        status: 'pending',
+        questions: (['q1', 'q2', 'q3'] as const).map((questionId) => ({
+          questionId,
+          interactionId: cards[keys.indexOf(questionId)]!.id,
+        })),
+      };
       expect(
-        (card.request as { schema: { oneOf: { required: unknown }[] } }).schema.oneOf[0]!.required,
-      ).toEqual(['q1', 'q2', 'q3']);
+        JSON.parse(requests[1]!.messages.find((message) => message.role === 'tool')!.content),
+      ).toEqual(pending);
       const work = [
         'work',
         original.sessionId,
@@ -340,12 +372,13 @@ test.skipIf(process.platform !== 'darwin')(
         storeId,
         status: 'waiting_interaction',
         exitCode: 3,
-        run: { id: runId, status: 'waiting_interaction' },
+        run: { id: runId, status: 'completed' },
       });
-      expect(await client.getInteraction(original.sessionId, card.id, { storeId })).toEqual(card);
+      for (const card of cards)
+        expect(await client.getInteraction(original.sessionId, card.id, { storeId })).toEqual(card);
       expect(await client.getRun(runId)).toEqual(run);
-      expect(requests).toHaveLength(1);
-      const valid = `${JSON.stringify(answers)}\n`;
+      expect(requests).toHaveLength(2);
+      const valid = keys.map((key) => JSON.stringify({ [key]: answers[key] })).join('\n') + '\n';
       const answered = await execute(work, valid + valid);
       const rows = answered.stdout
         .trim()
@@ -362,39 +395,80 @@ test.skipIf(process.platform !== 'darwin')(
       const accepted = rows.filter(
         (row) => row.kind === 'work.event' && row.line.startsWith('answer accepted '),
       );
-      expect(accepted).toHaveLength(1);
-      const answerId = accepted[0].line.match(/^answer accepted ([^;]+);/)[1] as string;
-      const decisionRevision = (BigInt(card.revision) + 1n).toString();
-      expect(await client.getCommand(answerId)).toMatchObject({
-        id: answerId,
-        kind: 'interaction.answer',
-        originStoreId: storeId,
-        sessionId: original.sessionId,
-        status: 'applied',
-        receipt: { outcome: 'answer_saved', interactionId: card.id, decisionRevision },
-      });
-      const saved = await client.getInteraction(original.sessionId, card.id, { storeId });
-      expect(saved).toMatchObject({
-        id: card.id,
-        executionId: card.executionId,
-        attempt: card.attempt,
-        runId,
-        state: 'answered',
-        revision: decisionRevision,
-        acceptedDecisionRevision: decisionRevision,
-        answer: { kind: 'question', answers },
-      });
-      expect((await client.getExecution(card.executionId)).status).toBe('succeeded');
-      expect(requests).toHaveLength(2);
+      expect(accepted).toHaveLength(3);
+      const answerIds = accepted.map(
+        (row) => row.line.match(/^answer accepted ([^;]+);/)[1] as string,
+      );
+      expect(new Set(answerIds).size).toBe(3);
+      const saved = [];
+      const deliveryIds = [];
+      for (const [index, card] of cards.entries()) {
+        const answerId = answerIds[index]!;
+        const decisionRevision = (BigInt(card.revision) + 1n).toString();
+        const answerCommand = await client.getCommand(answerId);
+        const receipt = answerCommand.receipt as { deliveryCommandId: string };
+        expect(typeof receipt.deliveryCommandId).toBe('string');
+        deliveryIds.push(receipt.deliveryCommandId);
+        expect(answerCommand).toMatchObject({
+          id: answerId,
+          kind: 'interaction.answer',
+          originStoreId: storeId,
+          sessionId: original.sessionId,
+          status: 'applied',
+          receipt: {
+            outcome: 'answer_saved',
+            interactionId: card.id,
+            decisionRevision,
+            deliveryCommandId: deliveryIds[index],
+          },
+        });
+        const current = await until(
+          () => client.getInteraction(original.sessionId, card.id, { storeId }),
+          (item) => item.acceptedDecisionRevision === decisionRevision,
+        );
+        expect(current).toMatchObject({
+          id: card.id,
+          executionId: card.executionId,
+          attempt: card.attempt,
+          runId,
+          state: 'answered',
+          revision: decisionRevision,
+          acceptedDecisionRevision: decisionRevision,
+          answer: { kind: 'question', answers: { [keys[index]!]: answers[keys[index]!] } },
+        });
+        saved.push(current);
+      }
+      expect(new Set(deliveryIds).size).toBe(3);
+      // Internal delivery commands are not public Work lookups. Check the
+      // exact receipt linkage in the original daemon's own store.
+      const db = new Database(profile.databasePath, { readonly: true });
+      try {
+        const delivery = db.query(
+          'SELECT id,status,origin_store_id,session_id FROM command WHERE id=?',
+        );
+        for (const id of deliveryIds)
+          expect(delivery.get(id)).toEqual({
+            id,
+            status: 'applied',
+            origin_store_id: storeId,
+            session_id: original.sessionId,
+          });
+      } finally {
+        db.close();
+      }
+      expect((await client.getExecution(cards[0]!.executionId)).status).toBe('succeeded');
+      const view = await until(
+        () => client.getView(original.sessionId),
+        (value) => value.runs.every((item) => !item.isActive),
+      );
+      expect(view.runs.every((item) => item.status === 'completed')).toBe(true);
+      expect(view.runs.some((item) => item.id === runId)).toBe(true);
+      expect(requests).toHaveLength(view.runs.length + 1);
       const semantic = {
-        answer: 'First?: q1-o2\nFree?: q2-o1\nUnicode?:   雪🪁\n第二行  ',
-        answers: { q1: 'q1-o2', q2: 'q2-o1', q3: answers.q3.text },
+        q1: { questionId: 'q1', question: 'First?', answer: 'q1-o2' },
+        q2: { questionId: 'q2', question: 'Free?', answer: answers.q2 },
+        q3: { questionId: 'q3', question: 'Unicode?', answer: answers.q3 },
       };
-      expect(
-        JSON.parse(requests[1]!.messages.find((message) => message.role === 'tool')!.content),
-      ).toEqual(semantic);
-      const view = await client.getView(original.sessionId);
-      expect(view.runs).toHaveLength(1);
       expect(titleCalls).toBe(1);
       expect(view.session.title).toBe('输入问答');
       const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
@@ -414,7 +488,7 @@ test.skipIf(process.platform !== 'darwin')(
         view.executions.filter(
           (execution) => execution.kind === 'model' && execution.runId !== null,
         ),
-      ).toHaveLength(2);
+      ).toHaveLength(requests.length);
       expect(
         view.executions.filter((execution) => execution.definitionId === 'ask_user'),
       ).toHaveLength(1);
@@ -444,8 +518,35 @@ test.skipIf(process.platform !== 'darwin')(
       });
       expect(history.length).toBeLessThan(200);
       expect(JSON.parse(history.find((message) => message.role === 'tool')!.content)).toEqual(
-        semantic,
+        pending,
       );
+      const replies = history.filter((message) => askUserReply(message.content));
+      expect(replies).toHaveLength(3);
+      for (const [index, card] of cards.entries()) {
+        const reply = replies.find(
+          (message) => askUserReply(message.content)?.interactionId === card.id,
+        )!;
+        expect(reply).toMatchObject({
+          role: 'user',
+          inputKind: 'interaction.answer',
+          originCommandId: answerIds[index],
+        });
+        expect(reply.runId).not.toBe(runId);
+        expect(askUserReply(reply.content)).toEqual({
+          kind: 'ask_user.reply',
+          originRunId: runId,
+          interactionId: card.id,
+          status: 'answered',
+          questions: [semantic[keys[index]!]],
+        });
+        expect(
+          requests.some((request) =>
+            request.messages.some(
+              (message) => message.role === 'user' && message.content === reply.content,
+            ),
+          ),
+        ).toBe(true);
+      }
       const repeated = await execute(work, valid);
       const repeatedRows = repeated.stdout
         .trim()
@@ -462,9 +563,12 @@ test.skipIf(process.platform !== 'darwin')(
         ),
       ).toHaveLength(0);
       expect(await client.getCommand(original.commandId)).toEqual(command);
-      expect(await client.getInteraction(original.sessionId, card.id, { storeId })).toEqual(saved);
-      expect((await client.getView(original.sessionId)).runs).toHaveLength(1);
-      expect(requests).toHaveLength(2);
+      for (const [index, card] of cards.entries())
+        expect(await client.getInteraction(original.sessionId, card.id, { storeId })).toEqual(
+          saved[index]!,
+        );
+      expect((await client.getView(original.sessionId)).runs).toEqual(view.runs);
+      expect(requests).toHaveLength(view.runs.length + 1);
       expect(titleCalls).toBe(1);
       expect(() => uninstallNativeBundle(prefix)).toThrow('Lock is busy');
     } catch (error) {

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
-import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
+import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
 import type {
   WindowsNativeBuildResource,
   WindowsNativeCandidateBuildPort,
@@ -14,40 +14,10 @@ import type {
 import { windowsNodeNativeVerifier } from '../../packages/agent/src/platform/windows-native-frontdoors';
 import {
   buildWindowsTerminalLauncher,
-  compileWindowsVerifier,
   copyWindowsSystemExecutable,
 } from './build-windows-terminal-launcher';
 import { buildWindowsBootstrapScript, copyWindowsBootstrapFfi } from './windows-electron-bootstrap';
 import { sharedWindowsNativeVerifier } from './windows-verifier-assets';
-
-async function compileLegacyNativeVerifier(
-  root: string,
-  runtime: string,
-  pins: WindowsNativeBuildResource[],
-) {
-  const compileRoot = join(root, `.windows-native-verifier-${randomUUID()}`);
-  privateDirectory(compileRoot);
-  const compiledPath = join(compileRoot, 'native-verifier.exe');
-  await compileWindowsVerifier({
-    runtime,
-    entrypoint: resolve(import.meta.dir, 'entrypoints/windows-native-verifier-main.ts'),
-    outfile: compiledPath,
-  });
-  const verifierPath = join(root, 'app', 'native-verifier.exe');
-  const compiledPin = retainWindowsCandidateFiles(compileRoot, ['native-verifier.exe']);
-  pins.push(compiledPin);
-  copyWindowsSystemExecutable(compiledPath, verifierPath);
-  compiledPin.verify();
-  compiledPin.release();
-  pins.pop();
-  rmSync(compileRoot, { recursive: true, force: false });
-  const bytes = readFileSync(verifierPath);
-  return {
-    path: verifierPath,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    size: bytes.length,
-  };
-}
 
 async function buildFrontdoors(
   root: string,
@@ -84,13 +54,8 @@ async function buildFrontdoors(
     };
   } else {
     const shared = sharedWindowsNativeVerifier(terminal.manifest);
-    verifier = shared
-      ? { ...shared, path: join(terminal.root, shared.path) }
-      : await compileLegacyNativeVerifier(
-          root,
-          join(terminal.root, terminal.manifest.entries.runtime),
-          resources.pins,
-        );
+    if (!shared) throw Error('windows_native_verifier_unavailable');
+    verifier = { ...shared, path: join(terminal.root, shared.path) };
   }
   const runtime = terminal.manifest.files.find(
     (file) => file.path === terminal.manifest.entries.runtime,

@@ -657,6 +657,50 @@ export function registerGroupingTests() {
     }
   });
 
+  test('command stdout cannot supply a running state and a missing result leaves no blank output area', () => {
+    const output = '{"status":"running","shell_id":"unrelated"}';
+    const render = (message: Message) =>
+      new JSDOM(
+        renderToStaticMarkup(
+          <ToolActivity
+            messages={[message]}
+            expanded
+            onToggle={() => {}}
+            renderChildren={() => null}
+          />,
+        ),
+      );
+    const original: Message = {
+      ...tool('shell', 'completed'),
+      toolName: 'shell_execute',
+      settled: true,
+      text: output,
+      toolResult: { ok: true, stdout: output },
+    };
+    const stdout = render(original);
+    const missing = render({
+      ...original,
+      shell: { operation: 'execute' },
+      text: '',
+      toolResult: undefined,
+    });
+    try {
+      expect(stdout.window.document.querySelector('.shell-result')?.textContent).toBe('成功');
+      expect(stdout.window.document.querySelector('.shell-console-output')?.textContent).toBe(
+        output,
+      );
+      expect(missing.window.document.querySelector('.shell-result')?.textContent).toBe(
+        '命令结果未提供',
+      );
+      expect(
+        missing.window.document.querySelector('.shell-output-scroll')?.hasAttribute('hidden'),
+      ).toBe(true);
+    } finally {
+      stdout.window.close();
+      missing.window.close();
+    }
+  });
+
   test('Shell cards retain the original command and output while the header stays a compact status summary', async () => {
     const command = `python3 - <<'PY'\nprint('旅程🙂')\n# ${'长命令'.repeat(250)}\nPY`;
     const original: Message = {

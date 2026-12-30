@@ -177,7 +177,7 @@ export async function nativeCallerJobsProfile() {
             models: { fixed: {} },
           },
         },
-        agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: ['shell.execute'] } },
+        agent: { tools: { mode: 'selected', include: ['shell.execute'] } },
       }),
       { mode: 0o600 },
     );

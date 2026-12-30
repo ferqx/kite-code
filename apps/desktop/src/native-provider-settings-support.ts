@@ -63,21 +63,11 @@ export function rejectedBeforeProviderDispatch(code: string) {
     'invalid_model_protocol',
     'model_protocol_unsupported',
     'provider_protocol_locked',
-    'provider_default_model_in_use',
-    'provider_model_role_in_use',
     'provider_scheduled_model_in_use',
     'provider_credential_required',
   ].includes(code);
 }
 export function removalBlockedMessage(code: string, model = false) {
-  if (code === 'provider_default_model_in_use')
-    return model
-      ? displayText('settings', 'chooseAnotherDefaultModelBeforeDeleting')
-      : displayText('settings', 'changeTheDefaultModelInYour');
-  if (code === 'provider_model_role_in_use')
-    return model
-      ? displayText('settings', 'changeOrClearTheFastModel')
-      : displayText('settings', 'fastModelUsesThisConnectionChange');
   if (code === 'provider_scheduled_model_in_use')
     return model
       ? displayText('settings', 'scheduledTasksUseThisModelSwitch')
@@ -103,8 +93,6 @@ export function connectionFingerprint(provider: Provider, connection?: Connectio
           hasCredential: connection.hasCredential,
           modelNames: connection.modelNames,
           modelIds: connection.modelIds ?? [],
-          defaultModelIds: connection.defaultModelIds ?? [],
-          roleModelIds: connection.roleModelIds ?? [],
         }
       : {}),
   });

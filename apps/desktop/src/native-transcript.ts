@@ -1,18 +1,16 @@
 import type { Message } from '@kite-ai/client';
 import { completeRunReplies } from '@kite-ai/ui';
 import type { Message as DesktopMessage, TurnActivity } from '@kite-ai/ui/desktop';
-import { displayText } from '@kite-ai/ui/desktop/messages';
+import { displayText, supersededInterruptedReplies } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { compressionFailureReason } from './native-compression-status';
 import { historyBudget } from './native-history-budget';
 import { onlyReplyTextChanged } from './native-history-display';
 import { nativeImageFailure } from './native-image-failure';
-import { supersededInterruptedReplies } from './native-interrupted-replies';
 import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
 import {
   desktopMessages,
-  desktopUserText,
   isContextOptimization,
   nativeReasoningSource,
 } from './native-presentation';
@@ -26,6 +24,7 @@ import {
   PLAN_PROGRESS_TOOL,
 } from './native-tool-messages';
 import {
+  isRunModel,
   mcpSnapshotLabel,
   type NativeRunFact,
   type NativeToolExecution,
@@ -68,7 +67,7 @@ export function nativePendingInputMessage(
       ? { inputKind: 'input.steer' as const }
       : {}),
     role: 'user',
-    text: desktopUserText(input.text),
+    text: input.text,
     settled: phase === 'accepted',
     copyText: null,
     delivery: phase === 'accepted' ? undefined : phase,
@@ -610,11 +609,7 @@ function foldShellActivity(
     )
       continue;
     const order = positionOrder(page.end, group.last.end);
-    const contiguous = page.start
-      ? positionOrder(page.start, group.last.end) === 0
-      : !group.foldedRead;
-    // Old receipts only recorded their ending position. Fold the first legacy
-    // continuation; keep later ambiguous or noncontiguous pages readable in place.
+    const contiguous = page.start && positionOrder(page.start, group.last.end) === 0;
     if (order < 0 || (order > 0 && !contiguous) || (order === 0 && shell.output)) continue;
     if (shell.output) group.parts.push(shell.output);
     group.foldedRead = true;
@@ -864,6 +859,8 @@ export function desktopTranscript({
   const executionsById = new Map<string, NativeToolExecution[]>();
   const uncertainToolsByRun = new Map<string, string[]>();
   for (const execution of executions) {
+    if (execution.kind === 'model' && !isRunModel(execution, observed.get(execution.runId ?? '')))
+      continue;
     indexEntry(executionsById, execution.id, execution);
     if (
       execution.planReviewSkipped &&
@@ -894,6 +891,7 @@ export function desktopTranscript({
   const supersededReplies = traceTurns
     ? supersededInterruptedReplies({
         messages,
+        activityFinals: replies,
         runs: observed,
         executions: executionsById,
         storeId,
@@ -975,7 +973,7 @@ export function desktopTranscript({
         message.role === 'user'
       )
         continue;
-      // Older stores may have completed a turn with an empty sealed Model response.
+      // Report an invalid empty terminal response without retrying or altering the saved turn.
       // A separate visible response or tool result belongs to the original turn.
       const output = message.outputBody;
       blankCompletedReplies.set(
@@ -1078,7 +1076,7 @@ export function desktopTranscript({
     // Never correlate equal text or borrow an ancestor's input identity.
     const inputCommandId =
       message.role === 'user' && !message.originMessage && message.sessionId === sessionId
-        ? (message.humanInput?.publicCommandId ?? message.originCommandId)
+        ? message.originCommandId
         : undefined;
     const fact = toolsByMessage
       .get(message.id)
@@ -1368,8 +1366,7 @@ export function desktopTranscript({
     executions
       .filter(
         (execution) =>
-          execution.kind === 'model' &&
-          execution.parentExecutionId == null &&
+          isRunModel(execution, active) &&
           execution.runId === active.id &&
           execution.sessionId === sessionId &&
           execution.originStoreId === storeId &&

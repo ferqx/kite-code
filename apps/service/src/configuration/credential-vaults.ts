@@ -23,8 +23,7 @@ export function createCredentialStores(
 ): CredentialStores {
   const profileBackend =
     options.credentialBackend ?? osBackend(`profile-${options.profileAccessKey}`);
-  // Legacy generic credential endpoints provide references to profile MCP
-  // settings; both names intentionally designate the same existing owner.
+  // Profile credentials and MCP settings share one vault.
   const profile = createCredentialVault({ backend: profileBackend });
   if (options.credentialBackend !== undefined || options.userConfigurationPath !== undefined)
     return { models: profile, mcp: profile, profile };

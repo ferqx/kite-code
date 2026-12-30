@@ -26,7 +26,6 @@ import type { NativeOpeningOutputs } from '../src/output-files-bridge';
 import {
   childPresentationExecutions,
   type NativeToolMessageFact,
-  nativeExecutionWindowLimit,
   nativeRunFact,
   nativeToolExecution,
   nativeToolMessagePageBytes,
@@ -46,7 +45,12 @@ import {
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeJobOutputReads } from './job-output-reads';
 import { NativeModelOutputReads } from './model-output-reads';
-import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from './model-retry-history';
+import {
+  mergeNativeModelRetryHistory,
+  modelRetryFields,
+  modelRetryHistoryFloor,
+  readNativeModelRetryHistory,
+} from './model-retry-history';
 import {
   nativeLiveShellInputFact,
   nativeToolMessageEligible,
@@ -1418,14 +1422,19 @@ export class NativeBackground {
         const compression = 'compressionProgress' in final ? final.compressionProgress : undefined;
         const compressing = compression && runs.get(compression.runId);
         const modelHistory =
-          final.executions.length >= nativeExecutionWindowLimit &&
-          this.client.serverInfo?.capabilities.includes('trajectory')
+          this.client.serverInfo?.capabilities.includes('trajectory') &&
+          modelRetryHistoryFloor(
+            final.executions,
+            new Map(messages.map((row) => [row.id, row])),
+            runs,
+          )
             ? await readNativeModelRetryHistory(
                 this.client,
                 {
                   storeId: lease.scope.storeId,
                   sessionId: childId,
                   workspaceId: final.session.workspaceId,
+                  childRuns: runs,
                 },
                 signal,
               ).catch(() => undefined)
@@ -1443,17 +1452,16 @@ export class NativeBackground {
           imageHandles,
           ...(steering.length ? { steering } : {}),
           liveTools,
-          executions: [
-            ...mergeNativeModelRetryHistory(
-              modelHistory?.executions ?? [],
-              childPresentationExecutions(final.executions, lease.scope.storeId, childId, runs).map(
-                (execution) => ({
-                  ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
-                  parentExecutionId: execution.parentExecutionId ?? null,
-                }),
-              ),
+          executions: mergeNativeModelRetryHistory(
+            modelHistory?.executions ?? [],
+            childPresentationExecutions(final.executions, lease.scope.storeId, childId, runs).map(
+              (execution) => ({
+                ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
+                parentExecutionId: execution.parentExecutionId ?? null,
+                ...(execution.kind === 'model' && modelRetryFields(execution)),
+              }),
             ),
-          ],
+          ),
         };
       }
       if (deferredBodies && presentation) {

@@ -7,7 +7,7 @@ import { initializeDesktopBuildEnvironment } from '../../../../scripts/developme
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { buildWindowsAccess } from '../../scripts/build-windows-access';
 
-test('actual Node private drafts are consumed with receipts, survive cold reads correctly, and repair legacy saved input', async () => {
+test('actual Node private drafts are consumed with receipts, survive cold reads correctly, and reject unsupported saved input', async () => {
   const root = resolve(import.meta.dir, '../../../../.cache', `prompt-draft-store-${randomUUID()}`);
   privateDirectory(root);
   const profile = { dataRoot: join(root, 'data'), profile: 'prompt-drafts' };

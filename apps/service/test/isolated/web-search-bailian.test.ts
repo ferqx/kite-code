@@ -50,7 +50,7 @@ function peer(
       credentials: init.credentials,
       method: init.method,
     });
-    if (request.method === 'initialize')
+    if (request.method === 'server/discover')
       return (
         initFailure ??
         Response.json(
@@ -58,7 +58,10 @@ function peer(
             jsonrpc: '2.0',
             id: request.id,
             result: {
-              protocolVersion: request.params.protocolVersion,
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {} },
               serverInfo: { name: 'WebSearch', version: '1' },
               instructions: 'fixture server metadata must not enter the model',
@@ -67,7 +70,6 @@ function peer(
           { headers: { 'mcp-session-id': 'fixture-rpc-session' } },
         )
       );
-    if (request.method === 'notifications/initialized') return new Response(null, { status: 202 });
     if (request.method === 'tools/call') return reply(request.id!, init);
     throw Error('unexpected RPC');
   };
@@ -81,6 +83,9 @@ for (const stream of [false, true]) {
         jsonrpc: '2.0',
         id,
         result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
           content: [
             { type: 'text', text: JSON.stringify({ pages: [page], untrusted: 'omit' }) },
             { type: 'text', text: 'extra text is not a result' },
@@ -165,16 +170,12 @@ for (const stream of [false, true]) {
     expect(await probe.search(query, new AbortController().signal, 'private-execution-id')).toEqual(
       { observed: true, sources: [page] },
     );
-    expect(sent.map(({ request }) => request.method)).toEqual([
-      'initialize',
-      'notifications/initialized',
-      'tools/call',
-    ]);
-    expect(sent[2]!.request.params).toEqual({
+    expect(sent.map(({ request }) => request.method)).toEqual(['server/discover', 'tools/call']);
+    expect(sent[1]!.request.params).toMatchObject({
+      _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
       name: 'bailian_web_search',
       arguments: { query, count: 5 },
     });
-    expect(sent[2]!.headers.get('mcp-session-id')).toBe('fixture-rpc-session');
     for (const { target, request, headers, method, redirect, credentials } of sent) {
       expect(target).toBe(url);
       expect({ method, redirect, credentials }).toEqual({
@@ -204,7 +205,28 @@ function run(
     { signal: (opts.controller ?? new AbortController()).signal, executionId: 'fixture' },
   );
 }
-test('Bailian never tries a plan key or follows an initialization redirect', async () => {
+test('Bailian refuses an unsupported MCP version before issuing the paid call', async () => {
+  const calls: string[] = [];
+  const fetch: WebSearchProviderOptions['fetch'] = async (_url, init) => {
+    const request = JSON.parse(String(init.body)) as Wire;
+    calls.push(request.method);
+    return Response.json({
+      jsonrpc: '2.0',
+      id: request.id,
+      result: {
+        resultType: 'complete',
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2025-11-25'],
+        capabilities: { tools: {} },
+      },
+    });
+  };
+  await expect(run(fetch)).rejects.toThrow('search_invalid_response');
+  expect(calls).toEqual(['server/discover']);
+});
+
+test('Bailian never tries a plan key or follows a discovery redirect', async () => {
   const f = peer(
     () => {
       throw Error('unexpected search');
@@ -254,16 +276,13 @@ test('Bailian preserves HTTP errors, bounds the exchange, and discards raw error
         Response.json({
           jsonrpc: '2.0',
           id,
-          result: { isError: true, content: [{ type: 'text', text: secret }] },
-        }),
-    ],
-    [
-      'search_invalid_response',
-      (id) =>
-        Response.json({
-          jsonrpc: '2.0',
-          id,
-          result: { content: [{ type: 'text', text: 'not json' }] },
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            isError: true,
+            content: [{ type: 'text', text: secret }],
+          },
         }),
     ],
     [
@@ -273,6 +292,23 @@ test('Bailian preserves HTTP errors, bounds the exchange, and discards raw error
           jsonrpc: '2.0',
           id,
           result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            content: [{ type: 'text', text: 'not json' }],
+          },
+        }),
+    ],
+    [
+      'search_invalid_response',
+      (id) =>
+        Response.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
             content: [
               { type: 'text', text: JSON.stringify({ pages: [{ ...page, title: secret }] }) },
             ],
@@ -284,7 +320,7 @@ test('Bailian preserves HTTP errors, bounds the exchange, and discards raw error
   for (const [message, reply] of errors) {
     const f = peer(reply);
     await expect(run(f.fetch)).rejects.toMatchObject({ message, retrySafety: 'unknown' });
-    expect(f.sent).toHaveLength(3);
+    expect(f.sent).toHaveLength(2);
   }
 });
 

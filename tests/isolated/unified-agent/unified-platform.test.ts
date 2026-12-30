@@ -114,7 +114,10 @@ test.skipIf(!['darwin'].includes(process.platform))(
         productionQualified: false,
         missing: ['native_resource_limits_not_qualified'],
       });
-      expect(verifyUnifiedPlatformReport(legacy, 'diagnostic')).toEqual([]);
+      expect(verifyUnifiedPlatformReport(legacy, 'diagnostic')).toEqual([
+        'platform_report_fields_invalid',
+        'platform_native_evidence_invalid',
+      ]);
       expect(verifyUnifiedPlatformReport(legacy, 'formal')).toContain(
         'platform_native_cases_incomplete',
       );

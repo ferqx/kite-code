@@ -190,7 +190,7 @@ test('independent file intent asset retains exact three scopes, original aliases
     );
     const bytes = write(f.path, records);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(6);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.fileRecoveryIntents).toMatchObject({
       path: 'ui/file-recovery-intents.json',
       present: true,
@@ -286,7 +286,7 @@ test('old manifests retain their exact file whitelist and private file recovery 
     const bytes = write(f.path, [row(f.storeId)]);
     const backup = await createProfileBackup(f);
     for (const version of [2, 3, 4, 5]) {
-      const old = structuredClone(backup.manifest);
+      const old = JSON.parse(JSON.stringify(backup.manifest));
       old.version = version as 2 | 3 | 4 | 5;
       rewriteReady(backup.directory, old);
       await reject(
@@ -294,11 +294,11 @@ test('old manifests retain their exact file whitelist and private file recovery 
         'backup_invalid_manifest',
       );
     }
-    const old = structuredClone(backup.manifest);
+    const old = JSON.parse(JSON.stringify(backup.manifest));
     old.version = 5;
     delete old.assets.fileRecoveryIntents;
     rewriteReady(backup.directory, old);
-    await reject(inspectProfileBackup({ directory: backup.directory }), 'backup_unexpected_asset');
+    await reject(inspectProfileBackup({ directory: backup.directory }), 'backup_invalid_manifest');
     const outside = join(f.root, 'outside.json');
     writeFileSync(outside, bytes, { mode: 0o600 });
     rmSync(f.path);
@@ -314,7 +314,7 @@ test('old manifests retain their exact file whitelist and private file recovery 
     f.close();
   }
 });
-test('actual Node PrivateData DB5 preserves three file intent scopes through offline restore and cold metadata reads with no HTTP', async () => {
+test('actual Node PrivateData DB15 preserves three file intent scopes through offline restore and cold metadata reads with no HTTP', async () => {
   const f = await fixture();
   try {
     const before = await nodeFileRecoveryAssets(f.root, f.profile, f.storeId);
@@ -328,10 +328,10 @@ test('actual Node PrivateData DB5 preserves three file intent scopes through off
       ).request.title,
     ).toContain('\r\n');
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(7);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 5,
+      userVersion: 15,
     });
     expect(backup.manifest.assets.fileRecoveryIntents).toMatchObject({
       present: false,

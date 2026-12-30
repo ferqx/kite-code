@@ -201,7 +201,6 @@ async function setup(
           },
         }
       : {}),
-    authorizationCheck: { id: 'review', version: '1', modelId: 'review-model', model: reviewer },
     permissions: {
       async authorize(request) {
         return request.kind === 'model' || request.definitionId === 'sample.body'

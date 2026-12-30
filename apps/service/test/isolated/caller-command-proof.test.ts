@@ -25,6 +25,7 @@ test('authenticated original Command proofs match the complete caller request fo
     release = resolve;
   });
   let requests = 0;
+  const nextAdmission = Promise.withResolvers<string>();
   let modelRequest: ModelRequest | undefined;
   const model: ModelAdapter = {
     async *stream(request, { signal }) {
@@ -45,7 +46,13 @@ test('authenticated original Command proofs match the complete caller request fo
     store,
     artifacts: createArtifactStore({ profile, store }),
     permissions: {
-      async authorize() {
+      async authorize(request) {
+        // Steering supersedes the first stream. Hold its successor before dispatch
+        // so that the precise cancellation always names a live execution.
+        if (request.kind === 'model' && requests === 1) {
+          nextAdmission.resolve(request.executionId);
+          await gate;
+        }
         return { allowed: true, revision: 'owned-model' };
       },
     },
@@ -120,7 +127,7 @@ test('authenticated original Command proofs match the complete caller request fo
       contextSelectionId: view.session.contextSelectionId,
     };
     originals.push(steer);
-    await client.steer('s', steer);
+    expect((await client.steer('s', steer)).status).toBe('accepted');
     const follow: CallerCommandRequest = {
       expectedStoreId: storeId,
       commandId: 'original-follow',
@@ -131,12 +138,19 @@ test('authenticated original Command proofs match the complete caller request fo
     };
     originals.push(follow);
     await client.followUp('s', follow);
+    const nextModel = await nextAdmission.promise;
+    expect(nextModel).not.toBe(modelExecution.id);
+    expect(await store.getExecution(nextModel)).toMatchObject({
+      runId: run.id,
+      originCommandId: start.commandId,
+      modelDispatched: false,
+    });
     for (const input of [steer, follow]) {
       const command = (await store.getCommand(input.commandId))!;
       expect(command).toMatchObject({
         id: input.commandId,
         kind: input.kind,
-        status: 'accepted',
+        status: input.kind === 'input.steer' ? 'applied' : 'accepted',
         request:
           input.kind === 'input.steer'
             ? {
@@ -167,10 +181,11 @@ test('authenticated original Command proofs match the complete caller request fo
       expectedStoreId: storeId,
       commandId: 'stop-original-execution',
       kind: 'execution.cancel',
-      executionId: modelExecution.id,
+      executionId: nextModel,
     };
     originals.push(stop);
     await client.cancelExecution('s', stop);
+    release();
     await runtime.waitForCommand(start.commandId, { timeoutMs: 5000 });
     await runtime.waitForCommand(steer.commandId, { timeoutMs: 5000 });
     const settledBy = Date.now() + 5000;

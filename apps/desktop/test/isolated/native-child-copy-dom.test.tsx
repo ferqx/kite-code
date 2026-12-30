@@ -491,6 +491,24 @@ test('a remounted child may display its saved prefix without promoting it to a v
     ).toBe('true');
     await f.render(facts, { outputCache, generation: 2 });
     expect(f.host.textContent).not.toContain('const second');
+    const advanced = {
+      ...message,
+      outputBody: {
+        ...message.outputBody!,
+        contentBytes: String(Buffer.byteLength(content + '追加')),
+      },
+    };
+    // A new checkpoint can grow while the verified body is being reopened.
+    await f.render({ ...facts, messages: [advanced] }, { outputCache });
+    expect(f.host.textContent).toContain('const second');
+    expect(f.host.textContent).not.toContain('追加');
+    expect(
+      f.host.querySelector('[data-slot="code-block-copy-button"]')?.getAttribute('aria-disabled'),
+    ).toBe('true');
+    const changed = { ...advanced, content: 'const complete = false;' };
+    await f.render({ ...facts, messages: [changed] }, { outputCache });
+    expect(f.host.textContent).not.toContain('const second');
+    expect(f.host.textContent).toContain('const complete');
     await f.render(
       { ...facts, messages: [{ ...message, content: 'different prefix' }] },
       { outputCache },

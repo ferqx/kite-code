@@ -5,7 +5,6 @@ import type { StandaloneScope } from '../execution';
 import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ExecutionRecord, Json } from '../storage/types';
 import { toolImages } from '../tool-images';
-import type { AuthorizationCheckBinding } from './contracts';
 import type { AgentRuntime } from './core';
 
 const object = (value: Json | undefined) =>
@@ -100,7 +99,10 @@ export async function authorizationObservation(
   runtime: AgentRuntime,
   scope: StandaloneScope,
   request: ModelRequest,
-  checker: AuthorizationCheckBinding,
+  checker: {
+    visualEvidence?: { contextWindowTokens: number; maxOutputTokens?: number };
+    sessionFallback?: object;
+  },
 ): Promise<ModelRequest> {
   const store = runtime.options.store;
   const target = scope.parentExecutionId

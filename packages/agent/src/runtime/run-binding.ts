@@ -19,9 +19,9 @@ import {
   type RunConfiguration,
   type RunExecutionCheckpoint,
   type RuntimeOptions,
+  rejectRetiredChecker,
   type StepCapabilitiesReader,
   sealSources,
-  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -36,52 +36,58 @@ export async function runLifecycleActions(
   // Pair both business hooks on explicit input. Internal child.start/job.report
   // Runs have observations, but cannot recursively dispatch lifecycle Actions.
   if (origin.kind !== 'run.start' && origin.kind !== 'input.follow_up') return;
-  if (await this.isLegacyInputProcessing(origin, run ?? undefined)) return;
+  if (this.isRetiredInputProcessing(origin, run ?? undefined)) return;
   for (const extension of this.extensions) {
     const prepare = extension.lifecycle?.[hook];
     if (!prepare) continue;
     const commandId = lifecycleActionCommandId(hook, origin.id, extension.id);
-    let command = await this.options.store.getCommand(commandId);
-    if (command && command.status !== 'accepted') continue;
+    const existing = await this.options.store.getCommand(commandId);
+    if (existing && existing.status !== 'accepted') continue;
+    let command: CommandRecord | undefined;
     // Before admission, cancellation still belongs to the original input.
     const releaseOrigin = !this.active.has(origin.id)
       ? this.trackLive(origin, owner, controller)
       : undefined;
     let release: (() => void) | undefined;
     try {
-      if (!command) {
-        const session = await this.options.store.getSession(origin.sessionId);
-        if (!session) throw new AgentError('session_not_found');
-        const selected = await prepare(
-          freeze({
-            command: structuredClone(origin),
-            session: structuredClone(session),
-            run: run ? structuredClone(run) : null,
-          }),
-        );
-        if (!selected) continue;
-        controller.signal.throwIfAborted();
-        const request = {
-          kind: 'extension.invoke' as const,
-          extensionId: extension.id,
-          actionId: selected.actionId,
-          definitionVersion: selected.definitionVersion,
-          input: structuredClone(selected.input),
-        };
-        this.extensionHost.validateAction(request);
-        command = await this.options.store.acceptCommand(
-          {
-            expectedStoreId: origin.originStoreId,
-            sessionId: origin.sessionId,
-            subjectId: origin.subjectId,
-            commandId,
-            request,
-          },
-          hook === 'beforeRun' ? { commandId: origin.id, owner } : undefined,
-        );
-      }
+      // An accepted command can have a caller-chosen ID. Only the hook's exact
+      // selection, checked by Store admission, may run under the original input.
+      const session = await this.options.store.getSession(origin.sessionId);
+      if (!session) throw new AgentError('session_not_found');
+      const selected = await prepare(
+        freeze({
+          command: structuredClone(origin),
+          session: structuredClone(session),
+          run: run ? structuredClone(run) : null,
+        }),
+      );
+      if (!selected) continue;
+      controller.signal.throwIfAborted();
+      const request = {
+        kind: 'extension.invoke' as const,
+        extensionId: extension.id,
+        actionId: selected.actionId,
+        definitionVersion: selected.definitionVersion,
+        input: structuredClone(selected.input),
+      };
+      this.extensionHost.validateAction(request);
+      command = await this.options.store.acceptCommand(
+        {
+          expectedStoreId: origin.originStoreId,
+          sessionId: origin.sessionId,
+          subjectId: origin.subjectId,
+          commandId,
+          request,
+        },
+        hook === 'beforeRun' ? { commandId: origin.id, owner } : undefined,
+      );
+      if (command.status !== 'accepted') continue;
       release = this.trackLive(command, owner, controller);
-      await this.extensionHost.run(command, owner, controller);
+      await this.extensionHost.run(command, owner, controller, undefined, {
+        hook,
+        originCommandId: origin.id,
+        runId: run?.id ?? null,
+      });
     } catch (error) {
       if (command) {
         const current = await this.options.store.getCommand(command.id);
@@ -124,39 +130,23 @@ export async function run(
   let dispose: (() => Promise<void>) | undefined;
   let run: RunRecord;
   let preparationResources: RunConfiguration | undefined;
-  let continuationRun: RunRecord | null = null;
   try {
-    if (await this.isLegacyInputProcessing(command))
-      throw new AgentError('input_processing_removed');
-    const queued = command.receipt as { decisionCommandId?: string } | null;
-    if (queued?.decisionCommandId) {
-      const decision = await this.options.store.getCommand(queued.decisionCommandId);
-      const fact = decision?.receipt as {
-        businessCommandId?: string;
-        continuationRunId?: string | null;
-        configuration?: Json;
-      } | null;
-      if (
-        decision?.kind !== 'human.input.decision' ||
-        decision.sessionId !== command.sessionId ||
-        decision.subjectId !== command.subjectId ||
-        fact?.businessCommandId !== command.id
-      )
-        throw new AgentError('input_proposal_unverifiable');
-      if (fact.continuationRunId) {
-        continuationRun = await this.options.store.getRun(fact.continuationRunId);
-        if (
-          !continuationRun ||
-          continuationRun.originStoreId !== command.originStoreId ||
-          continuationRun.sessionId !== command.sessionId ||
-          continuationRun.rootWorkCommandId !== command.rootWorkCommandId ||
-          continuationRun.rootWorkSeq !== command.rootWorkSeq ||
-          canonicalJson(continuationRun.configuration) !== canonicalJson(fact.configuration!)
-        )
-          throw new AgentError('work_configuration_unverifiable');
-      }
-    }
+    if (this.isRetiredInputProcessing(command)) throw new AgentError('input_processing_removed');
     await this.runLifecycleActions('beforeRun', command, owner, null);
+    // An empty reset has no model surface. The Store verifies and settles it
+    // in the admission transaction before a provider or workspace is opened.
+    if (
+      command.kind === 'context.compression.reset' &&
+      (command.request as { expectedCompressionId?: string | null }).expectedCompressionId === null
+    ) {
+      await this.options.store.startRun({
+        expectedStoreId: command.originStoreId,
+        owner,
+        commandId: command.id,
+        configuration: null,
+      });
+      return;
+    }
     let snapshot: Json = null;
     if (
       (command.kind === 'run.start' || command.kind === 'input.follow_up') &&
@@ -170,65 +160,18 @@ export async function run(
       !this.supportsExtensionInputs
     )
       throw new AgentError('extension_inputs_unavailable');
-    if (this.options.resolveRunConfiguration || continuationRun) {
+    if (this.options.resolveRunConfiguration) {
       const session = await this.options.store.getSession(command.sessionId);
       if (!session) throw new AgentError('session_not_found');
       const workspace = await this.options.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new AgentError('workspace_not_found');
-      const retained = continuationRun && this.runBindingLeases.get(continuationRun.id);
-      const manifest = continuationRun?.configuration as
-        | { modelId?: string; snapshot?: Json; tools?: { id: string }[] }
-        | undefined;
-      let resolved: RunConfiguration;
-      if (retained && manifest) {
-        resolved = {
-          ...retained.binding,
-          snapshot: manifest.snapshot ?? null,
-          toolIds: manifest.tools?.map((tool) => tool.id) ?? [],
-          extensions: retained.binding.extensions?.filter(
-            (extension) => !this.extensions.some((base) => base.id === extension.id),
-          ),
-          dispose: retained.retain(),
-        };
-      } else if (continuationRun && this.options.resolveRecoveryRunConfiguration) {
-        const original = await this.options.store.getCommand(continuationRun.originCommandId);
-        if (!original) throw new AgentError('work_configuration_unverifiable');
-        const signal = new AbortController().signal;
-        resolved = await this.resolvePreparation(() =>
-          this.options.resolveRecoveryRunConfiguration!({
-            command: original,
-            run: continuationRun!,
-            session,
-            workspace,
-            signal,
-          }),
-        );
-      } else if (continuationRun && this.options.resolveRunConfiguration) {
-        throw new AgentError('work_configuration_unverifiable');
-      } else if (continuationRun && manifest) {
-        resolved = {
-          model,
-          modelId: manifest.modelId ?? modelId,
-          snapshot: manifest.snapshot ?? null,
-          toolIds: manifest.tools?.map((tool) => tool.id) ?? [],
-          extensions: bindings.extensions.filter(
-            (extension) => !this.extensions.some((base) => base.id === extension.id),
-          ),
-          afterTurn,
-          permissions,
-          sources,
-          conditions,
-          initializeRequirements,
-          compressor,
-        };
-      } else
-        resolved = await this.resolvePreparation(() =>
-          this.options.resolveRunConfiguration!({
-            command: structuredClone(command),
-            session,
-            workspace,
-          }),
-        );
+      const resolved = await this.resolvePreparation(() =>
+        this.options.resolveRunConfiguration!({
+          command: structuredClone(command),
+          session,
+          workspace,
+        }),
+      );
       preparationResources = resolved;
       dispose = this.preparationDisposer(resolved);
       model = resolved.model;
@@ -236,7 +179,7 @@ export async function run(
       maxConcurrentSubagents = resolved.maxConcurrentSubagents;
       sources = resolved.sources;
       permissions = resolved.permissions;
-      validateLegacyChecker(resolved.authorizationCheck);
+      rejectRetiredChecker(resolved);
       conditions = resolved.conditions;
       initializeRequirements = resolved.initializeRequirements ?? initializeRequirements;
       readStepCapabilities = resolved.readStepCapabilities;
@@ -271,9 +214,7 @@ export async function run(
       bindings.extensions,
       permissions,
       bindings.toolBehaviors,
-      this.options.readMaxConcurrentSubagents
-        ? this.sessionChildCapacity(continuationRun)
-        : undefined,
+      this.options.readMaxConcurrentSubagents ? this.captureSessionChildCapacity() : undefined,
     );
     const write = {
       expectedStoreId: command.originStoreId,
@@ -623,7 +564,7 @@ export async function rebuildRunBinding(
       resolved.modelHiddenToolIds,
       resolved.toolBehaviors,
     );
-    validateLegacyChecker(resolved.authorizationCheck);
+    rejectRetiredChecker(resolved);
     const snapshot = resolved.snapshot as Record<string, Json> | null;
     const previous = run.configuration as Record<string, Json>;
     const configuration = this.configurationSnapshot(

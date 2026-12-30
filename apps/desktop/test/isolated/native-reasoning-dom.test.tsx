@@ -52,7 +52,7 @@ const run: NativeRunFact = {
   reason: null,
 };
 
-for (const mode of ['inline', 'artifact', 'legacy-artifact'] as const)
+for (const mode of ['inline', 'artifact'] as const)
   test(`Native reasoning-only ${mode} stays a status and starts streaming only when actual text arrives`, async () => {
     const dom = new JSDOM('<div id="root"></div>', {
       url: 'http://localhost',
@@ -74,7 +74,6 @@ for (const mode of ['inline', 'artifact', 'legacy-artifact'] as const)
     let reads = 0;
     let current: Message = {
       ...thought,
-      ...(mode === 'legacy-artifact' ? { firstOutput: undefined } : {}),
       ...(mode !== 'inline'
         ? {
             outputBody: {
@@ -331,6 +330,11 @@ test('Native phase presentation retains real content, complete history and compr
       outputBody: { ...pendingBody.outputBody, contentBytes: '0' },
     },
     { ...thought, firstOutput: undefined },
+    {
+      ...pendingBody,
+      firstOutput: undefined,
+      outputBody: { ...pendingBody.outputBody, contentBytes: '0' },
+    },
   ];
   const presented = desktopMessages(messages);
   expect(presented.map((message) => message.role)).toEqual(

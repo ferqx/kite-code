@@ -42,7 +42,6 @@ export function hasWorktreeCreation(
   if (!session?.workspace_id) return false;
   const storeId = db.metadata().storeId;
   if (
-    db.hasStartupWorktrees &&
     db.row(
       `SELECT 1 FROM startup_worktree WHERE origin_store_id=? AND workspace_id=? AND state='accepted' AND target_uri=?
    AND json_extract(target_identity_json,'$.dev')=? AND json_extract(target_identity_json,'$.ino')=? LIMIT 1`,

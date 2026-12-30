@@ -285,12 +285,15 @@ test('auth absence, API-key login, and malformed credentials have finite local f
   }
 });
 
-test('legacy ChatGPT auth works and identity survives token rotation while separating account and subject', async () => {
+test('legacy ChatGPT auth is refused and current identity survives token rotation', async () => {
   const f = fixture();
   try {
     const legacy: Record<string, unknown> = auth();
     delete legacy.auth_mode;
     f.setAuth(legacy);
+    expect(f.source.discover()).toBeUndefined();
+    await expect(f.source.binding('unknown')).rejects.toThrow('codex_auth_required');
+    f.setAuth(auth());
     const alias = f.source.discover()!.alias;
     await expect(f.source.binding(alias)).resolves.toBeDefined();
     const rotated = auth();

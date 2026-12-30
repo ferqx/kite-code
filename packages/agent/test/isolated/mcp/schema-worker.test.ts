@@ -1,38 +1,49 @@
 import { expect, test } from 'bun:test';
 import { InMemoryTransport } from '@modelcontextprotocol/client';
-import { McpServer } from '@modelcontextprotocol/server';
-import { z } from 'zod';
 import type { ToolContext } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';
 import { createMcpSchemaValidation } from '../../../src/mcp/schema-validation';
 
 async function fixture(output = false) {
   const [client, peer] = InMemoryTransport.createLinkedPair();
-  const server = new McpServer({ name: 'bounded-schema', version: '1' });
   let calls = 0;
-  server.registerTool(
-    'bounded',
-    {
-      inputSchema: z.object({ text: output ? z.string() : z.string().regex(/^(a+)+$/) }),
-      ...(output ? { outputSchema: z.object({ text: z.string().regex(/^(a+)+$/) }) } : {}),
-    },
-    async () => {
-      calls++;
-      return {
-        content: [{ type: 'text' as const, text: 'owned response' }],
-        ...(output ? { structuredContent: { text: `${'a'.repeat(26)}!` } } : {}),
-      };
-    },
-  );
-  if (output)
-    server.server.setRequestHandler('tools/call', async () => {
-      calls++;
-      return {
-        content: [{ type: 'text', text: 'owned response' }],
-        structuredContent: { text: `${'a'.repeat(26)}!` },
-      };
+  const schema = (pattern: boolean) => ({
+    type: 'object',
+    properties: { text: { type: 'string', ...(pattern ? { pattern: '^(a+)+$' } : {}) } },
+    required: ['text'],
+    additionalProperties: false,
+  });
+  const list = () => ({
+    tools: [
+      {
+        name: 'bounded',
+        inputSchema: schema(!output),
+        ...(output ? { outputSchema: schema(true) } : {}),
+      },
+    ],
+  });
+  const invoke = () => {
+    calls++;
+    return {
+      content: [{ type: 'text', text: 'owned response' }],
+      ...(output ? { structuredContent: { text: 'a'.repeat(26) + '!' } } : {}),
+    };
+  };
+  peer.onmessage = (message) => {
+    if (!('method' in message) || !('id' in message)) return;
+    const payload =
+      message.method === 'server/discover'
+        ? { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } }
+        : message.method === 'tools/list'
+          ? list()
+          : invoke();
+    void peer.send({
+      jsonrpc: '2.0',
+      id: message.id!,
+      result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...payload },
     });
-  await server.connect(peer);
+  };
+  await peer.start();
   const adapter = createMcpAdapter({
     id: 'bounded',
     transport: { type: 'http', url: 'http://unused.invalid/mcp' },
@@ -48,7 +59,7 @@ async function fixture(output = false) {
     async close() {
       await scope.release();
       await adapter.close();
-      await server.close();
+      await peer.close();
     },
   };
 }
@@ -318,9 +329,9 @@ test('schema-valid falsy structured output survives, while missing or invalid ou
   peer.onmessage = (message) => {
     if (!('method' in message) || !('id' in message)) return;
     let result: Record<string, unknown>;
-    if (message.method === 'initialize')
+    if (message.method === 'server/discover')
       result = {
-        protocolVersion: '2025-11-25',
+        supportedVersions: ['2026-07-28'],
         capabilities: { tools: {} },
         serverInfo: { name: 'scalars', version: '1' },
       };
@@ -345,7 +356,11 @@ test('schema-valid falsy structured output survives, while missing or invalid ou
       const value = values[calls++];
       result = { content: [], ...(value === undefined ? {} : { structuredContent: value }) };
     } else throw Error('unexpected_rpc');
-    void peer.send({ jsonrpc: '2.0', id: message.id!, result });
+    void peer.send({
+      jsonrpc: '2.0',
+      id: message.id!,
+      result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+    });
   };
   await peer.start();
   const adapter = createMcpAdapter({

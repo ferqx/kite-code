@@ -53,7 +53,6 @@ async function fixture() {
       user,
       JSON.stringify({
         agent: {
-          model: 'local:fixed',
           ...(include ? { tools: { mode: 'selected', include } } : {}),
         },
         providers: {

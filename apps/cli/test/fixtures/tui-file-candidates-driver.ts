@@ -74,6 +74,9 @@ const erase = async (text: string) => {
   for (const _character of Array.from(text)) await key('\x1b[3~');
 };
 try {
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run');
   servicePid = Number(readFileSync(servicePidPath, 'utf8'));
   assert.ok(Number.isSafeInteger(servicePid) && servicePid > 0);

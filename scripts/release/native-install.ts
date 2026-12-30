@@ -150,25 +150,9 @@ function active(root: string) {
     fail('active_invalid');
   return { current: lines[0]!, previous: lines[1] || null };
 }
-function legacyLauncher(name: 'desktop' | 'cli' | 'tui') {
-  const electron = nativeBundleEntries(process.platform).electron;
-  return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo native_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\n${name === 'desktop' ? `exec "$root/releases/$candidate/${electron}" "$root/releases/$candidate/app" "$@"` : `exec "$root/releases/$candidate/terminal/runtime/bun" "$root/releases/$candidate/terminal/entrypoints/native-${name}.js" "$@"`}\n`;
-}
-function transitionalLauncher(name: 'desktop' | 'cli' | 'tui') {
-  const program = legacyLauncher(name);
-  if (name === 'desktop') return program;
-  return program.replace(
-    'exec "$root/releases/$candidate/terminal/runtime/bun"',
-    `launch="$root/releases/$candidate/terminal/entrypoints/launch-native-${name}.sh"\nif [ -x "$launch" ]; then exec "$launch" "$@"; fi\nexec "$root/releases/$candidate/terminal/runtime/bun"`,
-  );
-}
 function launcher(name: 'desktop' | 'cli' | 'tui' = 'desktop') {
-  const program = legacyLauncher(name);
-  if (name === 'desktop') return program;
-  return program.replace(
-    `exec "$root/releases/$candidate/terminal/runtime/bun" "$root/releases/$candidate/terminal/entrypoints/native-${name}.js" "$@"`,
-    `launch="$root/releases/$candidate/terminal/entrypoints/launch-native-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"`,
-  );
+  const electron = nativeBundleEntries(process.platform).electron;
+  return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo native_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\n${name === 'desktop' ? `exec "$root/releases/$candidate/${electron}" "$root/releases/$candidate/app" "$@"` : `launch="$root/releases/$candidate/terminal/entrypoints/launch-native-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"`}\n`;
 }
 const terminalLaunchers = [
   ['kite', 'cli'],
@@ -181,8 +165,7 @@ function addTerminalLaunchers(root: string) {
     if (present(path)) {
       const observed = text(path);
       if (observed === program) continue;
-      if (![transitionalLauncher(name), legacyLauncher(name)].includes(observed))
-        fail('launcher_changed');
+      fail('launcher_changed');
     }
     durable(path, program, 0o755);
   }
@@ -234,12 +217,7 @@ function inventory(root: string, verifyContent = true) {
   for (const [file, name] of launchers) {
     if (!bin.includes(file)) continue;
     regular(join(root, 'bin', file), 0o755);
-    if (
-      ![launcher(name), transitionalLauncher(name), legacyLauncher(name)].includes(
-        text(join(root, 'bin', file)),
-      )
-    )
-      fail('launcher_changed');
+    if (text(join(root, 'bin', file)) !== launcher(name)) fail('launcher_changed');
   }
   directory(join(root, 'releases'));
   const entries = readdirSync(join(root, 'releases'));

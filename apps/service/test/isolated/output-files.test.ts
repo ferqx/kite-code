@@ -428,14 +428,24 @@ async function verifyOutputFiles(
       const file = await client.resolveOutputFile(target);
       expect(generated.reference.hash).toBe(file.reference.hash);
       expect(generated.reference.scope.id).not.toBe(file.reference.scope.id);
-      // Invalidate only the derived index in this disposable profile. The
-      // original records must produce the same two disjoint pages on a cold read.
+      // Missing derived metadata can be projected from current deliveries.
+      // An unsupported index version must be rejected and preserved.
       const database = new Database(paths.databasePath);
       try {
+        const state = "scope_id='s' AND key='output-index/state'";
         const invalidated = database.run(
-          "UPDATE extension_record SET content_version=99 WHERE scope_id='s' AND key='output-index/state'",
+          `UPDATE extension_record SET content_version=99 WHERE ${state}`,
         );
         expect(invalidated.changes).toBe(1);
+        for (const generatedImagesOnly of [false, true]) {
+          await expect(
+            client.queryOutputFiles({ scope, generatedImagesOnly, limit: 1 }),
+          ).rejects.toMatchObject({ code: 'output_index_unsupported' });
+        }
+        expect(
+          database.query(`SELECT content_version FROM extension_record WHERE ${state}`).get(),
+        ).toEqual({ content_version: 99 });
+        expect(database.run(`DELETE FROM extension_record WHERE ${state}`).changes).toBe(1);
       } finally {
         database.close();
       }

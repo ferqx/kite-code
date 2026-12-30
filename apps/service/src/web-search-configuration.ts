@@ -355,7 +355,7 @@ export function automaticWebSearchConfiguration(
   const settings = webSearchPreference(user);
   const choices = directChoices(user, userConnections(user));
   const all = [...choices.values()];
-  // Only the historic DeepSeek fallback can apply to a different Chat Completions provider.
+  // Only DeepSeek search can serve a different Chat Completions provider.
   const deepSeek = all.filter((entry) => entry.adapter === 'deepseek-search');
   const selected =
     deepSeek.find((entry) => entry.id === preferredProviderAlias) ??

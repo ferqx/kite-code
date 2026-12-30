@@ -35,8 +35,8 @@ export function createWebFetchConfiguration(options: WebFetchConfigurationOption
   });
   const extension = factory.extension;
   const ownExtensions = new WeakSet([extension]);
-  const bind = (batchEnabled = true) => {
-    const bound = factory.bind(batchEnabled);
+  const bind = () => {
+    const bound = factory.bind();
     ownExtensions.add(bound.extension);
     return bound;
   };
@@ -56,7 +56,8 @@ export function createWebFetchConfiguration(options: WebFetchConfigurationOption
       ),
     },
   ];
-  const legacySnapshot = {
+  const snapshot = {
+    batch: webFetchBatchLimits,
     definition: { id: 'web_fetch', version: '1' },
     policy,
     parsingBytes: 5_000_000,
@@ -64,7 +65,6 @@ export function createWebFetchConfiguration(options: WebFetchConfigurationOption
     completeByDefault: true,
     defaultTimeoutMs: factory.defaultTimeoutMs,
     initialResolutionReuse: !options.unavailableReason,
-    // Keep legacy custom-host snapshots stable when no transport was selected.
     ...(options.network.proxy ||
     options.network.dnsOverHttps ||
     options.network.recoverFakeIp ||
@@ -92,7 +92,6 @@ export function createWebFetchConfiguration(options: WebFetchConfigurationOption
         }
       : {}),
   };
-  const snapshot = { ...legacySnapshot, batch: webFetchBatchLimits };
   return {
     extension,
     bind,
@@ -107,6 +106,5 @@ export function createWebFetchConfiguration(options: WebFetchConfigurationOption
         ? [createWebFetchToolBehavior(definition, snapshot as unknown as Json, policy)]
         : [];
     },
-    snapshotFor: (batchEnabled: boolean) => (batchEnabled ? snapshot : legacySnapshot),
   };
 }

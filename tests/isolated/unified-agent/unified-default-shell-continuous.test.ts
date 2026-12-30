@@ -11,10 +11,10 @@ import { join } from 'node:path';
 import { shellProcessEvidenceEnded } from '@kite-ai/agent/jobs/shell';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { resolveModelTransport } from '../../../apps/service/src/model-transport';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import type { ContinuousEvidence } from '../../../scripts/runtime/unified-soak-continuous';
 import { verifyContinuousEvidence } from '../../../scripts/runtime/unified-soak-continuous';
 import { verifyPairedServiceResources } from '../../../scripts/runtime/unified-soak-service-resources';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { loopbackModelEnvironment } from '../../fixtures/loopback-model-environment';
 import { temporaryDirectory } from '../../fixtures/test-filesystem';
 
@@ -50,7 +50,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
   'two default packaged Services run twenty original Sessions with real Files, child Agents and Shell work; cold facts cannot qualify padded elapsed time',
   async () => {
     const root = realpathSync.native(temporaryDirectory('kite-default-shell-continuous-'));
-    const candidate = await buildTerminalBundle({ destination: join(root, 'candidate') });
+    const candidate = await testTerminalBundle(root, join(root, 'candidate'));
     symlinkSync(join(candidate.root, 'node_modules'), join(root, 'node_modules'), 'dir');
     const workload = join(root, 'workload'),
       result = join(root, 'evidence.json');

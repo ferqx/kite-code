@@ -31,14 +31,19 @@ test('built Service and actual PTY permission controls preserve exact grants and
   privateDirectory(workspace);
   privateDirectory(profile.profilePath);
   let calls = 0,
-    reviewCalls = 0;
+    reviewCalls = 0,
+    effectCalls = 0;
   let passed = false;
   let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
   let observer: Database | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    async fetch(request) {
+    async fetch(request): Promise<Response> {
+      if (new URL(request.url).pathname === '/effect') {
+        effectCalls++;
+        return new Response('owned\n');
+      }
       const body = (await request.json()) as {
         messages: { role: string; content: string; tool_call_id?: string }[];
       };
@@ -106,11 +111,20 @@ test('built Service and actual PTY permission controls preserve exact grants and
               "SELECT result_json FROM execution WHERE session_id='a' AND kind='tool' AND call_id=?",
             )
             .all(receipt.tool_call_id ?? '') as { result_json: string }[];
-          if (
-            originals.length !== 1 ||
-            JSON.parse(originals[0]!.result_json).content !== receipt.content
-          )
-            throw Error('permission_fixture_original_receipt_mismatch');
+          expect(originals).toHaveLength(1);
+          const original = JSON.parse(originals[0]!.result_json);
+          const { guidance, ...presented } = JSON.parse(receipt.content);
+          expect(presented).toEqual(JSON.parse(original.content));
+          if (guidance !== undefined) {
+            expect(guidance).toBe(
+              'The command succeeded and all retained output has been delivered. Continue without polling this session.',
+            );
+            expect(presented).toMatchObject({
+              terminal: true,
+              status: 'succeeded',
+              has_more: false,
+            });
+          }
         }
       }
       const call =
@@ -118,7 +132,9 @@ test('built Service and actual PTY permission controls preserve exact grants and
           ? {
               name: 'exec_command',
               input: {
-                cmd: "printf 'owned\\n' >> effects",
+                // Workspace-only writes are allowed in accept_edits. Request network access
+                // against a fixture endpoint so the exact same command needs approval.
+                cmd: `curl -fsS ${provider.url.href}effect >> effects`,
               },
             }
           : observed?.status !== 'succeeded'
@@ -309,6 +325,7 @@ test('built Service and actual PTY permission controls preserve exact grants and
     }
 
     expect(readFileSync(join(workspace, 'effects'), 'utf8')).toBe('owned\nowned\nowned\n');
+    expect(effectCalls).toBe(3);
     expect(calls).toBe(10);
     expect(reviewCalls).toBe(0);
     const db = new Database(profile.databasePath, { readonly: true });

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../service/src/user-configuration';
 import { run } from '../../src';
 import { compileFileRecoveryTUI } from '../fixtures/file-recovery-profile';
 import { planningProfile } from '../fixtures/planning-profile';
@@ -19,9 +20,8 @@ async function initializePlanningHost(
   writeFileSync(
     configPath,
     JSON.stringify({
-      agent: {
-        model: 'fixed:fixed',
-      },
+      ui: { language: 'en-US' },
+      agent: {},
       providers: {
         fixed: {
           type: 'openai-compatible',
@@ -305,6 +305,7 @@ for (const entrance of [
           row.body?.kind === (entrance === 'active-queued' ? 'input.follow_up' : 'run.start'),
       );
       expect(starts).toHaveLength(1);
+      expect(starts[0].body.modelId).toBe(routeId('fixed', 'fixed'));
       if (entrance === 'active-queued') {
         expect(starts[0].body.extensionInputs).toBeUndefined();
         expect(starts[0].body.content).toBe('original parent task');
@@ -479,6 +480,7 @@ for (const entrance of [
           expect(JSON.parse(publicWork.request_json)).toEqual({
             kind: 'input.follow_up',
             content: work[0].body.content,
+            modelId: routeId('fixed', 'fixed'),
             afterRunId: work[0].body.afterRunId,
             contextSelectionId: work[0].body.contextSelectionId,
             extensionInputs: work[0].body.extensionInputs,
@@ -707,6 +709,7 @@ test('CLI default Planning reads the complete original body then deny returns ca
         expectedStoreId: storeId,
         commandId: 'cli-plan-deny',
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         content: 'Plan this task, then wait for my explicit review.',
         extensionInputs: [
           { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },

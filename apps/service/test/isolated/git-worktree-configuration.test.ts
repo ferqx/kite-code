@@ -21,7 +21,6 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
-import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -45,7 +44,7 @@ function git(cwd: string, ...args: string[]) {
   return result.stdout.toString().trim();
 }
 native(
-  'only git.worktree reaches real Shell Jobs for list/create/remove with original cwd and replay protection',
+  'only git.worktree reaches real Shell Jobs for create and exit preserves the checkout across replays',
   async () => {
     const root = persistentWorktreeDirectory('kite-service-worktree-');
     const source = join(root, 'source'),
@@ -81,12 +80,8 @@ native(
         new_branch: 'fixture-branch',
         filesystem: 'full_access',
       },
+      exit: { action: 'exit' },
       remove: {
-        action: 'remove',
-        path: target,
-        filesystem: 'full_access',
-      },
-      replay: {
         action: 'remove',
         path: target,
         filesystem: 'full_access',
@@ -212,7 +207,6 @@ native(
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       runtime = createRuntime({
         ...host,
-        resolveRunConfiguration: legacyWorktreeModel(host.resolveRunConfiguration!),
         permissions: host.permissions!,
         store,
         artifacts: createArtifactStore({ profile, store }),
@@ -245,7 +239,15 @@ native(
         mode: 'full',
         trusted: true,
       });
-      const results = [];
+      const work = (action: string) => ({
+        ...base,
+        commandId: action,
+        request: {
+          kind: 'run.start' as const,
+          modelId: routeId('fixed', 'fixed'),
+          content: `新任务：${action}`,
+        },
+      });
       const publicProfile = {
         dataRoot: profile.dataRoot,
         name: profile.profile,
@@ -264,18 +266,10 @@ native(
         expected: { profile: publicProfile, apiMajor: 1, requiredCapabilities: ['sessions'] },
       });
       await directoryClient.connect();
-      for (const action of ['list', 'scopeDenied', 'create', 'remove']) {
+      for (const action of ['list', 'scopeDenied', 'create', 'exit', 'remove', 'observe']) {
         let after = (await store.getMetadata()).lastChangeCursor;
         const timeline: ChangeEvent[] = [];
-        await runtime.submitCommand({
-          ...base,
-          commandId: action,
-          request: {
-            kind: 'run.start',
-            modelId: routeId('fixed', 'fixed'),
-            content: `新任务：${action}`,
-          },
-        });
+        await runtime.submitCommand(work(action));
         let settled = false;
         const waiting = runtime.waitForCommand(action, { timeoutMs: 20000 }).finally(() => {
           settled = true;
@@ -293,9 +287,9 @@ native(
         const tool = executions
           .filter((execution) => execution.definitionId === 'git.worktree')
           .at(-1)!;
-        results.push(tool.result);
+        expect(tool.originCommandId).toBe(action);
         await verifyWorktreeExecutionEvidence(store, 's', consumedToolContents);
-        if (action === 'list') {
+        if (action === 'create') {
           // Corrupt reads of this original completed operation; never start replacement Jobs.
           const originalStore = store;
           const originalReads = {
@@ -391,14 +385,27 @@ native(
           ).toBeUndefined();
           continue;
         }
-        expect(tool.result, JSON.stringify({ action, result: tool.result })).toMatchObject({
-          outcome: 'succeeded',
-          details: { cwdChanged: false },
-        });
+        if (action === 'create') {
+          expect(jobs).toHaveLength(2);
+          expect(tool.result).toMatchObject({
+            outcome: 'succeeded',
+            details: { action: 'create', cwdChanged: true, activationStatus: 'activated' },
+          });
+          const ref = (tool.result as { details: { operation_ref: string } }).details.operation_ref;
+          expect(ref).toHaveLength(26);
+          requests.observe = { action: 'observe', operation_ref: ref };
+        } else {
+          expect(jobs).toHaveLength(0);
+          expect(tool.result).toMatchObject(
+            action === 'exit'
+              ? { outcome: 'succeeded', details: { action: 'exit', cwdChanged: true } }
+              : { outcome: 'failed', details: { code: 'invalid_tool_arguments' } },
+          );
+        }
         expect((await runtime.getWorkspace('source'))?.rootUri).toBe(pathToFileURL(source).href);
         expect(git(source, 'rev-parse', 'HEAD')).toBe(head);
         expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('local unstaged source\n');
-        if (action === 'create') {
+        if (action !== 'list') {
           expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
           expect(git(target, 'symbolic-ref', 'HEAD')).toBe('refs/heads/fixture-branch');
           expect(readFileSync(join(target, 'tracked.txt'), 'utf8')).toBe('committed\n');
@@ -406,64 +413,19 @@ native(
         expect(
           (await directoryClient.listAllSessionDirectory()).find((item) => item.session.id === 's')
             ?.activity?.hasCreatedWorktree,
-        ).toBe(action === 'create' || action === 'remove' ? true : undefined);
+        ).toBe(action === 'list' ? undefined : true);
       }
-      expect(results).toHaveLength(4);
-      requests.observeList = {
-        action: 'observe',
-        operation_ref: (results[0] as { details: { operation_ref: string } }).details.operation_ref,
-      };
-      await runtime.submitCommand({
-        ...base,
-        commandId: 'observe-list',
-        request: {
-          kind: 'run.start',
-          modelId: routeId('fixed', 'fixed'),
-          content: '新任务：observeList',
-        },
-      });
-      expect((await runtime.waitForCommand('observe-list', { timeoutMs: 20000 })).status).toBe(
-        'applied',
-      );
-      const observedList = (await store.listExecutions('s')).find(
-        (row) => row.definitionId === 'git.worktree' && row.originCommandId === 'observe-list',
-      );
-      expect(observedList?.result).toMatchObject({
-        outcome: 'succeeded',
-        details: {
-          action: 'observe',
-          phase: 'completed',
-          original_result: { outcome: 'succeeded', details: { action: 'list' } },
-          jobs: [{ phase: 'query', execution: { status: 'succeeded' } }],
-        },
-      });
-      expect(existsSync(target)).toBe(false);
-      expect(git(source, 'rev-parse', 'fixture-branch')).toBe(head);
-      // Same-path replacement is a new entity. Observation must never dispatch another removal.
-      requests.replay = {
-        action: 'observe',
-        operation_ref: (results.at(-1) as { details: { operation_ref: string } }).details
-          .operation_ref,
-      };
-      expect((requests.replay as { operation_ref: string }).operation_ref.length).toBe(26);
-      git(source, 'worktree', 'add', '--detach', target, head);
-      await runtime.submitCommand({
-        ...base,
-        commandId: 'replay',
-        request: {
-          kind: 'run.start',
-          modelId: routeId('fixed', 'fixed'),
-          content: '新任务：replay',
-        },
-      });
-      expect((await runtime.waitForCommand('replay', { timeoutMs: 20000 })).status).toBe('applied');
+      const saved = await store.listExecutions('s');
+      const modelCalls = requestTools.length;
+      await runtime.submitCommand(work('create'));
+      expect((await runtime.waitForCommand('create', { timeoutMs: 20000 })).status).toBe('applied');
       const executions = await store.listExecutions('s');
-      expect(
-        executions.filter((row) => row.definitionId === 'git.worktree').at(-1)?.result,
-      ).toMatchObject({ outcome: 'succeeded', details: { action: 'observe', phase: 'completed' } });
+      expect(executions).toEqual(saved);
+      expect(requestTools).toHaveLength(modelCalls);
       expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+      expect(git(source, 'rev-parse', 'fixture-branch')).toBe(head);
       await verifyWorktreeExecutionEvidence(store, 's', consumedToolContents);
-      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(5);
+      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(2);
       expect(
         requestTools.every(
           (names) => names.includes('git_worktree') && !names.includes('exec_command'),

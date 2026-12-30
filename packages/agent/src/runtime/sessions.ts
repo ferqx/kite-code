@@ -283,7 +283,11 @@ export function listSessions(this: AgentRuntime, options?: Parameters<Store['lis
 }
 
 export async function getCommand(this: AgentRuntime, id: string, mode?: 'wait') {
-  const command = await this.options.store.getCommand(id, mode);
+  // A verified live stop can queue behind another control during recovery.
+  const command = await this.options.store.getCommand(
+    id,
+    this.liveControlCommands.get(id)?.revocation ? undefined : mode,
+  );
   const dispatchFailure =
     command?.status === 'accepted' ? this.dispatchFailures.get(command.sessionId) : undefined;
   return command && dispatchFailure ? { ...command, dispatchFailure } : command;
@@ -345,7 +349,6 @@ export async function listMessages(
 export {
   listMessageChanges,
   publicAgentMailMessage,
-  publicHumanInputMessage,
   publicMessage,
   readConversationWindow,
 } from './conversation-observation';
@@ -389,16 +392,9 @@ export async function getView(
       original,
       observedProgress ?? this.compressionProgress.get(id),
     );
-  const executions = new Map(original.executions.map((execution) => [execution.id, execution]));
   const view = {
     ...original,
-    messages: await Promise.all(
-      original.messages.map((message) => {
-        const execution =
-          message.sourceIds?.length === 1 ? executions.get(message.sourceIds[0]!) : undefined;
-        return this.publicMessage(message, execution);
-      }),
-    ),
+    messages: await Promise.all(original.messages.map((message) => this.publicMessage(message))),
   };
   return this.withCompressionProgress(view, observedProgress ?? this.compressionProgress.get(id));
 }

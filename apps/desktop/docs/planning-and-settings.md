@@ -464,7 +464,7 @@ Windows Chrome 的隔离 renderer 逐步核对了键盘和鼠标触发、延迟�
 
 View 补入压缩状态时，仅对新增压缩事实按其物理序号定位；已有完整历史保持自己的投影顺序，不能再次全量按物理序号排序。旧已验证输入替代消息仍在原输入位置，原 identity／seq／附件不改写。压缩定位回归核原序、插入、终态更新和重复 View 去重；原 Native 新会话整例另保热接管与冷挂载的先输入后回复顺序。
 
-Native 的 [消息投影](../src/native-presentation.ts)将准确 `firstOutput: reasoning`、未完成且当前无正文的 Message 映射为隐藏的 thinking 标记，只驱动顶部状态。长思考还要求原 `outputBody.contentBytes` 为零；旧记录缺首频道时，仅凭明确的 reasoning 字节与零 Tool calls 兼容。非空正文、空白正文或完整正文计数大于零立即保留 assistant；不支持的格式／读取仍保原提示，压缩状态优先。`firstOutput` 是首频道，不能作为永久隐藏回复的状态。共享 Conversation 在宿主 renderer 之前排除思考和结构标记，并保留准确轮次状态位置，不生成空的过程展开入口。[Native DOM](../test/isolated/native-reasoning-dom.test.tsx)覆盖内联／Artifact／旧元数据及正文切换；[普通 Electron](../test/isolated/native-reasoning-render-electron.test.ts)沿实际本机 Compatible SSE、Service、Core、SQLite 和 Native 窗口，经过带正文与纯工具调用的三次 Model，产生短思考、超过内联预算的长思考、正式阶段说明、同批及后续共三次真实文件读取及最终正文；测试持有真实 Tool Execution 元数据 GET 的响应，消息和模型继续推进；MutationObserver 和逐帧观察核对元数据未到及就绪后均无自动原结果 JSON、私有思考不进入消息 DOM、活动聚合默认收起且不随随后模型输出展开、终态交接不绘制已关闭的旧过程、手动折叠仍有动画。最终资格仍等待原 Run 完成，会话往返与页面重新打开只读原历史。该窗口使用普通关闭诊断的构建，不调用远程模型，不代证其他平台或全部 Provider 行为。
+Native 的 [消息投影](../src/native-presentation.ts)将准确 `firstOutput: reasoning`、未完成且当前无正文的 Message 映射为隐藏的 thinking 标记，只驱动顶部状态。长思考还要求原 `outputBody.contentBytes` 为零；缺少首频道时不依据字节数推断思考。非空正文、空白正文或完整正文计数大于零立即保留 assistant；不支持的格式／读取仍保原提示，压缩状态优先。`firstOutput` 是首频道，不能作为永久隐藏回复的状态。共享 Conversation 在宿主 renderer 之前排除思考和结构标记，并保留准确轮次状态位置，不生成空的过程展开入口。[Native DOM](../test/isolated/native-reasoning-dom.test.tsx)覆盖内联／Artifact／缺少首频道及正文切换；[普通 Electron](../test/isolated/native-reasoning-render-electron.test.ts)沿实际本机 Compatible SSE、Service、Core、SQLite 和 Native 窗口，经过带正文与纯工具调用的三次 Model，产生短思考、超过内联预算的长思考、正式阶段说明、同批及后续共三次真实文件读取及最终正文；测试持有真实 Tool Execution 元数据 GET 的响应，消息和模型继续推进；MutationObserver 和逐帧观察核对元数据未到及就绪后均无自动原结果 JSON、私有思考不进入消息 DOM、活动聚合默认收起且不随随后模型输出展开、终态交接不绘制已关闭的旧过程、手动折叠仍有动画。最终资格仍等待原 Run 完成，会话往返与页面重新打开只读原历史。该窗口使用普通关闭诊断的构建，不调用远程模型，不代证其他平台或全部 Provider 行为。
 
 “查询原压缩命令与执行”先读取保存意图的原 Command。有 Run receipt 时保留实际 View 的 Store／Session／root 准入，再沿公共 `getRun` 读取准确原 Run，并核 Run ID、originStoreId、sessionId、originCommandId。原 Run 离开 View 的近期 200 条终态范围后仍能核实。读取或身份校验失败保留已确认的 submission，并另报本次查询失败。accepted 与实际 Run 状态分别展示，查询只读。Windows 上的长历史回归通过 IPC 解码、NativeCaller、实际 HTTP／SQLite 和固定模型提交快捷压缩。在 201 个后续 Run 后，通过 Context 按钮只读核实原 Command、Run、Model 和历史。Electron 安装版保留独立验证范围。 [Main 意图回归](../test/native-compression.test.ts) · [长历史回归](../test/isolated/native-compression-history.test.tsx)
 
@@ -496,7 +496,7 @@ Native 的 [消息投影](../src/native-presentation.ts)将准确 `firstOutput: 
 
 同一窗口切回会话或关闭设置时，Renderer 可以用已发布的完整快照申请接续。只有 [Main](../electron/message-history-resume.ts) 持有相同 generation、Store、工作区、Session、epoch 和正文格式的完整读数，且已核实新选择和新 View 游标，才从持久变更恢复。Main 同步重建原消息读取所需的身份，Renderer 按 ID 合入更新和移除，保留未变对象。Main 最多保留 12 项、估算合计 16 MiB、单项 4 MiB，增量请求和响应都有预算。任一方缺少完整依据、变更过密或超预算时回到原分页读取。设置覆盖期间只保留新正文通知的目标游标，返回后追至最新覆盖范围。任务执行、回执和权限核实继续由原 owner 负责。[真实 HTTP 回归](../test/isolated/native-history-incremental-http.test.ts)
 
-Service声明`message_changes`时，同一连续scope随后调用[Client](../../../packages/client/README.md#消息历史增量)读取持久变更。`historyCursor`只来自同View的`snapshotCursor`；正文SSE只提供可能领先View的`historyTargetCursor`唤醒，不能作为基线或ACK。增量首页面从Store取得序号上界，后页固定该上界；同一`seq`的正文追加、旧输入替换标记、压缩和子结果等依赖投影均按原消息ID合并。每个最多200事件的批次完成全部候选页面后才原子发布及推进变更游标，失败不提交半批；未变化对象保原引用，普通增量不进入history loading，也不增加发送前全量重读。缺少能力的旧Service沿完整扫描兼容路径。Main保留每页预算、准入和late隔离，纯正文事件不再触发View GET；Run、执行与权限元数据继续独立刷新，外来名称及历史回收事件可唤起关联正文。实际失败撤销准入；replay失效则刷新View和epoch，重新完整校准。取舍见[持久历史游标](../../../.agents/notes/implemented/architecture/2026-10-24-native-history-change-cursor.md)。
+Service声明`message_changes`时，同一连续scope随后调用[Client](../../../packages/client/README.md#消息历史增量)读取持久变更。`historyCursor`只来自同View的`snapshotCursor`；正文SSE只提供可能领先View的`historyTargetCursor`唤醒，不能作为基线或ACK。增量首页面从Store取得序号上界，后页固定该上界；同一`seq`的正文追加、旧输入替换标记、压缩和子结果等依赖投影均按原消息ID合并。每个最多200事件的批次完成全部候选页面后才原子发布及推进变更游标，失败不提交半批；未变化对象保原引用，普通增量不进入history loading，也不增加发送前全量重读。当前服务未提供窗口能力时使用完整分页读取。Main保留每页预算、准入和late隔离，纯正文事件不再触发View GET；Run、执行与权限元数据继续独立刷新，外来名称及历史回收事件可唤起关联正文。实际失败撤销准入；replay失效则刷新View和epoch，重新完整校准。取舍见[持久历史游标](../../../.agents/notes/implemented/architecture/2026-10-24-native-history-change-cursor.md)。
 
 [inactive cache](../src/native-history-cache.ts)仅保存非当前数据，最多12项、64MiB保守载荷估算、单项16MiB；命中通过 take 转交活动视图，离开时重新入队，空历史可缓存，超预算历史仍可完整阅读但离开后不保留。generation 改变清空旧正文与缓存；history epoch 改变仍清非当前缓存，同一 generation／Store／Session 已发布的活动正文保留为只读阅读，刚由 preview 取出的旧非当前快照不能跨 epoch 冒充活动正文。跨 epoch 的 scope 从零完整校准，只有新 EOF 才恢复完整读取资格；取舍归[历史 reset 阅读决定](../../../.agents/notes/implemented/bug-fix/2026-10-16-native-history-reset-reading.md)。确认空间移除时淘汰所属 Store 的缓存与活动正文，卸载清全部引用。`close()`只取消读取并撤销该次校准标记，随后同一阅读选择可完整恢复校准。固定水位相同不代表正文未变：有连续变更游标时读取增量，缺少能力或基线失效时仍完整校准；缓存和消息序号都不授予写入资格。[缓存回归](../test/native-history-cache.test.ts)核100会话轮转与字节预算，[历史回归](../test/native-history.test.ts)核暂停恢复、EOF替换、失败前缀与迟到隔离；[主子导航 DOM](../test/isolated/native-session-navigation-dom.test.tsx)核活动子页、父读取暂停、草稿和监听释放。
 
@@ -521,7 +521,7 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 ## Native 提供商与模型设置
 
-[配置窗口回归](../test/isolated/native-model-settings-electron.test.ts)使用隔离用户目录启动 macOS Electron 和配套 Service。窗口在模型 A 流式响应期间经 Native 设置接口保存模型 B 的上下文长度并清理旧 `agent.model`，丢失保存响应后只查询原回执。外部编辑使旧版本保存失败，重新打开设置后可继续操作。会话在输入区明确切换至 B 后，下一轮请求使用 B。再从实际表单修改提供商地址，核对后续请求路径和冷启动后的地址、模型开关及会话选择。
+[配置窗口回归](../test/isolated/native-model-settings-electron.test.ts)使用隔离用户目录启动 macOS Electron 和配套 Service。窗口在模型 A 流式响应期间经 Native 设置接口保存模型 B 的上下文长度，丢失保存响应后只查询原回执。外部编辑使旧版本保存失败，重新打开设置后可继续操作。会话在输入区明确切换至 B 后，下一轮请求使用 B。再从实际表单修改提供商地址，核对后续请求路径和冷启动后的地址、模型开关及会话选择。
 
 [原生交互驱动](../test/native-model-settings-electron.fixture.ts)在插件页添加全局 stdio 服务。停用只改变主文件的 `agent.mcp`，服务定义原文保持不变，下一轮来源查询为空。重新启用并退出后，新进程读取相同的两个文件，查看设置不启动服务。冷启动后首轮通过名称检索、连接并执行受控工具，分别核对模型收到的结果和服务端的唯一调用记录。测试使用本机回环模型和隔离的 stdio 进程，不涉及远端账号、OAuth 或发布制品资格。
 
@@ -662,13 +662,13 @@ Native 普通 Work 与准确单 Job 停止现在通过 [main caller journal](../
 
 [Main caller](../electron/file-recovery.ts)通过有限的 `fileRecovery.*` 桥读取真实 checkpoint 目录、完整 preview 与恢复状态，观察绑定当前连接 generation、选择、Store/Session/Workspace/contextSelectionId 和输入 revision。Renderer 不能提交任意 Action、请求、Command ID、授权、Profile 或 token。仅会话、仅代码、代码与会话分别使用公共 SDK 的原意图；所有适用 Command/restore/newSession IDs 在第一次 POST 前一次性保存。代码恢复仍经原普通 Action 和独立的人类审批，保存成功回执不代表其他工具已获授权。
 
-Files journal 在 [PrivateData](../electron/private-data.ts) 的 DB4 引入准确的 `file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)`；当前 DB7 保留此表，旧版本 0–6 沿各次闭合迁移升级，原四表与 Files 记录保持。整行是完整 `FileRecoveryIntent@1`，主键取首腿 Command ID。异步闭合解析与 SHA 校验不持有同步事务；事务重新核实际已附着 Profile 的 live 数据库、原不可变 canonical 身份、两腿 phase CAS 和单调转换。全部适用 code/Fork Command IDs 跨行唯一；原 UTF-8 损坏、错误 digest/主键/表结构、冲突与容量不足均拒绝，原坏行不删除。目录最多保留 128 行、16MiB 原 UTF-8，不驱逐 unknown。它保存用户申请和核对状态，不保存执行授权。
+Files journal 使用 [PrivateData](../electron/private-data.ts) DB15 的 `file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)`。整行是完整 `FileRecoveryIntent@1`，主键取首腿 Command ID。异步闭合解析与 SHA 校验不持有同步事务；事务重新核实际已附着 Profile 的 live 数据库、原不可变 canonical 身份、两腿 phase CAS 和单调转换。全部适用 code/Fork Command IDs 跨行唯一；原 UTF-8 损坏、错误 digest/主键/表结构、冲突与容量不足均拒绝，原坏行不删除。目录最多保留 128 行、16MiB 原 UTF-8，不驱逐 unknown。它保存用户申请和核对状态，不保存执行授权。
 
 prepared/submitting/pending/unknown 重开后只能查询原 Command 和准确原 restore ID，不取得热许可、不重新 POST，也不自动继续第二腿。代码成功与 Fork 尚未完成分别显示，关闭、编辑或切换观察不会撤回原申请；迟到结果只更新原保存意图，不能切换新视图。恢复到不同 Store 的旧意图保留原 Store 身份，只读展示，不重新绑定或获得热许可。both 必须明确继续，重读原 Command/status 与原 point 的完整当前 preview，核当前作用域、selector、原 checkpoint 身份和每个文件均为 unchanged。外部编辑或后续合法 Files Run 使它拒绝继续，保留 code succeeded/fork not_started，不重写代码或更换 ID。这里没有全局工作区锁，也不声称消除最后读取与 Fork 之间不合作编辑器的竞态。
 
 配对恢复测试以 Bun Service 和 Node 私有 SQLite 覆盖三个 scope、原 Code/Fork HTTP 回应丢失、两份独立 Ask、完整 BOM/CRLF preimage、新 inode、原 ID 冷 GET 零 POST，以及外部编辑和后续实际完成 Run 的继续拒绝。另在完整两腿 intent 已提交 SQLite、首 POST 尚未调用时强杀 Node 调用者，冷重开保原 IDs/unknown、零效果重做。Electron 恢复夹具使用显式 Bun 测试 Service，经 Main/preload/renderer 验证原卡合法 approve_once、代码和 Fork 丢回复、owned Main/Service SIGKILL、冷查原 ID 零 POST与正常退出 owned PID 消失。只读测试观察曾被实际 AbortError 取消；有限 fixture observer 仅在确认真实 abort 后重新 GET，产品没有轮询或自动重试效果。首次 Native 审批解码遗漏 grant 已按有限枚举修复，原失败日志保留。 [配对恢复测试](../test/isolated/native-file-recovery-paired.test.ts) · [Electron 恢复夹具](../test/isolated/native-file-recovery-electron.test.ts)
 
-[真实 Node 私有库](../test/isolated/file-recovery-private.test.ts)检查三 scope 持久字节、digest/UTF-8/主键/全局第二腿冲突、容量、单调 CAS、冷 unknown 和旧 DB3 迁移；[DOM](../test/native-file-recovery-dom.test.tsx)与[有限 IPC/最终提交 scope](../test/native-file-recovery.test.ts)覆盖 edit/hide/scope 变化、迟到观察与持久 submitting 后新选择零 POST。这是 macOS 隔离开发制品与固定本机 Provider 的资格，尚不证明正式安装、旧入口切换、Linux/Windows 或全部 Files/Native 功能。
+[真实 Node 私有库](../test/isolated/file-recovery-private.test.ts)检查三 scope 持久字节、digest/UTF-8/主键/全局第二腿冲突、容量、单调 CAS、冷 unknown 和旧 DB3 拒绝；[DOM](../test/native-file-recovery-dom.test.tsx)与[有限 IPC/最终提交 scope](../test/native-file-recovery.test.ts)覆盖 edit/hide/scope 变化、迟到观察与持久 submitting 后新选择零 POST。这是 macOS 隔离开发制品与固定本机 Provider 的资格，尚不证明正式安装、旧入口切换、Linux/Windows 或全部 Files/Native 功能。
 
 当前 Native Files 与原 caller/recovery/Session/private-data 邻接为 11 文件、30 项、249 条 Bun 断言全通过（62.99 秒，2026-10-04）；真实 Node 与 Electron driver 的独立断言保留在对应 fixture。Desktop types、portable build、21 个归属代码文件格式及文档/边界/测试归属检查通过。首轮组合的两个失败分别是测试在实际审批卡投影前读取卡，以及旧 Session fixture 固定期待 omitted=true 文案；最终测试等待真实卡、核非法 grant 零 POST 后合法 approve_once，并按实际 applied/omitted 布尔/newSession 回执读取确认分叉。原失败日志保留，生产期限、权限和 scope 校验没有放宽。
 
@@ -686,11 +686,11 @@ Native 提供“下一页待决请求（替换当前窗口）”与“停止读�
 
 [页守卫与 Main refresh 回归](../test/interaction-pages.test.ts)、[真实 Electron 后页窗口](../test/isolated/interaction-pages-electron.test.ts)与[专属 driver](../test/interaction-pages-electron.fixture.ts)核对 40 个真实原 Job 卡、真实 renderer 下一页、后页原卡的物理 POST 响应丢失、切换后只查原命令、next close/switch abort、40 原 Job 的 succeeded/一次物理效果和零执行取消。该后页测试核对 Controller 生命周期内原答案查回；跨 Main 冷答案资格由下述专属 journal 与双 Main 测试证明。当前后页证据仍是 macOS 私有开发制品。
 
-原生答案由 [answer-journal.ts](../electron/answer-journal.ts) 沿既有私有 UI SQLite 的 DB5 `answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)` 保存；旧版本 0–4 原位迁移，未知 future version 失败关闭。单行最多 4MiB；不再以已完成或未决答案的累计行数、累计字节或 Controller 历史条数限制新审批/问答。未决行保持完整；普通审批与 ask_user 经精确 Core answer_saved 确认的 hot 提交（以及明确 ask_user 的冷查回）转换成显式 receiptVersion:1，删除重复 answer 正文，保留命令头、原作用域/身份与摘要。计划退出和其他特殊交互保持原结构。按 commandId 主键及原 Store／Interaction／revision 精确读写；界面只发布未决、当前可见原卡及刚完成或主动查回的摘要，不把历史全文载入 Renderer。保存完整原 Store、presentation Session/Workspace、subject、Interaction/Execution/Run、revision、answer、commandId 和 canonical body/request SHA；FULL 提交成功后才允许本次热意图一次 POST，保存失败零 POST。它与业务 Core 是独立 SQLite 资产；维护备份/恢复须保留整份原私有文件字节，不能把本地行解释为 Core 命令权威或审批许可。
+原生答案由 [answer-journal.ts](../electron/answer-journal.ts) 使用 DB15 的 `answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)` 保存。单行最多 4MiB；不再以已完成或未决答案的累计行数、累计字节或 Controller 历史条数限制新审批/问答。未决行保持完整；普通审批与 ask_user 经精确 Core answer_saved 确认的 hot 提交（以及明确 ask_user 的冷查回）转换成显式 receiptVersion:1，删除重复 answer 正文，保留命令头、原作用域/身份与摘要。计划退出和其他特殊交互保持原结构。按 commandId 主键及原 Store／Interaction／revision 精确读写；界面只发布未决、当前可见原卡及刚完成或主动查回的摘要，不把历史全文载入 Renderer。保存完整原 Store、presentation Session/Workspace、subject、Interaction/Execution/Run、revision、answer、commandId 和 canonical body/request SHA；FULL 提交成功后才允许本次热意图一次 POST，保存失败零 POST。它与业务 Core 是独立 SQLite 资产；维护备份/恢复须保留整份原私有文件字节，不能把本地行解释为 Core 命令权威或审批许可。
 
 冷 Main 将 `submitting` 显示为 unknown，仅展示原身份、摘要与“只查原答复”；没有冷 POST 方法，也不为同一原卡/revision 换 commandId。显式查回先核 admitted Store/subject，再读原 presentation Session 与 Workspace，最后只 GET 原 Command。只有准确 `interaction.answer` 的 applied/`answer_saved`、原目标、decision revision +1、subject 与 request SHA 都匹配才确认；accepted 或错误 kind/target/revision/outcome 仍 unknown。不同 Store/selection 保留原关联 unavailable，查回不切换阅读视图。持久行不恢复旧卡观察、完整附件 EOF/hash 读取证明或授权；新的审批仍须当前有界页、新鲜观察与完整附件 gate。
 
-[有限原意图回归](../test/answer-journal.test.ts)核对保存失败零 POST、热提交与冷 GET 的错误回执、subject/Store drift、冷旧卡不能换 ID，以及不恢复附件证明。[实际 Node 私有资产](../test/isolated/private-data.test.ts)核对完整 Unicode/CRLF 原答案与大整数 revision 冷开、重复目标/command、超过 128 行及 16MiB 的历史与未决记录不淘汰与 DB5 迁移。
+[有限原意图回归](../test/answer-journal.test.ts)核对保存失败零 POST、热提交与冷 GET 的错误回执、subject/Store drift、冷旧卡不能换 ID，以及不恢复附件证明。[实际 Node 私有资产](../test/isolated/private-data.test.ts)核对完整 Unicode/CRLF 原答案与大整数 revision 冷开、重复目标/command、超过 128 行及 16MiB 的历史与未决记录不淘汰及旧库拒绝。
 
 2026-11-30 在 macOS arm64 以 Bun 运行双 Main 测试，实际窗口为显式诊断构建。两个 Main 各启动所属的 Electron Node Service。首个 Main 收到 `SIGKILL` 前，原 Run 已完成且原执行只产生一次效果。重开保留完整答案与原命令摘要，首个原命令 GET 丢回执，第二次仍只查原 ID。冷进程零答案 POST，原选中会话保持。暖、冷两次均确认本次 Service 退出。 [双 Main 实窗复验](../test/isolated/answer-journal-electron.test.ts)
 
@@ -766,7 +766,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 2026-10-16 Linux 云端开发窗口（Bun 1.4.2／Electron 44.3.0）已从普通用户菜单检查列表、OpenAI Responses 表单、模型区域、空凭据错误聚焦，以及亮暗主题与窄窗口。提供商 DOM 5 项／80 断言与 Main 3 项／40 断言通过，Desktop typecheck 通过。默认 workspace build 在既有 `linux-shell-init.c` 的未使用 write 返回值警告被 `-Werror` 拒绝；仅本地预览构建使用保留警告的 `-Wno-error=unused-result` 编译包装，未修改该源码或仓库编译规则。没有真实 key 输入、凭据库写入、远端模型发现或付费请求；此证据不代表正式制品、完整回归或跨平台资格。
 
-[配置原意图](../electron/configuration-journal.ts)在首次热 POST 前 FULL 保存非秘密原 input 与 safe state。[PrivateData](../electron/private-data.ts) 的 DB6 从 DB0–5 保留原六表，新增准确 configuration_intents(command_id,state) 与 model_routes(store_id,session_id,model_id)；当前 DB7 保留这八表并增加下文独立 MCP 记录；前者最多128行/16MiB、原 input 不可替换、终结才删除，坏行保字节并拒绝写。Provider 与模型设置共用原 Store 未决门禁。冷行只允许原 ID GET；当前Store的模型／提供商设置页可自动核对这些未决项，不持有secret、不自动POST，也不补造旧热scope或续写proof。已存未发布的 opaque reference 只留 Service/认证 SDK，Main 不投影它到 renderer。
+[配置原意图](../electron/configuration-journal.ts)在首次热 POST 前 FULL 保存非秘密原 input 与 safe state。[PrivateData](../electron/private-data.ts) DB15 使用 configuration_intents(command_id,state) 与 model_routes(store_id,session_id,model_id)。前者最多128行/16MiB、原 input 不可替换、终结才删除，坏行保字节并拒绝写。Provider 与模型设置共用原 Store 未决门禁。冷行只允许原 ID GET；当前Store的模型／提供商设置页可自动核对这些未决项，不持有secret、不自动POST，也不补造旧热scope或续写proof。已存未发布的 opaque reference 只留 Service/认证 SDK，Main 不投影它到 renderer。
 
 只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时重新解析，刷新后从已保存的来源恢复。
 
@@ -800,7 +800,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 本轮当前原完整默认589文件/471原任务全部通过，runner exit0/drain815.977s，4009regular输入与Git前后相同；其中上述实际Provider窗口45573ms及原Model、安装、CLI/TUI、Context/后页/持久答复消费者均通过。原红、嵌套同名fixture、制品摘要和权限环境范围见[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-06native-provider-设置与下一次真实模型选择)；完整默认通过不代表完整V1.3、MCP设置或三平台资格。
 
-Profile 无三项 raw MCP 文件时，DB6 离线备份使用专属 manifest v14；任一实际存在则优先使用下文 v16。原设置 input、Session route 和完整含 effort 的原 caller 请求在新 Core Store 下保旧身份；冷读不发送请求。旧 v2–v13/DB1–5 仍按各自闭合格式，维护 codec 不依赖 Desktop/Client，见[维护 owner](../../../packages/agent/src/maintenance/README.md#desktop-db6-与-manifest-v14)。
+私有库备份使用 [manifest v21](../../../packages/agent/src/maintenance/README.md#desktop-db15-与-manifest-v21)。恢复后按原 Store 核对设置请求、会话路由和 caller 请求，冷读不触发发送。
 
 原意图、两个介质结果和临时选择的长期取舍见[已实施决定](../../../.agents/notes/implemented/architecture/2026-10-06-native-provider-intents-and-next-run-selection.md)。
 
@@ -814,7 +814,7 @@ Main 从当前准入推导 Store／subject／Session／Workspace／contextSelect
 
 动作沿原 [CallerJournal](../electron/caller-journal.ts) 的完整 intent、first／inflight 与现有 `caller_intents` 表；只有当前进程新成功准备的原对象可首次 POST。未知和冷申请只能明确查同一原 Command，重复调用不重发。Main核公开 Command原主体／scope／requestDigest与receipt指向的实际Execution／定义／版本，受理与终态分开；raw input不冒充prepared digest。泛型 caller.submit 对扩展只查询，不能绕过已读定义／原结果动作坐标。尚未确认终态的申请不能清除，明确新动作才产生新ID和用户填写的新业务身份。
 
-Native局部 `NativeCallerCommandRequest` 增加公共 `ExtensionCommandRequest`，共享CLI／TUI五类Caller不扩大。首次保存这类申请才在同一FULL事务惰性升级DB9，未使用的新旧流程保持原版本；维护仅对应 closed manifest v18 接纳DB9，原DB1–8及v2–v17 grammar保持。恢复保原申请字节与Store，foreignStore／subject在HTTP前拒绝查回。准确格式与实际Node备份恢复归[maintenance owner](../../../packages/agent/src/maintenance/README.md#desktop-db9-与-manifest-v18)，取舍归[扩展调用决定](../../../.agents/notes/implemented/architecture/2026-10-09-native-public-extension-callers.md)。
+Native局部 `NativeCallerCommandRequest` 增加公共 `ExtensionCommandRequest`，共享CLI／TUI五类Caller不扩大。首次保存申请使用 DB15 的 FULL 事务。恢复保原申请字节与 Store，foreign Store 或 subject 在 HTTP 前拒绝查回。准确格式和备份恢复见[维护说明](../../../packages/agent/src/maintenance/README.md#desktop-扩展请求)，取舍归[扩展调用决定](../../../.agents/notes/implemented/architecture/2026-10-09-native-public-extension-callers.md)。
 
 [真实公共链](../test/isolated/native-extensions-main.test.ts)、[Main／journal](../test/native-extensions.test.ts)、[原组件DOM](../test/isolated/native-extensions-dom.test.tsx)与[安装版整窗口](../test/isolated/native-extensions-bundle.test.ts)分别核真实执行、持久权限、原用户入口及完整mini-review链。窗口只将参考扩展和可信分类在候选hash发布前显式装配，普通模型、权限保存、配对Service、Main／preload／renderer和sandbox保持正式实现；具体通过、失败和平台范围归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09正式-native-公共扩展完整能力)。它不代证任意外部扩展、旧writer运行DB9、完整PC或阶段退出。
 
@@ -824,7 +824,7 @@ Native局部 `NativeCallerCommandRequest` 增加公共 `ExtensionCommandRequest`
 
 [MCP 表单](../src/native-mcp-add-form.tsx)不接受证书。Main 不探测证书或弹出信任确认，Service 在连接时执行统一 TLS 策略。显式 OAuth 与无需认证写入 auth，自动模式省略 auth。Bearer、API Key 和自定义敏感标头写入环境变量引用。
 
-[自定义 MCP 表单](../src/native-mcp-add-form.tsx)按 STDIO／流式 HTTP 分开维护草稿，参数与变量／标头行共用增删组件，全部输入沿公共 Input、Button、Select。STDIO 提交独立 command／args／env／envPassthrough／cwd；HTTP 提交 url／auth／certificate／bearerTokenEnv／headers／headersFromEnv，切换类型不混用 URL 和命令。已知敏感键只允许环境引用，重复键、协议保留标头和控制字符在提交前提示；Main 在 journal 写入前复核同一有限非秘密声明，冷重开保留完整原操作且不重放。布局继续使用透明420px固定侧栏，内容独立滚动、底部操作固定，错误保留在所属侧栏。设置表单沿 Grid 固定宽度；不提供拖拽或键盘调宽。提供商和 MCP 重复新增保留现有编辑器、草稿和滚动位置；显式重开既有配置仍重新核对快照。浏览器14组深浅／宽窄窗口回归通过，。本机原始证据已缺失。
+[自定义 MCP 表单](../src/native-mcp-add-form.tsx)按 STDIO／流式 HTTP 分开维护草稿，参数与变量／标头行共用增删组件，全部输入沿公共 Input、Button、Select。STDIO 提交独立 command／args／env／envPassthrough／cwd；HTTP 提交 url／auth／bearerTokenEnv／headers／headersFromEnv，切换类型不混用 URL 和命令。已知敏感键只允许环境引用，重复键、协议保留标头和控制字符在提交前提示；Main 在 journal 写入前复核同一有限非秘密声明，冷重开保留完整原操作且不重放。布局继续使用透明420px固定侧栏，内容独立滚动、底部操作固定，错误保留在所属侧栏。设置表单沿 Grid 固定宽度；不提供拖拽或键盘调宽。提供商和 MCP 重复新增保留现有编辑器、草稿和滚动位置；显式重开既有配置仍重新核对快照。浏览器14组深浅／宽窄窗口回归通过，。本机原始证据已缺失。
 
 Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入口，避免 config barrel 将 JSONC UMD 的动态相对 require 带入 Node CJS。2026-11-01 Windows／Node24.15.0 的[实际 Node 构建回归](../test/isolated/native-mcp-input-node.test.ts)先复现 `Cannot find module './impl/format'`，改用独立入口后1项6断言通过。完整 Main／preload／renderer 另构建并在独立临时 Profile 以 Electron44.3.0 启动，实际观察新对话、设置、MCP 读取与新增表单，无启动错误弹窗；此证据不代表正式安装发布资格。本机原始证据已缺失。
 
@@ -832,7 +832,7 @@ Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入
 
 2026-11-01 Windows 新增表单验证：页面55项／322断言、Main13项／100断言通过；生产样式的8项深浅主题／500与1280px场景通过，覆盖完整两类字段、参数增删与顺序、独立草稿、公共控件样式、长表单滚动、受理后的锁定和完成收栏，以及既有失败提示归属。另逐步观察了输入、切换、滚动、受理与完成全过程。真实 Windows Node／官方 memory STDIO 与 HTTP 变量认证的结果和未取得范围归[Service owner](../../service/README.md#自定义-mcp-表单与启动配置)。本机原始证据已缺失。
 
-[MCP 反馈投影](../src/native-mcp-feedback.ts)集中维护有限错误文案与确认失败的合并。同一 Store／来源的失败只保留一条当前摘要，新的确认成功不继续展示旧失败；主进程记录顺序与状态保持权威，本地回执只补尚未送达的 ID，不按 UUID 推断时间。关闭摘要只顺序清除其中准确的 confirmed failed 原 ID；未知、旧协议或不可关联记录不并入失败组，仍各自保留查询／取消资格。HTTP 提示使用 Service 从真实响应状态码投影的有限错误类别，网络与认证错误按已知事实给出下一步，不按域名覆盖实际错误；未知原因不编造状态码、不显示原始响应文本。
+[MCP 反馈投影](../src/native-mcp-feedback.ts)集中维护有限错误文案与确认失败的合并。同一 Store／来源的失败只保留一条当前摘要，新的确认成功不继续展示旧失败；主进程记录顺序与状态保持权威，本地回执只补尚未送达的 ID，不按 UUID 推断时间。关闭摘要只顺序清除其中准确的 confirmed failed 原 ID；未知或不可关联记录不并入失败组，当前有效请求按原 ID 查询或取消。HTTP 提示使用 Service 从真实响应状态码投影的有限错误类别，网络与认证错误按已知事实给出下一步，不按域名覆盖实际错误；未知原因不编造状态码、不显示原始响应文本。
 
 [服务菜单](../src/native-mcp-components.tsx)只在 ready／connecting 显示“断开连接”；普通 failed 不显示断开。outcome_unknown、失效旧配置或仍持有旧目录 generation 时显示“清理连接”，继续提交原 disconnect 操作，配置损坏时的独立停止资格保留。失效配置的“重试连接”使用 reconnect，以先释放旧 owner 再建立当前连接，不反复提交会返回 connection_exists 的 connect。
 
@@ -844,7 +844,7 @@ Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入
 
 普通设置不展示已确认成功／取消的提交历史、command/action/Store/Session/association 元数据或原 fact/认证/source DTO 的 JSON。真实失败继续给出可读提示并允许清除准确终态记录，热 pending 自动核对并可取消，未知／冷记录保留“查看结果”和必要取消；数据绑定、精确原申请查询与取消资格不变。连接、来源与认证详情只展示操作所需的可读字段，删除复核保留用户决定所需的名称、地址或启动命令。
 
-旧版 MCP 待确认记录在设置的「历史 MCP 操作」中按需核对，不在插件目录底部展示。原记录和写入限制保持不变。主侧栏的「插件」页在当前内容区打开 MCP 服务详情，页头显示服务名、地址和操作菜单。新增表单直接提交校验后的有限操作，处理中锁定草稿；新增／删除即使先受理再完成，也只关闭对应且仍打开的同一表单，迟到回执不能关闭后来打开的其他详情；详情根据当前连接和登录资格只提供适用的主操作，ready 时自动只读加载工具。[展示组件](../src/native-mcp-components.tsx)集中维护工具目录、参数展开和公共 DropdownMenu：连接维护、授权维护及删除按当前事实进入“更多”，删除／本机退出／远端撤销使用不同说明和确认，凭据有效期编辑按需展开。普通 hot submitting／pending 不生成操作记录卡；登录／连接的原按钮变为准确原申请的取消，新增沿原底栏取消，其他服务操作的取消收进“更多”，配置不可用时的必要取消仍留在恢复区。未知和失败仅用无底色的短行放在所属详情的主要内容之后、底部操作区之前，错误出现和关闭不挤动服务标题与连接按钮；确认失败只在所属详情打开时显示，关闭详情不清除原记录，也不转移到列表或其他服务；未决原操作在所属详情未打开时仍保留列表恢复入口。终态关闭调用原 clear，不重放业务操作。菜单 Portal 留在详情内容区内，Escape 先关闭菜单，取消确认回到“更多”。关闭详情回到原服务行。读取失败使旧观察失效，不能据此编辑或自动读工具；切换来源、刷新观察与关闭详情继续隔离迟到工具响应。
+主侧栏的「插件」页在当前内容区打开 MCP 服务详情，页头显示服务名、地址和操作菜单。新增表单直接提交校验后的有限操作，处理中锁定草稿；新增／删除即使先受理再完成，也只关闭对应且仍打开的同一表单，迟到回执不能关闭后来打开的其他详情；详情根据当前连接和登录资格只提供适用的主操作，ready 时自动只读加载工具。[展示组件](../src/native-mcp-components.tsx)集中维护工具目录、参数展开和公共 DropdownMenu：连接维护、授权维护及删除按当前事实进入“更多”，删除／本机退出／远端撤销使用不同说明和确认，凭据有效期编辑按需展开。普通 hot submitting／pending 不生成操作记录卡；登录／连接的原按钮变为准确原申请的取消，新增沿原底栏取消，其他服务操作的取消收进“更多”，配置不可用时的必要取消仍留在恢复区。未知和失败仅用无底色的短行放在所属详情的主要内容之后、底部操作区之前，错误出现和关闭不挤动服务标题与连接按钮；确认失败只在所属详情打开时显示，关闭详情不清除原记录，也不转移到列表或其他服务；未决原操作在所属详情未打开时仍保留列表恢复入口。终态关闭调用原 clear，不重放业务操作。菜单 Portal 留在详情内容区内，Escape 先关闭菜单，取消确认回到“更多”。关闭详情回到原服务行。读取失败使旧观察失效，不能据此编辑或自动读工具；切换来源、刷新观察与关闭详情继续隔离迟到工具响应。
 
 [MCP 列表](../src/native-mcp-settings.tsx)和 [Main manager](../electron/user-mcp-settings.ts)消费 `user_mcp_settings`。身份由实际 Store、认证 subject 与连接 generation 确定。空 Store 可直接读取，普通会话选择和工作区移除期间保留全局读租约。全局身份替换、页面关闭和连接结束会废止迟到读取。设置列表分组展示用户配置的服务器与受管插件提供的 MCP。新建、启停和认证用户来源使用全局端口。项目配置继续由项目作用域处理。从主侧栏的「插件」页新增服务或查看已取得的工具参数。
 
@@ -856,9 +856,9 @@ Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入
 
 2026-11-01 Windows x64／Bun1.4.3／Electron44.3.0，独立development Native从空列表新增官方SDK1.29.0的`simpleStreamableHttp --oauth --oauth-strict`：401 后开放登录，隔离测试制品替换了开页动作，经演示 AS 完成回跳和 PKCE 换码，默认OS Vault保存成功，再明确连接到ready并读取7项工具。fresh Vault实际读取1466字节UTF-8／2932字节UTF-16材料；修复前同案例在原生2560字节限制处publication unknown，原失败记录保留。当前Profile的Add／Login／Connect均applied，401原申请failed；Workspace／Session／Run均0。原生分段取舍及容量／故障断言归[配置 owner](../../../packages/agent/src/config/README.md#同-vault-的-owned-oauth-材料)。页面／Main／配置及OAuth provider共六文件73项530断言、Agent／Desktop类型、相关Biome、文档、边界与测试归属检查通过。登录成功后旧认证提示的清理另由同组件的隔离生产样式页面逐步核对；原生链路与该呈现检查不合并成系统浏览器资格。有限原当时核对了操作、fresh 的存在及服务端计数。最终Native正常退出0，fresh后端确认测试owned材料已删除，所属进程无残留，清理事实归同测试根的`cleanup.json`。官方示例仅将localhost示例URL改为127.0.0.1；隔离构建固定HTTP回环和测试开页交接，`testDiagnostics:false`，未修改生产HTTPS／默认opener、测试中无外部账号。不取得Windows系统默认Chrome全链、外部AS或正式安装资格。本机原始证据已缺失。
 
-原 [Session manager](../electron/mcp-settings.ts)及旧闭合 codec 保留历史申请恢复。DB7 同一 `mcp_intents` 表接受显式 version 2 全局 request，保 Store／subject、完整非秘密 operation、read-set 和摘要，version 1 的 Session 请求格式保持。容量、FULL 保存、未知不淘汰与冷行无热 POST 权保持；冷启动不自动查询或重发，明确“查看结果”只按原 ID 读取。可确证 user 的旧未知操作继续阻断冲突修改，旧项目配置不进入全局列表；无法判定来源的历史连接只显示原结果查询通知，不伪装成用户配置。确证终态不被后来 pending／unknown 降级，写文件或停止结果不确定继续保留 unknown。
+[用户设置](../electron/user-mcp-settings.ts)只读取 version 2 的全局请求。DB15 的 `mcp_intents` 保存原 Store、subject、完整非秘密 operation、read-set 和摘要。插件管理的[会话操作](../electron/mcp-settings.ts)有独立的 version 1 请求，用户设置拒绝将这种记录作为全局操作查询或继续。冷启动不自动查询或重发，明确查看结果时只按原 ID 读取。写入或停止结果不确定时保留 unknown。
 
-用户来源被外部删除或配置不可读时，已持有的全局连接仍有明确停止入口。Main 仅对已观察到的失效／不可写连接开放准确 disconnect，其他配置和认证操作继续拒绝；同一连接已未决的 stop 不能再提交。详情只显示必要的断开操作，保原 ID、Store／subject、持久意图和资源停止证明，不能借该例外新建连接或写配置。旧 `settings.mcp.*` renderer namespace 只保 lookup／clear／close，不能重新打开 Session／项目管理入口。
+用户来源被外部删除或配置不可读时，已持有的全局连接仍有明确停止入口。Main 仅对已观察到的失效／不可写连接开放准确 disconnect，其他配置和认证操作继续拒绝；同一连接已未决的 stop 不能再提交。详情只显示必要的断开操作，保原 ID、Store／subject、持久意图和资源停止证明，不能借该例外新建连接或写配置。
 
 新的全局设置取舍见[用户级边界](../../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。以下旧 Session 窗口记录只证明其注明的历史输入；它们不代证新的全局页面、认证身份或客户端过程。
 
@@ -866,9 +866,7 @@ Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入
 
 [MCP DOM](../test/isolated/native-mcp-settings.test.tsx)、[Skills DOM](../test/isolated/native-skills-settings.test.tsx)及 [设置壳 DOM](../test/isolated/native-new-conversation-dom.test.tsx)覆盖右栏归属、关闭／焦点、输入验证、复核失效、迟到读取与原提交保持。局部 UI 验证不代表外部 MCP、真实凭据或跨平台安装资格。
 
-[私有 MCP codec](../electron/mcp-journal.ts)在 DB7 的 `mcp_intents(command_id,state)` FULL 保存完整非秘密原申请，独立128行/16MiB原字节上界，坏行保字节并拒绝写，未知不淘汰。首次提交前保存，冷/foreign 行不获得热 POST 许可；明确 Check 只查询原 ID，取消需准确原 Execution 的普通持久 caller 申请。已确认终态不被后来 pending/unknown GET 降级。来源发表成功但独立凭据清理失败/未知时保声明已保存与总体未确认，不能清除为成功。[DB7/manifest15 维护](../../../packages/agent/src/maintenance/README.md#desktop-db7-与-manifest-v15)保独立 codec、历史 DB/manifest 白名单及原 Store 身份，恢复不自动 GET/POST。
-
-Profile 无三项 raw MCP 文件时 DB7 创建 v15；`mcp.json`、`mcp-approvals.json`、`mcp-auth-bindings.json` 任一实际存在则创建 [v16](../../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产与-manifest-v16)，同时保留上述完整 UI 资产和三项原字节／absence／proof。恢复不读 Vault，项目配置仍在 Workspace；当前 source consumer 核新 Store 与物理 scope，旧项目批准和 credential binding 不获得新执行权，普通当前 Action／Question 才可新增决定。Native codec、冷读和原请求 grammar 保持。
+[私有 MCP codec](../electron/mcp-journal.ts)在 DB15 的 `mcp_intents(command_id,state)` FULL 保存完整非秘密原申请，独立128行/16MiB原字节上界，坏行保字节并拒绝写，未知不淘汰。首次提交前保存，冷/foreign 行不获得热 POST 许可；明确 Check 只查询原 ID，取消需准确原 Execution 的普通持久 caller 申请。已确认终态不被后来 pending/unknown GET 降级。来源发表成功但独立凭据清理失败/未知时保声明已保存与总体未确认，不能清除为成功。[私有库和 MCP 配置资产](../../../packages/agent/src/maintenance/README.md#desktop-db15-与-manifest-v21)使用 manifest v21。恢复不读 Vault，项目配置仍在 Workspace；当前 source consumer 核新 Store 与物理 scope，旧项目批准和 credential binding 不获得新执行权，普通当前 Action／Question 才可新增决定。Native codec、冷读和原请求 grammar 保持。
 
 [真实 Main/HTTP](../test/isolated/native-mcp-main.test.ts)当前1项67断言，隔离夹具通过正式控制为准确Session/Workspace持久设置Full与信任，并核applied和当前revision；独立来源批准、凭据和只读边界保持；[源码外 Native 窗口](../test/isolated/native-mcp-bundle.test.ts)本轮1项29条Bun断言，driver另核实际UI与协议：两范围 Add/Remove/Select、项目批准、真实默认OS引用的bind/revoke、stdio/HTTP独立审批与ready、248180字节Unicode descriptor及零新增RPC、refresh、reconnect oldStop、下一Model schema/独立Tool Ask/一次效果、DB7冷原GET一次/POST零。两个Service PID正常退出，准确测试凭据fresh backend absence及所属进程无残留均核实。候选使用构建前固定的测试loopback网络，不冒充生产网络、OAuth、外部账号或三平台资格。
 
@@ -888,7 +886,7 @@ Native 主会话和右侧子详情共同使用 [Conversation／Trace](../../../p
 
 [时序投影](../src/native-transcript.ts)向共享过程标记已核实的子报告自动续轮。汇总开始和正文共用原位置，自动续轮不生成历史回跳按钮。停止工具行沿准确回执绑定原派发和子会话，按原任务的终态更新，后继派发及同名任务不参与原行的状态确认。标题已表达的终态使用静态工具行，补充指令、失败和待确认等实际详情使用工具行的开合控件。[过程回归](../test/isolated/native-transcript-dom.test.tsx)、[停止行回归](../test/isolated/native-tool-messages-dom.test.tsx)和[子详情消息回归](../test/isolated/native-child-copy-dom.test.tsx)覆盖交错轮次、冷读和准确派发。
 
-子 Agent 通知复用已接纳结果的 Source 和实际续 Run。Native 读取 Run 和结果通知的 `conversationTurnId` 确认用户轮归属，并保留原派发关系。已核实活动续轮但尚未读到 Source 时，输入区保留实际运行状态，已交付回复继续可读。持久通知接管后按通知、过程、正文的顺序呈现。缺少 Turn 归属的旧记录沿历史展示规则，缺少通知证明的旧终态回复在历史读完后仍可读。通知展开按实际接纳范围列成员，右栏读口复用原子会话、派发与报告焦点。
+子 Agent 通知复用已接纳结果的 Source 和实际续 Run。Native 读取 Run 和结果通知的 `conversationTurnId` 确认用户轮归属，并保留原派发关系。已核实活动续轮但尚未读到 Source 时，输入区保留实际运行状态，已交付回复继续可读。持久通知接管后按通知、过程、正文的顺序呈现。只有带有效归属和通知证明的记录可建立续轮关联。通知展开按实际接纳范围列成员，右栏读口复用原子会话、派发与报告焦点。
 
 已核实的汇总 Run 在等待持久通知时，仍向共享会话提供准确的用户 Turn 归属。该信息用于及时移除接续轮原回复的复制行及其占位，直至通知和完整回复按原持久历史接管。这个交接也覆盖汇总 Run 先结束、通知历史仍在读取的阶段。汇总取消、失败或中断且没有完整新终稿时，复制和时间恢复到同一用户轮最新一段已交付的回复。[转录回归](../test/native-conversation.test.ts)核对热态和终态的读取顺序，[会话过程回归](../../../packages/ui/test/desktop-reasoning-turns.test.tsx)核对原复制行撤下和恢复。
 

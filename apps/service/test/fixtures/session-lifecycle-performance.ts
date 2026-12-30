@@ -11,6 +11,7 @@ import { ExecutionResources } from '../../../../packages/agent/src/execution/res
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
+import { routeId } from '../../src/user-configuration';
 
 // Isolated measurement executable only. None of these hooks exist in normal clients.
 interface Sample {
@@ -130,17 +131,14 @@ const provider = Bun.serve({
 writeFileSync(
   config,
   JSON.stringify({
-    modelId: 'fixture',
-    tools: [],
-    models: [
-      {
-        id: 'fixture',
-        provider: 'compatible',
-        model: 'local-fixture',
+    agent: { tools: { mode: 'selected', include: [] } },
+    providers: {
+      fixture: {
+        type: 'openai-compatible',
         baseURL: `${provider.url.href}v1`,
-        options: { maxOutputTokens: 64, temperature: 0 },
+        models: { 'local-fixture': { options: { maxOutputTokens: 64, temperature: 0 } } },
       },
-    ],
+    },
   }),
 );
 const hostStarted = performance.now();
@@ -330,6 +328,7 @@ async function submit(sessionId: string, scenario: string) {
     expectedStoreId: storeId,
     commandId,
     kind: 'run.start',
+    modelId: routeId('fixture', 'local-fixture'),
     content: `probe:${sessionId}:${commandId}`,
   });
   sample.acknowledged = performance.now();

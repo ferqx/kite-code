@@ -14,10 +14,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
-import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { automaticTitleIdentity } from '../../../../packages/agent/src/business/session-title/state';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { compileFileRecoveryTUI } from '../fixtures/file-recovery-profile';
 import { ptyDeadline } from '../fixtures/tui-pty';
@@ -31,10 +33,6 @@ test('ordinary Ink TUI opens the untrusted gate, renders original Markdown and m
   mkdirSync(workspace);
   mkdirSync(home);
   const userConfiguration = ownedUserConfiguration(home);
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   const original =
     '新任务：\n\n**literal user**\n\n`original inline`\n\n```ts\nconsole.log("user literal");\n```';
   const alignmentParagraph =
@@ -97,15 +95,8 @@ test('ordinary Ink TUI opens the untrusted gate, renders original Markdown and m
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ...localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed' }),
+        ui: { language: 'en-US' },
       }),
       { mode: 0o600 },
     );
@@ -125,7 +116,8 @@ test('ordinary Ink TUI opens the untrusted gate, renders original Markdown and m
     writeFileSync(
       runner,
       `import { existsSync, writeFileSync } from 'node:fs';
-import { runTUIProcess } from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui-main.ts')).href)};
+const main = ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui-main.ts')).href)};
+const { runTUIProcess } = await import(main);
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
   const path = new URL(String(args[0])).pathname;
@@ -140,7 +132,7 @@ globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
   }
   return fetchOriginal(...args);
 }, { preconnect: fetchOriginal.preconnect });
-process.exitCode = await runTUIProcess({argv:process.argv[2] ? ['--thread',process.argv[2]] : ['--workspace',${JSON.stringify(workspace)}],artifact:${JSON.stringify(artifact)},dataRoot:${JSON.stringify(profile.dataRoot)},profile:'owned',cwd:${JSON.stringify(workspace)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(servicePid)},String(pid))});`,
+process.exitCode = await runTUIProcess({argv:process.argv[2] ? ['--thread',process.argv[2]] : [],artifact:${JSON.stringify(artifact)},dataRoot:${JSON.stringify(profile.dataRoot)},profile:'owned',cwd:${JSON.stringify(workspace)},onLaunched:({pid})=>writeFileSync(${JSON.stringify(servicePid)},String(pid))});`,
     );
     const built = await compileFileRecoveryTUI(root, runner);
     if (!built.success) throw new AggregateError(built.logs, 'ordinary_tui_compile_failed');

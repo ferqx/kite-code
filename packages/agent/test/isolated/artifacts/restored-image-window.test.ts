@@ -9,7 +9,7 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ArtifactRef, Extension } from '../../../src/extensions';
-import { createReinspectImagesTool, createViewImagesTool } from '../../../src/files';
+import { createViewImagesTool } from '../../../src/files';
 import { createProfileBackup, restoreProfileBackup } from '../../../src/maintenance';
 import type { ImageSourceLocator } from '../../../src/model-body/selected-image-source';
 import { createRuntime } from '../../../src/runtime';
@@ -23,11 +23,12 @@ for (const originalBinding of [true, false])
     const old = (await store.getMetadata()).storeId;
     const base = { expectedStoreId: old, sessionId: 's', subjectId: 'owner' };
     let currentStoreId = old;
+    let selected: ImageSourceLocator | undefined;
+    let readOriginal = false;
     const png = await createCanvas(8, 8).encode('png');
     let first = true,
       effects = 0;
     let ref: ArtifactRef | undefined;
-    let reinspect: ImageSourceLocator | undefined;
     const requests: ModelRequest[] = [];
     const finish: ModelEvent = {
       type: 'finish',
@@ -46,6 +47,18 @@ for (const originalBinding of [true, false])
       },
       async *stream(request) {
         requests.push(request);
+        if (selected) {
+          const runId = (await store.getExecution(request.requestId))!.runId!;
+          const sent = await runtime.readSelectedImageMembers({
+            ...base,
+            expectedStoreId: currentStoreId,
+            runId,
+            locator: selected,
+            ordinals: [1],
+          });
+          readOriginal = sent.kind === 'ready' && Buffer.from(sent.parts[0]!.bytes).equals(png);
+          selected = undefined;
+        }
         if (first) {
           first = false;
           yield {
@@ -53,16 +66,6 @@ for (const originalBinding of [true, false])
             id: 'original-image',
             name: 'view_images',
             arguments: '{"path":"synthetic"}',
-          };
-          yield { ...finish, reason: 'tool_calls' };
-        } else if (reinspect) {
-          const locator = reinspect;
-          reinspect = undefined;
-          yield {
-            type: 'tool_call',
-            id: 'archived-image',
-            name: 'reinspect_images',
-            arguments: JSON.stringify({ locator, ordinals: [1] }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
@@ -96,18 +99,6 @@ for (const originalBinding of [true, false])
               };
             },
           },
-          createReinspectImagesTool(
-            (ctx, locator, ordinals) =>
-              runtime.readSelectedImageMembers(
-                { ...base, expectedStoreId: currentStoreId, runId: ctx.runId!, locator, ordinals },
-                ctx.signal,
-              ),
-            (ctx, beforeSeq) =>
-              runtime.listSelectedImageSources(
-                { ...base, expectedStoreId: currentStoreId, runId: ctx.runId!, beforeSeq },
-                ctx.signal,
-              ),
-          ),
         ],
       },
     ];
@@ -222,10 +213,10 @@ for (const originalBinding of [true, false])
           : { status: 'failed', reason: 'image_source_unverified' },
       );
       if (originalBinding) {
+        selected = locator;
         expect(requests).toHaveLength(3);
         expect(requests[2]!.messages.flatMap((m) => m.images ?? [])).toEqual([]);
         expect(JSON.stringify(requests[2]!.messages)).toContain('Delivery is unconfirmed');
-        reinspect = locator;
       } else {
         expect(requests).toHaveLength(2);
       }
@@ -250,13 +241,11 @@ for (const originalBinding of [true, false])
         (await store.getView('s')).runs.find((r) => r.originCommandId === 'fresh'),
       ).toMatchObject({ status: 'completed' });
       expect(effects).toBe(1);
-      expect(requests).toHaveLength(5);
+      expect(requests).toHaveLength(4);
       expect(requests[3]!.messages.flatMap((m) => m.images ?? [])).toEqual([]);
       expect(JSON.stringify(requests[3]!.messages)).toContain('archive directory retained');
-      const sent = requests[4]!.messages.flatMap((m) => m.images ?? []);
-      expect(sent).toHaveLength(1);
-      expect(Buffer.from(sent[0]!.data, 'base64').equals(png)).toBe(true);
-      // Current receipt can now support compaction without resending the pixels.
+      expect(readOriginal).toBe(true);
+      // Reading an original image locally never claims delivery to the model.
       await runtime.compressContext({
         ...current,
         commandId: 'after-redelivery',
@@ -266,8 +255,8 @@ for (const originalBinding of [true, false])
       expect(
         (await store.getView('s')).runs.find((r) => r.originCommandId === 'after-redelivery'),
       ).toMatchObject({ status: 'completed' });
-      expect(requests).toHaveLength(6);
-      expect(requests[5]!.messages.flatMap((m) => m.images ?? [])).toHaveLength(0);
+      expect(requests).toHaveLength(5);
+      expect(requests[4]!.messages.flatMap((m) => m.images ?? [])).toHaveLength(0);
       expect(effects).toBe(1);
       const denied = await runtime
         .readArtifact({ ...current, subjectId: 'someone-else', refId: ref!.id, scope: ref!.scope! })

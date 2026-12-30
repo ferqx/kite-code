@@ -191,7 +191,7 @@ async function fixture() {
           models: { fixture: {} },
         },
       },
-      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: [] } },
+      agent: { tools: { mode: 'selected', include: [] } },
     }),
     { mode: 0o600 },
   );

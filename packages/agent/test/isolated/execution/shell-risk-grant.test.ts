@@ -52,7 +52,7 @@ async function fixture(
     options.changedCommand ? 'printf different' : 'printf same',
   ];
   const starts: { command: string; reviewed: boolean }[] = [];
-  let reviews = 0;
+  const reviews = 0;
   const job: JobDefinition = {
     id: 'shell.command',
     version: '1',
@@ -213,43 +213,6 @@ async function fixture(
     permissions,
     extensions: [extension],
     toolBehaviors: behaviors,
-    authorizationCheck: {
-      id: 'risk',
-      version: 'same-command-fixture',
-      modelId: 'reviewer',
-      timeoutMs: 5000,
-      model: {
-        async *stream() {
-          reviews++;
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify(
-              options.genericCheck
-                ? {
-                    decision: 'approve_once',
-                    reason: 'Independent generic checker accepts only this invocation.',
-                  }
-                : options.customGrant || options.independentJobApproval
-                  ? {
-                      risk: 'ordinary',
-                      authorization: 'medium',
-                      scopeMatch: 'matched',
-                      reason: 'Exact controlled operation.',
-                    }
-                  : {
-                      risk: options.criticalSecondCheck && reviews === 2 ? 'critical' : 'high',
-                      authorization: 'medium',
-                      scopeMatch: 'uncertain',
-                      uncertainty:
-                        options.changedUncertainty && reviews === 2 ? 'recipient' : 'target',
-                      reason: `Controlled assessment number ${reviews} of this operation.`,
-                    },
-            ),
-          };
-          yield finish;
-        },
-      },
-    },
   });
   await runtime.createWorkspace({
     expectedStoreId,

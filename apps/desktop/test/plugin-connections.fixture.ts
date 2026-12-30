@@ -201,7 +201,7 @@ export async function pluginConnectionsFixture(direct = false) {
       assert.deepEqual(Object.keys(input).sort(), ['entryId', 'expectedStoreId', 'operation']);
       if (input.entryId === 'kite-apps:github' || input.entryId === 'kite-apps:firecrawl')
         return { kind: 'authorizationRequired' };
-      return { kind: 'tools', snapshot, protocol: '2025-11-25', tools: [...tools] };
+      return { kind: 'tools', snapshot, protocol: '2026-07-28', tools: [...tools] };
     }
     if (input.operation === 'cancelConnection') return { kind: 'connectionCancelled' };
     const id = input.serverId;
@@ -241,7 +241,7 @@ export async function pluginConnectionsFixture(direct = false) {
           ? []
           : [...tools.slice(3, 6), ...tools.slice(0, 3), ...tools.slice(6)],
         snapshot,
-        protocol: '2025-11-25',
+        protocol: '2026-07-28',
       };
     }
     if ('observation' in input) assert.equal(input.observation, status().observation);

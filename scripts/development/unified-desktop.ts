@@ -252,19 +252,33 @@ export async function runDevelopmentDesktop(
     startDesktopControl,
   } = await import('./desktop-reload');
   const outdir = createDevelopmentDesktopDirectory(root);
-  let child: Bun.Subprocess<'pipe', 'pipe', 'inherit'> | undefined;
-  let requested: 'SIGINT' | 'SIGTERM' | undefined;
+  let child: Pick<Bun.Subprocess, 'exited' | 'kill'> | undefined;
+  let requested: number | undefined;
   let control: Awaited<ReturnType<typeof startDesktopControl>> | undefined;
   const watchAbort = new AbortController();
-  const terminate = (signal: 'SIGINT' | 'SIGTERM') => {
-    requested = signal;
+  const stopDesktop = () => {
+    if (watchAbort.signal.aborted) return;
     watchAbort.abort();
     control?.stop();
+    if (!child) return;
+    // Main has four seconds to drain. Its own timer cannot run if its event loop stalls.
+    const electron = child;
+    const deadline = setTimeout(() => {
+      electron.kill('SIGKILL');
+      process.stderr.write('[desktop:dev] Electron did not exit within 5s; forced shutdown.\n');
+    }, 5000);
+    void electron.exited.then(() => clearTimeout(deadline));
   };
-  const interrupt = () => terminate('SIGINT');
-  const stop = () => terminate('SIGTERM');
+  const terminate = (code: number) => {
+    requested ??= code;
+    stopDesktop();
+  };
+  const interrupt = () => terminate(130);
+  const stop = () => terminate(143);
+  const hangup = () => terminate(129);
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', stop);
+  if (process.platform !== 'win32') process.on('SIGHUP', hangup);
   let renderer: Awaited<ReturnType<typeof startDesktopRenderer>> | undefined;
   let reloadQueue: ReturnType<typeof createDesktopReloadQueue> | undefined;
   let officeQueue: ReturnType<typeof createDesktopReloadQueue> | undefined;
@@ -274,6 +288,21 @@ export async function runDevelopmentDesktop(
   let watchError: Error | undefined;
   let sourceChanged = false;
   let sourceRevision = 0;
+  async function closeDesktop() {
+    stopDesktop();
+    // One failed close must not skip the other owners or race removal of their files.
+    const cleanup = await Promise.allSettled([
+      sourceWatcher?.close(),
+      officeQueue?.close(),
+      reloadQueue?.close(),
+      renderer?.close(),
+      control?.close(),
+      child?.exited,
+      channel?.read,
+    ]);
+    for (const result of cleanup) if (result.status === 'rejected') throw result.reason;
+    rmSync(outdir, { recursive: true, force: true });
+  }
   try {
     const runtimeStartedAt = performance.now();
     const macosRuntime =
@@ -316,15 +345,16 @@ export async function runDevelopmentDesktop(
       },
       failed(error) {
         watchError ??= error;
-        control?.stop();
+        stopDesktop();
       },
     });
-    if (requested) return requested === 'SIGINT' ? 130 : 143;
+    if (requested) return requested;
     if (watchError) throw watchError;
     reportTiming('Renderer and source watcher ready', rendererStartedAt);
     const serviceStartedAt = performance.now();
     const nodeExecutable = input.executable === undefined ? electron : undefined;
     const service = await buildDevelopmentService(root, outdir, nodeExecutable);
+    if (requested) return requested;
     if (watchError) throw watchError;
     reportTiming('Service built and checked', serviceStartedAt);
     let sourceSha256: string | undefined = service.sourceSha256;
@@ -356,7 +386,7 @@ export async function runDevelopmentDesktop(
       },
     );
     if (watchError) throw watchError;
-    if (requested) return requested === 'SIGINT' ? 130 : 143;
+    if (requested) return requested;
     reportTiming('Main and preloads built', nativeStartedAt);
     if (repairWindowsPermissions) {
       if (!accessAsset) throw Error('store_access_denied');
@@ -371,9 +401,11 @@ export async function runDevelopmentDesktop(
         { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
       );
       const repairExit = await repair.exited;
-      if (requested) return requested === 'SIGINT' ? 130 : 143;
+      if (requested) return requested;
       if (repairExit !== 0) return repairExit;
       await prepareProfile();
+      if (requested) return requested;
+      if (watchError) throw watchError;
     }
     const launchStartedAt = performance.now();
     const env = { ...process.env };
@@ -384,11 +416,13 @@ export async function runDevelopmentDesktop(
       Bun.spawn([electron, outdir], {
         cwd: root,
         env,
-        stdin: 'pipe',
-        stdout: 'pipe',
+        stdin: 'ignore',
+        stdout: 'inherit',
         stderr: 'inherit',
       });
     channel = await control.attach(child.exited);
+    void channel.read.then(stopDesktop);
+    if (requested) return requested;
     reportTiming('Electron and Service handshake ready', launchStartedAt);
     if (watchError) throw watchError;
     let deferred:
@@ -459,9 +493,9 @@ export async function runDevelopmentDesktop(
     reportTiming('Startup completed', startedAt);
     const code = await child.exited;
     if (watchError) throw watchError;
-    return requested ? (requested === 'SIGINT' ? 130 : 143) : code;
+    return requested ?? code;
   } catch (error) {
-    if (requested) return requested === 'SIGINT' ? 130 : 143;
+    if (requested) return requested;
     if (watchError) throw watchError;
     if (
       process.platform === 'win32' &&
@@ -474,21 +508,11 @@ export async function runDevelopmentDesktop(
     throw error;
   } finally {
     try {
-      try {
-        await sourceWatcher?.close();
-      } finally {
-        watchAbort.abort();
-        await officeQueue?.close();
-        await reloadQueue?.close();
-        await renderer?.close();
-        await control?.close();
-        await child?.exited;
-        await channel?.read;
-        rmSync(outdir, { recursive: true, force: true });
-      }
+      await closeDesktop();
     } finally {
       process.removeListener('SIGINT', interrupt);
       process.removeListener('SIGTERM', stop);
+      if (process.platform !== 'win32') process.removeListener('SIGHUP', hangup);
     }
   }
 }

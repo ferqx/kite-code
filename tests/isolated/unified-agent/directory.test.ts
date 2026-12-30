@@ -864,7 +864,7 @@ test('worktree navigation provenance requires a unique visible original create a
         decisionSource: {},
       });
       db.run(
-        'UPDATE execution SET state=\'running\',dispatched=1,dispatch_authorization_json=\'{"authority":"host"}\' WHERE id=?',
+        'UPDATE execution SET state=\'running\',dispatched=1,dispatch_authorization_json=\'{"authority":"host","toolPolicy":"classified"}\' WHERE id=?',
         [toolId],
       );
       const operationKey = `git-worktree-${digest({ token, kind: 'mutation' })}`;

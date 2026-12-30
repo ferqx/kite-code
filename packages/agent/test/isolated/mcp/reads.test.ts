@@ -23,9 +23,9 @@ async function fixture(
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push({ method: rpc.method, params: rpc.params });
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'fixture', version: '1' },
               capabilities: { tools: {}, resources: {}, prompts: {} },
             }
@@ -54,7 +54,11 @@ async function fixture(
                         },
                       ],
                     };
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const adapter = createMcpAdapter({
@@ -142,7 +146,11 @@ test('read capture is live-only, generation exact and signal aware; invalidation
     request.name = 'changed';
     request.arguments.original = 'changed';
     expect((await original).outcome).toBe('succeeded');
-    expect(f.wire.at(-1)!.params).toEqual({ name: 'guidance', arguments: { original: 'fixed' } });
+    expect(f.wire.at(-1)!.params).toEqual({
+      _meta: expect.objectContaining({ 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }),
+      name: 'guidance',
+      arguments: { original: 'fixed' },
+    });
     f.adapter.invalidateCatalogue();
     const count = f.wire.length;
     expect(

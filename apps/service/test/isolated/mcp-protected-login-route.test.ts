@@ -31,12 +31,13 @@ test('a declared HTTPS login route verifies a dual-mode catalogue without busine
       if (id === undefined) return new Response(null, { status: 202 });
       const base = { jsonrpc: '2.0', id };
       if (method === 'server/discover')
-        return Response.json({ ...base, error: { code: -32601, message: 'legacy' } });
-      if (method === 'initialize')
         return Response.json({
           ...base,
           result: {
-            protocolVersion: '2025-11-25',
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            supportedVersions: ['2026-07-28'],
             capabilities: { tools: {} },
             serverInfo: { name: 'fixture', version: '1' },
           },
@@ -44,7 +45,12 @@ test('a declared HTTPS login route verifies a dual-mode catalogue without busine
       expect(method).toBe('tools/list');
       return Response.json({
         ...base,
-        result: { tools: [{ name: 'fixture', inputSchema: { type: 'object' } }] },
+        result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          tools: [{ name: 'fixture', inputSchema: { type: 'object' } }],
+        },
       });
     },
   });
@@ -84,7 +90,7 @@ test('a declared HTTPS login route verifies a dual-mode catalogue without busine
     );
     const client = new Client(
       { name: 'fixture', version: '1' },
-      { capabilities: {}, versionNegotiation: { mode: 'legacy' } },
+      { capabilities: {}, versionNegotiation: { mode: { pin: '2026-07-28' } } },
     );
     try {
       await client.connect(channel.transport, { signal });
@@ -117,7 +123,7 @@ test('a declared HTTPS login route verifies a dual-mode catalogue without busine
       accepted,
       signal,
     );
-    expect(denied.has('initialize')).toBeTrue();
+    expect(denied.has('server/discover')).toBeTrue();
     expect(seen.some((r) => r.login && r.authorization && r.method === 'tools/list')).toBeTrue();
     expect(seen.some((r) => r.login && r.authorization === null)).toBeTrue();
     expect(seen.every((r) => r.login && r.method !== 'tools/call')).toBeTrue();

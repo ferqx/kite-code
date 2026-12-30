@@ -212,7 +212,7 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
     if (row.role === 'user') {
       const proof = originalCompressionInput(db, row, subjectId);
       if (!proof) return null;
-      if (proof.duplicateOfMessageId || !source.content) continue;
+      if (!source.content) continue;
       entries.push({
         sequence,
         material: {
@@ -355,7 +355,7 @@ export function authorizationUserEvidence(db: SqliteOperations, target: Row): Re
     sources,
   )) {
     const provenance = originalCompressionInput(db, row, String(model.subject_id));
-    if (!provenance || provenance.duplicateOfMessageId) continue;
+    if (!provenance) continue;
     const content = object(parse(row.source_json))?.content;
     if (typeof content !== 'string') continue;
     priorUserInputs.push({

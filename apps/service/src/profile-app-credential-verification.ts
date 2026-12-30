@@ -1,4 +1,4 @@
-import { McpAdapterError } from '@kite-ai/agent/mcp';
+import { McpAdapterError, mcpVersionNegotiation } from '@kite-ai/agent/mcp';
 import { Client } from '@modelcontextprotocol/client';
 import { ListToolsResultSchema } from '@modelcontextprotocol/core';
 import { openProfileAppCredentialControl } from './mcp-http-port';
@@ -19,10 +19,7 @@ export async function requireProtectedAppCatalogue(
     { name: 'kite-agent-mcp', version: '1' },
     {
       capabilities: {},
-      // Match the era that actually answered, rather than guessing from app identity.
-      versionNegotiation: acceptedMethods.has('initialize')
-        ? { mode: 'legacy' }
-        : { mode: 'auto', probe: { maxRetries: 0, timeoutMs: 4_000 } },
+      versionNegotiation: mcpVersionNegotiation(4_000),
     },
   );
   const denied = new Set<string>();

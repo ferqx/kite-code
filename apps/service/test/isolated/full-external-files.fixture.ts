@@ -251,7 +251,6 @@ export async function fixture(options: {
   writeFileSync(
     configurationPath,
     JSON.stringify({
-      agent: { model: 'local:fixed', autoApproval: { timeoutMs: 8000 } },
       providers: {
         local: {
           type: 'openai-compatible',

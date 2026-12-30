@@ -102,16 +102,22 @@ async function fixture(transport: 'http' | 'stdio' = 'http', defaultMode?: 'regi
         await hold.wait;
       }
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'local', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {} },
             }
           : rpc.method === 'tools/list'
             ? { tools: JSON.parse(readFileSync(cataloguePath, 'utf8')) }
             : { content: [{ type: 'text', text: 'actual remote result' }] };
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     },
   });
   const providerBodies: Record<string, unknown>[] = [];
@@ -536,9 +542,9 @@ async function fixture(transport: 'http' | 'stdio' = 'http', defaultMode?: 'regi
         },
       });
       const applied = await runtime.waitForCommand(commandId, { timeoutMs: 5000 });
-      const receipt = applied.receipt as { businessCommandId?: string; runId: string };
+      const receipt = applied.receipt as { runId: string };
       const run = (await store.getRun(receipt.runId))!;
-      expect(run.originCommandId).toBe(receipt.businessCommandId ?? commandId);
+      expect(run.originCommandId).toBe(commandId);
       expect(run.rootWorkCommandId).toBe(commandId);
       return run.originCommandId;
     },

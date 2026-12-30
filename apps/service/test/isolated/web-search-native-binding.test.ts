@@ -49,7 +49,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
   const deepseek = await vault.put(crypto.randomUUID());
   const file = join(profile.profilePath, 'config.jsonc');
   let baseURL = 'https://api.openai.com/v1';
-  const write = (model: string, delegate = false) =>
+  const write = (delegate = false) =>
     writeFileSync(
       file,
       JSON.stringify({
@@ -71,7 +71,6 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
           },
         },
         agent: {
-          model: `official:${model}`,
           tools: { mode: 'all', exclude: delegate ? [] : ['task.spawn', 'files.read'] },
           skills: { mode: 'none' },
         },
@@ -177,7 +176,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     },
   });
   if (compatible) baseURL = new URL('v1', peer.url).href;
-  write(selectedModel);
+  write();
   const relay = (lane: string): typeof fetch =>
     Object.assign(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -373,7 +372,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
           usage: { providerRequests: 1 },
         },
       ]);
-      write(selectedModel, true);
+      write(true);
       await freshSession('delegated');
       rejectSearch = false;
       await client.startRun(active, {
@@ -524,7 +523,6 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     expect((await run('auto'))?.kind).toBe('provider');
     expect(wire.at(-1)).toMatchObject({ lane: '/model', native: false, ordinary: true });
     await freshSession('restore');
-    write('unqualified-model');
     expect((await run('unknown-model'))?.kind).toBe('provider');
     expect(wire.at(-1)).toMatchObject({
       lane: '/model',

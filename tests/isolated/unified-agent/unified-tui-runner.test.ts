@@ -18,6 +18,7 @@ import {
   unifiedTuiTestPlan,
 } from '../../../scripts/run-unified-tui-system-tests';
 import { collectTestFiles } from '../../../scripts/test-suite';
+import { removeTemporaryDirectory } from '../../fixtures/test-filesystem';
 
 const root = resolve(import.meta.dir, '../../..');
 const formal = 'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts';
@@ -201,8 +202,12 @@ test.skipIf(process.platform === 'win32')(
       const drainedHome = readFileSync(marker('drained'), 'utf8');
       expect(failureHome).not.toBe(process.env.HOME);
       expect(drainedHome).not.toBe(failureHome);
-      expect(existsSync(failureHome)).toBe(false);
+      // Failed jobs retain their isolated profile for diagnosis. The outer fixture
+      // owns this intentionally failed job and can dispose of its profile.
+      expect(existsSync(failureHome)).toBe(true);
       expect(existsSync(drainedHome)).toBe(false);
+      removeTemporaryDirectory(failureHome);
+      expect(existsSync(failureHome)).toBe(false);
     } finally {
       rmSync(owned, { recursive: true, force: true });
     }

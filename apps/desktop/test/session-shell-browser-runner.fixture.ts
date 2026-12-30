@@ -44,7 +44,9 @@ const permissionSwitchOnly = process.argv.includes('--permission-switch');
 const visualizeOnly = process.argv.includes('--visualize');
 const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
 const scheduledLayoutOnly = process.argv.includes('--scheduled-layout');
+const sidebarOnly = process.argv.includes('--sidebar-actions');
 const externalValidator =
+  sidebarOnly ||
   visualizeOnly ||
   sessionActionsOnly ||
   pageNavigationOnly ||
@@ -208,7 +210,6 @@ try {
   const permissionOnly = permissionAndForms || permissionSwitchOnly;
   const menuOnly = permissionOnly || process.argv.includes('--composer-menu');
   const auditOnly = process.argv.includes('--session-audit');
-  const sidebarOnly = process.argv.includes('--sidebar-actions');
   const focused =
     visualizeOnly ||
     worktreeOnly ||

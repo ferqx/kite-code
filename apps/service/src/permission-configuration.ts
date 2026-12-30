@@ -153,25 +153,20 @@ export async function readNativeSearchPermission(
 
 export function defaultAutoReviewContract(
   snapshot: Record<string, Json>,
-): 'shell_risk' | 'deterministic' | 'dangerous_shell' | undefined {
+): 'dangerous_shell' | undefined {
   const { defaultAutoReview: value, defaultAutoReviewDigest: digest } = snapshot;
-  if (value === 'dangerous_shell' && digest === undefined) {
+  if (digest === undefined && value === 'dangerous_shell') {
     if (snapshot.toolReview !== toolReviewContract)
       throw new AgentError('recovery_configuration_changed');
     return value;
   }
-  if (value === 'deterministic' && digest === undefined) return value;
-  if (value === null && digest === undefined) return undefined;
-
-  if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
-    throw new AgentError('recovery_configuration_unavailable');
-  // This is the saved review identity, not a requirement to run old prompt text.
-  return value;
+  if (digest === undefined && value === null && snapshot.toolReview === undefined) return undefined;
+  throw new AgentError('recovery_configuration_unavailable');
 }
 /** Only the original Runtime parent binding selects the child's review contract. */
 export function parentAutoReviewContract(
   configuration: Json | undefined,
-): 'shell_risk' | 'deterministic' | 'dangerous_shell' | null {
+): 'dangerous_shell' | null {
   if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
     throw new AgentError('child_configuration_unavailable');
   let snapshot = configuration.snapshot;
@@ -592,9 +587,7 @@ export function createDefaultPermissionConfiguration(options: {
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
     reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
-    /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
-    defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
-    defaultAutoReviewDigest?: string;
+    defaultAutoReview?: 'dangerous_shell';
     /** Actual host-owned objects, never extension names or model-provided metadata. */
     trustedExtensions?: readonly Extension[];
     /** Narrow action guard for the mixed read/write Git Worktree tool. */
@@ -1405,13 +1398,7 @@ export function createDefaultPermissionConfiguration(options: {
         input: Parameters<NonNullable<RunConfiguration['initializeRequirements']>>[0],
       ) => {
         const policyRuntime = options.readRuntime();
-        if (
-          ['job.report', 'job.report.continue'].includes(input.command.kind) ||
-          (planningRun &&
-            planningRun.runId !== input.run.id &&
-            typeof (input.command.receipt as { continuationRunId?: unknown }).continuationRunId ===
-              'string')
-        ) {
+        if (input.command.kind === 'job.report') {
           if (!policyRuntime || !planningRun)
             throw new AgentError('planning_run_scope_unavailable');
           await readBoundPlanningSuccessor(
@@ -1421,7 +1408,7 @@ export function createDefaultPermissionConfiguration(options: {
             input.run,
             input.command,
           );
-          // Store inherited the exact refs at report or same-work human activation.
+          // Store inherited the exact references when the report started.
           return [];
         }
         if (

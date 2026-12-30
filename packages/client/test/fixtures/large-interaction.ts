@@ -29,12 +29,6 @@ export async function largeInteractionFixture() {
     ],
     [finish],
   ]);
-  const reviewer = createFixedModel([
-    [
-      { type: 'text_delta', text: '{"decision":"ask_user","reason":"human complete review"}' },
-      finish,
-    ],
-  ]);
   const runtime = createRuntime({
     store,
     artifacts: {
@@ -57,7 +51,6 @@ export async function largeInteractionFixture() {
     model,
     modelId: 'fixed',
     modelConcurrency: 1,
-    authorizationCheck: { id: 'review', version: '1', modelId: 'review-model', model: reviewer },
     extensions: [
       {
         id: 'fixture',
@@ -169,7 +162,6 @@ export async function largeInteractionFixture() {
     body,
     start,
     model,
-    reviewer,
     effects: () => effects,
     corruptAttachment(refId: string) {
       corruptRefId = refId;

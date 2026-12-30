@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { candidate, probe } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
@@ -27,6 +28,7 @@ test.skipIf(!gated)(
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-unified-keyring-'))),
       home = join(root, 'home');
     privateDirectory(home);
+    const userConfiguration = ownedUserConfiguration(home);
     const profile = selectProfile({
       dataRoot: join(home, '.kite-code/unified-agent'),
       profile: 'default',
@@ -78,6 +80,7 @@ test.skipIf(!gated)(
       }
       const b = built.bundle;
       service = await launchPairedService({
+        spawnChild: userConfiguration.spawnChild,
         profile,
         entrypoint: join(b.root, b.manifest.entries.service),
         executable: join(b.root, b.manifest.entries.runtime),
@@ -118,19 +121,17 @@ test.skipIf(!gated)(
         await client.putCredential({ commandId: 'put-secret', expectedStoreId: storeId, secret }),
       ).toEqual(mutation);
       writeFileSync(
-        join(profile.profilePath, 'config.jsonc'),
+        userConfiguration.path,
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
               credentialRef: opaqueRef,
+              models: { fixed: {} },
             },
-          ],
-          tools: [],
+          },
+          agent: { tools: { mode: 'selected', include: [] } },
         }),
         { mode: 0o600 },
       );
@@ -167,6 +168,7 @@ test.skipIf(!gated)(
       });
       await client.startRun('s', {
         kind: 'run.start',
+        modelId: (await client.getModelSettings('user', { storeId })).models[0]!.id,
         expectedStoreId: storeId,
         commandId: 'work',
         content: 'Check private credential delivery',

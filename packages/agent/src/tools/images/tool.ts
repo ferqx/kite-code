@@ -54,7 +54,7 @@ export function createViewImagesTool(
         },
       },
     },
-    resources: { serial: { scope: 'runtime', key: 'files.view_images' }, slot: 'process' },
+    resources: { slot: 'process' },
     contextDiscovery: 'read_only',
     async execute(input, context) {
       if (!context.artifacts) throw new AgentError('artifact_publication_unavailable');

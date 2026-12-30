@@ -295,7 +295,7 @@ test('Word preview page scope encodes bounded complete blocks and explicit HTML 
     expect(valid(patch)).toBe(false);
 });
 
-test('legacy sparse Excel is readable only as draft data, remains marked for reselection and never gains submit authority', () => {
+test('legacy sparse Excel drafts are rejected at read, save and submit boundaries', () => {
   const legacy = {
     ...file,
     name: 'budget.xlsx',
@@ -312,14 +312,11 @@ test('legacy sparse Excel is readable only as draft data, remains marked for res
   const items = [legacy, { ...file, id: 'ordinary', context: undefined }],
     copy = JSON.parse(JSON.stringify(items));
   expect(() => readOutputDraftFiles(copy)).toThrow();
-  expect(readOutputDraftFiles(copy, { allowLegacyExcelRanges: true })).toEqual(items);
   expect(JSON.stringify(copy)).toBe(JSON.stringify(items));
-  expect(outputDraftLabel(legacy)).toContain('范围需重选');
   const doc = { content: '保留普通草稿', outputFiles: items };
-  expect(JSON.parse(browserDraftProofText(doc)).outputFiles).toEqual(copy);
-  expect(browserDraftMatches(doc, doc.content)).toBe(false);
+  expect(() => browserDraftProofText(doc)).toThrow();
   expect(() => composeBrowserDraft(doc)).toThrow();
-  expect(
+  expect(() =>
     decodeNativeRequest({
       method: 'draft.write',
       generation: 1,
@@ -329,7 +326,7 @@ test('legacy sparse Excel is readable only as draft data, remains marked for res
       browserAnnotations: [],
       annotationImageOffset: 0,
     }),
-  ).toBeDefined();
+  ).toThrow();
   expect(() =>
     decodeNativeRequest({
       method: 'input.files.fromOutput',
@@ -369,7 +366,7 @@ test('legacy sparse Excel is readable only as draft data, remains marked for res
       },
     },
   ])
-    expect(() => readOutputDraftFiles([bad], { allowLegacyExcelRanges: true })).toThrow();
+    expect(() => readOutputDraftFiles([bad])).toThrow();
   const removed = { ...doc, outputFiles: [items[1]!] };
   expect(composeBrowserDraft(removed)).toBe(doc.content);
 });
@@ -415,8 +412,6 @@ test('long Word, PPT and Excel references keep full Chinese text', () => {
   };
   expect(isOfficeEditContext({ sourceHash: hash, selection })).toBe(true);
   expect(
-    readOutputDraftFiles([{ ...file, context: { sourceHash: hash, selection } }], {
-      allowLegacyExcelRanges: true,
-    }),
+    readOutputDraftFiles([{ ...file, context: { sourceHash: hash, selection } }]),
   ).toHaveLength(1);
 });

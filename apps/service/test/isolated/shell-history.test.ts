@@ -1,19 +1,5 @@
 import { expect, test } from 'bun:test';
-import { childUsesSameCheckout, shellSnapshotForHistory } from '../../src/worktree-host';
-
-test('a historical Git tree digest is opaque and cannot replace current launch assets', () => {
-  const current = { assets: { shell: 'current', supervisor: 'runner' }, cwd: 'here' };
-  const saved = {
-    assets: { shell: 'old', windowsNativeUserProcess: 'historical' },
-    cwd: 'elsewhere',
-  };
-  expect(shellSnapshotForHistory(current, saved)).toEqual({
-    ...current,
-    assets: { ...current.assets, windowsNativeUserProcess: 'historical' },
-  });
-  expect(shellSnapshotForHistory(current)).toBe(current);
-  expect(current.assets).not.toHaveProperty('windowsNativeUserProcess');
-});
+import { childUsesSameCheckout } from '../../src/worktree-host';
 
 test('a child at epoch zero shares only its parent’s verified checkout', () => {
   const parent = {

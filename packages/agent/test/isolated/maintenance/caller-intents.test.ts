@@ -123,7 +123,7 @@ async function reject(work: Promise<unknown>, code?: string) {
   if (code) expect((error as { code?: string }).code).toBe(code);
 }
 
-test('v5 retains the exact caller v1 request/Plan/draft/identity bytes through new-Store restore without retargeting', async () => {
+test('v21 retains the exact caller v1 request/Plan/draft/identity bytes through new-Store restore without retargeting', async () => {
   const f = await fixture();
   try {
     const records = kinds.map((kind, index) => row(kind, index, f.storeId));
@@ -137,7 +137,7 @@ test('v5 retains the exact caller v1 request/Plan/draft/identity bytes through n
     const bytes = write(f.path, records);
     expect(bytes.length).toBeGreaterThan(300000);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(5);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.callerIntents).toMatchObject({
       path: 'ui/caller-intents.json',
       present: true,
@@ -279,12 +279,12 @@ test('v2/v3 remain closed and caller corruption cannot publish restore or alter 
       format: null,
     });
     for (const version of [2, 3] as const) {
-      const legacy = structuredClone(backup.manifest);
+      const legacy = JSON.parse(JSON.stringify(backup.manifest));
       legacy.version = version;
       delete legacy.assets.callerIntents;
       if (version === 2) delete legacy.assets.tuiRecovery;
       writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(legacy), { mode: 0o600 });
-      expect((await inspectProfileBackup(backup)).manifest).toEqual(legacy);
+      await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
       legacy.assets.callerIntents = backup.manifest.assets.callerIntents;
       writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(legacy), { mode: 0o600 });
       await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
@@ -352,24 +352,24 @@ test('caller finite journal accepts exactly 128 records and a large closed exten
   }
 });
 
-test('v4 requires its asset field and old v2/v3 never whitelist a physical caller file', async () => {
+test('v21 requires its asset field and old v2/v3 never whitelist a physical caller file', async () => {
   const f = await fixture();
   try {
     const backup = await createProfileBackup(f),
       ready = join(backup.directory, 'ready.json');
-    const missing = structuredClone(backup.manifest);
+    const missing = JSON.parse(JSON.stringify(backup.manifest));
     delete missing.assets.callerIntents;
     writeFileSync(ready, JSON.stringify(missing), { mode: 0o600 });
     await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
     privateDirectory(join(backup.directory, 'ui'));
     write(join(backup.directory, 'ui/caller-intents.json'), [row('run.start')]);
     for (const version of [2, 3] as const) {
-      const legacy = structuredClone(backup.manifest);
+      const legacy = JSON.parse(JSON.stringify(backup.manifest));
       legacy.version = version;
       delete legacy.assets.callerIntents;
       if (version === 2) delete legacy.assets.tuiRecovery;
       writeFileSync(ready, JSON.stringify(legacy), { mode: 0o600 });
-      await reject(inspectProfileBackup(backup), 'backup_unexpected_asset');
+      await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
     }
   } finally {
     f.close();
@@ -411,8 +411,8 @@ test('corrupt caller structure with matching full proof still cannot publish a r
   }
 });
 
-test('closed old v2/v3 restore keeps actual configuration/UI preference bytes unchanged', async () => {
-  for (const version of [2, 3] as const) {
+test('current restore keeps actual configuration/UI preference bytes unchanged', async () => {
+  {
     const f = await fixture();
     try {
       const config = Buffer.from(
@@ -424,12 +424,6 @@ test('closed old v2/v3 restore keeps actual configuration/UI preference bytes un
         mode: 0o600,
       });
       const backup = await createProfileBackup(f);
-      backup.manifest.version = version;
-      delete backup.manifest.assets.callerIntents;
-      if (version === 2) delete backup.manifest.assets.tuiRecovery;
-      writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(backup.manifest), {
-        mode: 0o600,
-      });
       await inspectProfileBackup(backup);
       const result = await restoreProfileBackup({
         profile: f.profile,
@@ -488,7 +482,7 @@ function authRow(storeId: string, actionId = 'mcp.auth.login', index = 0) {
   };
 }
 
-test('fixed auth caller v1 selects v13 and restores original full bytes without retagging or authority', async () => {
+test('fixed auth caller v1 uses v21 and restores original full bytes without retagging or authority', async () => {
   const f = await fixture();
   try {
     const records = ['login', 'refresh', 'clear', 'revoke'].map((action, i) =>
@@ -497,7 +491,7 @@ test('fixed auth caller v1 selects v13 and restores original full bytes without 
     const bytes = Buffer.from(`${JSON.stringify({ version: 1, records }, null, 2)}\n`);
     writeFileSync(f.path, bytes, { mode: 0o600 });
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(13);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.callerIntents?.proof).toEqual({
       sha256: hash(bytes.toString()),
       byteLength: String(bytes.length),
@@ -506,7 +500,7 @@ test('fixed auth caller v1 selects v13 and restores original full bytes without 
     expect(backup.manifest.assets.mcpReconnectionIntents?.present).toBe(false);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
     for (const version of [4, 5, 6, 7, 8, 9, 10, 11, 12] as const) {
-      const downgraded = structuredClone(backup.manifest);
+      const downgraded = JSON.parse(JSON.stringify(backup.manifest));
       downgraded.version = version;
       if (version < 12) delete downgraded.assets.mcpSourceMutationIntents;
       if (version < 11) delete downgraded.assets.mcpReconnectionIntents;
@@ -517,7 +511,7 @@ test('fixed auth caller v1 selects v13 and restores original full bytes without 
       writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(downgraded), {
         mode: 0o600,
       });
-      await reject(inspectProfileBackup(backup), 'backup_caller_intents_invalid');
+      await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
     }
     writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(backup.manifest), {
       mode: 0o600,
@@ -539,8 +533,7 @@ test('fixed auth caller v1 selects v13 and restores original full bytes without 
 test('auth grammar is independent and closed; recomputed digests cannot admit arbitrary invokes, malformed reads or Work drafts', async () => {
   const { verifyCallerIntentRecords } = await import('../../../src/maintenance/caller-intents');
   const original = authRow('store');
-  expect(() => verifyCallerIntentRecords([original])).toThrow(); // Desktop and legacy default.
-  expect(verifyCallerIntentRecords([original], true)).toBe(true);
+  expect(verifyCallerIntentRecords([original], 'terminal')).toBe(true);
   const faults = [
     (r: typeof original) => {
       r.intent.request.extensionId = 'other';
@@ -570,9 +563,9 @@ test('auth grammar is independent and closed; recomputed digests cannot admit ar
     const { expectedStoreId: _s, commandId: _c, ...publicRequest } = r.intent.request;
     r.intent.bodyDigest = hash(canonicalJson(r.intent.request as Json));
     r.intent.requestDigest = hash(canonicalJson(publicRequest as Json));
-    expect(() => verifyCallerIntentRecords([r], true)).toThrow();
+    expect(() => verifyCallerIntentRecords([r], 'terminal')).toThrow();
   }
   const changed = structuredClone(original);
   changed.intent.request.input.expectedReadSet.scopeDigest = hash('changed');
-  expect(() => verifyCallerIntentRecords([changed], true)).toThrow();
+  expect(() => verifyCallerIntentRecords([changed], 'terminal')).toThrow();
 }, 5000);

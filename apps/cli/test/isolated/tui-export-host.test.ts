@@ -170,7 +170,6 @@ for (const mode of ['complete'] as readonly string[]) {
             },
           },
           agent: {
-            model: 'local:fixture',
             tools: { mode: 'selected', include: ['files.write', 'files.read'] },
           },
         }),

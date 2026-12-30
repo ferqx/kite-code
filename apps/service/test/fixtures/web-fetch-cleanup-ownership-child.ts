@@ -101,7 +101,7 @@ privateDirectory(profile.profilePath);
 writeFileSync(
   join(profile.profilePath, 'config.jsonc'),
   JSON.stringify({
-    agent: { model: 'local:local', tools: { mode: 'selected', include: ['web_fetch'] } },
+    agent: { tools: { mode: 'selected', include: ['web_fetch'] } },
     providers: {
       local: {
         type: 'openai-compatible',
@@ -206,6 +206,7 @@ try {
     expectedStoreId: storeId,
     commandId: 'work',
     kind: 'run.start',
+    modelId: routeId('local', 'local'),
     content: input,
   });
   const deadline = Date.now() + 2500;

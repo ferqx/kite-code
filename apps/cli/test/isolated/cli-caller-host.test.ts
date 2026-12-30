@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { ClientError, createServiceLifecycleClient } from '@kite-ai/client';
 import { retainProcessObservation, selectDaemonEndpoint } from '@kite-ai/service/daemon';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { callerCanonical } from '../../host/caller-intents';
 import type { runSelectedDaemon } from '../../host/daemon';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
@@ -311,6 +312,7 @@ for (const connection of ['paired', 'shared'] as const)
       }
       const request = {
         kind: 'input.follow_up',
+        modelId: routeId('local', 'fixed'),
         expectedStoreId: f.storeId,
         commandId: 'cli-original',
         content: '完整普通CLI🙂e\u0301\r\n第二行',
@@ -706,6 +708,7 @@ test('actual paired main work JSON waits through original Tool approval and comp
     );
     const request = {
       kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
       expectedStoreId: f.storeId,
       commandId: 'cli-complete',
       content: 'New task: 完整原JSON Work🙂e\u0301\r\n',
@@ -766,6 +769,7 @@ test('actual paired main work JSON waits through original Tool approval and comp
     expect(original.status).toBe('applied');
     expect(JSON.parse(original.request_json)).toEqual({
       kind: request.kind,
+      modelId: request.modelId,
       content: request.content,
     });
     expect(original.request_digest).toBe(lines[0].intent.requestDigest);

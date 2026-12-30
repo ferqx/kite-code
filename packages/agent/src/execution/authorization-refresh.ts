@@ -18,6 +18,8 @@ export interface InvalidateAuthorizationCheckInput {
   /** Exact check, or the exact original policy when its in-flight reference is not returned yet. */
   checkExecutionId?: string;
   previousPolicyRevision: string;
+  /** Only the original review owner can retire an unconsumed reservation on a mode change. */
+  reviewControlReads?: readonly PermissionControlRead[];
   policyRevision: string;
   controlReads?: readonly PermissionControlRead[];
 }

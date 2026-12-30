@@ -9,7 +9,7 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
 import type { Extension, ReadContext } from '../../../src/extensions';
 import { semanticDigest } from '../../../src/json';
-import { createRuntime } from '../../../src/runtime';
+import { AgentRuntime } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { DispatchInput } from '../../../src/storage/port';
 import type { ForkSourceObservation, Json } from '../../../src/storage/types';
@@ -259,7 +259,7 @@ async function fixture(
       }
     },
   };
-  const runtime = createRuntime({
+  const runtime = new AgentRuntime({
     store,
     model,
     extensions: [extension],
@@ -609,6 +609,8 @@ test('exact sealed ref subset does not expand to later media; physical incomplet
 test('pending work permits Fork; an unknown declared source is omitted from the branch', async () => {
   const f = await fixture();
   try {
+    // Let the seed command's dispatch poll retire before queuing work without waking it.
+    while (f.runtime.pendingSessions.has('s')) await Bun.sleep(10);
     await f.store.acceptCommand({
       ...f.base,
       commandId: 'future',

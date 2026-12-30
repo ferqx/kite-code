@@ -86,7 +86,7 @@ export interface WriteContext {
   expectedStoreId: string;
 }
 export interface TurnContextProjection extends ContextTokenProjection {
-  /** Version of the derived estimate, absent on legacy projections. */
+  /** Version of the current derived estimate. */
   accountingVersion?: number;
   storeId: string;
   sessionId: string;
@@ -509,27 +509,12 @@ export interface Store {
   }>;
   readRunRequirements(id: string): Promise<RequirementRef[] | null>;
   readExecutionAdmission(id: string): Promise<ExecutionAdmission | null>;
-  registerHumanInput(
-    input: import('./human-work-control').RegisterHumanInput,
-  ): Promise<CommandRecord>;
-  registerHumanCommand(
-    input: import('./human-work-control').RegisterHumanCommand,
-  ): Promise<CommandRecord>;
-  decideHumanInput(
-    input: import('./human-work-control').DecideHumanInput,
-  ): Promise<import('./human-work-control').HumanInputDecision>;
   readHumanWorkState(
     input: import('./human-work-control').HumanWorkScope,
   ): Promise<import('./human-work-control').HumanWorkState>;
   readHumanWorkEligibility(
     input: import('./human-work-control').ReadHumanWorkEligibility,
   ): Promise<import('./human-work-control').HumanWorkEligibility & { cursor: string }>;
-  beginHumanInputProcessing(
-    input: import('./human-work-control').BeginHumanInputProcessing,
-  ): Promise<CommandRecord>;
-  handoffHumanRun(
-    input: import('./human-work-handoff').HandoffHumanRunInput,
-  ): Promise<import('./human-work-handoff').HandoffHumanRunResult>;
   refreshApproval(
     input: import('../execution/authorization-refresh').RefreshApprovalInput,
   ): Promise<InteractionRecord>;
@@ -1023,7 +1008,12 @@ export interface Store {
     selection?: true | 'owner-inputs' | 'output-collections',
   ): Promise<CommandRecord[]>;
   rejectCommand(
-    input: OwnedWrite & { commandId: string; reason: string; needsReview?: boolean },
+    input: OwnedWrite & {
+      commandId: string;
+      reason: string;
+      needsReview?: boolean;
+      hostRevocation?: true;
+    },
   ): Promise<CommandRecord>;
   acquireSessionOwner(
     sessionId: string,
@@ -1032,7 +1022,10 @@ export interface Store {
   ): Promise<OwnerRef | null>;
   releaseSessionOwner(owner: OwnerRef, outputCollectionsOnly?: true): Promise<boolean>;
   /** Original-owner idle handoff observation; never acquires/rebinds owner or authorizes recovery. */
-  inspectOwnerDispatch(input: OwnedWrite & { sessionId: string }): Promise<{
+  inspectOwnerDispatch(
+    input: OwnedWrite & { sessionId: string; actionCommandId?: string },
+  ): Promise<{
+    actionBlocked: boolean;
     hasPendingCommands: boolean;
     hasUnsettledWork: boolean;
     hasUncommittedAction: boolean;
@@ -1253,7 +1246,6 @@ export interface Store {
     tools: ExecutionRecord[];
     deferredTools: ExecutionRecord[];
     models: SessionStateExecution[];
-    humanInputModels: ExecutionRecord[];
     reviews: InteractionRecord[];
     outputs?: import('../output-files').ConversationOutputPage[];
   }>;
@@ -1408,7 +1400,6 @@ export interface Store {
       status: Extract<RunStatus, 'completed' | 'failed' | 'cancelled' | 'interrupted'>;
       reason?: string;
       finalFiles?: import('../output-files').FinalFileBatch;
-      inputHandoffCommandId?: string;
       stoppedModelOutput?: import('./recovery-history').StoppedModelProof;
       turnContext?: TurnContextProjection;
       deferTurnContext?: boolean;
@@ -1546,10 +1537,6 @@ export interface Store {
   listWebSearchEvidenceReferences(
     input: WriteContext & { sessionId: string; subjectId: string; executionId: string },
   ): Promise<ArtifactReference[]>;
-  /** Exact public human-card binding for legacy Auto request bodies only. */
-  getLegacyReviewArtifactReference(
-    input: Parameters<Store['getArtifactReference']>[0],
-  ): Promise<ArtifactReference | null>;
   beginHostMutation(
     input: WriteContext & {
       commandId: string;

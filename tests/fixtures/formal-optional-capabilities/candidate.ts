@@ -1,19 +1,26 @@
 import { expect } from 'bun:test';
 import { mkdirSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { verifyTerminalRuntimeBundle } from '@kite-ai/service/runtime-assets';
-import {
-  buildNodeSqliteEngine,
-  nodeSqliteEngineDirectory,
-} from '../../../packages/agent/scripts/build-node-sqlite';
+import { nodeSqliteEngineDirectory } from '../../../packages/agent/scripts/build-node-sqlite';
+import { prepareDesktopSqliteEngine } from '../../../scripts/development/desktop-sqlite';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 
-export async function testTerminalBundle(root: string, destination: string) {
+export async function testTerminalBundle(
+  root: string,
+  destination: string,
+  processHostFixture?: 'native-mcp-loopback',
+) {
   // Pin the same reviewed SQLite source as the platform diagnostic; the host
   // package manager can advance independently of the candidate.
-  if (process.platform === 'darwin') await buildNodeSqliteEngine(root);
+  if (process.platform === 'darwin')
+    await prepareDesktopSqliteEngine(
+      root,
+      resolve(import.meta.dir, '../../../.cache/desktop-sqlite'),
+    );
   return buildTerminalBundle({
     destination,
+    processHostFixture,
     ...(process.platform === 'darwin'
       ? { sqliteLibrary: join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib') }
       : {}),

@@ -4,7 +4,6 @@ import { rootCertificates } from 'node:tls';
 import { validateMcpSourceEntry } from '@kite-ai/agent/mcp-entry';
 import { appConnectionConfig, pluginApps } from '@kite-ai/plugins/releases';
 import { McpConnectionManager } from '../../src/mcp-connection-manager';
-import { serviceCertificate } from '../../src/mcp-service-certificate';
 
 test('a pending discovery cannot publish after disconnect and duplicate stops share cleanup', async () => {
   const manager = new McpConnectionManager<{ controller: AbortController }>();
@@ -49,13 +48,12 @@ test('only active bundled endpoints resolve to installation configurations', () 
     expect(appConnectionConfig('kite-apps:' + app.id, 'https://other.invalid/')).toBeUndefined();
   }
 });
-test('legacy certificate fields are validated on HTTPS only', () => {
+test('legacy certificate fields are rejected', () => {
   const cert = new X509Certificate(rootCertificates[0]!);
   const certificate = cert.raw.toString('base64');
   const url = 'https://127.0.0.1:27124/mcp/';
   const entry = { type: 'http', url, certificate };
-  validateMcpSourceEntry(entry);
-  expect(serviceCertificate(certificate, new URL(url))).toBe(cert.toString());
+  expect(() => validateMcpSourceEntry(entry)).toThrow();
   expect(() => validateMcpSourceEntry({ ...entry, url: 'http://example.org' })).toThrow();
   expect(() => validateMcpSourceEntry({ ...entry, certificate: 'invalid' })).toThrow();
   expect(() =>

@@ -86,6 +86,9 @@ try {
   await key('\x1b[B');
   await wait('› Trust this workspace and continue');
   await key('\r');
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run');
   servicePid = Number(readFileSync(join(input.root, 'owned-service-pid'), 'utf8'));
   assert.ok(Number.isSafeInteger(servicePid) && servicePid > 0);
@@ -168,6 +171,8 @@ try {
   await wait('本会话内相同命令');
   await key('\x03');
   await pump();
+  await wait('Session a · Idle');
+  await wait('Current task · Cancelled');
   await wait('New Run >');
   await send('New task: owned-4');
   await wait('本会话内相同命令');

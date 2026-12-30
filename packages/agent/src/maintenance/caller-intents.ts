@@ -61,15 +61,8 @@ function selection(request: Record<string, unknown>) {
     }
   }
 }
-function requestTarget(
-  value: unknown,
-  sessionId: unknown,
-  allowAuth: boolean,
-  allowRunEffort: boolean,
-  allowExtension: boolean,
-  currentDesktop: boolean,
-) {
-  const media = currentDesktop ? ['images', 'files'] : [];
+function requestTarget(value: unknown, sessionId: unknown, desktop: boolean) {
+  const media = desktop ? ['images', 'files'] : [];
   const kind = object(
     value,
     ['kind'],
@@ -78,19 +71,20 @@ function requestTarget(
       'commandId',
       'content',
       'modelId',
-      ...(allowRunEffort ? ['reasoningEffort'] : []),
+      ...(desktop ? ['reasoningEffort'] : []),
       'selectedSkills',
       'extensionInputs',
       ...media,
       'targetRunId',
-      ...(allowExtension ? ['queuedInputCommandId'] : []),
+      ...(desktop ? ['queuedInputCommandId'] : []),
       'contextSelectionId',
       'afterRunId',
       'targetCommandId',
       'executionId',
-      ...(allowAuth || allowExtension
-        ? ['extensionId', 'actionId', 'definitionVersion', 'input']
-        : []),
+      'extensionId',
+      'actionId',
+      'definitionVersion',
+      'input',
     ],
   ).kind;
   const common = ['kind', 'expectedStoreId', 'commandId'];
@@ -99,7 +93,7 @@ function requestTarget(
     'selectedSkills',
     'extensionInputs',
     ...media,
-    ...(allowRunEffort ? ['reasoningEffort'] : []),
+    ...(desktop ? ['reasoningEffort'] : []),
   ];
   let request: Record<string, unknown>, target: Record<string, unknown>;
   if (kind === 'run.start') {
@@ -112,11 +106,11 @@ function requestTarget(
     request = object(
       value,
       [...common, 'content', 'targetRunId', 'contextSelectionId'],
-      [...media, ...(allowExtension ? ['queuedInputCommandId'] : [])],
+      [...media, ...(desktop ? ['queuedInputCommandId'] : [])],
     );
     if (request.queuedInputCommandId !== undefined && !id(request.queuedInputCommandId))
       throw invalid();
-    text(request.content, currentDesktop ? 0 : 1, inputEnvelopeBytes);
+    text(request.content, desktop ? 0 : 1, inputEnvelopeBytes);
     if (!id(request.targetRunId) || !id(request.contextSelectionId)) throw invalid();
     target = {
       kind: 'run',
@@ -125,7 +119,7 @@ function requestTarget(
     };
   } else if (kind === 'input.follow_up') {
     request = object(value, [...common, 'content', 'afterRunId', 'contextSelectionId'], optional);
-    text(request.content, currentDesktop ? 0 : 1, inputEnvelopeBytes);
+    text(request.content, desktop ? 0 : 1, inputEnvelopeBytes);
     selection(request);
     if ((request.afterRunId !== null && !id(request.afterRunId)) || !id(request.contextSelectionId))
       throw invalid();
@@ -139,7 +133,7 @@ function requestTarget(
     request = object(value, [...common, key]);
     if (!id(request[key])) throw invalid();
     target = { kind: kind === 'command.cancel' ? 'command' : 'execution', id: request[key] };
-  } else if (kind === 'extension.invoke' && allowExtension) {
+  } else if (kind === 'extension.invoke' && desktop) {
     request = object(value, [...common, 'extensionId', 'actionId', 'definitionVersion', 'input']);
     for (const key of ['extensionId', 'actionId']) {
       text(request[key], 1, 128);
@@ -162,7 +156,7 @@ function requestTarget(
       throw invalid();
     }
     target = { kind: 'session', id: sessionId };
-  } else if (kind === 'extension.invoke' && allowAuth) {
+  } else if (kind === 'extension.invoke') {
     request = object(value, [...common, 'extensionId', 'actionId', 'definitionVersion', 'input']);
     if (
       request.extensionId !== 'builtin.mcp.sources' ||
@@ -293,11 +287,9 @@ function verifyDesktopCallerMedia(
 /** Closed metadata rows, shared by the two explicitly captured private caller assets. */
 export function verifyCallerIntentRecords(
   records: unknown,
-  allowAuth = false,
-  allowRunEffort = false,
-  allowExtension = false,
-  currentDesktop = false,
+  client: 'desktop' | 'terminal',
 ): boolean {
+  const desktop = client === 'desktop';
   let hasAuth = false;
   if (!Array.isArray(records) || records.length > 128) throw invalid();
   const commands = new Set<string>();
@@ -323,17 +315,8 @@ export function verifyCallerIntentRecords(
       !hash(intent.requestDigest)
     )
       throw invalid();
-    const { request, target } = requestTarget(
-      intent.request,
-      scope.sessionId,
-      allowAuth,
-      allowRunEffort,
-      allowExtension,
-      currentDesktop,
-    );
-    const imageHashes = currentDesktop
-      ? verifyDesktopCallerMedia(request, scope, intent.subjectId)
-      : [];
+    const { request, target } = requestTarget(intent.request, scope.sessionId, desktop);
+    const imageHashes = desktop ? verifyDesktopCallerMedia(request, scope, intent.subjectId) : [];
     if (request.expectedStoreId !== scope.storeId || commands.has(String(request.commandId)))
       throw invalid();
     commands.add(String(request.commandId));
@@ -355,7 +338,7 @@ export function verifyCallerIntentRecords(
     if (Object.keys(target).some((key) => actualTarget[key] !== target[key])) throw invalid();
     if (Object.hasOwn(intent, 'draft')) {
       const annotated =
-        currentDesktop &&
+        desktop &&
         !!intent.draft &&
         typeof intent.draft === 'object' &&
         Object.hasOwn(intent.draft, 'browserAnnotations');
@@ -404,7 +387,7 @@ export function verifyCallerIntentRecords(
   return hasAuth;
 }
 /** Caller metadata bytes only. Digests are retained, never interpreted as a receipt or grant. */
-export function verifyCallerIntentsDocument(path: string, allowAuth = false): boolean {
+export function verifyCallerIntentsDocument(path: string): boolean {
   if (
     process.platform !== 'win32' &&
     (typeof constants.O_NOFOLLOW !== 'number' || constants.O_NOFOLLOW === 0)
@@ -445,7 +428,7 @@ export function verifyCallerIntentsDocument(path: string, allowAuth = false): bo
     ]);
     if (document.version !== 1 || !Array.isArray(document.records) || document.records.length > 128)
       throw invalid();
-    return verifyCallerIntentRecords(document.records, allowAuth);
+    return verifyCallerIntentRecords(document.records, 'terminal');
   } catch (error) {
     if (error instanceof MaintenanceError) throw error;
     throw invalid();

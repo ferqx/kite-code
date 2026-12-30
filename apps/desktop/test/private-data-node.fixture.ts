@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
-import { fork } from 'node:child_process';
-import { linkSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { fork, spawnSync } from 'node:child_process';
+import { existsSync, linkSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -54,6 +54,13 @@ const assertEmptyMcpTable = (db: DatabaseSync) => {
 if (mode === 'denied') {
   await assert.rejects(acquire(), new RegExp(process.argv[8]!));
   console.log('private-lease-denied');
+} else if (mode === 'crash') {
+  const db = new DatabaseSync(join(profile, 'desktop-private/data.sqlite'));
+  db.exec(
+    'PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=1; BEGIN IMMEDIATE;',
+  );
+  db.prepare('UPDATE drafts SET content=?').run(JSON.stringify('x'.repeat(512 * 1024)));
+  process.kill(process.pid, 'SIGKILL');
 } else if (mode === 'worker') {
   const data = await open();
   process.send!('ready');
@@ -417,27 +424,65 @@ if (mode === 'denied') {
     assert.equal(data.beginAnswer(long).created, false);
     assert.deepEqual(data.answers({ commandId: receipt.id })[0], compact);
     data.close();
+    const crash = () => {
+      const clean = readFileSync(privatePath);
+      const writer = spawnSync(process.execPath, [process.argv[1]!, 'crash', profileJson!], {
+        timeout: 5000,
+      });
+      assert.equal(writer.signal, 'SIGKILL', writer.stderr.toString());
+      assert.equal(readFileSync(privatePath).equals(clean), false);
+      assert.ok(existsSync(privatePath + '-journal'));
+    };
+    data = await open();
+    const committedDraft = data.read(scope);
+    const committedReceipt = data.answers({ commandId: receipt.id });
+    data.close();
+    crash();
+    const readOnly = new DatabaseSync(privatePath, { readOnly: true });
+    try {
+      assert.throws(() => readOnly.prepare('PRAGMA user_version').get(), { errcode: 776 });
+    } finally {
+      readOnly.close();
+    }
+    data = await open();
+    assert.deepEqual(data.read(scope), committedDraft);
+    assert.deepEqual(data.answers({ commandId: receipt.id }), committedReceipt);
+    data.close();
+    assert.equal(existsSync(privatePath + '-journal'), false);
     const legacy = new DatabaseSync(privatePath);
     assertEmptyMcpTable(legacy);
-    legacy.exec(
-      'DROP TABLE mcp_intents; DROP TABLE configuration_intents; DROP TABLE model_routes; DROP TABLE answer_intents; DROP TABLE file_recovery_intents; DROP TABLE caller_intents; DROP TABLE recovery_intents; PRAGMA user_version=1',
-    );
     legacy.close();
+    for (const version of [1, 2, 5, 7, 12, 14]) {
+      const old = new DatabaseSync(privatePath);
+      old.exec(`PRAGMA user_version=${version}`);
+      old.close();
+      if (version === 14) crash();
+      const bytes = readFileSync(privatePath);
+      const journal = version === 14 ? readFileSync(privatePath + '-journal') : undefined;
+      data = await open();
+      assert.throws(() => data.read(scope), /draft_storage_unavailable/);
+      assert.throws(() => data.save(scope, 2, 'overwrite'), /draft_storage_unavailable/);
+      data.close();
+      assert.deepEqual(readFileSync(privatePath), bytes);
+      if (journal) assert.ok(readFileSync(privatePath + '-journal').equals(journal));
+    }
+    const current = new DatabaseSync(privatePath);
+    current.exec('PRAGMA user_version=15; CREATE TABLE unexpected(id TEXT);');
+    current.close();
+    const invalidSchema = readFileSync(privatePath);
     data = await open();
-    assert.equal(data.read(scope).revision, 2);
-    assert.equal(data.begin(input).value.phase, 'created');
-    assert.equal(data.beginRecovery(recovery).created, true);
+    assert.throws(() => data.read(scope), /draft_storage_unavailable/);
+    assert.throws(() => data.save(scope, 2, 'overwrite'), /draft_storage_unavailable/);
     data.close();
-    const version2 = new DatabaseSync(privatePath);
-    assertEmptyMcpTable(version2);
-    version2.exec(
-      'DROP TABLE mcp_intents; DROP TABLE configuration_intents; DROP TABLE model_routes; DROP TABLE answer_intents; DROP TABLE file_recovery_intents; DROP TABLE caller_intents; PRAGMA user_version=2',
-    );
-    version2.close();
+    assert.deepEqual(readFileSync(privatePath), invalidSchema);
+    const repaired = new DatabaseSync(privatePath);
+    repaired.exec('DROP TABLE unexpected');
+    repaired.close();
     data = await open();
     assert.equal(data.read(scope).revision, 2);
     assert.equal(data.begin(input).value.phase, 'created');
-    assert.equal(data.recoveries()[0]!.commandId, recovery.commandId);
+    assert.equal(data.beginRecovery(recovery).created, false);
+    assert.deepEqual(data.recoveries(), []);
     const callerScope = {
       storeId: scope.storeId,
       workspaceId: scope.workspaceId,
@@ -653,7 +698,7 @@ if (mode === 'denied') {
     data.saveConfiguration(providerOriginal);
     data.close();
     let configurationDb = new DatabaseSync(privatePath);
-    assert.equal(configurationDb.prepare('PRAGMA user_version').get()!.user_version, 7);
+    assert.equal(configurationDb.prepare('PRAGMA user_version').get()!.user_version, 15);
     assertEmptyMcpTable(configurationDb);
     const originalConfiguration = configurationDb
       .prepare('SELECT state FROM configuration_intents WHERE command_id=?')
@@ -682,39 +727,7 @@ if (mode === 'denied') {
     configurationDb
       .prepare('UPDATE configuration_intents SET state=? WHERE command_id=?')
       .run(originalConfiguration, 'provider-original');
-    const oldTables = [
-      'drafts',
-      'creations',
-      'recovery_intents',
-      'caller_intents',
-      'file_recovery_intents',
-      'answer_intents',
-    ];
-    const oldRows = oldTables.map((table) =>
-      configurationDb.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
-    );
-    assertEmptyMcpTable(configurationDb);
-    configurationDb.exec(
-      'DROP TABLE mcp_intents; DROP TABLE configuration_intents; DROP TABLE model_routes; PRAGMA user_version=5',
-    );
     configurationDb.close();
-    data = await open();
-    assert.deepEqual(data.configurations(), []);
-    assert.equal(data.modelRoute(scope.storeId, scope.rootSessionId), undefined);
-    assert.deepEqual(data.callers()[0]!.intent, caller.intent);
-    data.close();
-    configurationDb = new DatabaseSync(privatePath);
-    assert.equal(configurationDb.prepare('PRAGMA user_version').get()!.user_version, 7);
-    assertEmptyMcpTable(configurationDb);
-    assert.deepEqual(
-      oldTables.map((table) =>
-        configurationDb.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
-      ),
-      oldRows,
-    );
-    configurationDb.close();
-    data = await open();
-    data.close();
     // Annotation envelopes remain Native-only metadata; legacy JSON strings above are unchanged.
     data = await open();
     const { saved: note } = annotationFixture();
@@ -872,7 +885,7 @@ if (mode === 'denied') {
       .run(intact, recovery.commandId);
     corrupt.close();
     let raw = new DatabaseSync(privatePath);
-    raw.exec('PRAGMA user_version=77');
+    raw.exec('PRAGMA user_version=157');
     raw.close();
     const unknownBytes = readFileSync(privatePath);
     data = await open();
@@ -880,7 +893,7 @@ if (mode === 'denied') {
     data.close();
     assert.deepEqual(readFileSync(privatePath), unknownBytes);
     raw = new DatabaseSync(privatePath);
-    raw.exec('PRAGMA user_version=7');
+    raw.exec('PRAGMA user_version=15');
     raw.prepare('UPDATE drafts SET content=? WHERE id=?').run('{}', draft.id);
     raw.close();
     const damagedRowBytes = readFileSync(privatePath);

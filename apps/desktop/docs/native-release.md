@@ -1,6 +1,6 @@
 # Native 候选、安装与独立 CLI 注册
 
-本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
+本页负责 Native 物化、归档、使用锁和安装注册。安装器只识别当前启动脚本和资源目录，遇到旧脚本或旧的 Windows client 目录会停止，保留已有文件。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
 
 [桌面运行依赖](../../../scripts/release/desktop-runtime.ts)为配套 Service 提供 `undici` 的 `Agent`、`ProxyAgent` 和 `WebSocket` 导出。缺少任一导出会阻止加载[模型传输](../../service/src/model-transport.ts)。[窗口回归](../test/isolated/native-auto-approval-bundle.test.ts)使用制品内服务验证启动、审核和冷读。
 

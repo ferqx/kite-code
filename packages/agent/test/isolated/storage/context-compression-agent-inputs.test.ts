@@ -311,7 +311,7 @@ test.each([
     expect(BigInt(compression.coveredThroughSeq) >= BigInt(applied.message.seq)).toBe(true);
     expect(after.messages).toEqual(before.messages);
     expect(after.retainedInputMessageIds).toEqual(before.retainedInputMessageIds);
-    expect(after.messages.every((m) => m.humanInput === undefined)).toBe(true);
+    expect(after.messages.every((m) => !Object.hasOwn(m, 'humanInput'))).toBe(true);
     const raw = await f.store.listMessages(scope.sessionId);
     expect(raw.some((m) => m.content === ASSIGNMENT)).toBe(true);
     expect(raw.some((m) => m.content.includes(STEER))).toBe(true);
@@ -351,7 +351,7 @@ test.each([
     expect(nextAfter.compression?.coveredThroughSeq).toBe(nextCompression.coveredThroughSeq);
     expect(nextAfter.messages).toEqual(nextBefore.messages);
     expect(nextAfter.messages.some((m) => m.content === FOLLOWUP)).toBe(true);
-    expect(nextAfter.messages.every((m) => m.humanInput === undefined)).toBe(true);
+    expect(nextAfter.messages.every((m) => !Object.hasOwn(m, 'humanInput'))).toBe(true);
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     try {
@@ -456,7 +456,7 @@ test('damaged downward proofs, copied identities and agent markers cannot acquir
       ).toBeNull();
       expect(
         (await f.store.listMessages(f.original.childSessionId!)).every(
-          (m) => m.humanInput === undefined,
+          (m) => !Object.hasOwn(m, 'humanInput'),
         ),
       ).toBe(true);
     } finally {
@@ -553,7 +553,7 @@ test('actual child-to-parent mailbox data keeps its receipt and cannot become re
     const message = context.messages.find((m) => m.sourceIds?.includes(mail.id))!;
     expect(message).toBeDefined();
     expect(context.retainedInputMessageIds).not.toContain(message.id);
-    expect(message.humanInput).toBeUndefined();
+    expect(message).not.toHaveProperty('humanInput');
     const database = new Database(join(f.profile.dataRoot, 'test', 'core.db'), { readonly: true });
     const db = new SqliteOperations(database, false);
     try {

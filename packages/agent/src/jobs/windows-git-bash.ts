@@ -69,7 +69,7 @@ export async function captureWindowsGitBashRuntime(
 ) {
   const root = join(dirname(shell), '../..');
   const fullRoot = join(dirname(fullShell), '../..');
-  const legacyFullCopy = fullRoot === join(root, 'full');
+  if (fullRoot === join(root, 'full')) throw Error('windows_git_bash_asset_invalid');
   const manifestPath = join(root, 'manifest.json');
   const manifestIdentity = await launchIdentityAsync(manifestPath, true, signal);
   if (expectedManifestDigest !== undefined && manifestIdentity.digest !== expectedManifestDigest)
@@ -126,7 +126,7 @@ export async function captureWindowsGitBashRuntime(
     programs.length !== 1 ||
     !gitBashFiles.every((name) => names.has(`usr/bin/${name}`)) ||
     !names.has(compatibilityName) ||
-    (!legacyFullCopy && files.find(({ name }) => name === 'usr/bin/bash.exe')?.source !== fullShell)
+    files.find(({ name }) => name === 'usr/bin/bash.exe')?.source !== fullShell
   )
     throw Error('windows_git_bash_asset_invalid');
   const program = programs[0]!.name;
@@ -134,7 +134,7 @@ export async function captureWindowsGitBashRuntime(
     canonical: shell,
     digest: files.find((file) => file.name === 'usr/bin/bash.exe')!.sha256,
   });
-  const fullFiles = legacyFullCopy ? files : files.filter(({ name }) => name !== compatibilityName);
+  const fullFiles = files.filter(({ name }) => name !== compatibilityName);
   const runtime = Object.freeze({
     git: join(root, program),
     gitDigest: programs[0]!.sha256,
@@ -145,7 +145,7 @@ export async function captureWindowsGitBashRuntime(
       const base = full ? fullRoot : root;
       const selected = full ? fullFiles : files;
       await verifyGitTree(
-        JSON.stringify(['runtime', base, full, legacyFullCopy, manifest.identity]),
+        JSON.stringify(['runtime', base, full, manifest.identity]),
         selected.length,
         async (offset, end, batchSignal) => {
           await mapAssetVerification(
@@ -154,7 +154,7 @@ export async function captureWindowsGitBashRuntime(
               const fact = await launchIdentityAsync(join(base, file.name), true, signal);
               if (
                 fact.digest !== (full ? file.sourceSha256 : file.sha256) ||
-                (full && !legacyFullCopy && fact.canonical !== file.source)
+                (full && fact.canonical !== file.source)
               )
                 throw Error('windows_git_bash_asset_changed');
             },

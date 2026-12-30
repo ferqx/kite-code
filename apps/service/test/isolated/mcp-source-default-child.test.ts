@@ -185,17 +185,13 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
       if (body.id === undefined) return new Response(null, { status: 202 });
       rpc.push(body.method);
       let result: unknown;
-      if (body.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: body.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
-      if (body.method === 'initialize') {
+      if (body.method === 'server/discover') {
         opens++;
         result = {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'owned', version: '1' },
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           capabilities: { tools: {} },
         };
       } else if (body.method === 'tools/list')
@@ -214,11 +210,23 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
         };
       else {
         expect(body.method).toBe('tools/call');
-        expect(body.params).toEqual({ name: 'effect', arguments: args });
+        expect(body.params).toEqual({
+          name: 'effect',
+          arguments: args,
+          _meta: {
+            'io.modelcontextprotocol/clientCapabilities': {},
+            'io.modelcontextprotocol/clientInfo': { name: 'kite-agent-mcp', version: '1' },
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          },
+        });
         effects++;
         result = { content: [{ type: 'text', text: 'DEFAULT_CHILD_EFFECT_ONCE' }] };
       }
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const sourcePath = join(profile.profilePath, 'mcp.json');
@@ -342,7 +350,6 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      agent: { model: 'local:fixed' },
       providers: {
         local: {
           type: 'openai-compatible',

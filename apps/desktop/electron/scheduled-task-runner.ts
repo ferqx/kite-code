@@ -8,7 +8,6 @@ import {
   type SessionView,
   type StartCommandRequest,
 } from '@kite-ai/client';
-import { legacyProjectlessWorkspaceId } from '../src/native-projectless';
 import type { NativeScheduledResult } from '../src/scheduled-bridge';
 import type {
   ScheduledTaskRun,
@@ -36,8 +35,7 @@ const clock: ScheduledTaskClock = {
   setTimeout: (callback, delay) => setTimeout(callback, delay),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
-const runWorkspaceId = (run: ScheduledTaskRun) =>
-  run.task.workspaceId ?? run.workspaceId ?? legacyProjectlessWorkspaceId(run.sessionId);
+const runWorkspaceId = (run: ScheduledTaskRun) => run.task.workspaceId ?? run.workspaceId!;
 const startRequest = (run: ScheduledTaskRun): StartCommandRequest => ({
   kind: 'run.start',
   expectedStoreId: run.task.storeId,
@@ -72,8 +70,6 @@ export class ScheduledTaskRunner {
   private readonly active = new Map<string, Promise<void>>();
   private readonly manual = new Set<Promise<unknown>>();
   private readonly deleted = new Set<string>();
-  private readonly legacyChecks = new Map<string, number>();
-  private legacyCheckSequence = 0;
   private readonly client: AgentClient;
   private readonly data: NativeScheduledTaskData &
     Pick<PrivateData, 'begin' | 'finish'> &
@@ -121,17 +117,7 @@ export class ScheduledTaskRunner {
       .scheduledTaskRuns()
       .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     for (const { task, ...history } of candidates) {
-      const persisted = { ...history, originStoreId: task.storeId };
-      const run =
-        terminal(persisted) &&
-        persisted.settlementVersion !== 1 &&
-        task.storeId === this.client.serverInfo?.storeId
-          ? {
-              ...persisted,
-              status: 'unknown' as const,
-              error: persisted.error ?? 'scheduled_task_history_unverified',
-            }
-          : persisted;
+      const run = { ...history, originStoreId: task.storeId };
       if (result.runs.length >= 128) break;
       const count = counts.get(run.taskId) ?? 0;
       if (count >= 20) continue;
@@ -169,19 +155,10 @@ export class ScheduledTaskRunner {
       const existing = this.data.scheduledTasks().find((task) => task.id === original.id);
       if ((original.id && this.deleted.has(original.id)) || (operation === 'update' && !existing))
         throw Error('scheduled_task_not_found');
-      // A legacy create retry or an edit without a new choice keeps its original mode.
-      const defaultMode = existing && existing.permissionMode === undefined ? undefined : 'auto';
-      const permissionMode =
-        original.permissionMode ??
-        (operation === 'update' ? existing?.permissionMode : defaultMode);
+      const permissionMode = original.permissionMode ?? existing?.permissionMode ?? 'auto';
       const resolved = validateScheduledTaskInput({
         ...original,
         permissionMode,
-        schedule: {
-          ...original.schedule,
-          // Editing an older task must not turn a skipped occurrence into a catch-up run.
-          missed: operation === 'update' ? existing?.schedule.missed : undefined,
-        },
       });
       if (
         operation === 'create' &&
@@ -282,30 +259,6 @@ export class ScheduledTaskRunner {
     if (this.claimsPaused) throw Error('service_draining');
     const task = this.data.scheduledTasks().find((item) => item.id === id);
     if (task) this.assertStore(task.storeId);
-    if (
-      this.data
-        .scheduledTaskRuns(id)
-        .some(
-          (run) =>
-            run.task.storeId === this.client.serverInfo?.storeId &&
-            terminal(run) &&
-            run.settlementVersion !== 1,
-        )
-    ) {
-      await this.verifyLegacy(new Set([id]));
-      if (this.stopped) throw Error('scheduled_runner_stopped');
-    }
-    if (
-      this.data
-        .scheduledTaskRuns(id)
-        .some(
-          (run) =>
-            run.task.storeId === this.client.serverInfo?.storeId &&
-            terminal(run) &&
-            run.settlementVersion !== 1,
-        )
-    )
-      throw Error('scheduled_task_history_unverified');
     if (this.claimsPaused) throw Error('service_draining');
     const current = this.data.scheduledTasks().find((task) => task.id === id);
     if (current && this.pendingRemoval(current.storeId, current.modelId))
@@ -365,36 +318,6 @@ export class ScheduledTaskRunner {
     this.changed();
     return result;
   }
-  private async verifyLegacy(taskIds: ReadonlySet<string>) {
-    const bindings = new Set(
-      this.data
-        .scheduledTasks()
-        .filter((task) => taskIds.has(task.id) && task.storeId === this.client.serverInfo?.storeId)
-        .map((task) => task.id),
-    );
-    const candidates = this.data
-      .scheduledTaskRuns()
-      .filter(
-        (run) =>
-          bindings.has(run.taskId) &&
-          run.task.storeId === this.client.serverInfo?.storeId &&
-          terminal(run) &&
-          run.settlementVersion !== 1,
-      );
-    candidates.sort(
-      (a, b) =>
-        (this.legacyChecks.get(a.id) ?? -1) - (this.legacyChecks.get(b.id) ?? -1) ||
-        a.createdAt - b.createdAt ||
-        a.id.localeCompare(b.id),
-    );
-    // Global per-cycle budget, with fair retry ordering. A failed or unknown group is
-    // never marked verified; subsequent occurrences remain due until all gates clear.
-    for (const run of candidates.slice(0, 4)) {
-      if (this.stopped) return;
-      this.legacyChecks.set(run.id, ++this.legacyCheckSequence);
-      await this.observe(run);
-    }
-  }
   private async cycle() {
     this.syncLocalClock();
     for (const run of this.data.scheduledTaskRuns().filter((run) => !terminal(run))) {
@@ -403,16 +326,6 @@ export class ScheduledTaskRunner {
       if (run.task.storeId !== this.client.serverInfo?.storeId) continue;
       if (!this.active.has(run.id)) await this.observe(run);
     }
-    await this.verifyLegacy(
-      new Set(
-        this.data
-          .scheduledTasks()
-          .filter(
-            (task) => task.enabled && task.nextRunAt !== null && task.nextRunAt <= this.clock.now(),
-          )
-          .map((task) => task.id),
-      ),
-    );
     // Observation yields to the host; refresh the binding before claiming due work.
     this.syncLocalClock();
     for (const task of this.data.scheduledTasks()) {
@@ -683,7 +596,7 @@ export class ScheduledTaskRunner {
       return;
     }
     const application = await readOrdinaryCommandApplication(this.client, command);
-    if (!application?.run || application.observation) {
+    if (!application) {
       const waiting = ['accepted', 'needs_review'].includes(command.status);
       this.update(run, {
         status: waiting ? 'waiting' : 'unknown',

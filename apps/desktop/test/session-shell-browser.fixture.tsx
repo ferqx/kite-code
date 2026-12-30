@@ -61,7 +61,7 @@ export const control = sessionSwitchBridge({
     ? {
         active: false,
         drafts: {
-          a: '〔引用输入框 · "消息输入框" · 第1稿 · 1111111111111111〕 调整 {"radius":21}\n已写的草稿',
+          a: '已写的草稿',
         },
       }
     : {}),
@@ -473,7 +473,6 @@ if (settingsGeometry) {
         gitBashAvailable: true,
         powerShellAvailable: true,
         powerShellVersion: '5.1.26100.10068',
-        powerShell7Version: null,
       };
     if (input.method === 'settings.models.read')
       return {
@@ -483,7 +482,7 @@ if (settingsGeometry) {
         observationId: 1,
         canWrite: true,
         errors: [],
-        defaultModelId: null,
+
         models: [
           {
             id: 'demo-a',
@@ -537,7 +536,7 @@ if (settingsGeometry) {
                 hasCredential: false,
                 modelNames: ['Demo A', 'Demo B'],
                 modelIds: ['demo-a', 'demo-b'],
-                defaultModelIds: [],
+
                 canWrite: true,
               },
               {
@@ -548,7 +547,7 @@ if (settingsGeometry) {
                 hasCredential: false,
                 modelNames: [],
                 modelIds: [],
-                defaultModelIds: [],
+
                 canWrite: false,
               },
             ],
@@ -567,7 +566,7 @@ if (settingsGeometry) {
                 hasCredential: false,
                 modelNames: [],
                 modelIds: [],
-                defaultModelIds: [],
+
                 canWrite: false,
               },
             ],

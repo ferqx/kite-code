@@ -100,10 +100,19 @@ const assessment = (args: Record<string, Json> = {}) =>
   );
 test('Recovery and child admission use the same current review contract', () => {
   const current = {
-    ...createConfigurationSnapshot({}),
-    defaultAutoReview: 'dangerous_shell',
+    ...createConfigurationSnapshot({ models: [], modelId: null }),
     authorizationCheckPreset: { kind: 'disabled' },
+    mcpConnectionReviewHandoff: true,
+    shellReviewEquivalence: 1,
+    shellReviewWorktree: 1,
+    defaultAutoReview: 'dangerous_shell',
     toolReview: toolReviewContract,
+    browser: null,
+    web: null,
+    webSearch: { kind: 'none', reason: 'disabled' },
+    projectSkillBindings: [],
+    contextTokenModelBindingDigest: 'a'.repeat(64),
+    modelTransport: { digest: 'b'.repeat(64) },
   };
   expect(readServiceRecoverySnapshot(current).recovery.defaultAutoReview).toBe('dangerous_shell');
   expect(parentAutoReviewContract({ snapshot: current })).toBe('dangerous_shell');

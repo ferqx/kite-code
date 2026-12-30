@@ -1,7 +1,7 @@
 import type { ArtifactContentStore } from '../artifact-port';
 import { canonicalJson } from '../json';
 import type { ConversationReadLanes, Store } from '../storage/port';
-import type { CommandRecord, ExecutionRecord, Json, MessageRecord } from '../storage/types';
+import type { CommandRecord, Json, MessageRecord } from '../storage/types';
 
 type Projection = {
   options: {
@@ -45,7 +45,7 @@ export async function readConversationWindow(
   input: Parameters<Store['readConversationWindow']>[0],
   signal?: AbortSignal,
 ) {
-  const { humanInputModels, ...window } = await (
+  const window = await (
     this.options.conversationReads ?? this.options.store
   ).readConversationWindow(input, signal);
   signal?.throwIfAborted();
@@ -56,26 +56,16 @@ export async function readConversationWindow(
       window.deferredTools.some((tool) => tool.definitionId === 'task.spawn'))
   )
     void this.options.conversationReads.children().catch(() => {});
-  const sources = new Map(humanInputModels.map((execution) => [execution.id, execution]));
   return {
     ...window,
     messages: await Promise.all(
-      window.messages.map((message) =>
-        publicMessage.call(this, message, sources.get(message.sourceIds?.[0] ?? '') ?? null),
-      ),
+      window.messages.map((message) => publicMessage.call(this, message)),
     ),
   };
 }
 
-export async function publicMessage(
-  this: Projection,
-  message: MessageRecord,
-  known?: ExecutionRecord | null,
-) {
-  return publicAgentMailMessage.call(
-    this,
-    await publicHumanInputMessage.call(this, message, known),
-  );
+export async function publicMessage(this: Projection, message: MessageRecord) {
+  return publicAgentMailMessage.call(this, message);
 }
 
 /** Resolve presentation from the original mailbox receipt, without publishing another input. */
@@ -214,53 +204,4 @@ export async function publicAgentMailMessage(
     }
   }
   return message;
-}
-
-export async function publicHumanInputMessage(
-  this: Projection,
-  message: import('../storage/types').MessageRecord,
-  known?: ExecutionRecord | null,
-) {
-  if (message.role !== 'assistant' || message.sourceIds?.length !== 1) return message;
-  const execution =
-    known === undefined ? await this.options.store.getExecution(message.sourceIds[0]!) : known;
-  const marker = (
-    execution?.decisionSource as {
-      humanInputInterpretation?: { inputCommandId?: string; inputDigest?: string };
-    } | null
-  )?.humanInputInterpretation;
-  if (
-    !marker?.inputCommandId ||
-    !marker.inputDigest ||
-    execution?.sessionId !== message.sessionId ||
-    execution.runId !== message.runId
-  )
-    return message;
-  const raw = await this.options.store.getCommand(marker.inputCommandId);
-  if (
-    raw?.kind !== 'human.input' ||
-    raw.requestDigest !== marker.inputDigest ||
-    raw.sessionId !== message.sessionId ||
-    raw.originStoreId !== execution.originStoreId
-  )
-    return message;
-  const observation = (
-    raw.receipt as {
-      observation?: {
-        executionId?: string;
-        messageId?: string;
-        answer?: string | null;
-        clarification?: string | null;
-      };
-    }
-  ).observation;
-  const exact = observation?.executionId === execution.id && observation.messageId === message.id;
-  // The original Model response remains available in its exact inspector and
-  // stored history. Ordinary conversation displays the bounded human answer.
-  const content = exact
-    ? observation.clarification || observation.answer || '输入关联已记录。'
-    : message.status === 'incomplete'
-      ? '正在核实这条输入与原工作的关联…'
-      : '输入解释已保存，等待核实原输入的关联。';
-  return { ...message, content, modelOutput: undefined };
 }

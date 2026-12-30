@@ -9,15 +9,15 @@ import type {
 import { recentHistoryAfterSeq } from '../../src/native-bridge';
 import { isProjectlessWorkspace, projectlessWorkspaceLabel } from '../../src/native-projectless';
 import { nativeReadDeadline } from '../../src/native-read-deadline';
-import {
-  type NativeToolExecution,
-  nativeExecutionWindowLimit,
-  nativeShellExitCode,
-} from '../../src/tool-messages-bridge';
+import { type NativeToolExecution, nativeShellExitCode } from '../../src/tool-messages-bridge';
 import type { NativeWorkspaceChangeScope } from '../../src/workspace-changes-bridge';
 import type { NativeAnswerJournal } from '../answer-journal';
 import { nativeConversationOpening, verifyNativeConversationWindow } from '../conversation-window';
-import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from '../model-retry-history';
+import {
+  mergeNativeModelRetryHistory,
+  modelRetryHistoryFloor,
+  readNativeModelRetryHistory,
+} from '../model-retry-history';
 import { readSessionMarkdown } from '../session-markdown';
 import { observeProjectRoot } from './contracts';
 import type { NativeCaller } from './core';
@@ -791,6 +791,17 @@ export function directoryState(this: NativeCaller): NativeDirectory | undefined 
     : undefined;
 }
 
+function checkWorkspaceIdentities(workspaces: readonly { id: string }[]) {
+  if (
+    workspaces.some(({ id }) =>
+      /^projectless-(?:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|st_s_[a-f0-9]{64})$/.test(
+        id,
+      ),
+    )
+  )
+    throw new ClientError('projectless_workspace_unavailable');
+}
+
 async function allDirectorySessions(
   client: NativeCaller['client'],
   signal: AbortSignal,
@@ -817,6 +828,7 @@ export async function readSidebarSearchDirectory(this: NativeCaller): Promise<Na
   if (storeId !== this.client.serverInfo?.storeId || this.observationUnavailable)
     throw new ClientError('directory_identity_conflict');
   const directory = this.directoryState();
+  checkWorkspaceIdentities(registered);
   const display = new Map(directory?.workspaces.map(({ id, name }) => [id, name]));
   const workspaces = registered.map((workspace) => ({
     ...workspace,
@@ -904,6 +916,7 @@ export async function readDirectory(
       (await this.client.listAllWorkspaces({
         signal: abort.signal,
       }));
+    checkWorkspaceIdentities(registeredWorkspaces);
     const projectRoots = this.localFileReferences
       ? Promise.all(registeredWorkspaces.map(observeProjectRoot))
       : registeredWorkspaces;
@@ -1140,7 +1153,10 @@ export function startModelRetryHistoryAfterPage(this: NativeCaller, view: Sessio
       this.historyEpoch !== ready.epoch
     )
       return;
-    const current = this.messageReadSnapshot()?.view;
+    const current =
+      this.modelRetryHistory?.epoch === ready.epoch
+        ? this.modelRetryHistory.view
+        : this.messageReadSnapshot()?.view;
     if (current?.session.id === view.session.id && current.storeId === view.storeId)
       this.observedModelRetryHistory(current);
   });
@@ -1166,8 +1182,7 @@ export function observedModelRetryHistory(
     scope.workspaceId,
   ]);
   const previous = this.modelRetryHistory;
-  const floor = view.executions.at(-nativeExecutionWindowLimit)?.id;
-  if (!floor || !this.client.serverInfo?.capabilities.includes('trajectory')) {
+  if (!this.client.serverInfo?.capabilities.includes('trajectory')) {
     if (previous?.key !== key) this.resetModelRetryHistory();
     return this.modelRetryHistory?.history?.executions ?? [];
   }
@@ -1185,11 +1200,12 @@ export function observedModelRetryHistory(
   }
   const owner = this.modelRetryHistory!;
   owner.view = view;
+  const floor = modelRetryHistoryFloor(view.executions, this.observedMessages);
   const historyCanStart =
     !this.usesRecentHistory(view) ||
     (this.modelRetryHistoryReady?.selection === selection &&
       this.modelRetryHistoryReady.epoch === epoch);
-  if (historyCanStart && !owner.reading && owner.floor !== floor) {
+  if (floor && historyCanStart && !owner.reading && owner.floor !== floor) {
     const current = () =>
       this.modelRetryHistory === owner &&
       !owner.abort.signal.aborted &&
@@ -1265,6 +1281,10 @@ export function observeExecution(this: NativeCaller, view: SessionView) {
     executions: view.executions.map((execution) => ({
       id: execution.id,
       originStoreId: execution.originStoreId,
+      ...(execution.kind === 'model' && {
+        rootWorkCommandId: execution.rootWorkCommandId,
+        rootWorkSeq: execution.rootWorkSeq,
+      }),
       sessionId: execution.sessionId,
       runId: execution.runId,
       kind: execution.kind,

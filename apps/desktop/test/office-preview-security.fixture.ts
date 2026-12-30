@@ -29,6 +29,7 @@ import { checkInline, seedPin, verifySlidePin } from './office-comment.fixture';
 import { verifyOfficePreviewTheme, verifyOfficeScrollbar } from './office-preview-theme.fixture';
 import {
   canRefreshSlides,
+  slideClick,
   slideDrag,
   slideKeys,
   verifyMulti,
@@ -42,6 +43,7 @@ import * as slideFiles from './pptx-working-copy.fixture';
 const root = resolve(process.argv[2]!);
 // The fixture can run on a shared Windows desktop while another window has focus.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 registerOutputPreviewScheme();
 if (process.platform === 'darwin') registerMacTextMenus();
 // Keep Main alive until the owned teardown receipt has been flushed.
@@ -791,34 +793,6 @@ void app
         false,
       );
       checks.push('replacement-retires-old-document-input-resource-and-request');
-      const click = async (selector: string, count = 1) => {
-        await editFrame.executeJavaScript(`(() => {
-          const el=document.querySelector(${JSON.stringify(selector)});
-          if(el?.closest('.deck-panel'))el.scrollIntoView({block:'nearest'});
-        })()`);
-        // Focusing a format field may scroll the outer fixture viewport.
-        await primary.webContents.executeJavaScript(
-          'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))',
-        );
-        const frame = await primary.webContents.executeJavaScript(
-          "document.querySelector('iframe').getBoundingClientRect().toJSON()",
-        );
-        const point = (await editFrame.executeJavaScript(
-          `document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().toJSON()`,
-        )) as DOMRect;
-        if (!point) assert.fail(selector + JSON.stringify(await state()));
-        for (let i = 1; i <= count; i++)
-          for (const type of ['mousePressed', 'mouseReleased']) {
-            await primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
-              type,
-              button: 'left',
-              clickCount: i,
-              x: frame.x + point.x + point.width / 2,
-              y: frame.y + point.y + point.height / 2,
-            });
-          }
-        await pause();
-      };
       const state = () =>
         editFrame.executeJavaScript(`({
         open:document.querySelector('dialog').open,
@@ -828,6 +802,7 @@ void app
         active:document.activeElement?.outerHTML.slice(0,120),
         controls:document.querySelector('dialog')?.innerText.slice(0,200)
       })`) as Promise<{ open: boolean; text: string; x: number; error: string }>;
+      const click = slideClick(primary.webContents, () => editFrame, state);
       const action = (name: string) => click('[data-action=' + name + ']');
       const keyStroke = slideKeys(primary.webContents);
       const waitFor = async (predicate: string) => {

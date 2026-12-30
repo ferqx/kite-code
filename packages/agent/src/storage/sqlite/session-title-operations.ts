@@ -104,8 +104,7 @@ export function claimAutomaticSessionTitle(
     }
     if (db.row('SELECT id FROM command WHERE id=?', identity.fallbackCommandId))
       throw new AgentError('command_conflict');
-    const priorStartupFailure = db.hasStartupWorktrees
-      ? `OR EXISTS (
+    const priorStartupFailure = `OR EXISTS (
            SELECT 1 FROM startup_worktree a
            WHERE a.session_id=m.session_id
              AND (a.state='failed' OR (
@@ -113,9 +112,8 @@ export function claimAutomaticSessionTitle(
              ))
              AND a.command_id=json_extract(m.source_json,'$.originCommandId')
              AND a.origin_store_id=? AND a.subject_id=? AND a.creation_command_id=?
-         )`
-      : '';
-    // No adoption of legacy history, an existing Run, a later input or an explicit name.
+         )`;
+    // Only the initial input may claim an unnamed, unstarted session.
     if (
       source.cancelled ||
       !['accepted', 'applied'].includes(String(source.status)) ||
@@ -131,7 +129,9 @@ export function claimAutomaticSessionTitle(
          ) LIMIT 1`,
         input.sessionId,
         startupWorktreeMessageId(input.sourceCommandId),
-        ...(db.hasStartupWorktrees ? [input.expectedStoreId, input.subjectId, creator.id!] : []),
+        input.expectedStoreId,
+        input.subjectId,
+        creator.id!,
       ) ||
       db.row(
         "SELECT key FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key='automatic-title'",

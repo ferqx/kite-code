@@ -8,6 +8,7 @@ import { act } from 'react';
 import { nativeDraftProof } from '../../../electron/caller-journal';
 import { NativeInputImages } from '../../../electron/input-images';
 import type { BrowserSavedAnnotation } from '../../../src/browser-annotation-content';
+import { composeBrowserDraft } from '../../../src/browser-annotation-content';
 import { BrowserAnnotationDrafts } from '../../../src/browser-annotation-drafts';
 import type {
   NativeCallerMetadata,
@@ -784,7 +785,7 @@ export function registerObservationTests() {
   });
 
   for (const outcome of [
-    'old main',
+    'text with reference',
     'not written',
     'lost reply',
     'different reference',
@@ -827,8 +828,6 @@ export function registerObservationTests() {
         if (request.method === 'draft.write' && request.sessionId === 'a') {
           writes++;
           if (request.revision !== saved.revision) throw Error('draft_revision_conflict');
-          if (outcome === 'old main' && request.references?.some((r) => !r.comment))
-            throw Error('content_reference_invalid');
           if (writes === 1 && outcome === 'not written') throw Error('draft_storage_unavailable');
           saved = {
             ...saved,
@@ -841,7 +840,7 @@ export function registerObservationTests() {
                   ? undefined
                   : request.references,
           };
-          if (writes === 1 && outcome !== 'missing reference')
+          if (writes === 1 && outcome !== 'missing reference' && outcome !== 'text with reference')
             throw Error('draft_storage_unavailable');
           return saved;
         }
@@ -863,7 +862,7 @@ export function registerObservationTests() {
         await f.render();
         await f.click('Original A');
         await f.chooseModel();
-        if (outcome === 'old main')
+        if (outcome === 'text with reference')
           await act(async () =>
             setPromptText(
               f.dom.window.document.querySelector(
@@ -873,16 +872,18 @@ export function registerObservationTests() {
             ),
           );
         await act(async () => owner!.replaceReferences(key, [ref]));
-        await until(() => writes === (outcome === 'old main' ? 2 : 1));
+        await until(() => writes === 1);
         expect(submitted).toHaveLength(0);
         await f.click('发送明确的新轮次');
-        if (outcome === 'old main') {
+        if (outcome === 'text with reference') {
           await until(() => submitted.length === 1);
-          expect(saved.content).toBe(
+          expect(saved.content).toBe('这个是什么意思');
+          expect(saved.references).toEqual([ref]);
+          expect(submitted[0]!.intent.content).toBe(
             '这个是什么意思\n\n<reference source="message">\n  <quote>原文</quote>\n</reference>',
           );
-          expect(submitted[0]!.intent.content).toBe(saved.content);
-          expect(writes).toBe(2);
+          expect(submitted[0]!.intent.content).toBe(composeBrowserDraft(saved));
+          expect(writes).toBe(1);
         } else if (outcome === 'different reference' || outcome === 'missing reference') {
           await until(() => submitted.length === 1);
           expect(submitted[0]!.draftDocument?.references).toEqual([ref]);

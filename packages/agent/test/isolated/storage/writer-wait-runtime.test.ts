@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import { type DbTiming, openSqliteStore } from '../../../src/sqlite';
+import { currentSchema } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import { UnstartedSqliteWrite } from '../../../src/storage/sqlite/write-lock';
 
@@ -118,9 +119,8 @@ test('a real Run waits for a peer writer when saving a Tool result and never rep
 test('writer wait proof excludes entered callbacks and any later transaction in a committed request', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-writer-proof-')));
   const db = new Database(join(root, 'proof.db'));
-  db.exec(
-    'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1; CREATE TABLE effect(value INTEGER); CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)',
-  );
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1; CREATE TABLE effect(value INTEGER);');
+  for (const migration of currentSchema().migrations) db.exec(migration.sql);
   const peer = new Database(join(root, 'proof.db'));
   const operations = new SqliteOperations(db, false);
   let held = false;

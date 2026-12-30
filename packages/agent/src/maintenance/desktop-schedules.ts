@@ -19,7 +19,7 @@ function validWorktreeBranch(value: unknown) {
   );
 }
 
-/** Frozen DB10 caller metadata. Restore retains original Store binding; never dispatches work. */
+/** Desktop caller metadata. Restore retains original Store binding; never dispatches work. */
 export function verifyDesktopScheduleRows(db: Database) {
   const id = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
   const time = (v: unknown) =>
@@ -81,9 +81,8 @@ export function verifyDesktopScheduleRows(db: Database) {
           !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'].includes(
             t.reasoningEffort,
           ))) ||
-      (t.permissionMode !== undefined &&
-        (typeof t.permissionMode !== 'string' ||
-          !['accept_edits', 'auto', 'full'].includes(t.permissionMode))) ||
+      typeof t.permissionMode !== 'string' ||
+      !['accept_edits', 'auto', 'full'].includes(t.permissionMode) ||
       !time(t.createdAt) ||
       !time(t.updatedAt) ||
       (t.nextRunAt !== null && !time(t.nextRunAt)) ||
@@ -91,7 +90,7 @@ export function verifyDesktopScheduleRows(db: Database) {
     )
       throw Error();
     const s = object(t.schedule);
-    keys(s, ['frequency', 'time', 'timeZone'], ['weekday', 'fixedTimeZone', 'missed']);
+    keys(s, ['frequency', 'time', 'timeZone'], ['weekday', 'fixedTimeZone']);
     if (
       typeof s.frequency !== 'string' ||
       !['daily', 'weekdays', 'weekly'].includes(s.frequency) ||
@@ -99,7 +98,6 @@ export function verifyDesktopScheduleRows(db: Database) {
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time) ||
       typeof s.timeZone !== 'string' ||
       (s.fixedTimeZone !== undefined && s.fixedTimeZone !== s.timeZone) ||
-      (s.missed !== undefined && s.missed !== 'skip') ||
       s.timeZone.length > 128 ||
       /^[+-]/.test(s.timeZone) ||
       (s.weekday !== undefined &&
@@ -175,12 +173,13 @@ export function verifyDesktopScheduleRows(db: Database) {
           (v.serviceRunId !== undefined && !id(v.serviceRunId)) ||
           (v.error !== undefined && (typeof v.error !== 'string' || v.error.length > 4096)) ||
           (v.finishedAt !== undefined && !time(v.finishedAt)) ||
-          (v.settlementVersion !== undefined &&
-            (v.settlementVersion !== 1 ||
-              !['completed', 'failed', 'cancelled'].includes(v.status))) ||
+          (['completed', 'failed', 'cancelled'].includes(v.status)
+            ? v.settlementVersion !== 1
+            : v.settlementVersion !== undefined) ||
           task(v.task).id !== v.taskId ||
-          (v.workspaceId !== undefined &&
-            (object(v.task).workspaceId !== null || v.workspaceId !== 'projectless-shared')) ||
+          (object(v.task).workspaceId === null
+            ? v.workspaceId !== 'projectless-shared'
+            : v.workspaceId !== undefined) ||
           row.task_id !== v.taskId ||
           row.occurrence_at !== v.occurrenceAt ||
           !tasks.has(String(v.taskId))

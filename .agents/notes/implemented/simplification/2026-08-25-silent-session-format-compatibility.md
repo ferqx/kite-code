@@ -2,6 +2,8 @@
 
 Status: implemented
 
+旧格式读取或转换的适用范围已由[仅当前格式决定](2026-12-29-current-format-only.md)取代。下文保留原取舍及单一写入权的理由。
+
 ## Problem
 State/Store epoch 的 clean cutover 保证当前 writer、reducer 和执行权威只有一套，但旧实现把这种严格性扩展成了
 “任一历史 Store 格式不匹配就让整个会话服务不可用”。一次 State 27/SAQ epoch 切换因此会使用户无法查看原有

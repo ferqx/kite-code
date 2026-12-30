@@ -78,8 +78,8 @@ test('ordinary model selector groups providers and marks current model without p
   const controller = {
     state: {
       panel: 'models',
+      sessionModelId: 'private-route-id',
       models: {
-        defaultModelId: 'private-route-id',
         models: [
           {
             id: 'private-route-id',

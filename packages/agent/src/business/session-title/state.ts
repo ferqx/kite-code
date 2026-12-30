@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Json } from '../../storage/types';
 
-/** Private naming intent. Legacy automatic-title records retain their original interpretation. */
+/** Private naming intent. */
 export const automaticTitleRecord = {
   extensionId: 'builtin.session-title',
   key: 'automatic-title-attempt',

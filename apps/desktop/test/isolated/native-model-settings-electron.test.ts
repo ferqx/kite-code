@@ -232,7 +232,6 @@ test.skipIf(process.platform !== 'darwin')(
             models: { 'fixed-A': {}, 'fixed-B': {} },
           },
         },
-        agent: { model: 'lab:fixed-A' },
       }),
     );
     const repository = resolve(import.meta.dir, '../../../..');

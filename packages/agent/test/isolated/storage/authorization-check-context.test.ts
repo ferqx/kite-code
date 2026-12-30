@@ -3,17 +3,14 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  authorizationCheckInput,
-  withoutTaskProjectionMarker,
-} from '../../../src/authorization-check-input';
+import { authorizationCheckInput } from '../../../src/authorization-check-input';
 import { canonicalJson } from '../../../src/json';
 import {
   authorizationTaskContext,
   usesTaskAuthorizationInput,
 } from '../../../src/storage/sqlite/authorization-check-context';
 import { rankShellEvidence } from '../../../src/storage/sqlite/authorization-check-user-evidence';
-import { supportedSchemas } from '../../../src/storage/sqlite/migrations';
+import { currentSchema } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
 
@@ -22,7 +19,7 @@ const shellCwd = resolve('/real/owned');
 
 function fixture() {
   const sql = new Database(':memory:');
-  for (const migration of supportedSchemas().at(-1)!.migrations) sql.exec(migration.sql);
+  for (const migration of currentSchema().migrations) sql.exec(migration.sql);
   sql.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'store',1)");
   sql.run("INSERT INTO workspace(id,root_uri,name) VALUES('w',?,'owned')", [
     pathToFileURL(workspaceRoot).href,
@@ -1298,11 +1295,7 @@ test('projection applies only to explicit complete host contracts and preserves 
       /ASSISTANT_PREMATURE_PLAN|UNRELATED_OUTPUT|UNRELATED_PROGRESS|UNSCOPED_LONG_REASON|duplicate root task/,
     );
     expect(JSON.stringify(original)).toBe(before);
-    const { authorizationContext: _compact, ...legacy } = original;
-    expect(authorizationCheckInput(legacy).decisionContext).toEqual(legacy.decisionContext);
-    expect(withoutTaskProjectionMarker({ context: { reviewInput: 'task_authorization' } })).toEqual(
-      {},
-    );
+    expect(original.request).toMatchObject({ context: { reviewInput: 'task_authorization' } });
   } finally {
     f.close();
   }

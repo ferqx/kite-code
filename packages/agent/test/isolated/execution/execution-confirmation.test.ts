@@ -400,18 +400,6 @@ async function fixture(initialMode: PermissionMode, scenario = 'closed') {
         yield* fixedModel.stream(request, context);
       },
     },
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'reviewer',
-      model: {
-        async *stream() {
-          reviews++;
-          yield { type: 'text_delta', text: '{"decision":"approve_once","reason":"ordinary"}' };
-          yield stop;
-        },
-      },
-    },
   });
   await runtime.createWorkspace({
     expectedStoreId,

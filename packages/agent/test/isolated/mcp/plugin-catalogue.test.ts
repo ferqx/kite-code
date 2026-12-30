@@ -70,7 +70,7 @@ function fixture(
         });
       switch (rpc.method) {
         case 'server/discover':
-          if (mode === 'legacy')
+          if (mode === 'legacy' || mode === 'ordinary')
             return Response.json({
               jsonrpc: '2.0',
               id: rpc.id,
@@ -235,58 +235,35 @@ test('modern plugin discovery reads cached tools and verified server skills with
   }
 });
 
-const legacyVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
-
-for (const version of legacyVersions) {
-  test(`ordinary ${version} connections use initialize without probing or exposing the plugin catalogue`, async () => {
-    const f = fixture('ordinary', undefined, version);
+for (const mode of ['ordinary', 'legacy'] as const)
+  test('MCP refuses old-only servers without initialize: ' + mode, async () => {
+    const f = fixture(mode);
     try {
-      const [tool] = await f.scope.snapshotTools();
-      await expect(f.read({ operation: 'tools' })).rejects.toThrow(
-        'mcp_plugin_catalogue_unavailable',
-      );
-      const result = await tool!.execute({ projectId: 'original' }, {
-        signal: new AbortController().signal,
-      } as ToolContext);
-      expect(result.outcome).toBe('succeeded');
-      expect(f.methods).toEqual([
-        'initialize',
-        'notifications/initialized',
-        'tools/list',
-        'tools/call',
-      ]);
-      expect(f.wire.at(-1)?.version).toBe(version);
+      await expect(f.scope.snapshotTools()).rejects.toThrow('mcp_connection_failed');
+      expect(f.methods).toEqual(['server/discover']);
     } finally {
       await f.close();
     }
   });
-}
 
-for (const version of ['2026-07-28', ...legacyVersions]) {
-  test(`a managed ${version} connection preserves a single explicit tool dispatch after inspection`, async () => {
-    const modern = version === '2026-07-28';
-    const f = fixture(modern ? 'modern' : 'legacy', undefined, version);
-    try {
-      const catalogue = await f.open();
-      expect(catalogue.protocol).toBe(version);
-      expect(catalogue.supportsSkills).toBe(modern);
-      expect(f.methods).toEqual(
-        modern
-          ? ['server/discover', 'tools/list']
-          : ['server/discover', 'initialize', 'notifications/initialized', 'tools/list'],
-      );
-      const tool = f.scope.getCachedTools()[0]!;
-      const result = await tool.execute({ projectId: 'original' }, {
-        signal: new AbortController().signal,
-      } as ToolContext);
-      expect(result.outcome).toBe('succeeded');
-      expect(f.methods.filter((m) => m === 'tools/call')).toHaveLength(1);
-      expect(f.wire.at(-1)?.version).toBe(catalogue.protocol);
-    } finally {
-      await f.close();
-    }
-  });
-}
+test('managed MCP 2026-07-28 dispatches once after inspection', async () => {
+  const f = fixture('modern');
+  try {
+    const catalogue = await f.open();
+    expect(catalogue.protocol).toBe('2026-07-28');
+    expect(catalogue.supportsSkills).toBe(true);
+    expect(f.methods).toEqual(['server/discover', 'tools/list']);
+    const tool = f.scope.getCachedTools()[0]!;
+    const result = await tool.execute({ projectId: 'original' }, {
+      signal: new AbortController().signal,
+    } as ToolContext);
+    expect(result.outcome).toBe('succeeded');
+    expect(f.methods.filter((m) => m === 'tools/call')).toHaveLength(1);
+    expect(f.wire.at(-1)?.version).toBe(catalogue.protocol);
+  } finally {
+    await f.close();
+  }
+});
 
 test('paged skill listings skip invalid entries, enforce scope limits and retire old choices on failure', async () => {
   for (const limit of [2, 1]) {
@@ -329,18 +306,14 @@ test('dynamic skills are identified and their content is never reported as diges
   }
 });
 
-for (const mode of ['legacy', 'no-skills', 'no-resources'] as const)
+for (const mode of ['no-skills', 'no-resources'] as const)
   test(`no Skills requests on ${mode} services`, async () => {
     const f = fixture(mode);
     try {
       const { snapshot, supportsSkills } = await f.open();
       expect(supportsSkills).toBe(false);
       await expect(f.read({ operation: 'skills', snapshot })).rejects.toBeDefined();
-      expect(f.methods).toEqual(
-        mode === 'legacy'
-          ? ['server/discover', 'initialize', 'notifications/initialized', 'tools/list']
-          : ['server/discover', 'tools/list'],
-      );
+      expect(f.methods).toEqual(['server/discover', 'tools/list']);
     } finally {
       await f.close();
     }
@@ -369,9 +342,10 @@ test('skills-only servers never receive an unsupported tools/list', async () => 
   }
 });
 
-test('a silent older STDIO server gets one legacy handshake on the same channel', async () => {
+async function stdioDiscovery(initializeTimeoutMs: number, delayMs?: number) {
   const seen: string[] = [];
   let starts = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const channel: import('@modelcontextprotocol/client').Transport = {
     async start() {
       starts++;
@@ -379,42 +353,53 @@ test('a silent older STDIO server gets one legacy handshake on the same channel'
     async send(message) {
       if (!('method' in message)) return;
       seen.push(message.method);
-      if (message.method === 'server/discover' || !('id' in message)) return;
-      const result =
-        message.method === 'initialize'
-          ? {
-              protocolVersion: '2025-11-25',
-              serverInfo: { name: 'legacy', version: '1' },
-              capabilities: { tools: {} },
-            }
-          : { tools: [] };
-      queueMicrotask(() => channel.onmessage?.({ jsonrpc: '2.0', id: message.id, result }));
+      if (message.method !== 'server/discover' || !('id' in message) || delayMs === undefined)
+        return;
+      timer = setTimeout(() => {
+        channel.onmessage?.({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            supportedVersions: ['2026-07-28'],
+            capabilities: {},
+          },
+        });
+      }, delayMs);
     },
     async close() {
+      clearTimeout(timer);
       channel.onclose?.();
     },
   };
   const adapter = createMcpAdapter({
-    id: 'legacy',
+    id: 'stdio',
     pluginDiscovery: true,
     transport: { type: 'stdio', command: process.execPath, cwd: process.cwd(), args: [], env: {} },
     createTransport: async () => channel,
-    initializeTimeoutMs: 300,
+    initializeTimeoutMs,
   });
-  const scope = adapter.scope('legacy');
+  const scope = adapter.scope('stdio');
   try {
-    expect(await scope.snapshotTools()).toEqual([]);
+    if (delayMs === undefined)
+      await expect(scope.snapshotTools()).rejects.toThrow('mcp_connection_failed');
+    else expect(await scope.snapshotTools()).toEqual([]);
     expect(starts).toBe(1);
-    expect(seen).toEqual([
-      'server/discover',
-      'initialize',
-      'notifications/initialized',
-      'tools/list',
-    ]);
+    expect(seen).toEqual(['server/discover']);
   } finally {
     await scope.release();
     await adapter.close();
   }
+}
+
+test('STDIO discovery accepts a delayed reply within the initialization deadline', async () => {
+  await stdioDiscovery(5000, 1800);
+});
+
+test('a silent STDIO server times out without retry or initialize fallback', async () => {
+  await stdioDiscovery(300);
 });
 
 test.each([

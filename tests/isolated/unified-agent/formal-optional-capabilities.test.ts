@@ -7,6 +7,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -193,6 +194,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
       await createSession('s');
       await client.startRun('s', {
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'no-shell',
         content: 'Optional Shell selected',
@@ -261,6 +263,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
       await createSession('ordinary');
       await client.startRun('ordinary', {
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'ordinary',
         content: 'New task: Ordinary Files',
@@ -300,6 +303,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
       await createSession('chat');
       await client.startRun('chat', {
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'chat',
         content: 'New task: No optional tools',

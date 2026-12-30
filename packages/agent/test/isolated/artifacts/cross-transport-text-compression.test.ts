@@ -16,7 +16,7 @@ import {
 import { type AgentRuntime, createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ContextCompressor } from '../../../src/context';
-import { createReinspectImagesTool, createViewImagesTool } from '../../../src/files';
+import { createViewImagesTool } from '../../../src/files';
 import type { ImageSourceLocator } from '../../../src/model-body/selected-image-source';
 import { openSqliteStore } from '../../../src/sqlite';
 
@@ -68,13 +68,12 @@ for (const condition of [
       writeFileSync(p, c.toBuffer('image/png'));
     }
     let route: 'A' | 'B' = 'A',
-      step: 'source' | 'none' | 'list' | 'choose' = 'source',
+      step: 'source' | 'none' | 'list' = 'source',
       opens = 0,
       pngReads = 0;
     let auto = false,
       lookup: ImageSourceLocator | undefined,
-      nextBefore: string | undefined,
-      callNumber = 0;
+      selectedPixels: Uint8Array[] = [];
     const raw: { route: string; r: ModelRequest }[] = [],
       preparations: { trigger: string; messages: unknown }[] = [];
     let originalPixels: ReturnType<typeof pixels> = [];
@@ -146,30 +145,22 @@ for (const condition of [
           return;
         }
         if (step === 'list') {
-          step = 'choose';
-          yield call('list-' + ++callNumber, 'reinspect_images', { list: true });
-          yield { ...finish, reason: 'tool_calls' };
-          return;
-        }
-        if (step === 'choose') {
-          const item = r.messages.find((m) => m.toolCallId === 'list-' + callNumber);
-          if (!item) throw Error('missing listing');
-          const outer = JSON.parse(item.content.slice(item.content.indexOf('{'))),
-            result = typeof outer.content === 'string' ? JSON.parse(outer.content) : outer;
-          if (!result.sources?.length) {
-            nextBefore = result.nextBeforeSeq;
-            if (!nextBefore || callNumber >= 10) throw Error('archive was not discoverable');
-            yield call('list-' + ++callNumber, 'reinspect_images', {
-              list: true,
-              beforeSeq: nextBefore,
-            });
-          } else {
-            lookup = result.sources[0].locator;
-            step = 'none';
-            yield call('read-fourth', 'reinspect_images', { locator: lookup, ordinals: [4] });
-          }
-          yield { ...finish, reason: 'tool_calls' };
-          return;
+          const runId = (await store.getExecution(r.requestId))!.runId!;
+          let beforeSeq: string | undefined;
+          do {
+            const page = await runtime.listSelectedImageSources({ ...base, runId, beforeSeq });
+            lookup = page.sources[0]?.locator;
+            beforeSeq = page.nextBeforeSeq ?? undefined;
+          } while (!lookup && beforeSeq);
+          if (!lookup) throw Error('archive was not discoverable');
+          const selected = await runtime.readSelectedImageMembers({
+            ...base,
+            runId,
+            locator: lookup,
+            ordinals: [4],
+          });
+          if (selected.kind === 'ready') selectedPixels = selected.parts.map((p) => p.bytes);
+          step = 'none';
         }
         if (!complete && route === 'B' && pixels(r).length)
           throw new ModelAttemptError('connection_failed', 'connection_interrupted');
@@ -181,18 +172,7 @@ for (const condition of [
       opens++;
       return { path, bytes: readFileSync(path) };
     });
-    const reread = createReinspectImagesTool(
-      (ctx, locator, ordinals) =>
-        runtime.readSelectedImageMembers(
-          { ...base, runId: ctx.runId!, locator, ordinals },
-          ctx.signal,
-        ),
-      (ctx, beforeSeq) =>
-        runtime.listSelectedImageSources({ ...base, runId: ctx.runId!, beforeSeq }, ctx.signal),
-    );
-    const extensions = [
-      { id: 'builtin.files', version: '1', apiMajor: 1 as const, tools: [view, reread] },
-    ];
+    const extensions = [{ id: 'builtin.files', version: '1', apiMajor: 1 as const, tools: [view] }];
     const open = () => {
       const artifacts = createArtifactStore({ profile, store });
       return createRuntime({
@@ -443,7 +423,7 @@ for (const condition of [
         .r.messages.find(
           (m) => m.role === 'user' && m.content.includes('archive directory retained'),
         )!.content;
-      expect(durable).toContain('reinspect_images');
+      expect(durable).not.toContain('reinspect_images');
       expect(durable.endsWith('\n' + summary)).toBe(true);
       expect(validated).toEqual([{ summary, renderedSummary: durable }]);
       expect(reported).toEqual(validated);
@@ -479,13 +459,10 @@ for (const condition of [
       ]);
       expect(reported).toEqual(validated);
       expect(lookup?.executionId).toBe(origin.id);
-      expect(raw.slice(later).flatMap((x) => pixels(x.r))).toEqual([originalPixels[3]!]);
-      const rereadMsg = raw.at(-1)!.r.messages.find((m) => m.toolCallId === 'read-fourth')!;
-      expect(JSON.parse(rereadMsg.content).imageAvailability).toMatchObject({
-        locator: lookup,
-        ordinals: [4],
-        sourceCount: 4,
-      });
+      expect(raw.slice(later).flatMap((x) => pixels(x.r))).toEqual([]);
+      expect(selectedPixels.map((bytes) => Buffer.from(bytes).toString('base64'))).toEqual([
+        originalPixels[3]!.data,
+      ]);
       expect(opens).toBe(4);
     } finally {
       await runtime.close();

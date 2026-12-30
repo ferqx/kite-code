@@ -79,8 +79,8 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
     projectPath = join(workspace, '.kite-code/mcp.json');
   const journalPath = join(profile.profilePath, 'ui/mcp-source-mutation-intents.json');
   const originalUser =
-    '// retained user\r\n{"mcpServers":{"shared":{"type":"http","url":"https://controlled.invalid/user"}},"unknown":{"keep":true}}\r\n';
-  const originalProject = '// retained project\r\n{"mcpServers":{},"unknown":{"keep":true}}\r\n';
+    '{"mcpServers":{"shared":{"type":"http","url":"https://controlled.invalid/user"}}}\r\n';
+  const originalProject = '{"mcpServers":{}}\r\n';
   const facts: unknown[] = [],
     cleanupErrors: unknown[] = [],
     closing = new AbortController();
@@ -184,12 +184,9 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
       manifestSha256: candidate.manifest.sqlite.manifestSha256,
     };
     const engine = initializeSqliteEngine(engineSelection);
-    if (process.platform === 'darwin') expect(engine.version).toBe('3.51.3');
-    else {
-      const { driver, linkage, version, sourceId } = candidate.manifest.sqlite;
-      assertSqliteReleaseIdentity({ driver, linkage, version, sourceId }, engine);
-      expect(linkage).toBe('builtin');
-    }
+    const { driver: sqliteDriver, linkage, version, sourceId } = candidate.manifest.sqlite;
+    assertSqliteReleaseIdentity({ driver: sqliteDriver, linkage, version, sourceId }, engine);
+    if (process.platform !== 'darwin') expect(linkage).toBe('builtin');
     expect(engine.version).toBe(candidate.manifest.sqlite.version);
     expect(engine.sourceId).toBe(candidate.manifest.sqlite.sourceId);
     expect(getLoadedSqliteEngine()).toEqual(engine);
@@ -254,21 +251,20 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
     writeFileSync(userPath, originalUser, { mode: 0o600 });
     writeFileSync(projectPath, originalProject, { mode: 0o600 });
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'forbidden',
-        models: [
-          {
-            id: 'forbidden',
-            provider: 'compatible',
-            model: 'forbidden',
+        providers: {
+          forbidden: {
+            type: 'openai-compatible',
             baseURL: `${model.url.href}v1`,
+            models: { forbidden: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -449,11 +445,7 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
       expect(card.definitionId).toBe(`builtin.mcp.sources/${expectedAction}`);
       expect(readFileSync(userPath, 'utf8')).toBe(originalUser);
       if (count === 1) expect(readFileSync(projectPath, 'utf8')).toBe(originalProject);
-      else
-        expect(
-          JSON.parse(readFileSync(projectPath, 'utf8').replace(/^\/\/[^\r\n]*\r?\n/, '')).mcpServers
-            .shared,
-        ).toBeDefined();
+      else expect(JSON.parse(readFileSync(projectPath, 'utf8')).mcpServers.shared).toBeDefined();
       if (requiresInteractionAttachment(card)) await client.readInteractionAttachment(card);
       await client.answerInteraction('a', card.id, {
         expectedStoreId: storeId,
@@ -465,6 +457,14 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
         'saved original',
         async () => {
           const value = await query(command.id);
+          if (value.phase === 'failed' || value.phase === 'cancelled') {
+            facts.push({
+              stage: 'original-rejected',
+              fact: value,
+              result: (await client.getExecution(executionId)).result,
+            });
+            throw Error(`owned_source_mutation_${value.phase}:${value.reason}`);
+          }
           return value.phase === 'saved' ? value : undefined;
         },
         closing.signal,
@@ -528,9 +528,7 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
           expect(readFileSync(projectPath, 'utf8')).toBe(originalProject);
         } else if (path === '/approve-add') {
           const value = await approve(1, 'mcp.source.add');
-          const document = JSON.parse(
-            readFileSync(projectPath, 'utf8').replace(/^\/\/[^\r\n]*\r?\n/, ''),
-          );
+          const document = JSON.parse(readFileSync(projectPath, 'utf8'));
           expect(document.mcpServers.shared._kiteSourceCreation).toEqual({
             version: 1,
             operationId: value.executionId,
@@ -540,10 +538,13 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
           )[0]!.payload as {
             items: { name: string; source: { kind: string }; admitted: boolean; reason: string }[];
           };
-          expect(source.items).toHaveLength(1);
-          expect(source.items[0]!.source.kind).toBe('workspace');
-          expect(source.items[0]!.admitted).toBe(false);
-          expect(source.items[0]!.reason).toBe('mcp_project_approval_pending');
+          const projectEntry = source.items.find(
+            (entry) => entry.name === 'shared' && entry.source.kind === 'workspace',
+          );
+          expect(projectEntry).toMatchObject({
+            admitted: false,
+            reason: 'mcp_project_approval_pending',
+          });
           return Response.json({ commandId: value.commandId, executionId: value.executionId });
         } else if (path === '/remove-review' || path === '/remove-confirm') {
           expect(posts()).toHaveLength(1);
@@ -556,8 +557,10 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
             await (await connected()).queryExtension('a', 'builtin.mcp.sources', 'mcp.sources', {})
           )[0]!.payload as { items: { source: { kind: string }; admitted: boolean }[] };
           expect(source.items).toHaveLength(1);
-          expect(source.items[0]!.source.kind).toBe('user');
-          expect(source.items[0]!.admitted).toBe(true);
+          expect(source.items[0]).toMatchObject({
+            source: { kind: 'user' },
+            admitted: true,
+          });
           return Response.json({
             commandId: original.commandId,
             executionId: original.executionId,
@@ -608,7 +611,7 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
             destinationRoot: join(root, 'backups'),
             signal: closing.signal,
           });
-          expect(backup.manifest.version).toBe(12);
+          expect(backup.manifest.version).toBe(21);
           const inspection = await inspectProfileBackup(backup);
           expect(inspection.manifest.assets.mcpSourceMutationIntents?.present).toBe(true);
           const restored = await restoreProfileBackup({
@@ -623,7 +626,7 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
           expect(readFileSync(journalPath)).toEqual(journalBytes!);
           expect(sha(readFileSync(journalPath))).toBe(journalHash);
           facts.push({
-            stage: 'public-v12-restore',
+            stage: 'public-backup-restore',
             originalStoreId: storeId,
             newStoreId: currentStoreId,
             journalHash,

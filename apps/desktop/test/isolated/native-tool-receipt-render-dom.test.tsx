@@ -96,12 +96,10 @@ function fixture(mode: Mode, testDiagnostics = false) {
       status: 'succeeded',
       result: { outcome: 'succeeded', content: 'Shell succeeded', details: { exitCode: 0 } },
     },
-    stdout: shellOutput,
-    stderr: '',
-    stdoutBytes: String(Buffer.byteLength(shellOutput)),
-    stderrBytes: '0',
-    truncated: true,
-    droppedBytes: '123',
+    output: {
+      items: [{ executionId: 'job', stream: 'stdout', content: shellOutput, droppedBytes: '123' }],
+      highWaterSeq: '1',
+    },
   };
   const expectedShellOutput = shellOutputPreview(
     shellDetails,
@@ -506,7 +504,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
             scope: 'user',
             storeId: 'store',
             canWrite: false,
-            defaultModelId: null,
+
             errors: [],
             models: [],
           };
@@ -1505,8 +1503,7 @@ test('an unavailable saved Shell receipt shows its original card without a retry
 for (const output of ['', 'command output\n'])
   test(`a failed saved Shell receipt keeps its reason separate from ${output ? 'the original output' : 'empty output'}`, async () => {
     const f = fixture('shell-saved-preview');
-    const preview = shellOutputPreview({ stderr: output }, 'job', undefined)!;
-    f.setShellFailure(preview.text, '原 Shell 启动失败');
+    f.setShellFailure(output, '原 Shell 启动失败');
     try {
       await f.render();
       await f.flush();

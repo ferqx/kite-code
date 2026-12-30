@@ -9,6 +9,7 @@ import { ClientError, createClient, createServiceLifecycleClient } from '@kite-a
 import { bootstrapSchema, selectDaemonEndpoint } from '@kite-ai/service/daemon';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
@@ -31,6 +32,7 @@ async function seedModel(client: ReturnType<typeof createClient>, storeId: strin
   await client.startRun('a', {
     expectedStoreId: storeId,
     commandId: 'original-model',
+    modelId: routeId('fixture', 'fixed'),
     kind: 'run.start',
     content: 'original seed',
   });
@@ -71,7 +73,7 @@ for (const mode of ['paired', 'shared'] as const)
       userConfiguration.path,
       JSON.stringify({
         ui: { language: 'en-US', colorPreset: 'teal' },
-        agent: { model: 'fixture:fixed' },
+        agent: {},
         providers: {
           fixture: {
             type: 'openai-compatible',

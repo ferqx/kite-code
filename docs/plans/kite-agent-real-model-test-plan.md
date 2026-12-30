@@ -430,7 +430,7 @@ A16-10、A17-12 分别判定，J11 要求两条链路在同一 Session 串起来
 
 ## A21 普通客户端操作与跨端观察
 
-[Native](../../docs/handbook/clients/desktop/README.md) · [TUI](../../docs/handbook/clients/tui/README.md) · [CLI](../../docs/handbook/cli/README.md) · [Web](../../docs/handbook/clients/web/README.md) · [真实跨端入口](../../tests/e2e/live/model/collaboration-cross-client.live.ts)
+[Native](../../docs/handbook/clients/desktop/README.md) · [TUI](../../docs/handbook/clients/tui/README.md) · [CLI](../../docs/handbook/cli/README.md) · [Web](../../docs/handbook/clients/web/README.md) · 旧跨端澄清入口已退役
 
 ### Native 输入、设置、轨迹和调度
 

@@ -75,12 +75,12 @@ async function fixture(ask = false) {
       const body = (await request.json()) as { id?: number; method: string };
       if (body.id === undefined) return new Response(null, { status: 202 });
       rpc.push(body.method);
-      if (!['initialize', 'tools/list'].includes(body.method))
+      if (!['server/discover', 'tools/list'].includes(body.method))
         throw Error('owned_no_remote_tool_effect');
       const result =
-        body.method === 'initialize'
+        body.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned', version: '1' },
               capabilities: { tools: {} },
             }
@@ -93,7 +93,11 @@ async function fixture(ask = false) {
                 },
               ],
             };
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const provider = Bun.serve({
@@ -111,7 +115,7 @@ async function fixture(ask = false) {
         type: 'http',
         url: peer.url.href,
         auth: { type: 'none' },
-        private: 'RAW_PRIVATE_CONNECTION_MARKER',
+        headers: { 'X-Fixture': 'RAW_PRIVATE_CONNECTION_MARKER' },
       },
     },
   });
@@ -119,10 +123,14 @@ async function fixture(ask = false) {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
+      agent: { mcp: { mode: 'selected', include: ['owned'] } },
     }),
     { mode: 0o600 },
   );
@@ -318,14 +326,6 @@ async function fixture(ask = false) {
       canonicalIdentity: trust.canonicalIdentity,
       externalReadScopeDigest: trust.externalReadScopeDigest,
     });
-    const directory = await createTuiMcpPort(tracked, storeId).read(
-      's',
-      new AbortController().signal,
-    );
-    const configPath = join(profile.profilePath, 'config.jsonc');
-    const configured = JSON.parse(readFileSync(configPath, 'utf8'));
-    configured.mcp = [{ id: directory.items[0]!.id, enabled: true }];
-    writeFileSync(configPath, JSON.stringify(configured), { mode: 0o600 });
     return {
       root,
       profile,
@@ -438,7 +438,7 @@ async function fixture(ask = false) {
   }
 }
 
-test('public backup v16 and restore A→B retain original source and connection journal; current B Host foreign intent admission precedes all HTTP', async () => {
+test('public backup v21 and restore A→B retain original source and connection journal; current B Host foreign intent admission precedes all HTTP', async () => {
   const f = await fixture();
   let passed = false;
   try {
@@ -450,7 +450,7 @@ test('public backup v16 and restore A→B retain original source and connection 
     expect(ready.phase).toBe('ready');
     expect(ready.fact!.execution.originStoreId).toBe(f.storeId);
     expect(ready.fact!.connection!.originStoreId).toBe(f.storeId);
-    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list']);
     expect(f.models).toBe(0);
     expect(f.credentials).toBe(0);
     const path = join(f.profile.profilePath, 'ui/mcp-connection-intents.json');
@@ -466,7 +466,7 @@ test('public backup v16 and restore A→B retain original source and connection 
       profile: f.profile,
       destinationRoot: join(f.root, 'backups'),
     });
-    expect(backup.manifest.version).toBe(16);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.mcpConfiguration).toMatchObject({
       path: 'mcp.json',
       present: true,

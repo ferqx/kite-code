@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict';
 import type { WebContents, WebFrameMain } from 'electron';
 
+export function slideClick(
+  host: WebContents,
+  current: () => WebFrameMain,
+  state: () => Promise<unknown>,
+) {
+  return async (selector: string, count = 1) => {
+    const panel = await current().executeJavaScript(`(() => {
+          const el=document.querySelector(${JSON.stringify(selector)});
+          if(!el?.closest('.deck-panel'))return false;
+          el.scrollIntoView({block:'nearest'});return true;
+        })()`);
+    // Focusing a format field may scroll the outer fixture viewport.
+    if (panel)
+      await host.executeJavaScript(
+        'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))',
+      );
+    const frame = await host.executeJavaScript(
+      "document.querySelector('iframe').getBoundingClientRect().toJSON()",
+    );
+    const point = (await current().executeJavaScript(
+      `document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().toJSON()`,
+    )) as DOMRect;
+    if (!point) assert.fail(selector + JSON.stringify(await state()));
+    for (let i = 1; i <= count; i++)
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await host.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type,
+          button: 'left',
+          clickCount: i,
+          x: frame.x + point.x + point.width / 2,
+          y: frame.y + point.y + point.height / 2,
+        });
+      }
+    await current().executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
+  };
+}
+
 export function slideDrag(
   host: WebContents,
   current: () => WebFrameMain,

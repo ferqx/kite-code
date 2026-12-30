@@ -7,6 +7,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import {
   localModelConfiguration,
@@ -101,7 +102,7 @@ test.skipIf(process.platform !== 'darwin')(
           }
           const body = (await request.json()) as (typeof bodies)[number];
           bodies.push(body);
-          const call = bodies.length % 2 === 1;
+          const call = bodies.length === 1 || bodies.length === 6;
           if (call)
             await new Promise<void>((release) => questionsReady.set(bodies.length, release));
           const frame = (delta: unknown, finishReason: string | null) =>
@@ -269,29 +270,33 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         clearTimeout(timer);
       }
-      expect(bodies).toHaveLength(4);
+      expect(bodies).toHaveLength(7);
       for (const body of bodies)
         expect(body.tools?.some((tool) => tool.function.name === 'ask_user')).toBe(true);
       const text = '  q3-o1🙂é\n保持 空格  ';
-      const semantic = [...bodies[1]!.messages]
-        .reverse()
-        .find((message) => message.role === 'tool')!;
-      expect(JSON.parse(semantic.content as string)).toEqual({
-        answer: `First original question?: Alpha\nSecond original question?: q1-o1\nThird original question?: ${text}`,
-        answers: { q1: 'Alpha', q2: 'q1-o1', q3: text },
-      });
-      expect(
-        JSON.parse(
-          [...bodies[3]!.messages].reverse().find((message) => message.role === 'tool')!
-            .content as string,
-        ),
-      ).toEqual({ cancelled: true });
       const report = JSON.parse(readFileSync(join(home, 'questionnaire-report.json'), 'utf8')) as {
         cards: { id: string; runId: string; executionId: string; commandId: string }[];
         posts: number;
         childPid: number;
       };
-      expect(report.posts).toBe(2);
+      expect(report.posts).toBe(6);
+      expect(report.cards).toHaveLength(6);
+      expect(new Set(report.cards.map((c) => c.id)).size).toBe(6);
+      expect(new Set(report.cards.map((c) => c.commandId)).size).toBe(6);
+      const pending = [1, 6].map((index) =>
+        JSON.parse(
+          [...bodies[index]!.messages].reverse().find((m) => m.role === 'tool')!.content as string,
+        ),
+      );
+      for (const [i, receipt] of pending.entries()) {
+        expect(receipt).toEqual({
+          status: 'pending',
+          questions: ['q1', 'q2', 'q3'].map((questionId, q) => ({
+            questionId,
+            interactionId: report.cards[3 * i + q]!.id,
+          })),
+        });
+      }
       expect(() => process.kill(report.childPid, 0)).toThrow();
       // Cold reads happen only after the actual owned Service child is dead.
       const verified = verifyNativeRuntimeBundle(moved);
@@ -312,7 +317,13 @@ test.skipIf(process.platform !== 'darwin')(
             const interactions = (
               await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'a' })
             ).interactions;
-            expect(interactions).toHaveLength(2);
+            expect(interactions).toHaveLength(6);
+            const replies = (await cold.listMessages('a')).filter(
+              (m) => m.inputKind === 'interaction.answer',
+            );
+            expect(replies).toHaveLength(3);
+            const labels = ['Alpha', 'q1-o1', { text }];
+            const answers = ['q1-o1', 'q2-o1', { text }];
             for (const [index, original] of report.cards.entries()) {
               const card = interactions.find((value) => value.id === original.id)!;
               expect(card).toMatchObject({
@@ -323,7 +334,7 @@ test.skipIf(process.platform !== 'darwin')(
               });
               expect(card.answer).toEqual({
                 kind: 'question',
-                answers: index === 0 ? { q1: 'q1-o1', q2: 'q2-o1', q3: { text } } : null,
+                answers: index < 3 ? { ['q' + (index + 1)]: answers[index]! } : null,
               });
               expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
                 outcome: 'answer_saved',
@@ -333,8 +344,33 @@ test.skipIf(process.platform !== 'darwin')(
               expect((await cold.getRun(original.runId))?.status).toBe('completed');
               expect((await cold.getExecution(original.executionId))?.result).toMatchObject({
                 outcome: 'succeeded',
-                details: index === 0 ? JSON.parse(semantic.content as string) : { cancelled: true },
+                details: pending[index < 3 ? 0 : 1],
               });
+              const delivered = replies.filter(
+                (m) => askUserReply(m.content)?.interactionId === card.id,
+              );
+              expect(delivered).toHaveLength(index < 3 ? 1 : 0);
+              if (index < 3) {
+                const reply = delivered[0]!;
+                expect(askUserReply(reply.content)).toMatchObject({
+                  status: 'answered',
+                  interactionId: card.id,
+                  questions: [
+                    {
+                      questionId: 'q' + (index + 1),
+                      question: ['First', 'Second', 'Third'][index] + ' original question?',
+                      answer: labels[index],
+                    },
+                  ],
+                });
+                expect(
+                  bodies[[3, 2, 4][index]!]!.messages.filter(
+                    (m) => m.role === 'user' && m.content === reply.content,
+                  ),
+                ).toHaveLength(1);
+                expect(reply.runId).not.toBe(original.runId);
+                expect((await cold.getRun(reply.runId!))?.status).toBe('completed');
+              }
               expect(
                 (await cold.listExecutions('a')).filter(
                   (value) => value.kind === 'model' && value.runId === original.runId,
@@ -345,7 +381,7 @@ test.skipIf(process.platform !== 'darwin')(
               (await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'b' }))
                 .interactions,
             ).toHaveLength(0);
-            expect(bodies).toHaveLength(4);
+            expect(bodies).toHaveLength(7);
             expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
           } finally {
             await cold.close();

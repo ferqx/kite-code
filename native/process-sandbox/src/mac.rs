@@ -167,7 +167,11 @@ pub fn spawn_owned(
     stderr: i32,
 ) -> Result<i32> {
     use libc::*;
-    use std::{ffi::CString, ptr};
+    use std::{
+        ffi::CString,
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+        ptr,
+    };
     if !Path::new(executable).is_absolute()
         || !Path::new(cwd).is_absolute()
         || args.len() > 256
@@ -208,6 +212,14 @@ pub fn spawn_owned(
     // Only dup'ed pipe writers and /dev/null survive CLOEXEC_DEFAULT.
     const SETSID: i16 = 0x0400;
     unsafe {
+        // A failing path-based child chdir can leave a short-lived process
+        // even when posix_spawn returns ENOENT. Bind the directory once and
+        // use that same descriptor in the child. O_SEARCH needs no read grant.
+        let fd = open(cwd.as_ptr(), O_SEARCH | O_CLOEXEC);
+        if fd < 0 {
+            return Err(format!("darwin_owned_child_spawn:{}", *__error()));
+        }
+        let directory = OwnedFd::from_raw_fd(fd);
         let mut attr = ptr::null_mut();
         let mut actions = ptr::null_mut();
         check(posix_spawnattr_init(&mut attr))?;
@@ -218,9 +230,9 @@ pub fn spawn_owned(
             ))?;
             check(posix_spawn_file_actions_init(&mut actions))?;
             let child = (|| {
-                check(posix_spawn_file_actions_addchdir_np(
+                check(posix_spawn_file_actions_addfchdir_np(
                     &mut actions,
-                    cwd.as_ptr(),
+                    directory.as_raw_fd(),
                 ))?;
                 check(posix_spawn_file_actions_addopen(
                     &mut actions,

@@ -254,7 +254,6 @@ test.skipIf(process.platform !== 'darwin')(
             models: { local: {} },
           },
         },
-        agent: { model: 'local:local' },
       }),
     );
     stage('spawn-driver');

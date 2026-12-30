@@ -673,7 +673,16 @@ export function selectMcpServerDetail(this: TuiController, serverId?: string) {
 export async function openMcp(this: TuiController) {
   const session = this.value.snapshot?.view.session,
     port = this.port.mcp;
-  if (!session || !port || this.disposed || this.value.snapshotStale) {
+  const pending = this.value.snapshotStale
+    ? [this.domainReads.get('execution')?.task, this.domainReads.get('admission')?.task]
+    : [];
+  if (
+    !session ||
+    !port ||
+    this.disposed ||
+    this.value.observationError ||
+    (this.value.snapshotStale && !pending.some(Boolean))
+  ) {
     this.publish({ error: 'mcp_directory_unavailable' });
     return;
   }
@@ -685,6 +694,11 @@ export async function openMcp(this: TuiController) {
   const read = this.reading(),
     generation = this.generation;
   this.mcpRead = read;
+  const current = () =>
+    !read.signal.aborted &&
+    generation === this.generation &&
+    this.value.panel === 'mcp' &&
+    this.value.sessionId === session.id;
   this.publish({
     panel: 'mcp',
     mcpTools: undefined,
@@ -699,25 +713,19 @@ export async function openMcp(this: TuiController) {
     error: undefined,
   });
   try {
+    // The composer may already be visible while the initial observation catches up.
+    if (pending.length) {
+      await Promise.all(pending);
+      if (!current()) return;
+      if (this.value.stale) throw Error('mcp_directory_unavailable');
+    }
     if (port.reconnection) {
       await this.restoreMcpReconnections();
-      if (
-        read.signal.aborted ||
-        generation !== this.generation ||
-        this.value.panel !== 'mcp' ||
-        this.value.sessionId !== session.id
-      )
-        return;
+      if (!current()) return;
     }
     if (port.connection) {
       await this.restoreMcpConnections();
-      if (
-        read.signal.aborted ||
-        generation !== this.generation ||
-        this.value.panel !== 'mcp' ||
-        this.value.sessionId !== session.id
-      )
-        return;
+      if (!current()) return;
       this.publish({
         mcpConnection: [...this.mcpConnectionIntents.values()].find(
           (row) =>
@@ -729,13 +737,7 @@ export async function openMcp(this: TuiController) {
     }
     if (port.list) {
       await this.restoreMcp();
-      if (
-        read.signal.aborted ||
-        generation !== this.generation ||
-        this.value.panel !== 'mcp' ||
-        this.value.sessionId !== session.id
-      )
-        return;
+      if (!current()) return;
       this.publish({
         mcpOutcome: [...this.mcpIntents.values()].find(
           (row) =>
@@ -745,13 +747,7 @@ export async function openMcp(this: TuiController) {
       });
     }
     const facts = await port.read(session.id, read.signal);
-    if (
-      read.signal.aborted ||
-      generation !== this.generation ||
-      this.value.panel !== 'mcp' ||
-      this.value.sessionId !== session.id
-    )
-      return;
+    if (!current()) return;
     if (
       facts.storeId !== this.port.storeId ||
       facts.sessionId !== session.id ||
@@ -766,10 +762,7 @@ export async function openMcp(this: TuiController) {
       // Explicit authentication and original-request recovery use their independent reads.
       const source = await sourcePort.read(session.id, read.signal);
       if (
-        read.signal.aborted ||
-        generation !== this.generation ||
-        this.value.panel !== 'mcp' ||
-        this.value.sessionId !== session.id ||
+        !current() ||
         source.storeId !== this.port.storeId ||
         source.sessionId !== session.id ||
         source.workspaceId !== session.workspaceId
@@ -798,13 +791,7 @@ export async function openMcp(this: TuiController) {
             }
           }),
       );
-      if (
-        !read.signal.aborted &&
-        generation === this.generation &&
-        this.value.panel === 'mcp' &&
-        this.value.sessionId === session.id &&
-        this.value.snapshot?.view.session.workspaceId === session.workspaceId
-      )
+      if (current() && this.value.snapshot?.view.session.workspaceId === session.workspaceId)
         this.publish({
           mcpDirectoryAuth: Object.freeze(auth),
           // An open Source panel owns its independent complete read. A late
@@ -820,7 +807,7 @@ export async function openMcp(this: TuiController) {
         });
     }
   } catch (error) {
-    if (!read.signal.aborted && generation === this.generation && this.value.panel === 'mcp')
+    if (current())
       this.publish({
         mcp: { facts: this.value.mcp?.facts, read: 'failed' },
         error: error instanceof Error ? error.message : 'mcp_directory_unavailable',

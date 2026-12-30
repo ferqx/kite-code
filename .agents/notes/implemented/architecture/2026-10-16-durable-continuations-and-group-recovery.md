@@ -40,3 +40,9 @@ child queued、已派发但未激活、active 与 terminal-but-unsettled 使用�
 恢复能容忍纯 Model、自动压缩和支持的父子监督阶段崩溃，并维持原身份和效果。新 checkpoint 避免旧 Model 正文重读；无变化准备阶段避免重复全扫描。首次冷审计仍随历史线性增长，checkpoint 仍随独特来源增长，不宣称常数成本、数周持续运行、任意闭包或全部平台资格。
 
 [当前协议与证据](../../../../packages/agent/src/storage/sqlite/run-resume.README.md)负责实现边界。[任务组强杀](../../../../packages/agent/test/isolated/recovery/run-resume-group-runtime.test.ts)覆盖前台/后台等待、排队、嵌套、激活前、终态子、原审批与超期；未知效果、配置和组漂移另明确故障注入。[连续压缩强杀](../../../../packages/agent/test/isolated/recovery/run-resume-repeated-runtime.test.ts)使用两个真实 SIGKILL，再由第三进程恢复，原效果只发生一次。Store 与完整历史回归保 raw SQL 漂移、原 canonical 摘要和事务回滚。Windows 本机412条 Execution 一次测量冷17.83ms、相同快照0.75ms，不外推大型历史、RSS 或其他平台。
+
+## 同一执行组的控制与等待
+
+[执行组准入](../../../../packages/agent/src/storage/sqlite/owner-dispatch.ts)同时约束实时控制、普通扩展操作和等待观察。原先热控制使用等待查询避开重复派发，但等待不持有执行权，准备或授权期间也可能出现新的未知结果。现在在规划、重新准备和派发事务内分别复核。准备前受阻的命令保留 accepted。已规划的尝试如在派发前受阻，保留原执行及未进入适配器的事实。取消已经结算时不再追加拒绝事件。
+
+不能一律冻结同一会话的所有工作。独立输入和已核实的输出收集保留各自准入条件，可信浏览器停止须同时有封存定义、原目标和宿主授权。只凭操作名或调用者声明不足以获得例外。见[竞争回归](../../../../packages/agent/test/isolated/storage/execution-group-dispatch.test.ts)与[控制回执回归](../../../../packages/agent/test/isolated/browser/human-async-runtime.test.ts)。

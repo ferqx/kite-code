@@ -245,13 +245,6 @@ export const schemas = {
     inlineReasoningBytes: sequence.optional(),
     images: z.array(inputImage).optional(),
     files: inputFiles.optional(),
-    humanInput: z
-      .object({
-        inputCommandId: id,
-        publicCommandId: id.optional(),
-        duplicateOfMessageId: id.optional(),
-      })
-      .optional(),
     compression: z
       .object({
         id,

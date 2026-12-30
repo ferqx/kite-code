@@ -51,7 +51,7 @@ export function configuration() {
             hasCredential: true,
             modelNames: ['same-model'],
             modelIds: ['a'],
-            defaultModelIds: ['a'],
+
             canWrite: true,
           },
           {
@@ -61,7 +61,7 @@ export function configuration() {
             hasCredential: true,
             modelNames: ['same-model'],
             modelIds: ['b', 'a'],
-            defaultModelIds: [],
+
             canWrite: true,
           },
         ],
@@ -75,7 +75,7 @@ export function configuration() {
     scope: 'user',
     canWrite: true,
     errors: [],
-    defaultModelId: 'a',
+
     models: [
       {
         id: 'a',

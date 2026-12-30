@@ -54,9 +54,11 @@ function fixture(mode: PermissionPolicySnapshot['mode'] = 'accept_edits') {
           }
         : {}),
     }),
-    readCheckContext() {
-      checks++;
-      return { task: 'actual task', plan: null, rejectionReasons: [] };
+    ...{
+      readCheckContext() {
+        checks++;
+        return { task: 'actual task', plan: null, rejectionReasons: [] };
+      },
     },
   });
   return {

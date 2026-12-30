@@ -337,6 +337,24 @@ test('explicit follow-up and a new Run retain selected inputs in order without t
   }
 });
 
+test('a retired interpretation link cannot become a direct user input during compression', async () => {
+  const f = await fixture();
+  try {
+    await f.steer('old');
+    await f.compress();
+    f.db.query("UPDATE command SET target_command_id='work' WHERE id='old'").run();
+    const before = await f.store.getMetadata();
+    const result = await f.store.getModelContext(f.base).catch((error: unknown) => error);
+    expect(result).toMatchObject({ code: 'input_processing_removed' });
+    expect(await f.store.getMetadata()).toEqual(before);
+    expect(f.db.query("SELECT target_command_id FROM command WHERE id='old'").get()).toEqual({
+      target_command_id: 'work',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('attachment-only originals retain their unchanged references and unexpected storage failures never become an exclusion', async () => {
   const files = [{ name: 'only.txt', uri: 'file:///fixture/only.txt' }];
   const f = await fixture({ content: '', files });

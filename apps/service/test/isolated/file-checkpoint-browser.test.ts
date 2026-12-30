@@ -33,6 +33,7 @@ import {
   FileRestoreStatusSchema,
 } from '../../src/http/schema/file-checkpoints';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { createFileCheckpointProvider } from '../fixtures/file-checkpoint-provider';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -81,7 +82,6 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
     userConfiguration.path,
     JSON.stringify({
       agent: {
-        model: 'local:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
       providers: {
@@ -162,13 +162,14 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content,
       });
       const command = await until(
         () => client.getCommand(commandId),
         (value) => value.status === 'applied',
       );
-      const application = command.receipt as { runId: string; businessCommandId?: string };
+      const application = command.receipt as { runId: string };
       const runId = application.runId;
       const run = await until(
         () => client.getRun(runId),
@@ -179,7 +180,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
           'actual_default_files_run_failure',
           JSON.stringify({ command, run, view: await client.getView('s') }),
         );
-      expect(run.originCommandId).toBe(application.businessCommandId ?? commandId);
+      expect(run.originCommandId).toBe(commandId);
       expect(run.rootWorkCommandId).toBe(commandId);
       expect(run.status).toBe('completed');
     }

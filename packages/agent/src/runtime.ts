@@ -150,7 +150,6 @@ export function createRuntime(options: RuntimeOptions): AgentRuntime {
 }
 export {
   type AfterTurnPolicy,
-  type AuthorizationCheckBinding,
   type ChildAgentConfiguration,
   ConfigurationPreparationCleanupError,
   type ModelInputSnapshot,

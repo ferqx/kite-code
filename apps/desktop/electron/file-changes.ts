@@ -753,7 +753,6 @@ export class NativeFileChanges {
           matched = file;
         }
         beforeKey = page.nextCursor;
-        if (beforeKey?.startsWith('legacy-run/')) break;
         if (beforeKey && cursors.has(beforeKey))
           throw new ClientError('output_source_observation_changed');
         if (beforeKey) cursors.add(beforeKey);

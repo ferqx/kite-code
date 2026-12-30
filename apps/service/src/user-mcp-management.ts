@@ -26,6 +26,7 @@ import {
   type McpStdioPortOptions,
   type McpTransportConfiguration,
   type McpUserTransportBinding,
+  mcpVersionNegotiation,
 } from '@kite-ai/agent/mcp';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord } from '@kite-ai/agent/storage';
@@ -553,6 +554,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     });
   }
   async function fetchTools(connection: Connection, signal: AbortSignal) {
+    if (!connection.client.getServerCapabilities()?.tools) return [];
     const tools: Tool[] = [],
       cursors = new Set<string>();
     let cursor: string | undefined;
@@ -627,10 +629,14 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     };
     const assertFresh = () => assertEntry(entry, true, lifetimeSignal);
     let port: McpHostTransportPort<McpUserTransportBinding>;
+    let wireFailure: string | undefined;
     if (configuration.type === 'http') {
       const kind = policy(entry);
       port = createUserMcpHttpTransportPort({
         ...options.http,
+        onPostResult: (code) => {
+          wireFailure = code;
+        },
         admit,
         assertFresh,
         servers: [
@@ -700,7 +706,10 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       owned = await port.open(binding, { signal: lifetimeSignal });
       const client = new Client(
         { name: 'kite-user-mcp-settings', version: '1' },
-        { capabilities: {}, versionNegotiation: { mode: 'legacy' } },
+        {
+          capabilities: {},
+          versionNegotiation: mcpVersionNegotiation(),
+        },
       );
       connection = {
         client,
@@ -752,6 +761,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       else if (owned && !['stopped', 'already_finished'].includes((await owned.stop()).status))
         throw new AgentError('mcp_connection_stop_unknown');
       connectionFacts.set(entry.server.id, { state: 'failed', generation: null, toolCount: null });
+      if (wireFailure && !signal.aborted) throw new AgentError(wireFailure);
       throw error;
     } finally {
       signal.removeEventListener('abort', cancelled);
@@ -1113,7 +1123,6 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
                   : null,
             enabled: selected(observed, entry),
             configured: true,
-            ...(entry.transport?.certificate && { manualCertificate: true as const }),
             diagnostics,
             authentication: await authentication(entry),
             connection: stale

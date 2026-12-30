@@ -20,7 +20,7 @@
 
 Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution 读取完整原输入，核 Store、Session、模型及原结果；按 Model Execution 结算时的配置核对冻结模型和可用的绑定摘要，包括同一 Run 内曾切换模型的情况。Core 向可信 `CompressionInput` 传 `modelId/tools/tokenBaseline/tokenProjection`。自动压缩和派发前检查共享[决策请求投影](runtime/decision-input.ts)，工具声明沿相同的会话目录、排序与 Schema 序列化。子任务容量或临近截止时间的通知进入决策估算，不额外加入摘要正文。默认 Service 在判定、准备与验证时复用同一预测。一次压缩的固定内容、尾部选择、摘要请求、替换前后验证与摘要最终派发使用同一冻结校准状态。完整替换对比不借用已删除输入的基线，展开预检按当前工具表和已核实的续接输出计算。派发前重新检查时效与最终输入，输入变化时重新计数。窗口缺省为 256K（262144 token），模型明确声明优先；默认阈值为总窗口 80%，配置 `compression.thresholdTokens` 时采用该准确 token 数覆盖比例。默认值由 Service 在实际选中模型的 Run 配置中冻结，Core 统计叶子仍不猜 Provider 容量。压缩后旧历史不再匹配时重新估算，新请求返回统计后形成新基线。摘要快照记录 `tokenAccounting/tokenProjection` 和 `automaticPolicy`，仅保存计数、阈值和出处，不复制基线正文。
 
-`AgentRuntime.readContextEstimate` 是有资源生命周期的只读观察。实时投影按原 Model 输入权限展开完整所选历史，保留固定 selection/upper，复核压缩点和选择。只读观察与执行共用 Shell 完成结果的归并及有界预览，按已保存的读取位置核对，不推进命令游标。实时预测沿用已核实的压缩摘要身份重建会话前缀。新窗口确认后放弃旧窗口输入基线。来源布局沿最近已保存请求，随后配置、工具、来源或尚未提交输入仍可能使实际请求不同。工具呈现校验约束实际进入历史的工具结果。未使用工具的注册定义在 Run 结束后释放，普通回复仍可估算。Core 复用原模型请求中已经封存的工具正文，并核对既有 Store／Session／Run、调用、消息来源及不可变终态结果。估算不捕获新项目指令、不解析当前配置、不初始化 Provider、不写 Store，也不重新执行工具或调用现在的格式器。主／子 Agent 及 Run／step 工具共用该通用路径，新增工具无需登记。相同事实在运行中、结束后和重启后保持同一统计口径。缺少原请求或来源冲突时估算不可用。实时投影按 Runtime 缓存最多 4096 个以文本摘要为键的分块词元计数，总量回退与分项统计可共用。 [封存输入与事实一致性](../../../.agents/notes/implemented/bug-fix/2026-11-09-context-estimate-sealed-input-consistency.md)
+`AgentRuntime.readContextEstimate` 是有资源生命周期的只读观察。实时投影按原 Model 输入权限展开完整所选历史，保留固定 selection/upper，复核压缩点和选择。只读观察与执行共用 Shell 完成结果的归并及有界预览，按已保存的读取位置核对，不推进命令游标。实时预测沿用已核实的压缩摘要身份重建会话前缀。新窗口确认后放弃旧窗口输入基线。保留的工具批次指向较早请求时，只有该请求包含当前压缩点的来源 ID 才能复用实测值。终态投影已经携带实测基线时，不重复返回 `lastActualInput`。来源布局沿最近已保存请求，随后配置、工具、来源或尚未提交输入仍可能使实际请求不同。工具呈现校验约束实际进入历史的工具结果。未使用工具的注册定义在 Run 结束后释放，普通回复仍可估算。Core 复用原模型请求中已经封存的工具正文，并核对既有 Store／Session／Run、调用、消息来源及不可变终态结果。估算不捕获新项目指令、不解析当前配置、不初始化 Provider、不写 Store，也不重新执行工具或调用现在的格式器。主／子 Agent 及 Run／step 工具共用该通用路径，新增工具无需登记。相同事实在运行中、结束后和重启后保持同一统计口径。缺少原请求或来源冲突时估算不可用。实时投影按 Runtime 缓存最多 4096 个以文本摘要为键的分块词元计数，总量回退与分项统计可共用。 [封存输入与事实一致性](../../../.agents/notes/implemented/bug-fix/2026-11-09-context-estimate-sealed-input-consistency.md)
 
 轨迹中的压缩对比另由可信算法在原冻结输入／真实摘要验证时提供并在发布事务封存，详见[压缩 owner](storage/sqlite/context/compression.README.md)。`triggerBasis:'reported_baseline'` 是原基线与新增估算之和；`accounting.basis:'local-context-estimate-v1'` 的前后值使用相同本地算法，after 包括替换后完整固定来源／工具／保留输入及摘要。它们均不与压缩 Model 的 usage 混用，也不调用当前 `readContextEstimate` 回补历史缺值。会话 View／State 在同一读事务内核对当前选区的本地压缩点与发布后新增内容。发布值仍代表当前窗口时，返回有限的模型、容量及压缩后 token 数，供客户端与压缩历史同步显示。
 
@@ -31,6 +31,8 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 旧工具在 owner 丢失后的对账记录有时只保存结果代码，历史消息保存的是相应解释文本。重建估算时，Core 比对原执行的终态、与写入共用的解释文本及同 Store、主体、根会话的已应用对账回执，并核实该回执记录了原执行。核对成功后可采用原模型已封存的工具正文和来源。[对账历史回归](../test/isolated/recovery/run-resume-store.test.ts)
 
 ## 回合结算
+
+[延迟估算读取](runtime/artifacts.ts)先查询待结算记录，有记录时等待原计算，再统一读取已保存值。提交事务同时保存结果和删除待结算记录，读取跨过提交时仍能取得已发布的结果。[回归](../../../apps/service/test/isolated/context-token-estimate.test.ts)在两次查询之间完成真实 SQLite 提交。
 
 结算重建可合并旧 Run 中与捕获值一致的计划副本，并保留最后一条已核实的子任务容量通知。核对持久历史与来源后才使用原封存顺序。普通 Responses 的同一回复可含多段摘要和加密推理，核实原输出回执后按可见内容和原输出中的较大值计一次。历史回复的输出校准使用实际执行的 modelBindingDigest 和完整冻结模型。相同执行预设可对应不同的设置页默认值。contextTokenModelBindingDigest 继续用于设置页绑定与整份输入基线校验。旧记录双方都缺少执行摘要时保留原核验规则。未知元数据与未核实输出保守估算。只读估算缓存失效后沿原选择重算，不改写历史请求或压缩回执。
 
@@ -58,7 +60,7 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 ### 受管图片窗口的只读边界
 
-所选 `view_images`／`reinspect_images` 历史在统计时只核原 Artifact metadata，不重新读取 PNG，不派发观察 Model，也不写投递回执。只读预测沿准确已封存请求的真实图片投影；后续历史出现尚无对应封存投影的图片时返回 `context_estimate_unavailable`，不把未知图像当成零输入。已记录的请求及其累计统计仍按原 Execution 读取，不把分片请求的用量相加后称为单次上下文。
+所选 `view_images` 历史在统计时只核原 Artifact metadata，不重新读取 PNG，不派发观察 Model，也不写投递回执。只读预测沿准确已封存请求的真实图片投影；后续历史出现尚无对应封存投影的图片时返回 `context_estimate_unavailable`，不把未知图像当成零输入。已记录的请求及其累计统计仍按原 Execution 读取，不把分片请求的用量相加后称为单次上下文。
 
 手动和自动压缩将选定历史投影为文字和已核验的来源信息。同一路由仍可使用已确认的低信任观察资料。缺少当前路由回执时，摘要可使用已核验的归档定位，交付保持未确认。Service 已核对同一摘要目标与真实内建工具时，过去全部序位成功的证明可提供历史状态。摘要不携带原像素、旧路由或旧路由的私有观察笔记，也不写视觉回执。手动压缩的直接附件和其他工具图片只读取必要的历史资料，原图留在历史。自动压缩将当前轮尚待确认的图片与完整工具批次保留在覆盖区之后，普通模型调用沿原图片交付机制处理。摘要准备、派发和发布沿用来源和选区复核。
 

@@ -19,20 +19,10 @@ for await (const chunk of process.stdin) {
     const rpc = JSON.parse(line) as { id?: number | string; method: string; params?: unknown };
     if (rpc.id === undefined) continue;
     appendFileSync(ledger, `${JSON.stringify(rpc)}\n`);
+    let result: object;
     if (rpc.method === 'server/discover') {
-      process.stdout.write(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        }) + '\n',
-      );
-      continue;
-    }
-    let result: unknown;
-    if (rpc.method === 'initialize') {
       result = {
-        protocolVersion: '2024-11-05',
+        supportedVersions: ['2026-07-28'],
         serverInfo: { name: 'owned-packaged', version: '1' },
         capabilities: { tools: {} },
       };
@@ -54,6 +44,12 @@ for await (const chunk of process.stdin) {
       appendFileSync(`${ledger}.effects`, `${JSON.stringify(rpc.params)}\n`);
       result = { content: [{ type: 'text', text: 'OWNED_PACKAGED_EFFECT_ONCE' }] };
     } else throw new Error(`unexpected_rpc:${rpc.method}`);
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      })}\n`,
+    );
   }
 }

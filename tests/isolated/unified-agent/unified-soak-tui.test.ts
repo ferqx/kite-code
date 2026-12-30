@@ -1,17 +1,17 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { sameNativeProcess } from '../../../scripts/runtime/unified-soak-native';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { runTuiCase } from '../../fixtures/unified-agent/soak/tui';
 
 test.skipIf(process.platform === 'win32')(
   'soak migrated TUI uses actual owned PTY and default source-free paired Service',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'kite-soak-tui-'));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-soak-tui-')));
     try {
-      const candidate = await buildTerminalBundle({ destination: join(root, 'candidate') });
+      const candidate = await testTerminalBundle(root, join(root, 'candidate'));
       symlinkSync(join(candidate.root, 'node_modules'), join(root, 'node_modules'), 'dir');
       const sampler = await Bun.build({
         entrypoints: [resolve(import.meta.dir, '../../../scripts/runtime/unified-soak-cases.ts')],

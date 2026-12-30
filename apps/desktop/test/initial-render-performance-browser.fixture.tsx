@@ -450,7 +450,7 @@ const bridge: NativeBridge = {
           observationId: view,
           canWrite: false,
           errors: [],
-          defaultModelId: 'model-a',
+
           selectedModelId: 'model-a',
           models: [
             {

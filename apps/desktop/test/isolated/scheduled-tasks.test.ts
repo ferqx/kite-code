@@ -8,6 +8,7 @@ import {
   nextScheduledOccurrence,
   parseScheduledTaskInput,
   parseScheduledTaskSaveInput,
+  scheduledTaskSchemas,
 } from '../../electron/scheduled-tasks';
 import { type ScheduledTaskInput, validWorktreeBranch } from '../../src/scheduled-task-types';
 
@@ -20,12 +21,13 @@ const input: ScheduledTaskInput = {
   workspaceId: 'workspace',
   storeId: 'store',
   modelId: 'model',
+  permissionMode: 'auto',
   enabled: true,
   schedule: { frequency: 'daily', time: '10:00', timeZone: 'UTC' },
 };
 function fixture() {
   const db = new Database(':memory:');
-  db.exec('PRAGMA user_version=7');
+  for (const schema of scheduledTaskSchemas) db.exec(schema);
   return { db, data: createScheduledTaskData(() => db as unknown as DatabaseSync) };
 }
 
@@ -59,7 +61,7 @@ test('host clock rebinding changes only current task metadata and preserves unkn
     db.close();
   }
 });
-test('fixed zone, isolated runs and skip policy survive clock rebinding, persistence and maintenance', () => {
+test('fixed zone and isolated runs survive clock rebinding, persistence and maintenance', () => {
   const { db, data } = fixture();
   try {
     const now = at('2026-10-15T00:00Z');
@@ -70,7 +72,6 @@ test('fixed zone, isolated runs and skip policy survive clock rebinding, persist
         ...input.schedule,
         timeZone: 'Asia/Shanghai',
         fixedTimeZone: 'Asia/Shanghai',
-        missed: 'skip' as const,
       },
     };
     data.saveScheduledTask(fixed, now);
@@ -79,11 +80,9 @@ test('fixed zone, isolated runs and skip policy survive clock rebinding, persist
       ...fixed,
       nextRunAt: at('2026-10-15T02:00Z'),
     });
-    expect(data.claimScheduledTask('task', at('2026-10-18T02:01Z'))).toBeNull();
-    expect(data.scheduledTaskRuns()).toHaveLength(0);
+    const run = data.claimScheduledTask('task', at('2026-10-18T02:01Z'));
+    expect(run?.occurrenceAt).toBe(at('2026-10-18T02:00Z'));
     expect(data.scheduledTasks()[0]!.nextRunAt).toBe(at('2026-10-19T02:00Z'));
-    const run = data.claimScheduledTask('task', at('2026-10-19T02:00:59Z'));
-    expect(run?.occurrenceAt).toBe(at('2026-10-19T02:00Z'));
     expect(run?.task).toMatchObject(fixed);
     expect(data.claimScheduledTask('task', at('2026-10-20T02:00Z'))).toBeNull();
     expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
@@ -92,7 +91,7 @@ test('fixed zone, isolated runs and skip policy survive clock rebinding, persist
       parseScheduledTaskInput({ ...fixed, schedule: { ...fixed.schedule, fixedTimeZone: 'UTC' } }),
     ).toThrow();
     expect(() =>
-      parseScheduledTaskInput({ ...fixed, schedule: { ...fixed.schedule, missed: 'replay' } }),
+      parseScheduledTaskInput({ ...fixed, schedule: { ...fixed.schedule, missed: 'skip' } }),
     ).toThrow();
   } finally {
     db.close();
@@ -208,12 +207,10 @@ test('weekday weekly half-hour zone and strict input', () => {
   ])
     expect(() => parseScheduledTaskInput(bad)).toThrow();
 });
-test('lazy DB10 atomic latest-only claim, active skip, durable identity, manual pause and store guard', () => {
+test('atomic latest-only claim, active skip, durable identity, manual pause and store guard', () => {
   const { db, data } = fixture();
   expect(data.scheduledTasks()).toEqual([]);
-  expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 7 });
   const saved = data.saveScheduledTask(input, at('2026-10-01T00:00Z'));
-  expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 10 });
   expect(data.saveScheduledTask(input, at('2026-10-10T00:00Z'))).toEqual(saved);
   const run = data.claimScheduledTask('task', at('2026-10-15T12:00Z'), { storeId: 'store' })!;
   expect(run.occurrenceAt).toBe(at('2026-10-15T10:00Z'));
@@ -269,6 +266,11 @@ test('closed backup metadata validates permission modes on tasks and run snapsho
     db.exec("UPDATE scheduled_task_runs SET state=json_set(state,'$.workspaceId','another')");
     expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
     db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.workspaceId')");
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    expect(() => data.scheduledTaskRuns()).toThrow();
+    db.exec(
+      "UPDATE scheduled_task_runs SET state=json_set(state,'$.workspaceId','projectless-shared')",
+    );
     verifyDesktopScheduleRows(db);
     db.exec(
       "UPDATE scheduled_task_runs SET state=json_set(state,'$.task.permissionMode','invalid')",
@@ -363,7 +365,7 @@ test('restored Store bindings keep old unknown history and maintenance accepts o
   db.close();
 });
 
-test('legacy occurrence identities still prevent same-Store replay after the Store-bound hash upgrade', async () => {
+test('legacy occurrence identities cannot authorize dispatch or history reads', async () => {
   const { createHash } = await import('node:crypto');
   const { db, data } = fixture();
   data.saveScheduledTask(input, 0);
@@ -385,27 +387,23 @@ test('legacy occurrence identities still prevent same-Store replay after the Sto
     legacy.occurrenceAt,
     JSON.stringify(legacy),
   );
-  expect(data.claimScheduledTask('task', 1, { manual: true, storeId: 'store' })).toBeNull();
-  data.saveScheduledTask({ ...input, storeId: 'restored' }, 0);
-  expect(data.claimScheduledTask('task', 1, { manual: true, storeId: 'restored' })).not.toBeNull();
-  verifyDesktopScheduleRows(db);
+  const before = db.query('SELECT * FROM scheduled_task_runs').all();
+  expect(() => data.scheduledTaskRuns()).toThrow('scheduled_task_invalid');
+  expect(() => data.claimScheduledTask('task', 1, { manual: true, storeId: 'store' })).toThrow(
+    'scheduled_task_invalid',
+  );
+  expect(db.query('SELECT * FROM scheduled_task_runs').all()).toEqual(before);
   db.close();
 });
 
-test('legacy terminal rows block claim and deletion until explicit verified settlement, and both codecs close the marker', () => {
+test('terminal updates require verified settlement and cannot be overwritten', () => {
   const { db, data } = fixture();
   try {
     data.saveScheduledTask(input, 0);
     const run = data.claimScheduledTask('task', 1, { manual: true, storeId: 'store' })!;
-    data.updateScheduledTaskRun(run.id, { status: 'failed' }, 1);
-    const due = data.scheduledTasks()[0]!.nextRunAt;
-    expect(
-      data.claimScheduledTask('task', at('2026-10-15T12:00Z'), { storeId: 'store' }),
-    ).toBeNull();
-    expect(data.scheduledTasks()[0]!.nextRunAt).toBe(due);
-    expect(() => data.deleteScheduledTask('task')).toThrow('scheduled_task_active');
-    expect(data.updateScheduledTaskRun(run.id, { status: 'unknown' }, 2).status).toBe('failed');
-    verifyDesktopScheduleRows(db);
+    expect(() => data.updateScheduledTaskRun(run.id, { status: 'failed' }, 1)).toThrow(
+      'scheduled_task_invalid',
+    );
     const original = data.scheduledTaskRuns()[0]!;
     for (const invalid of [
       { ...original, settlementVersion: 2 },

@@ -338,7 +338,7 @@ try {
       db.close();
     }
   }, home);
-  assert.equal(persisted.version, 7);
+  assert.equal(persisted.version, 15);
   for (const row of persisted.rows) {
     const value = JSON.parse(String(row.state));
     assert.equal(value.version, 2);

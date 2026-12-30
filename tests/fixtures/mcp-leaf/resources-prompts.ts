@@ -11,9 +11,9 @@ process.stdin.on('data', (chunk) => {
     if (rpc.id === undefined) continue;
     appendFileSync(ledger, `${JSON.stringify({ method: rpc.method, params: rpc.params })}\n`);
     let result: unknown;
-    if (rpc.method === 'initialize')
+    if (rpc.method === 'server/discover')
       result = {
-        protocolVersion: '2024-11-05',
+        supportedVersions: ['2026-07-28'],
         serverInfo: { name: 'fixture', version: '1' },
         capabilities: { tools: {}, resources: {}, prompts: {} },
       };
@@ -51,6 +51,8 @@ process.stdin.on('data', (chunk) => {
         ],
       };
     else result = {};
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) } })}\n`,
+    );
   }
 });

@@ -65,7 +65,7 @@ assert.equal(data.inputQueueRecords()[0]!.delivered, true);
 data.close();
 const path = `${profilePath}/desktop-private/data.sqlite`;
 const raw = new DatabaseSync(path);
-assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 11);
+assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 15);
 assert.equal(
   raw.prepare("SELECT name FROM sqlite_master WHERE name='scheduled_tasks'").get()!.name,
   'scheduled_tasks',

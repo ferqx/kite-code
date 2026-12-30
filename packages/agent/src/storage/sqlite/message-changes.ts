@@ -76,8 +76,7 @@ export function* readMessageChanges(
             ? `OR (m.role='user' AND json_array_length(${source},'$.sourceIds')>0)
         OR EXISTS (SELECT 1 FROM json_each(${source},'$.sourceIds') src
           JOIN execution e ON e.id=src.value
-          WHERE json_type(${decision},'$.compressionId') IS NOT NULL
-            OR json_type(${decision},'$.humanInputInterpretation') IS NOT NULL)`
+          WHERE json_type(${decision},'$.compressionId') IS NOT NULL)`
             : ''
         }
       )

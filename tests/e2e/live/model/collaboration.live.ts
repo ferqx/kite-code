@@ -19,10 +19,6 @@ import { runLiveFilesPartialDefault } from './collaboration-files-partial-defaul
 import { runLiveGrantRaces } from './collaboration-grant-races.live';
 import { runLiveIdleQuestion } from './collaboration-idle-question.live';
 import { runLiveIdleQuestionBlue } from './collaboration-idle-question-blue.live';
-import {
-  type CollaborationInputCaseId,
-  runCollaborationInputCases,
-} from './collaboration-inputs.live';
 import { runLiveInterruptGeneration } from './collaboration-interrupt-generation.live';
 import { liveMailAdoptionCaseIds, runLiveMailAdoption } from './collaboration-mail-adoption.live';
 import { runLiveNotificationReliability } from './collaboration-notification-reliability.live';
@@ -46,8 +42,6 @@ import {
 import { runLiveTreePermissions } from './collaboration-tree-permissions.live';
 import { liveUnifiedInboxCaseIds, runLiveUnifiedInbox } from './collaboration-unified-inbox.live';
 import { runLiveUntrustedResults } from './collaboration-untrusted-results.live';
-import { runLiveWorkControls } from './collaboration-work-controls.live';
-import { runLiveWorkScope } from './collaboration-work-scope.live';
 import { liveCodeEvidence } from './live-code-evidence';
 import { createLiveModelFixture, summarizeLiveToolCalls } from './live-model-fixture';
 
@@ -73,29 +67,6 @@ if (selectedEffort !== undefined && !['low', 'medium', 'high'].includes(selected
 if (selectedEffort !== undefined && selectedModel === undefined)
   throw Error('live_collaboration_reasoning_requires_model');
 const reasoningEffort = (selectedEffort ?? 'medium') as 'low' | 'medium' | 'high';
-const inputCases = [
-  'I01',
-  'I02',
-  'I03',
-  'I03-active',
-  'I04',
-  'I04-result-first',
-  'I05',
-  'I06',
-  'I07',
-  'I08-queued',
-  'I08-running',
-  'I09',
-  'I09-clarified',
-  'I09-dual-clarified',
-  'I09-dual-active-clarified',
-  'I09-dual-active-question-clarified',
-  'I10',
-  'I11',
-  'I11-retrieved-record',
-  'I11-current-control',
-  'I11-contradictory-control',
-];
 const permissionCases = [
   'permissions-approve',
   'permissions-deny',
@@ -107,7 +78,7 @@ const permissionCases = [
   'permissions-files-auto',
   'permissions-files-full',
 ];
-const titleCases = ['S01', 'S02', 'S03'];
+const titleCases = ['S03'];
 const questionCases = ['R02', 'R09'];
 const fileCases = ['F01'];
 const filesPartialDefaultCases = ['F02-default-policy-external-exact-approval-partial-conflict'];
@@ -135,7 +106,6 @@ const observationOrderCases = [
 ];
 const interruptGenerationCases = ['A08-pinned-old-receipt-new-run'];
 const staleApprovalCases = ['P03-old-answered', 'P03-old-denied', 'P03-old-cancelled'];
-const workScopeCases = ['I13-running-cross-work-reuse', 'I13-queued-cross-work-reuse'];
 const untrustedResultCases = ['I12-report-while-approval-pending', 'I12-report-during-successor-B'];
 const resultCoalescingCases = [
   'R03-simultaneous-results',
@@ -150,12 +120,6 @@ const resultAcceptanceOrderCases = [
 const resultTransactionCases = [
   'R05-child-terminal-report-registration-rollback',
   'R05-idle-report-committed-response-loss',
-];
-const workControlCases = [
-  'I14-pause-continue-before-result',
-  'I14-pause-result-before-continue',
-  'I14-stop-continue-late-report',
-  'R06-revoked-report-terminal-binding-release-idle',
 ];
 const agentIdentityCases = ['A09-same-name-missing-id-and-owned-store-negative-probes'];
 const directoryBoundaryCases = [
@@ -213,50 +177,43 @@ const selectedCases =
                     : filesPartialCases
                   : group === 'agent-identities'
                     ? agentIdentityCases
-                    : group === 'work-controls'
-                      ? workControlCases
-                      : group === 'result-transactions'
-                        ? resultTransactionCases
-                        : group === 'result-coalescing'
-                          ? resultCoalescingCases
-                          : group === 'result-acceptance-orders'
-                            ? resultAcceptanceOrderCases
-                            : group === 'inputs'
-                              ? inputCases
-                              : group === 'titles'
-                                ? titleCases
-                                : group === 'questions'
-                                  ? questionCases
-                                  : group === 'files'
-                                    ? fileCases
-                                    : group === 'cancellation'
-                                      ? cancellationCases
-                                      : group === 'tree-permissions'
-                                        ? treeCases
-                                        : group === 'approval-races'
-                                          ? approvalRaceCases
-                                          : group === 'grant-races'
-                                            ? grantRaceCases
-                                            : group === 'command-races'
-                                              ? commandRaceCases
-                                              : group === 'queued-agents'
-                                                ? queuedAgentCases
-                                                : group === 'observation-orders'
-                                                  ? observationOrderCases
-                                                  : group === 'interrupt-generation'
-                                                    ? interruptGenerationCases
-                                                    : group === 'stale-approvals'
-                                                      ? staleApprovalCases
-                                                      : group === 'work-scope'
-                                                        ? workScopeCases
-                                                        : group === 'untrusted-results'
-                                                          ? untrustedResultCases
-                                                          : permissionCases;
+                    : group === 'result-transactions'
+                      ? resultTransactionCases
+                      : group === 'result-coalescing'
+                        ? resultCoalescingCases
+                        : group === 'result-acceptance-orders'
+                          ? resultAcceptanceOrderCases
+                          : group === 'titles'
+                            ? titleCases
+                            : group === 'questions'
+                              ? questionCases
+                              : group === 'files'
+                                ? fileCases
+                                : group === 'cancellation'
+                                  ? cancellationCases
+                                  : group === 'tree-permissions'
+                                    ? treeCases
+                                    : group === 'approval-races'
+                                      ? approvalRaceCases
+                                      : group === 'grant-races'
+                                        ? grantRaceCases
+                                        : group === 'command-races'
+                                          ? commandRaceCases
+                                          : group === 'queued-agents'
+                                            ? queuedAgentCases
+                                            : group === 'observation-orders'
+                                              ? observationOrderCases
+                                              : group === 'interrupt-generation'
+                                                ? interruptGenerationCases
+                                                : group === 'stale-approvals'
+                                                  ? staleApprovalCases
+                                                  : group === 'untrusted-results'
+                                                    ? untrustedResultCases
+                                                    : permissionCases;
 const allowedCases = group === 'task-presets' ? taskPresetCaseIds : selectedCases;
 if (
   !caseId ||
   ![
-    'inputs',
     'permissions',
     'titles',
     'tree-permissions',
@@ -270,12 +227,10 @@ if (
     'observation-orders',
     'interrupt-generation',
     'stale-approvals',
-    'work-scope',
     'untrusted-results',
     'result-coalescing',
     'result-acceptance-orders',
     'result-transactions',
-    'work-controls',
     'agent-identities',
     'files-partial',
     'files-partial-default',
@@ -408,128 +363,110 @@ try {
                       : (await runLiveFilesPartial({ ...options, caseIds: [caseId] })).cases
                     : group === 'agent-identities'
                       ? (await runLiveAgentIdentities({ ...options, caseIds: [caseId] })).cases
-                      : group === 'work-controls'
-                        ? (await runLiveWorkControls({ ...options, caseIds: [caseId] })).cases
-                        : group === 'result-transactions'
-                          ? (await runLiveResultTransactions({ ...options, caseIds: [caseId] }))
-                              .cases
-                          : group === 'result-coalescing'
-                            ? (await runLiveResultCoalescing({ ...options, caseIds: [caseId] }))
-                                .cases
-                            : group === 'result-acceptance-orders'
-                              ? (
-                                  await runLiveResultAcceptanceOrders({
+                      : group === 'result-transactions'
+                        ? (await runLiveResultTransactions({ ...options, caseIds: [caseId] })).cases
+                        : group === 'result-coalescing'
+                          ? (await runLiveResultCoalescing({ ...options, caseIds: [caseId] })).cases
+                          : group === 'result-acceptance-orders'
+                            ? (
+                                await runLiveResultAcceptanceOrders({
+                                  ...options,
+                                  caseIds: [caseId],
+                                })
+                              ).cases
+                            : group === 'titles'
+                              ? await runCollaborationTitleCases({
+                                  ...options,
+                                  caseIds: [caseId as CollaborationTitleCaseId],
+                                })
+                              : group === 'questions'
+                                ? await runCollaborationQuestionCases({
                                     ...options,
-                                    caseIds: [caseId],
+                                    caseIds: [caseId as CollaborationQuestionCaseId],
                                   })
-                                ).cases
-                              : group === 'inputs'
-                                ? await runCollaborationInputCases({
-                                    ...options,
-                                    caseIds: [caseId as CollaborationInputCaseId],
-                                  })
-                                : group === 'titles'
-                                  ? await runCollaborationTitleCases({
-                                      ...options,
-                                      caseIds: [caseId as CollaborationTitleCaseId],
-                                    })
-                                  : group === 'questions'
-                                    ? await runCollaborationQuestionCases({
+                                : group === 'files'
+                                  ? (
+                                      await runLiveCollaborationFiles({
                                         ...options,
-                                        caseIds: [caseId as CollaborationQuestionCaseId],
+                                        caseIds: [caseId],
                                       })
-                                    : group === 'files'
+                                    ).cases
+                                  : group === 'cancellation'
+                                    ? (
+                                        await runLiveCollaborationCancellation({
+                                          ...options,
+                                          caseIds: [caseId],
+                                        })
+                                      ).cases
+                                    : group === 'approval-races'
                                       ? (
-                                          await runLiveCollaborationFiles({
+                                          await runLiveApprovalRaces({
                                             ...options,
                                             caseIds: [caseId],
                                           })
                                         ).cases
-                                      : group === 'cancellation'
+                                      : group === 'grant-races'
                                         ? (
-                                            await runLiveCollaborationCancellation({
+                                            await runLiveGrantRaces({
                                               ...options,
                                               caseIds: [caseId],
                                             })
                                           ).cases
-                                        : group === 'approval-races'
+                                        : group === 'command-races'
                                           ? (
-                                              await runLiveApprovalRaces({
+                                              await runLiveCommandRaces({
                                                 ...options,
                                                 caseIds: [caseId],
                                               })
                                             ).cases
-                                          : group === 'grant-races'
+                                          : group === 'queued-agents'
                                             ? (
-                                                await runLiveGrantRaces({
+                                                await runLiveQueuedAgentRaces({
                                                   ...options,
                                                   caseIds: [caseId],
                                                 })
                                               ).cases
-                                            : group === 'command-races'
+                                            : group === 'observation-orders'
                                               ? (
-                                                  await runLiveCommandRaces({
+                                                  await runLiveObservationOrders({
                                                     ...options,
                                                     caseIds: [caseId],
                                                   })
                                                 ).cases
-                                              : group === 'queued-agents'
+                                              : group === 'interrupt-generation'
                                                 ? (
-                                                    await runLiveQueuedAgentRaces({
+                                                    await runLiveInterruptGeneration({
                                                       ...options,
                                                       caseIds: [caseId],
                                                     })
                                                   ).cases
-                                                : group === 'observation-orders'
+                                                : group === 'stale-approvals'
                                                   ? (
-                                                      await runLiveObservationOrders({
+                                                      await runLiveStaleApprovals({
                                                         ...options,
                                                         caseIds: [caseId],
                                                       })
                                                     ).cases
-                                                  : group === 'interrupt-generation'
+                                                  : group === 'untrusted-results'
                                                     ? (
-                                                        await runLiveInterruptGeneration({
+                                                        await runLiveUntrustedResults({
                                                           ...options,
                                                           caseIds: [caseId],
                                                         })
                                                       ).cases
-                                                    : group === 'stale-approvals'
+                                                    : group === 'tree-permissions'
                                                       ? (
-                                                          await runLiveStaleApprovals({
+                                                          await runLiveTreePermissions({
                                                             ...options,
                                                             caseIds: [caseId],
                                                           })
                                                         ).cases
-                                                      : group === 'work-scope'
-                                                        ? (
-                                                            await runLiveWorkScope({
-                                                              ...options,
-                                                              caseIds: [caseId],
-                                                            })
-                                                          ).cases
-                                                        : group === 'untrusted-results'
-                                                          ? (
-                                                              await runLiveUntrustedResults({
-                                                                ...options,
-                                                                caseIds: [caseId],
-                                                              })
-                                                            ).cases
-                                                          : group === 'tree-permissions'
-                                                            ? (
-                                                                await runLiveTreePermissions({
-                                                                  ...options,
-                                                                  caseIds: [caseId],
-                                                                })
-                                                              ).cases
-                                                            : (
-                                                                await runLiveCollaborationPermissions(
-                                                                  {
-                                                                    ...options,
-                                                                    caseIds: [caseId],
-                                                                  },
-                                                                )
-                                                              ).cases;
+                                                      : (
+                                                          await runLiveCollaborationPermissions({
+                                                            ...options,
+                                                            caseIds: [caseId],
+                                                          })
+                                                        ).cases;
   if (results.length !== 1) throw Error('live_collaboration_case_not_run');
   report.cases = results;
   report.status = results[0]!.status;

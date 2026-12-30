@@ -108,18 +108,8 @@ async function settleOwnedCall(change: Change) {
                 },
                 async send(request) {
                   if (!('method' in request) || !('id' in request)) return;
-                  if (request.method === 'server/discover') {
-                    queueMicrotask(() =>
-                      transport.onmessage?.({
-                        jsonrpc: '2.0',
-                        id: request.id,
-                        error: { code: -32601, message: 'Method not found' },
-                      }),
-                    );
-                    return;
-                  }
                   if (request.method === 'tools/call') {
-                    expect(request.params).toEqual({ name: descriptor.name, arguments: {} });
+                    expect(request.params).toMatchObject({ name: descriptor.name, arguments: {} });
                     calls++;
                     wireStarted.resolve();
                     void release.promise.then(() => {
@@ -128,6 +118,9 @@ async function settleOwnedCall(change: Change) {
                         jsonrpc: '2.0',
                         id: request.id,
                         result: {
+                          resultType: 'complete',
+                          ttlMs: 0,
+                          cacheScope: 'private',
                           content: [{ type: 'text', text: marker }],
                           structuredContent: {
                             marker: change === 'bad-output' ? 'incorrect' : marker,
@@ -137,17 +130,28 @@ async function settleOwnedCall(change: Change) {
                     });
                     return;
                   }
-                  expect(['initialize', 'tools/list']).toContain(request.method);
+                  expect(['server/discover', 'tools/list']).toContain(request.method);
                   const result =
-                    request.method === 'initialize'
+                    request.method === 'server/discover'
                       ? {
-                          protocolVersion: '2024-11-05',
-                          serverInfo: { name: 'owned-in-process', version: '1' },
+                          resultType: 'complete',
+                          ttlMs: 0,
+                          cacheScope: 'private',
+                          supportedVersions: ['2026-07-28'],
                           capabilities: { tools: {} },
                         }
                       : { tools: [descriptor] };
                   queueMicrotask(() =>
-                    transport.onmessage?.({ jsonrpc: '2.0', id: request.id, result }),
+                    transport.onmessage?.({
+                      jsonrpc: '2.0',
+                      id: request.id,
+                      result: {
+                        resultType: 'complete',
+                        ttlMs: 0,
+                        cacheScope: 'private',
+                        ...result,
+                      },
+                    }),
                   );
                 },
               };

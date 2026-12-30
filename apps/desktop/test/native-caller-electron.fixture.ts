@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { NativeCallerMetadata, NativeDraft, NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
+import { nativeFixtureModelId } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function observedState(
@@ -219,25 +220,32 @@ try {
   let siblingId: string | undefined;
   let parentBusiness: { runId: string; businessCommandId: string } | undefined;
   if (input.kind === 'execution.cancel') {
-    await page.evaluate(async (expectedStoreId) => {
-      const request = {
-        kind: 'run.start' as const,
-        expectedStoreId,
-        commandId: 'native-jobs-parent',
-        content: 'New task: two explicitly configured independent jobs',
-      };
-      await window.kiteNative!.request({
-        method: 'caller.prepare',
-        generation: 1,
-        sessionId: 's',
-        intent: request,
-      });
-      await window.kiteNative!.request({
-        method: 'caller.submit',
-        generation: 1,
-        commandId: request.commandId,
-      });
-    }, input.expectedStoreId);
+    await page.evaluate(
+      async ({ expectedStoreId, modelId }) => {
+        const request = {
+          kind: 'run.start' as const,
+          expectedStoreId,
+          modelId,
+          commandId: 'native-jobs-parent',
+          content: 'New task: two explicitly configured independent jobs',
+        };
+        await window.kiteNative!.request({
+          method: 'caller.prepare',
+          generation: 1,
+          sessionId: 's',
+          intent: request,
+        });
+        await window.kiteNative!.request({
+          method: 'caller.submit',
+          generation: 1,
+          commandId: request.commandId,
+        });
+      },
+      {
+        expectedStoreId: input.expectedStoreId,
+        modelId: await nativeFixtureModelId(page, 1, 'fixed'),
+      },
+    );
     const state = await page.evaluate(async () => {
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) {

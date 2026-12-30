@@ -689,10 +689,6 @@ export function useConversationInput(
         ? displayText('activity', 'sendPlanningTask')
         : displayText('activity', 'explicitlyStartANewTurn');
   const lastSaved = historyState.messages.at(-1);
-  const stableLegacyTail =
-    lastSaved?.status !== 'incomplete' &&
-    (!activeInputRun ||
-      (lastSaved?.status === 'complete' && lastSaved.runId !== activeInputRun.id));
   useLayoutEffect(() => {
     if (!state || !selection || selected.current !== selection.session.id || frame.pendingSessionId)
       return;
@@ -722,13 +718,14 @@ export function useConversationInput(
               epoch: state.historyEpoch ?? 0,
             }
           : undefined,
-      // A legacy session may already have a new run without any reply yet.
-      // Only replay a completed reading, never an unverified active tail.
-      legacyHistory:
-        !selection.canReadConversationWindow &&
-        selection.historyCursor === undefined &&
+      completeBaseline:
         historyState.phase === 'complete' &&
-        stableLegacyTail,
+        historyState.highWaterSeq &&
+        lastSaved?.status !== 'incomplete' &&
+        (!activeInputRun ||
+          (lastSaved?.status === 'complete' && lastSaved.runId !== activeInputRun.id))
+          ? { upperSeq: historyState.highWaterSeq, epoch: state.historyEpoch ?? 0 }
+          : undefined,
       sourceId: composerSource.current!.id,
       storeId: selection.storeId,
       sessionId: selection.session.id,
@@ -770,8 +767,8 @@ export function useConversationInput(
     historyState.phase,
     historyState.cursor,
     historyState.highWaterSeq,
-    stableLegacyTail,
     lastSaved?.status,
+    lastSaved?.runId,
     frame.pendingSessionId,
     resolvedChoice,
     choiceIdentity,
@@ -1036,7 +1033,7 @@ export function useConversationInput(
       void acceptFirstResult(value, original, current, firstOpenPage.current, true);
       return;
     }
-    // A legacy unreserved row was already eligible for directory publication.
+    // A creation without a reserved preparation can already be in the directory.
     // Keep its existing selection, and restore only its exact cleared draft.
     const next = { ...original, result: value };
     firstRef.current = next;

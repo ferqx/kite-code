@@ -125,8 +125,7 @@ async function run(sessionId: string, commandId: string, content: string) {
   );
   if (command.status !== 'applied') throw Error(`rejected:${JSON.stringify(command)}`);
   const application = await readOrdinaryCommandApplication(client, command);
-  if (!application?.run || application.observation)
-    throw Error('upgrade_business_application_unavailable');
+  if (!application?.run) throw Error('upgrade_business_application_unavailable');
   const runId = application.run.id;
   const run = await until(
     () => client.getRun(runId),

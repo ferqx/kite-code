@@ -381,7 +381,7 @@ test('a damaged owner cannot make an existing Marketplace registration eligible 
   }
 });
 
-test('keeping legacy Marketplace data preserves the original STDIO data directory without merging', () => {
+test('Marketplace rejects legacy STDIO data without moving or deleting it', () => {
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-keep-data-')));
   try {
     const files = portablePack('legacy-data', 'Legacy package');
@@ -408,30 +408,15 @@ test('keeping legacy Marketplace data preserves the original STDIO data director
     const plugin = store.install(input);
     const root = join(profile, 'agent-plugins');
     const legacy = join(root, plugin.id, 'data');
-    const sidecar = join(root, '.kite-plugin-state', plugin.id, 'data');
     const current = join(root, plugin.id, '.kite-plugin', 'current.json');
     const original = readFileSync(current);
     mkdirSync(legacy);
     writeFileSync(join(legacy, 'owner'), 'legacy runtime data');
-    expect(store.mcpSources('a')).toMatchObject([{ stdio: { cwd: legacy } }]);
-
-    mkdirSync(sidecar, { recursive: true });
-    writeFileSync(join(sidecar, 'owner'), 'independent sidecar data');
-    expect(() => store.remove(plugin.id, true)).toThrow('plugin_data_location_conflict');
+    expect(store.marketplaceRegistration(entryId)).toEqual({ state: 'unsupported' });
+    expect(store.mcpSources('a')).toEqual([]);
+    expect(() => store.remove(plugin.id, true)).toThrow('plugin_store_current_unsupported');
     expect(readFileSync(current)).toEqual(original);
-    expect(store.mcpSources('a')).toMatchObject([{ stdio: { cwd: legacy } }]);
     expect(readFileSync(join(legacy, 'owner'), 'utf8')).toBe('legacy runtime data');
-    expect(readFileSync(join(sidecar, 'owner'), 'utf8')).toBe('independent sidecar data');
-
-    rmSync(sidecar, { recursive: true });
-    store.remove(plugin.id, true);
-    expect(store.marketplaceRegistration(entryId)).toEqual({ state: 'absent' });
-    expect(lstatSync(legacy, { throwIfNoEntry: false })).toBeUndefined();
-    expect(readFileSync(join(sidecar, 'owner'), 'utf8')).toBe('legacy runtime data');
-    const cold = createAgentPluginStore(profile);
-    expectFreshReinstallation(plugin, () => cold.install(input));
-    expect(cold.mcpSources('a')).toMatchObject([{ stdio: { cwd: sidecar } }]);
-    expect(readFileSync(join(sidecar, 'owner'), 'utf8')).toBe('legacy runtime data');
   } finally {
     rmSync(profile, { recursive: true, force: true });
   }
@@ -529,7 +514,7 @@ test('Marketplace withdrawal fences the exact previous record and defers physica
   }
 });
 
-test('staged Marketplace removal preserves legacy data and can recover an already parked discard', () => {
+test('staged Marketplace removal preserves current data and can recover an already parked discard', () => {
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-finish-')));
   try {
     const input = {
@@ -541,31 +526,21 @@ test('staged Marketplace removal preserves legacy data and can recover an alread
     const store = createAgentPluginStore(profile);
     const plugin = store.install(input);
     const root = join(profile, 'agent-plugins');
-    const legacy = join(root, plugin.id, 'data');
     const state = join(root, '.kite-plugin-state', plugin.id);
     const data = join(state, 'data');
     const saved = join(data, 'saved');
     const keep = store.stageMarketplaceWithdrawal(plugin.id, 'remove');
     if (keep?.kind !== 'remove') throw Error('expected_marketplace_removal');
     const publishKeep = store.prepareMarketplaceWithdrawal(keep);
-    mkdirSync(legacy);
-    writeFileSync(join(legacy, 'saved'), 'original legacy data');
     mkdirSync(data, { recursive: true });
     writeFileSync(saved, 'independent data');
     let beforeWrite = 0;
-    expect(() => publishKeep(() => beforeWrite++)).toThrow('plugin_data_location_conflict');
-    expect(beforeWrite).toBe(0);
-    expect(publishKeep.readPublication()).toBe('unchanged');
-    expect(readFileSync(saved, 'utf8')).toBe('independent data');
-    expect(readFileSync(join(legacy, 'saved'), 'utf8')).toBe('original legacy data');
-    rmSync(data, { recursive: true });
-
     publishKeep(() => beforeWrite++);
     expect(beforeWrite).toBe(1);
     expect(publishKeep.readPublication()).toBe('published');
-    expect(readFileSync(saved, 'utf8')).toBe('original legacy data');
+    expect(readFileSync(saved, 'utf8')).toBe('independent data');
     store.finishMarketplaceRemoval(keep);
-    expect(readFileSync(saved, 'utf8')).toBe('original legacy data');
+    expect(readFileSync(saved, 'utf8')).toBe('independent data');
 
     store.install(input);
     const discard = store.stageMarketplaceWithdrawal(plugin.id, 'remove', false);
@@ -573,7 +548,7 @@ test('staged Marketplace removal preserves legacy data and can recover an alread
     const publishDiscard = store.prepareMarketplaceWithdrawal(discard);
     publishDiscard();
     expect(publishDiscard.readPublication()).toBe('published');
-    expect(readFileSync(saved, 'utf8')).toBe('original legacy data');
+    expect(readFileSync(saved, 'utf8')).toBe('independent data');
     // The paired caller lost the positive reply before it could run its Worker.
     createAgentPluginStore(profile).install(input);
     expect(lstatSync(data, { throwIfNoEntry: false })).toBeUndefined();
@@ -758,18 +733,19 @@ test('a staged Marketplace update keeps the pointer and rejects stale intent bef
       installedAt,
       updatedAt: now,
     });
+    const originalBytes = readFileSync(current);
     const {
       installedAt: _initial,
       updatedAt: _latest,
       ...legacy
     } = JSON.parse(readFileSync(current, 'utf8'));
     writeFileSync(current, JSON.stringify(legacy));
-    expect(observer.list()[0]?.installedAt).toBeUndefined();
-    expect(observer.list()[0]?.updatedAt).toBeUndefined();
-    now += 100;
-    const updatedLegacy = store.update(proposed, original.id, revision);
-    expect(updatedLegacy.installedAt).toBeUndefined();
-    expect(updatedLegacy.updatedAt).toBe(now);
+    expect(observer.list()).toEqual([]);
+    expect(() => store.update(proposed, original.id, revision)).toThrow(
+      'plugin_store_current_unsupported',
+    );
+    expect(readFileSync(current, 'utf8')).toBe(JSON.stringify(legacy));
+    writeFileSync(current, originalBytes);
 
     const rootPackage = {
       source: 'example/clock-root',

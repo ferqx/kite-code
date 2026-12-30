@@ -1359,12 +1359,13 @@ export class NativeAgentPlugins {
           : installed?.marketplaceEntryId;
       const repository =
         request.method === 'settings.plugins.inspect' ? request.repository : installed?.source;
-      // Undefined on older records is not evidence they were tracking the default branch.
+      if (installed && !entryId && installed.ref === undefined)
+        throw new ClientError('plugin_store_current_unsupported');
       const selectedRef =
         request.method === 'settings.plugins.inspect'
           ? request.ref?.trim() || null
           : installed?.ref;
-      const ref = selectedRef === undefined ? installed?.revision : (selectedRef ?? undefined);
+      const ref = selectedRef ?? undefined;
       this.pending?.abort();
       this.retireInspection();
       const abort = new AbortController();

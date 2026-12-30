@@ -24,33 +24,9 @@ import { sessionHistoryCollectedAt } from './workspace-removal';
 type Row = Record<string, string | number | bigint | null>;
 type Reason = TrajectoryIntegrity['reasons'][number];
 const maxPageBytes = 512 * 1024;
-const recordedStatuses = new Set([
-  'accepted',
-  'applied',
-  'rejected',
-  'needs_review',
-  'running',
-  'waiting_interaction',
-  'waiting_execution',
-  'cancelling',
-  'completed',
-  'failed',
-  'cancelled',
-  'interrupted',
-  'planned',
-  'dispatching',
-  'succeeded',
-  'outcome_unknown',
-  'pending',
-  'answered',
-  'complete',
-  'incomplete',
-]);
 const digest = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const eventId = (storeId: string, cursor: string, legacy = false) =>
-  `te_${createHash('sha256')
-    .update(trajectoryIdentityPayload({ storeId, cursor }, legacy ? storeId : undefined))
-    .digest('hex')}`;
+const eventId = (storeId: string, cursor: string) =>
+  `te_${createHash('sha256').update(trajectoryIdentityPayload({ storeId, cursor })).digest('hex')}`;
 
 function request<T>(
   input: T & { subjectId: string },
@@ -91,7 +67,9 @@ function authorize(db: SqliteOperations, scope: TrajectoryScope, subjectId: stri
   const meta = db.row('SELECT * FROM storage_meta WHERE singleton=1')!;
   const enabled = meta.trajectory_enabled_after_cursor;
   const fork = forkHistory(db, scope.sessionId, subjectId);
-  const history = enabled === undefined ? [] : (fork?.sources ?? []);
+  if (enabled === undefined || BigInt(String(enabled)) !== 0n || fork?.invalid)
+    throw new AgentError('history_unavailable');
+  const history = fork?.sources ?? [];
   if (
     scope.runId !== undefined &&
     !db.row('SELECT id FROM run WHERE id=? AND session_id=?', scope.runId, scope.sessionId) &&
@@ -127,10 +105,9 @@ function authorize(db: SqliteOperations, scope: TrajectoryScope, subjectId: stri
   return {
     workspaceId: String(session.workspace_id),
     upper: String(meta.last_change_cursor),
-    hasFacts: enabled !== undefined,
     history,
     historyUnavailable: fork?.invalid === true || fork?.sourceUnavailable === true,
-    enabledAfter: enabled === undefined ? String(meta.last_change_cursor) : String(enabled),
+    enabledAfter: String(enabled),
   };
 }
 
@@ -144,25 +121,17 @@ function initialIntegrity(): TrajectoryIntegrity {
 function reason(integrity: TrajectoryIntegrity, code: Reason, affectsFacts = true): void {
   if (!integrity.reasons.includes(code)) integrity.reasons.push(code);
   if (affectsFacts) integrity.facts = 'partial';
-  if (code === 'legacy_format' || code === 'identity_unverified')
-    integrity.identityConfidence = 'legacy_local';
 }
 
-/** Only the event envelope and finite old log metadata leave SQLite for event scanning.
- * Private material checkpoints are extracted only by the separate Evidence read. */
-function columns(hasFacts: boolean): string {
-  const fact = hasFacts ? 'trajectory_fact_json' : 'NULL';
+// Check only the sealed event envelope. Evidence reads use a separate route.
+function columns(): string {
+  const fact = 'trajectory_fact_json';
   return `cursor,scope_session_id,revision,type,
-    ${hasFacts ? 'trajectory_fact_json IS NOT NULL' : '0'} AS fact_present,
+    trajectory_fact_json IS NOT NULL AS fact_present,
     CASE WHEN json_valid(${fact}) THEN json_extract(${fact},'$.format') END AS fact_format,
     CASE WHEN json_valid(${fact}) THEN json_extract(${fact},'$.version') END AS fact_version,
     CASE WHEN json_valid(${fact}) THEN json_extract(${fact},'$.event') END AS event_json,
-    fork_run_id,
-    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.format') END AS log_format,
-    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.version') END AS log_version,
-    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.occurredAt') END AS occurred_at,
-    CASE WHEN json_valid(payload_json) AND length(json_extract(payload_json,'$.snapshot'))<=4096
-      THEN json_extract(payload_json,'$.snapshot') END AS log_snapshot`;
+    fork_run_id`;
 }
 /** Scan each retained Session once per page, then enforce the exact Run bounds. */
 function retainedEvents(
@@ -184,7 +153,7 @@ function retainedEvents(
       ON r.session_id=s.session_id AND e.cursor<=r.upper_cursor
       AND r.run_id=CASE WHEN e.type IN ('run.started','run.finished','run.interrupted') THEN e.object_id
         ELSE COALESCE(
-          CASE WHEN json_valid(e.${db.factLookup}) THEN json_extract(e.${db.factLookup},'$.event.runId') END,
+          CASE WHEN json_valid(e.lookup_fact) THEN json_extract(e.lookup_fact,'$.event.runId') END,
           CASE WHEN e.type LIKE 'execution.%' OR e.type LIKE 'action.%' OR e.type LIKE 'authorization.%'
               THEN (SELECT x.run_id FROM execution x WHERE x.id=e.object_id AND x.session_id=e.scope_session_id)
             WHEN e.type LIKE 'message.%'
@@ -209,14 +178,13 @@ function scan(
   db: SqliteOperations,
   sessionId: string,
   history: readonly ForkRunSource[],
-  hasFacts: boolean,
   after: string,
   upper: string,
   count: number,
 ): Row[] {
   const scope = retainedEvents(db, sessionId, history, upper, after);
   return db.rows(
-    `SELECT ${columns(hasFacts)} FROM (${scope.sql}) ORDER BY cursor LIMIT ?`,
+    `SELECT ${columns()} FROM (${scope.sql}) ORDER BY cursor LIMIT ?`,
     ...scope.args,
     count,
   );
@@ -272,72 +240,16 @@ function fallback(
       /* Unknown versions retain only an independently validated safe identity. */
     }
   }
-  reason(integrity, 'identity_unverified');
-  let recordedStatus: string | null = null,
-    occurredAt: number | null = null;
-  // Only the old bounded snapshot is evidence; never query a current business state here.
-  if (
-    row.log_format === 'kite.session-log' &&
-    row.log_version === 1n &&
-    typeof row.log_snapshot === 'string'
-  ) {
-    try {
-      const snapshot = JSON.parse(row.log_snapshot) as { recordedStatus?: unknown };
-      if (
-        typeof snapshot.recordedStatus === 'string' &&
-        recordedStatuses.has(snapshot.recordedStatus)
-      )
-        recordedStatus = snapshot.recordedStatus;
-      if (
-        typeof row.occurred_at === 'bigint' &&
-        row.occurred_at >= 0n &&
-        row.occurred_at <= BigInt(Number.MAX_SAFE_INTEGER)
-      )
-        occurredAt = Number(row.occurred_at);
-    } catch {
-      /* Bad optional old metadata does not expose payload or current rows. */
-    }
-  }
-  return {
-    schema: 'kite.trajectory',
-    schemaVersion: 1,
-    eventId: eventId(scope.storeId, sequence, true),
-    sequence,
-    origin: { storeId: scope.storeId, cursor: sequence },
-    sessionId: scope.sessionId,
-    workspaceId,
-    sourceEventType:
-      typeof row.type === 'string' && /^[a-z][a-z0-9_.]{0,255}$/.test(row.type)
-        ? row.type
-        : 'unavailable',
-    sourceRecordRevision: String(row.revision),
-    identityConfidence: 'legacy_local',
-    kind: 'unknown',
-    phase: 'observed',
-    recordedStatus,
-    occurredAt,
-    evidenceRefs: [],
-    attributes: {
-      reason: code === 'unknown_version' ? 'unsupported_version' : 'legacy_fields_missing',
-    },
-  };
+  throw new AgentError('history_unavailable');
 }
 
 function decode(
   row: Row,
   scope: TrajectoryScope,
   workspaceId: string,
-  enabledAfter: string,
   integrity: TrajectoryIntegrity,
 ): TrajectoryEvent {
-  if (!row.fact_present)
-    return fallback(
-      row,
-      scope,
-      workspaceId,
-      integrity,
-      BigInt(String(row.cursor)) <= BigInt(enabledAfter) ? 'legacy_format' : 'missing_fact',
-    );
+  if (!row.fact_present) throw new AgentError('history_unavailable');
   if (row.fact_format !== 'kite.trajectory-fact')
     return fallback(row, scope, workspaceId, integrity, 'corrupt_fact');
   if (row.fact_version !== 1n)
@@ -366,16 +278,10 @@ function decode(
     event.sessionId !== scope.sessionId ||
     event.workspaceId !== workspaceId ||
     event.sourceEventType !== row.type ||
-    event.eventId !==
-      eventId(
-        event.origin.storeId,
-        event.origin.cursor,
-        event.identityConfidence === 'legacy_local',
-      )
+    event.eventId !== eventId(event.origin.storeId, event.origin.cursor)
   )
     return fallback(row, scope, workspaceId, integrity, 'corrupt_fact');
   if (event.kind === 'unknown') reason(integrity, 'unknown_event');
-  if (event.identityConfidence === 'legacy_local') reason(integrity, 'identity_unverified');
   for (const ref of event.evidenceRefs) {
     if (ref.availability === 'missing' || ref.availability === 'unavailable')
       reason(integrity, 'missing_material', false);
@@ -416,12 +322,7 @@ export function openTrajectory(
     // Coverage is a finite SQL summary of retained format/provenance, not an eager replay.
     // Semantic validation belongs to each bounded event page; no reader or coverage ledger is stored.
     // Scope checks on inherited rows still use the full original provenance.
-    const indexed = db.factLookup === 'lookup_fact';
-    const fact = !source.hasFacts
-      ? 'NULL'
-      : indexed
-        ? 'CASE WHEN fork_run_id IS NULL THEN lookup_fact ELSE trajectory_fact_json END'
-        : 'trajectory_fact_json';
+    const fact = 'CASE WHEN fork_run_id IS NULL THEN lookup_fact ELSE trajectory_fact_json END';
     const filterSql: string[] = [];
     const filterValues: string[] = [];
     if (query.runId !== undefined) {
@@ -441,7 +342,7 @@ export function openTrajectory(
     const scope = retainedEvents(db, query.sessionId, source.history, source.upper);
     const summary = db.row(
       `WITH retained AS (
-      SELECT cursor,type,scope_session_id,fork_run_id,fork_store_id,${indexed ? 'fork_run_id IS NULL AND indexed_fact=1' : '0'} AS compact,${fact} AS fact FROM (${scope.sql})
+      SELECT cursor,type,scope_session_id,fork_run_id,fork_store_id,fork_run_id IS NULL AND indexed_fact=1 AS compact,${fact} AS fact FROM (${scope.sql})
     ), classified AS (
       SELECT cursor,fact,json_valid(fact) AS valid,
         CASE WHEN compact THEN 'kite.trajectory-fact' WHEN json_valid(fact) THEN json_extract(fact,'$.format') END AS format,
@@ -463,8 +364,7 @@ export function openTrajectory(
         ) ELSE 0 END AS unverified_source
       FROM retained
     ) SELECT COUNT(*) AS count,
-      SUM(CASE WHEN fact IS NULL AND cursor<=? THEN 1 ELSE 0 END) AS legacy,
-      SUM(CASE WHEN fact IS NULL AND cursor>? THEN 1 ELSE 0 END) AS missing,
+      SUM(CASE WHEN fact IS NULL THEN 1 ELSE 0 END) AS missing,
       SUM(CASE WHEN fact IS NOT NULL AND (NOT valid OR format IS NOT 'kite.trajectory-fact' OR event_schema IS NOT 'kite.trajectory') THEN 1 ELSE 0 END) AS corrupt,
       SUM(CASE WHEN valid AND format='kite.trajectory-fact' AND (version IS NOT 1 OR event_version IS NOT 1) THEN 1 ELSE 0 END) AS future,
       SUM(CASE WHEN kind='unknown' THEN 1 ELSE 0 END) AS unknown,
@@ -472,13 +372,9 @@ export function openTrajectory(
       FROM classified ${filterSql.length ? `WHERE (fact IS NULL OR NOT valid OR format IS NOT 'kite.trajectory-fact' OR version IS NOT 1 OR event_schema IS NOT 'kite.trajectory' OR event_version IS NOT 1 OR unverified_source) OR (${filterSql.join(' AND ')})` : ''}`,
       ...scope.args,
       source.workspaceId,
-      source.enabledAfter,
-      source.enabledAfter,
       ...filterValues,
     )!;
-    if (BigInt(summary.legacy ?? 0) > 0n || (!source.hasFacts && !summary.count))
-      reason(integrity, 'legacy_format');
-    if (BigInt(summary.missing ?? 0) > 0n) reason(integrity, 'missing_fact');
+    if (BigInt(summary.missing ?? 0) > 0n) throw new AgentError('history_unavailable');
     if (BigInt(summary.corrupt ?? 0) > 0n) reason(integrity, 'corrupt_fact');
     if (BigInt(summary.future ?? 0) > 0n) reason(integrity, 'unknown_version');
     if (BigInt(summary.unknown ?? 0) > 0n) reason(integrity, 'unknown_event');
@@ -491,11 +387,7 @@ export function openTrajectory(
     const historyCoverage: HistoryCoverage = {
       enabledAfterCursor: source.enabledAfter,
       upperCursor: source.upper,
-      status: unknownFacts
-        ? 'unknown'
-        : integrity.reasons.includes('legacy_format')
-          ? 'legacy'
-          : 'retained',
+      status: unknownFacts ? 'unknown' : 'retained',
       integrity,
     };
     const snapshot = {
@@ -525,7 +417,6 @@ export function readTrajectoryEvents(
       db,
       scope.sessionId,
       source.history,
-      source.hasFacts,
       afterCursor,
       upperCursor,
       query.limit ?? 200,
@@ -544,7 +435,6 @@ export function readTrajectoryEvents(
           row,
           original ? { ...scope, sessionId: original.sessionId } : scope,
           source.workspaceId,
-          source.enabledAfter,
           eventIntegrity,
         );
         const event = original
@@ -568,7 +458,7 @@ export function readTrajectoryEvents(
         if (
           selected ||
           eventIntegrity.reasons.some((code) =>
-            ['legacy_format', 'missing_fact', 'corrupt_fact', 'unknown_version'].includes(code),
+            ['missing_fact', 'corrupt_fact', 'unknown_version'].includes(code),
           )
         ) {
           for (const code of eventIntegrity.reasons)
@@ -618,13 +508,12 @@ export function readTrajectoryBinding(
   try {
     const source = authorize(db, query, subjectId);
     bounds(query.atCursor, query.upperCursor, source.upper);
-    if (!source.hasFacts) throw new AgentError('trajectory_evidence_unavailable');
     const inherited = new Map(source.history.map((run) => [run.runId, run]));
     const retained = retainedEvents(db, query.sessionId, source.history, query.atCursor);
     const rows = db.rows(
-      `SELECT ${columns(true)},trajectory_fact_json FROM (${retained.sql})
-       WHERE CASE WHEN json_valid(${db.factLookup})
-         THEN json_extract(${db.factLookup},'$.event.eventId') END=? LIMIT 2`,
+      `SELECT ${columns()},trajectory_fact_json FROM (${retained.sql})
+       WHERE CASE WHEN json_valid(lookup_fact)
+         THEN json_extract(lookup_fact,'$.event.eventId') END=? LIMIT 2`,
       ...retained.args,
       query.eventId,
     );
@@ -638,7 +527,6 @@ export function readTrajectoryBinding(
       row,
       original ? { ...query, sessionId: original.sessionId } : query,
       source.workspaceId,
-      source.enabledAfter,
       integrity,
     );
     if (

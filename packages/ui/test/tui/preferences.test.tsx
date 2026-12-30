@@ -320,7 +320,7 @@ test('all existing panel-owned headings use Chinese while public machine values 
     'Idle Rewind: choose original boundary with arrows/Enter; 0 empty; Esc close',
     'Current selected Context projection, not actual Model input Inspector; Esc close',
     'Up/Down explicit approval selection:',
-    'Ctrl+A: read required attachment. Approval: approve (once), approve <optionId> only if offered, deny. Question: original-schema JSON. Plan: approve offered mode / revise feedback / deny.',
+    'Ctrl+A: read required attachment. Approval: approve (once), approve <optionId> only if offered, deny. Question: original-schema JSON. Plan: approve / revise feedback / deny.',
   ];
   for (const label of labels) expect(tuiChinese[label]).toBeTruthy();
   expect(f.counts().effects).toBe(0);
@@ -367,9 +367,9 @@ test('populated model, permission and Skill panels translate owned instructions 
   };
   const state = {
     ...f.controller.state,
+    sessionModelId: 'Models',
     models: {
-      workspaceId: 'w',
-      defaultModelId: 'Models',
+      scope: 'user',
       models: [
         {
           id: 'Models',
@@ -453,7 +453,7 @@ test('populated model, permission and Skill panels translate owned instructions 
   for (const [Panel, labels, raw] of [
     [
       TuiModelPanel,
-      ['期望默认模型：', '启用', '已配置', 'Enter 核对默认值'],
+      ['当前会话模型', '启用', '已配置', 'Enter 在当前会话使用'],
       ['Language', 'Models', 'Theme', 'raw_configuration_code'],
     ],
     [

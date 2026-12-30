@@ -62,12 +62,12 @@ const waitOriginalAttachment = async () => {
     await Bun.sleep(50);
   }
 };
-const waitViewport = async (text: string) => {
+const waitViewport = async (text: string, ready = false) => {
   const end = Date.now() + 8000;
   for (;;) {
     const frame = await current();
     const viewport = pty.viewport().replace(/\s+/g, ' ');
-    if (frame.fresh && viewport.includes(text)) return;
+    if (frame.fresh && viewport.includes(text) && (!ready || !viewport.includes('· Stale'))) return;
     if (Date.now() > end) throw Error(`expected current ${text} viewport=${viewport}`);
     if (pty.ended) throw Error('original Planning host ended');
     await Bun.sleep(50);
@@ -115,7 +115,7 @@ const planningTask =
     : 'original single plan 中文🙂';
 const slash = async () => {
   await key(`/plan ${planningTask}`);
-  await wait(`/plan ${planningTask}`);
+  await waitViewport(`/plan ${planningTask}`, true);
   await key('\r');
 };
 const readDatabase = <T>(work: (database: Database) => T): T => {
@@ -128,6 +128,9 @@ const readDatabase = <T>(work: (database: Database) => T): T => {
 };
 let failure: unknown;
 try {
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run >');
   if (input.entrance === 'scope-draft') {
     await choose('b', 'Other original Plan scope');
@@ -143,7 +146,8 @@ try {
     await key('original parent task');
     await wait('original parent task');
     await key('\r');
-    await wait('Steer original active Run >');
+    await waitViewport('next context est.', true);
+    await waitViewport('Steer original active Run >', true);
     await slash();
     await wait('input.follow_up: accepted');
     readDatabase((database) => {

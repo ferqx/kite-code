@@ -32,17 +32,6 @@ test('concurrent legacy checks fail closed without scheduling any reviewer or di
         }
       },
     },
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'reviewer',
-      model: {
-        async *stream() {
-          arrivals.push('unexpected');
-          yield finish;
-        },
-      },
-    },
     permissions: {
       async authorize(request) {
         return request.definitionId === toolId

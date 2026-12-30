@@ -116,10 +116,10 @@ async function fixture(mode = 'normal') {
  const tree=join(root,String(process.pid)+'.tree');const child=spawn(process.execPath,['-e',childSource,tree,mode==='exit'?'escape':'normal'],{env:{},stdio:'ignore',detached:mode==='exit'});
  writeFileSync(join(root,String(process.pid)+'.leader'),JSON.stringify({leader:process.pid,guardian:process.ppid,tree,visible:process.env.FIXTURE_VISIBLE??null,ambient:process.env.PORT_SECRET??null,proxy:process.env.HTTP_PROXY??null}));
  let buf='';for await(const chunk of process.stdin){buf+=chunk.toString();while(buf.includes('\\n')){const at=buf.indexOf('\\n'),line=buf.slice(0,at);buf=buf.slice(at+1);const rpc=JSON.parse(line);if(rpc.id===undefined)continue;let result;
- if(rpc.method==='initialize'){while(!existsSync(tree+'.grand.ready'))await Bun.sleep(5);result={protocolVersion:'2024-11-05',serverInfo:{name:'local',version:'1'},capabilities:{tools:{}}};}
+ if(rpc.method==='server/discover'){while(!existsSync(tree+'.grand.ready'))await Bun.sleep(5);result={supportedVersions: ['2026-07-28'],serverInfo:{name:'local',version:'1'},capabilities:{tools:{}}};}
  else if(rpc.method==='tools/list')result={tools:[{name:'effect',inputSchema:{type:'object'}}]};
  else {writeFileSync(join(root,String(process.pid)+'.called'),'one');if(mode==='hang')await new Promise(()=>{});if(mode==='large'){process.stdout.write('x'.repeat(4096));continue;}result={content:[{type:'text',text:'actual local response'}]};}
- await new Promise(resolve=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n',resolve));if(mode==='exit'&&rpc.method==='tools/call'){while(!existsSync(join(root,String(process.pid)+'.exit')))await Bun.sleep(5);process.exit(0);}
+ await new Promise(resolve=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result:{resultType:'complete',ttlMs:0,cacheScope:'private',...result}})+'\\n',resolve));if(mode==='exit'&&rpc.method==='tools/call'){while(!existsSync(join(root,String(process.pid)+'.exit')))await Bun.sleep(5);process.exit(0);}
  }}
  `,
   );
@@ -217,7 +217,10 @@ macTest(
     const original = process.env.PORT_SECRET;
     process.env.PORT_SECRET = 'ambient-fixture-secret';
     const owned = await f.makePort().open(f.binding(), { signal: new AbortController().signal }),
-      client = new Client({ name: 'fixture', version: '1' });
+      client = new Client(
+        { name: 'fixture', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
     try {
       await client.connect(owned.transport);
       await client.listTools();
@@ -379,7 +382,10 @@ macTest(
     expect(admissions).toBe(0);
     expect(f.states()).toEqual([]);
     const owned = await port.open(binding, { signal: controller.signal }),
-      client = new Client({ name: 'global catalogue fixture', version: '1' });
+      client = new Client(
+        { name: 'global catalogue fixture', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
     try {
       await client.connect(owned.transport);
       expect((await client.listTools()).tools[0]!.name).toBe('effect');
@@ -418,7 +424,10 @@ macTest(
   async () => {
     const f = await fixture('exit'),
       owned = await f.makePort().open(f.binding(), { signal: new AbortController().signal }),
-      client = new Client({ name: 'fixture', version: '1' });
+      client = new Client(
+        { name: 'fixture', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
     const foreignLedger = join(f.root, 'foreign-tree.json');
     const unrelated = spawn(
       process.execPath,
@@ -535,7 +544,10 @@ macTest(
   async () => {
     const f = await fixture('hang'),
       owned = await f.makePort().open(f.binding(), { signal: new AbortController().signal }),
-      client = new Client({ name: 'fixture', version: '1' });
+      client = new Client(
+        { name: 'fixture', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
     try {
       await client.connect(owned.transport);
       const state = f.states()[0]!,
@@ -566,7 +578,10 @@ macTest(
           })
           .open(bounded.binding(), { signal: new AbortController().signal });
       try {
-        const c = new Client({ name: 'fixture', version: '1' });
+        const c = new Client(
+          { name: 'fixture', version: '1' },
+          { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+        );
         if (mode === 'stderr_limit') await expect(c.connect(handle.transport)).rejects.toThrow();
         else {
           await c.connect(handle.transport);
@@ -780,7 +795,7 @@ macTest(
       const script = join(f.root, 'parent.ts');
       writeFileSync(
         script,
-        `import{createMcpStdioTransportPort}from${JSON.stringify(join(import.meta.dir, '../../../src/mcp/stdio-port.ts'))};import{Client}from${JSON.stringify(import.meta.resolve('@modelcontextprotocol/client'))};const port=createMcpStdioTransportPort({servers:[{id:'local',configuration:${JSON.stringify(f.configuration)}}],guardianPath:${JSON.stringify(join(f.root, 'stdio-guardian.js'))},controlBase:${JSON.stringify(f.root)},bunExecutable:${JSON.stringify(process.execPath)},allowedEnvNames:['LEDGER','MODE','FIXTURE_VISIBLE'],admit:async()=>{}});const owned=await port.open(${JSON.stringify(f.binding())},{signal:new AbortController().signal});const client=new Client({name:'parent',version:'1'});await client.connect(owned.transport);process.stdout.write('owned-broker '+JSON.stringify(owned.readProcessEvidence().broker)+'\\nready\\n');process.stdin.resume();process.stdin.once('end',()=>process.exit(0));`,
+        `import{createMcpStdioTransportPort}from${JSON.stringify(join(import.meta.dir, '../../../src/mcp/stdio-port.ts'))};import{Client}from${JSON.stringify(import.meta.resolve('@modelcontextprotocol/client'))};const port=createMcpStdioTransportPort({servers:[{id:'local',configuration:${JSON.stringify(f.configuration)}}],guardianPath:${JSON.stringify(join(f.root, 'stdio-guardian.js'))},controlBase:${JSON.stringify(f.root)},bunExecutable:${JSON.stringify(process.execPath)},allowedEnvNames:['LEDGER','MODE','FIXTURE_VISIBLE'],admit:async()=>{}});const owned=await port.open(${JSON.stringify(f.binding())},{signal:new AbortController().signal});const client=new Client({name:'parent',version:'1'}, {versionNegotiation:{mode:{pin:'2026-07-28'}}});await client.connect(owned.transport);process.stdout.write('owned-broker '+JSON.stringify(owned.readProcessEvidence().broker)+'\\nready\\n');process.stdin.resume();process.stdin.once('end',()=>process.exit(0));`,
       );
       const parent = spawn(process.execPath, [script], {
           env: {},
@@ -1078,7 +1093,10 @@ macTest(
       unlinkSync(command);
       symlinkSync(commandTarget, command);
       const owned = await port.open(binding, { signal: controller.signal }),
-        client = new Client({ name: 'symlink fixture', version: '1' });
+        client = new Client(
+          { name: 'symlink fixture', version: '1' },
+          { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+        );
       try {
         await client.connect(owned.transport);
         expect((await client.listTools()).tools[0]!.name).toBe('effect');

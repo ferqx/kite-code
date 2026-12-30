@@ -152,8 +152,7 @@ export class NativeProviderSettings {
             id: connection.id,
             ...(connection.name === undefined ? {} : { name: connection.name }),
             modelIds: [...(connection.modelIds ?? [])],
-            defaultModelIds: [...(connection.defaultModelIds ?? [])],
-            roleModelIds: [...(connection.roleModelIds ?? [])],
+
             scheduledTaskNames: this.scheduledReferences(view.storeId, connection.modelIds ?? []),
             baseURL: connection.baseURL,
             protocol: connection.protocol,

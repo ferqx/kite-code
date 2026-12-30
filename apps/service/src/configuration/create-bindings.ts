@@ -107,8 +107,6 @@ export function createBindings(
     credentialBackend?: CredentialBackend;
     /** Trusted host policy; configuration files cannot supply permissions or capability grants. */
     permissions?: RuntimeOptions['permissions'];
-    /** Optional trusted authorization checker override, also available to runless Actions. JSONC cannot supply it. */
-    authorizationCheck?: RuntimeOptions['authorizationCheck'];
     /** Programmatic current host policy only; JSONC never grants execution authority. */
     permissionPolicy?: Pick<PermissionPolicyOptions, 'readPolicy'>;
     /** Trusted host business constraints; JSONC selects tools, never these permission/requirement options. */

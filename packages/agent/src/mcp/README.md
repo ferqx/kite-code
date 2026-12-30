@@ -1,6 +1,8 @@
 # MCP leaf
 
-Native 用户设置通过 [management-transport](management-transport.ts)使用明确的 `owner:user` binding：原 Store、subject、HostMutation command／requestDigest、server、scopeId 与配置摘要，不伪造 Session／Execution。原 `createMcpStdioTransportPort` 继续只接受 Session Job binding；`createUserMcpStdioTransportPort` 是独立显式入口，共用真实 guardian 与停止证明。用户端口只允许 initialize、工具目录与必要协议控制，拒绝工具调用、资源、prompt 和 Task 执行。macOS 的原所属进程证据保明确 owner；冷记录不重标 Session。实际用户管理归[Service owner](../../../../apps/service/README.md#http-oauth-与原认证结果)，新的分支不代证其他平台资格。
+[mcpVersionNegotiation](index.ts)统一当前协议 2026-07-28 和零自动重试。Service 的用户连接、插件账户、凭据核验和百炼搜索保留各自的认证、网络准入及超时。
+
+Native 用户设置通过 [management-transport](management-transport.ts)使用明确的 `owner:user` binding：原 Store、subject、HostMutation command／requestDigest、server、scopeId 与配置摘要，不伪造 Session／Execution。原 `createMcpStdioTransportPort` 继续只接受 Session Job binding；`createUserMcpStdioTransportPort` 是独立显式入口，共用真实 guardian 与停止证明。用户端口只允许 server/discover、工具目录与必要协议控制，拒绝工具调用、资源、prompt 和 Task 执行。macOS 的原所属进程证据保明确 owner；冷记录不重标 Session。实际用户管理归[Service owner](../../../../apps/service/README.md#http-oauth-与原认证结果)，新的分支不代证其他平台资格。
 
 普通工具在搜索命中后由运行时核对当前定义，下一次请求声明完整参数结构。模型按实际声明直接调用。精简回执包含准确的 `name`、来源、最多 240 个字符的描述、可选标题和 `next_step`，按需工具带 `loading: on_demand`，不重复输入结构，也不把内部的可用性标记交给模型。无匹配、来源尚未连接及结果不完整分别给出处理方式。模型协议适配见[工具发现](../../../ai/README.md#动态工具发现)。
 
@@ -18,9 +20,9 @@ connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型
 
 [createMcpAdapter](index.ts) 是显式可选协议适配器，没有第二 Runtime。import/factory 不 spawn、连接或读取旧配置；配置选择一个稳定 server ID 和 stdio（绝对 command/cwd、明确 args/env）或 HTTP URL/headers。凭据由宿主显式注入，adapter 不发现全局凭据、打开认证浏览器或打印远端错误正文。
 
-[连接适配器](index.ts)统一使用官方 MCP TypeScript SDK v2。`@modelcontextprotocol/client` 提供客户端、传输接口和协议类型，`@modelcontextprotocol/core` 校验 STDIO 消息、工具描述和 [Task 回执](tasks.ts)。任务创建、轮询、结果和取消分别按原请求的响应结构校验。资源与提示目录使用逐页请求，由 Kite 在读取下一页前检查条目数、页数和重复游标，见[目录读取回归](../../test/isolated/mcp/reads.test.ts)。
+[连接适配器](index.ts)统一使用官方 MCP TypeScript SDK v2。`@modelcontextprotocol/client` 提供客户端、传输接口和协议类型，`@modelcontextprotocol/core` 校验 STDIO 消息、工具描述。资源与提示目录使用逐页请求，由 Kite 在读取下一页前检查条目数、页数和重复游标，见[目录读取回归](../../test/isolated/mcp/reads.test.ts)。
 
-会话连接和受管插件连接启用 `auto` 协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。独立用户设置连接仍沿用原协议路径。[协议兼容回归](../../test/isolated/mcp/plugin-catalogue.test.ts)对两类连接分别核对 `2024-10-07` 到 `2025-11-25` 的五个旧修订版，另对受管插件核对新版协商。测试验证握手顺序、实际选定的版本、目录权限和单次工具调用。
+会话、受管插件和用户设置连接只使用 MCP `2026-07-28`。同一通道只发起一次 `server/discover`。发现请求使用连接的初始化时限，超时、失败或版本不匹配即停止，不回退到 `initialize`。后续请求各自使用常规 RPC 时限。[协议回归](../../test/isolated/mcp/plugin-catalogue.test.ts)覆盖 1.8 秒后返回的合法响应及静默服务在 300 毫秒配置期限内超时。
 
 [插件目录](plugin-catalogue.ts)按原连接、安装和目录代次绑定快照。工具页从已有描述中读取，每页最多 32 项。会话目录与[内置账号预览](../../../../apps/service/src/plugin-account-tools.ts)共用 `describePluginTool`，只返回名称、限长说明和读写提示。提示不承担权限判断。账号预览不会创建 Agent 目录快照或读取远端技能。只有现代服务同时声明资源和 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)后才能读取远端技能。用户请求列表时通过 `skills/list` 读取元数据。选中后用对应快照和标识经 `skills/get` 复验声明，最后通过 `resources/read` 只取技能入口。固定资源校验摘要和长度，动态入口标记未验证，正文限制为 1 MiB。列表中的无效项只报告数量，所有页合计受连接的目录项上限约束，且最多 1024 项。刷新技能列表、替换目录或连接失效时清空旧选择，读取期间沿用原连接的请求计数、取消与来源核对。预览结果不会向模型注册。
 
@@ -40,7 +42,7 @@ UnifiedExecution 在规划工具调用和提出审批前，通过已注册的准
 
 工具执行不重试，不替调用者重新绑定远端连接。取消只让本地请求停止等待；MCP cancellation notification、断连、HTTP 失败和超时都不是远端已停止的证据，可能已派发的无确认结果返回 `outcome_unknown` 与 `remoteStopConfirmed:false`。有效 MCP `isError` 作为远端失败事实保存。输出 schema 由原快照验证；异常输出也不冒充已知零效果。普通宿主权限、输入验证与持久派发仍属于 UnifiedExecution，外部描述不扩权。
 
-工具声明输出结构时，仅缺失 `structuredContent` 或值不符合声明才判为输出校验失败。`false`、`0`、空字符串和 `null` 都按实际值校验。同步调用与远端 Task 的 `content` 和存在的 `structuredContent` 一并交给模型，避免结构化错误仅留在 details 或空 text 被误读为空结果。远端 failed／cancelled 的 `statusMessage` 归属明确地保留为远端数据，终态不证明此前作用已回滚；unknown 说明可能已发送、仍运行或已有作用，不得重投。工具搜索遇来源失效或匹配 descriptor 超过原预算时保留可用匹配并返回 `complete:false`，明确不完整而非“无匹配”，不扩大预算或暴露省略的 schema。[失败回归](../../test/isolated/mcp/failure-feedback.test.ts)用真实 SDK 内存 RPC／Runtime／SQLite 核下一 Model 的完整结构化原因及原身份。普通 detached Task 终态在 idle 保 pending、不主动开 Model；下一活动检查点或普通 Run 由原 result Source 送达，测试核 idle 零请求、原 Job 一次及完整原因消费。
+工具声明输出结构时，仅缺失 `structuredContent` 或值不符合声明才判为输出校验失败。`false`、`0`、空字符串和 `null` 都按实际值校验。同步调用的 `content` 和存在的 `structuredContent` 一并交给模型，避免结构化错误仅留在 details 或空 text 被误读为空结果。远端 failed／cancelled 的 `statusMessage` 归属明确地保留为远端数据，终态不证明此前作用已回滚；unknown 说明可能已发送、仍运行或已有作用，不得重投。工具搜索遇来源失效或匹配 descriptor 超过原预算时保留可用匹配并返回 `complete:false`，明确不完整而非“无匹配”，不扩大预算或暴露省略的 schema。[失败回归](../../test/isolated/mcp/failure-feedback.test.ts)用真实 SDK 内存 RPC／Runtime／SQLite 核下一 Model 的完整结构化原因及原身份。普通 detached Task 终态在 idle 保 pending、不主动开 Model；下一活动检查点或普通 Run 由原 result Source 送达，测试核 idle 零请求、原 Job 一次及完整原因消费。
 
 多个 scope 共享一条连接。`release()` 幂等，只废弃本 scope 的后续调用；其他 scope 继续使用。最后一个 scope 等有界在途请求结束后关闭连接。`close()` 是明确宿主关闭整个 adapter 的动作，不能把一个页面卸载当全局 close。失联后，只有下一次显式目录/读取操作可建立新连接；既有工具调用不会自动重连重发。
 
@@ -50,7 +52,7 @@ UnifiedExecution 在规划工具调用和提出审批前，通过已注册的准
 
 可信 HTTP 端口可在创建传输之前证明 DNS 解析失败、候选地址被拒绝或首次绑定时刷新授权已明确失效。Core 只在 scoped HTTP `open` 的私有调用边界接受[这类证明](errors.ts)，沿原未打开连接的持久终态提供明确失败。普通错误、取消、未确认打开以及迟到句柄仍按各自生命周期处理。见[来源回归](../../../../apps/service/test/isolated/mcp-source-configuration.test.ts)和[凭据绑定回归](../../../../apps/service/test/isolated/mcp-http-oauth-ownership.test.ts)。
 
-连接 Job 不占 Shell 的短任务 process slot，避免空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
+连接 Job 与内置 Shell 一样不占通用 process slot，避免空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
 
 Marketplace 切换时，[连接生命周期](lifecycle.ts)可为可信配对宿主同步保留准确的旧连接。它只接受该插件在当前 Store 和工作区内已经就绪、原来源版本匹配、当前没有网络请求且没有其他切换或停止在途的连接。保留使同一连接范围暂停发起新请求或建立连接。发布明确失败时可撤销保留，原连接继续使用。发布成功后，原生命周期在事务外停止准确的旧传输，最多等待两秒取得原清理通知，再读回持久的停止证明。未知停止和缺少证明继续保留原范围；用户显式建立连接时会复核原停止，随后沿当前来源的审批流程。真实 Core 回归覆盖错误版本、另一会话连接仍可用、在途请求、原停止记录延迟与未知停止。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts) · [Store 发布门禁](../storage/README.md#marketplace-发布与任务接纳)
 
@@ -241,24 +243,9 @@ leaf 的 `scope.captureRead(expectedGeneration).execute(request,{signal})` 只�
 
 [leaf 回归](../../test/isolated/mcp/reads.test.ts)覆盖无 live capture 零连接、原 generation 失效、捕获参数、不重连、取消前零 wire，以及实际返回 body/item 预算拒绝。[默认 Service 回归](../../../../apps/service/test/isolated/mcp-resources-prompts.test.ts)使用固定 compatible SDK、临时 SQLite/ArtifactStore、真实 pinned HTTP 与 macOS owned stdio guardian，覆盖四项普通 Tool 的完整 Model 流程、独立 Action deny/Ask、原目录与参数绑定、跨 scope/旧版本拒绝、cold Query 零 I/O、wire 前后取消和完整低信任 Prompt。它不资格化 OAuth、用户 server 管理、资源模板、sampling/elicitation 或三平台 stdio 发行。
 
-## Live 远端 Task 与普通 Job
+## 工具执行
 
-[live Task adapter](tasks.ts) 将已连接目录中的 `execution.taskSupport=required` 工具登记为普通 Tool 与对应 `<toolId>.task` Job；直接 adapter 默认仍拒绝此模式，lifecycle 明确启用并通过 `getCachedJobs()` 纯缓存投影提供额外 Job 定义。版本封存真实 transport 配置摘要、原 descriptor、Task adapter 版本 `1` 与服务器公布的 Task capabilities；旧目录版本不能在准入等待后换成新定义。普通 Tool 权限与普通 Job 权限分别执行，连接认证、远端 annotation 和目录发现不产生授权。
-
-Tool 通过原范围 `operations.ensure` 创建 detached Job，只返回原 OperationRef 和已调度事实。Job 输入包含实际 arguments 与固定 binding，供独立授权核对；私有票据还绑定原 Session/Store 与捕获参数，最多保留 512 项待启动票据。仅在真实 Job dispatch 之后，`start` 才再次执行准入/版本复核并发出一次 task-form `tools/call`。真实 taskId 连同原 Store、Session、Job execution、server/config/catalogue/definition 及协议 capabilities 保存为普通 Job reference。响应丢失不重发启动，获得 taskId 不表示任务成功。
-
-任务票据只允许原会话使用一次。参数按 JSON 值核对，对象键顺序无关，数组顺序、嵌套值和绑定信息必须一致。调度请求与私有参数分别保存副本。校验前后及读取原执行记录后检查取消，尚未调度时记录 `adapterAttempted: false`。
-
-唯一普通 Job observer 使用官方 SDK 协议 schema 查询 `tasks/get` 与 `tasks/result`；可取消等待将远端 poll hint 限定为最多 250ms，避免 SDK 默认不可取消的长 timer。completed 之后还须核实真实结果及固定 outputSchema；failed/cancelled 使用真实 Task 状态。`input_required` 不触发 sampling/elicitation 或自造回答，明确保留未知事实；失联、错误结果及未知 Task 不成为成功。取消只发送原 taskId，`cancelled` 才确认 stopped，working 回执仅 requested，断连接不代表远端停止。已结束或已确认停止的 Task 释放 connection lease；未确认停止的关联保留到明确关闭 adapter，不从未知状态推导释放。
-
-[协议反例测试](../../test/isolated/mcp/tasks.test.ts)使用官方 SDK 内存 transport，验证缓存零 I/O、等待准入时目录变化拒绝旧 RPC、Tool/Job 精确版本、参数捕获、scope 释放后的原 Task lease 和丢失 handle 不重发。这是协议证据，不是网络/进程资格。[真实 HTTP/Core 测试](../../../../apps/service/test/isolated/mcp-tasks.test.ts)使用临时 SQLite、固定 Model 与受控本机 pinned HTTP，验证 durable dispatch 先于 task 创建、独立 Task Job 持久审批卡未批准/取消零创建 RPC、父 Run 结束后继续、另 Session 停止不关闭原 Task、真实结果/错误结果、取消/未知和只读重开零网络。新增协议 2 pass / 22 assertions 与真实 HTTP/Core 6 pass / 51 assertions；包含既有目录、生命周期、凭据和 pinned HTTP 的受影响组合为 38 pass / 412 assertions。
-
-此适配只覆盖 live 非交互远端 Task，未实现 OAuth 自动登录、sampling/elicitation、冷启动 reconcile 或任务接管。缺 live handle 明确 unavailable，不从持久 reference 自动 reconnect/restart；显式冷恢复仍需 Core 的合法 owner 入口。HTTP connection transport 的凭据 purpose 仍为 `mcp.http`，不声称远端 Tool/Task 逐操作认证。已有 transport/frame/目录预算、完整大内容链路及跨平台资格边界继续分别按对应 owner 记录。
-
-
-[默认 Service Task 装配测试](../../../../apps/service/test/isolated/default-mcp-tasks.test.ts)通过正式 compatible SDK、本机 pinned HTTP 和临时 SQLite 验证同一 Run 首轮 connect、下一 Model 获取固定 Task schema、普通 Task Job 的真实 reference/终态，以及父 Run completed 后仍继续。独立 Task Job 在 Ask 下产生持久审批卡：connection 与 Tool 的 Full 授权不代替它，未批准/原卡取消均零 task 创建 RPC。新的 Run 移除 server 选择后零新 Task RPC；未知 server 在 Provider 前拒绝，原 Task 历史不重放。纯 catalogue Query 不调用 Model 或 socket。这里的 mode/trust 来自显式可信宿主 `readPolicy` fixture，不冒称新的权限管理 UI 已由本测试资格化。
-
-[Service MCP configuration](../../../../apps/service/src/mcp-configuration.ts)同时登记 captured Task Job 与远端 Tool 的 kind-specific metadata：同实际版本、`effects:['unknown']`、`safeRead:false`，不从 annotations 自授权。`select.listCapabilities()` 仅返回当前选择的实际 bootstrap/connection 与缓存动态定义；顶层 `listCapabilities()` 仅返回实际静态注册，二者均不连接或更新目录。额外 Task Job input 的 server/configDigest 必须匹配当前 Run 的固定选择；未知或旧版本 remote 定义局部拒绝。新 Run 的选择变化不重写已经派发 Task 的原关联。这些纯列表供默认权限 owner 构造实际 allowed 集合，Model 授权不代替 Tool/Job 授权。新增默认测试 4 pass / 34 assertions；与原默认 MCP、权限和共享凭据装配组合为 14 pass / 164 assertions。
+只调用支持直接返回结果的工具。要求旧式异步任务的描述在派发前拒绝，见[协议反例](../../test/isolated/mcp/tasks.test.ts)。
 
 ## 普通 Server 选择与 live 工具目录刷新
 

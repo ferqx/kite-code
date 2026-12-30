@@ -137,7 +137,7 @@ export function visualFixture(bridge: NativeBridge) {
         message.id === 'u-a'
           ? {
               ...message,
-              content: '〔引用侧边栏 · "旧导航" · 第1稿 · 2222222222222222〕\nQuestion a',
+              content: 'Question a',
             }
           : message,
       );

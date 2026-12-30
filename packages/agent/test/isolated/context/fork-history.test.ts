@@ -383,52 +383,38 @@ test('Fork seals only complete turns at the cut and stays identical across entry
       }
     }
 
-    // Even an old desktop record that listed a partial Run is bounded by the original cut.
-    write(
-      "UPDATE context_snapshot SET sources_json=? WHERE session_id='partial' AND kind='selection'",
+    const originalHistory = read<{ sources_json: string }>(
+      "SELECT sources_json FROM context_snapshot WHERE session_id='partial' AND kind='selection'",
+    )!.sources_json;
+    const beforeLegacyRead = (await store.getMetadata()).lastChangeCursor;
+    for (const legacy of [
       JSON.stringify({
         sources: sources('full').sources,
         estimateExecutionId: inheritedExecutionId,
       }),
-    );
-    const legacyTrajectory = await store.openTrajectory({
-      storeId,
-      sessionId: 'partial',
-      subjectId: 'owner',
-    });
-    const legacyEvents = await store.readTrajectoryEvents({
-      storeId,
-      sessionId: 'partial',
-      subjectId: 'owner',
-      afterCursor: '0',
-      upperCursor: legacyTrajectory.upperCursor,
-    });
-    expect(legacyEvents.events.some((event) => event.runId === firstRun.id)).toBe(true);
-    expect(legacyEvents.events.some((event) => event.runId === secondRun.id)).toBe(false);
+      '[]',
+    ]) {
+      write(
+        "UPDATE context_snapshot SET sources_json=? WHERE session_id='partial' AND kind='selection'",
+        legacy,
+      );
+      const error = await store
+        .openTrajectory({ storeId, sessionId: 'partial', subjectId: 'owner' })
+        .then(
+          () => null,
+          (error) => error,
+        );
+      expect(error?.code).toBe('history_unavailable');
+      expect(
+        read<{ sources_json: string }>(
+          "SELECT sources_json FROM context_snapshot WHERE session_id='partial' AND kind='selection'",
+        )!.sources_json,
+      ).toBe(legacy);
+    }
     write(
-      "UPDATE context_snapshot SET sources_json='[]' WHERE session_id='partial' AND kind='selection'",
+      "UPDATE context_snapshot SET sources_json=? WHERE session_id='partial' AND kind='selection'",
+      originalHistory,
     );
-    const beforeLegacyRead = (await store.getMetadata()).lastChangeCursor;
-    const legacyEmpty = await store.openTrajectory({
-      storeId,
-      sessionId: 'partial',
-      subjectId: 'owner',
-    });
-    const legacyEmptyEvents = await store.readTrajectoryEvents({
-      storeId,
-      sessionId: 'partial',
-      subjectId: 'owner',
-      afterCursor: '0',
-      upperCursor: legacyEmpty.upperCursor,
-    });
-    expect(legacyEmptyEvents.events.some((event) => event.runId === firstRun.id)).toBe(true);
-    expect(legacyEmptyEvents.events.some((event) => event.runId === secondRun.id)).toBe(false);
-    expect(legacyEmpty.historyCoverage.status).toBe('retained');
-    expect(
-      read<{ sources_json: string }>(
-        "SELECT sources_json FROM context_snapshot WHERE session_id='partial' AND kind='selection'",
-      )?.sources_json,
-    ).toBe('[]');
     expect((await store.getMetadata()).lastChangeCursor).toBe(beforeLegacyRead);
     expect(requests).toHaveLength(3);
 
@@ -462,44 +448,8 @@ test('Fork seals only complete turns at the cut and stays identical across entry
       firstRun.id,
       afterGap.runs.at(-1)!.id,
     ]);
-    const sourceSelectionJson = read<{ request_json: string }>(
-      'SELECT request_json FROM context_snapshot WHERE id=?',
-      sourceRewind.selection.id,
-    )!.request_json;
     const gapScope = { storeId, sessionId: 'gap', subjectId: 'owner' };
-    write(
-      "UPDATE context_snapshot SET sources_json='[]' WHERE session_id='gap' AND kind='selection'",
-    );
     const gapCursor = (await store.getMetadata()).lastChangeCursor;
-    for (const ranges of ['[null]', '[{"afterSeq":"bad","throughSeq":"1"}]']) {
-      write(
-        "UPDATE context_snapshot SET request_json=json_set(?, '$.ranges', json(?)) WHERE id=?",
-        sourceSelectionJson,
-        ranges,
-        sourceRewind.selection.id,
-      );
-      try {
-        const snapshot = await store.openTrajectory(gapScope);
-        expect(snapshot.historyCoverage).toMatchObject({
-          status: 'unknown',
-          integrity: { facts: 'unknown' },
-        });
-        expect(snapshot.historyCoverage.integrity.reasons).toContain('source_unavailable');
-        const page = await store.readTrajectoryEvents({
-          ...gapScope,
-          afterCursor: '0',
-          upperCursor: snapshot.upperCursor,
-        });
-        expect(page.events.every((event) => event.forkSource === undefined)).toBe(true);
-        expect((await store.getView('gap')).messages.at(-1)?.content).toBe('completed turn 4');
-      } finally {
-        write(
-          'UPDATE context_snapshot SET request_json=? WHERE id=?',
-          sourceSelectionJson,
-          sourceRewind.selection.id,
-        );
-      }
-    }
     const recovered = await store.openTrajectory(gapScope);
     expect(recovered.historyCoverage.status).toBe('retained');
     expect(recovered.upperCursor).toBe(gapCursor);

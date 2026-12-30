@@ -17,9 +17,11 @@ import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { createPermissionManagement } from '../../src/permission-management';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
@@ -243,7 +245,7 @@ native(
       ['read_file', { path: 'where.txt' }],
       ['read_file', { path: join(target, 'native-write.txt') }],
     ] as const;
-    let reviews = 0;
+    const reviews: unknown[] = [];
     let searched = false;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -253,8 +255,8 @@ native(
           tools?: { function: { name: string } }[];
           messages: { role: string; content: unknown }[];
         };
-        const reviewing = !body.tools?.length;
-        if (reviewing) reviews++;
+        const reviewing = fixtureReviewRequest(body.messages.at(-1)?.content);
+        if (reviewing) reviews.push(reviewing);
         const discover =
           !reviewing &&
           !searched &&
@@ -267,11 +269,32 @@ native(
           : discover
             ? ['search_tools', { name: 'git_worktree' }]
             : calls[requests.push(body) - 1];
+        // The checkout uses Auto. Require a fresh human decision for the external
+        // path after exit, before returning the original final read call.
+        if (call === calls[5]) {
+          const controls = createPermissionManagement({ runtime: f!.runtime, profile });
+          const identity = { expectedStoreId: f!.storeId, sessionId: 's', subjectId: 'owner' };
+          const current = await controls.readMode(identity);
+          expect(current.mode).toBe('auto');
+          const changed = await controls.setMode({
+            ...identity,
+            commandId: 'confirm-external-read',
+            mode: 'accept_edits',
+            makeDefault: false,
+            ifRevision: current.revision,
+            ifDefaultRevision: current.defaultRevision,
+          });
+          expect(changed.state).toBe('applied');
+        }
         const delta = reviewing
           ? {
               content: JSON.stringify({
-                decision: 'approve_once',
+                risk: 'high',
+                authorization: 'high',
+                scopeMatch: 'matched',
+                prohibited: false,
                 reason: 'Exact fixture operation',
+                recommendation: 'Keep the original checkout path.',
               }),
             }
           : call
@@ -490,7 +513,9 @@ native(
           index < 4 ? 'RECOVERY_SOURCE_PROJECT_MARKER' : 'RECOVERY_TARGET_PROJECT_MARKER',
         );
       }
-      expect(reviews).toBe(0);
+      expect(reviews).toMatchObject([
+        { purpose: 'tool_action', domain: 'worktree', operation: 'create' },
+      ]);
       expect(approvalId).toBeTruthy();
       expect(tools[5]?.authorization?.check).toBeUndefined();
       expect(tools[5]?.authorization?.human).toMatchObject({

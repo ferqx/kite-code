@@ -135,7 +135,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
     privateDirectory(profile.profilePath);
     writeFileSync(
       configPath,
-      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'forbidden:forbidden', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
+      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
       { mode: 0o600 },
     );
     writeFileSync(
@@ -275,7 +275,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
             phase = 'cold';
             writeFileSync(
               configPath,
-              `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'forbidden:forbidden', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
+              `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { forbidden: { type: 'openai-compatible', baseURL: `${remote.url.href}v1`, models: { forbidden: {} } } } })}\n`,
               {
                 mode: 0o600,
               },

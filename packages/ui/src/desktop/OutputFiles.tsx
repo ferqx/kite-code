@@ -48,7 +48,7 @@ function fileIdentity(file: OutputFileSummary) {
     file.sessionId,
     file.fileId,
     file.locator.kind,
-    file.locator.kind === 'legacy-operation' ? file.locator.executionId : file.locator.key,
+    file.locator.key,
   ]);
 }
 function duplicateNames(items: readonly { name: string }[]) {

@@ -18,7 +18,7 @@ type Version = {
   name: string;
   relativePath: string;
 };
-type Provenance = Pick<AgentRuntime, 'getExecution' | 'getRun'>;
+type Provenance = Pick<AgentRuntime, 'getExecution'>;
 
 async function rootKey(workspace: string) {
   const path = await realpath(workspace);
@@ -150,8 +150,7 @@ async function originalPath(
   sessionId: string,
   item: Version,
 ) {
-  const { job, parent } = await deliveryProducer(runtime, scope, sessionId, item);
-  const input = parent.input as { command?: string; workdir?: string };
+  const { job } = await deliveryProducer(runtime, scope, sessionId, item);
   const provenance = job.reference as {
     documentOrigin?: Origin;
     outputDirectoryOnly?: boolean;
@@ -161,25 +160,9 @@ async function originalPath(
     return null;
   if (item.relativePath !== item.name) throw Error('document_origin_unverified');
   const proof = provenance?.documentOrigin;
-  let path = proof?.path;
-  if (proof) {
-    if (proof.root !== (await rootKey(scope.workspace))) throw Error('document_workspace_changed');
-  } else {
-    // Older records did not store an origin. Only the exact standalone producer
-    // in its original execution root can establish that association.
-    const run = await runtime.getRun(item.sourceRunId);
-    const cwd = (run?.configuration as { snapshot?: { shell?: { cwd?: string } } })?.snapshot?.shell
-      ?.cwd;
-    if (
-      !run ||
-      run.sessionId !== sessionId ||
-      cwd !== scope.workspace ||
-      !input.command ||
-      input.workdir
-    )
-      throw Error('document_origin_unverified');
-    path = deliveryPath(input.command, scope.workspace);
-  }
+  if (!proof) throw Error('document_origin_unverified');
+  if (proof.root !== (await rootKey(scope.workspace))) throw Error('document_workspace_changed');
+  const { path } = proof;
   if (
     !path ||
     isAbsolute(path) ||
@@ -187,7 +170,7 @@ async function originalPath(
     basename(path) !== item.name
   )
     throw Error('document_origin_unverified');
-  return { path, root: proof?.root ?? (await rootKey(scope.workspace)) };
+  return { path, root: proof.root };
 }
 
 // The desktop independently checks its session root and the actual file. Never

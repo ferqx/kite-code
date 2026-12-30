@@ -86,6 +86,11 @@ test('Auto Continue remains bound to the original Run after an immediate task.ev
     waitForEvents: 'snapshot',
     afterContinue: 'close',
   });
+  const resume = Promise.withResolvers<void>();
+  f.beforeAuthorization = async (request) => {
+    // Keep the next model at admission until the action has published its result.
+    if (request.kind === 'model' && f.requests.length === 3) await resume.promise;
+  };
   try {
     await until(async () =>
       (await f.store.listExecutions('s')).some(
@@ -96,6 +101,7 @@ test('Auto Continue remains bound to the original Run after an immediate task.ev
     expect(f.controller.view('s')?.state).toBe('human');
     await f.respond('run-bound-continuation');
     await f.runtime.waitForCommand('run-bound-continuation', { timeoutMs: 3000 });
+    resume.resolve();
     expect(f.checker.requests).toHaveLength(0);
     expect(f.resumes).toBe(1);
     await f.runtime.waitForCommand('original-run', { timeoutMs: 5000 });
@@ -121,6 +127,7 @@ test('Auto Continue remains bound to the original Run after an immediate task.ev
         .interactions,
     ).toEqual([]);
   } finally {
+    resume.resolve();
     f.releaseWork();
     await f.disposeCode();
     await f.runtime.close();
@@ -970,6 +977,46 @@ test('committed inclusion with a lost resolved-record receipt remains unknown wi
     )!;
     expect(response.status).toBe('outcome_unknown');
     await f.respond('repeat-resolved-record-ack-lost');
+    await expectBlockedDuplicate(f, 'repeat-resolved-record-ack-lost');
+    // Exercise the transactional boundaries directly, independent of the
+    // runtime's earlier eligibility observation. Neither a stale preparation
+    // nor its failure may consume this accepted command.
+    const prior = f.lastControl!;
+    expect(prior.executionId).toBe(response.id);
+    const commandId = 'repeat-resolved-record-ack-lost';
+    const owner = prior.owner;
+    const expectedStoreId = f.storeId;
+    expect(
+      await f.store.inspectOwnerDispatch({
+        expectedStoreId,
+        owner,
+        sessionId: 's',
+        actionCommandId: commandId,
+      }),
+    ).toMatchObject({ actionBlocked: true });
+    const plan = {
+      ...prior,
+      commandId,
+      executionId: 'late-preparation',
+      decisionSource: { ...(prior.decisionSource as Record<string, Json>), commandId },
+    };
+    const forged = await f.store
+      .planAction({ ...plan, decisionSource: { ...plan.decisionSource, hostRevocation: true } })
+      .catch((error: unknown) => error);
+    expect(forged).toMatchObject({ code: 'action_source_conflict' });
+    const late = await f.store.planAction(plan).catch((error: unknown) => error);
+    expect(late).toMatchObject({ code: 'recovery_required' });
+    expect(
+      await f.store.rejectCommand({
+        owner,
+        expectedStoreId,
+        commandId,
+        reason: 'action_preparation_failed',
+      }),
+    ).toMatchObject({ status: 'accepted' });
+    expect(await f.store.getExecution('late-preparation')).toBeNull();
+    f.releaseWork();
+    await f.runtime.waitForCommand('original-run', { timeoutMs: 5000 });
     await expectBlockedDuplicate(f, 'repeat-resolved-record-ack-lost');
     expect(f.resumes).toBe(1);
   } finally {

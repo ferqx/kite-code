@@ -259,7 +259,7 @@ export async function windowsShellAssets(
       windows: { kind: 'powershell' as const, stateRoot, powerShell, gitExecutable },
     };
   };
-  if (preference === 'powershell' || preference === 'powershell-7') {
+  if (preference === 'powershell') {
     return powerShellAssets(discoverWindowsPowerShellGit(searchPath));
   }
   try {
@@ -611,7 +611,6 @@ async function createWindowsShellJobBackend(
       options.kind === 'native-git-bash'
         ? 'Installed Git Bash with normal Windows user filesystem and network access in an owned Job (no workspace sandbox)'
         : `${powerShell ? `PowerShell ${powerShell.version}` : 'Git Bash'} with unelevated write-restricted filesystem access and owned Job supervision`,
-    resources: { slot: 'process' },
     inputSchema: {
       type: 'object',
       properties: { command: { type: 'string', minLength: 1, maxLength: 262144 } },
@@ -654,7 +653,7 @@ async function createWindowsShellJobBackend(
             scope.filesystem === 'read_only' ? options.readOnlyLaunch?.(context) : undefined;
           if (confined && scope.filesystem !== 'workspace_write' && !readOnly)
             throw Error('shell_dispatch_scope_unavailable');
-          // Only legacy, unbound copies need a full tree check. Warm copies
+          // Only unbound staged copies need a full tree check. Warm copies
           // already carry the interpreter digest from the accepted manifest.
           if (
             bashRuntime &&

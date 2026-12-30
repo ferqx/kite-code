@@ -374,9 +374,11 @@ export async function assembleProcessService(
                 }
               : {}),
           });
-      return options.decorateConfiguration
+      const host = options.decorateConfiguration
         ? await options.decorateConfiguration(configured)
         : configured;
+      if ('authorizationCheck' in host) throw new AgentError('authorization_check_unavailable');
+      return host;
     });
   } catch (error) {
     try {

@@ -66,7 +66,6 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
     gitBashAvailable: true,
     powerShellAvailable: true,
     powerShellVersion: '7.6.9',
-    powerShell7Version: '7.6.9',
   };
   let saving = Promise.withResolvers<void>();
   let failInitialRead = true;
@@ -173,7 +172,7 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
     await render(false);
     expect(f.host.textContent).toContain('当前环境没有可调整的执行设置');
     expect(f.host.textContent).not.toContain('默认文件打开位置');
-    settings = { ...settings, powerShellVersion: '5.1.26100.10066', powerShell7Version: null };
+    settings = { ...settings, powerShellVersion: '5.1.26100.10066' };
     await render(true);
     const afterUninstall = f.host.querySelector('[role="combobox"][aria-label="集成终端 Shell"]')!;
     expect(afterUninstall.textContent).toBe('PowerShell 5.1.26100.10066');

@@ -35,7 +35,7 @@ test('public attachment descriptions preserve original order, duplicate names, e
   dom.window.close();
 });
 
-test('canonical descriptions are authoritative and legacy image/file descriptions remain inert and ordered', () => {
+test('canonical descriptions are authoritative and retired image/file descriptions are rejected', () => {
   const canonical = renderToStaticMarkup(
     <TrajectoryAttachments
       data={{ attachments: [{ name: 'canonical' }], images: [{ name: 'duplicate' }] }}
@@ -53,11 +53,10 @@ test('canonical descriptions are authoritative and legacy image/file description
       />,
     ),
   );
-  expect(
-    [...dom.window.document.querySelectorAll('.trajectory-attachment-name')].map(
-      (item) => item.textContent,
-    ),
-  ).toEqual(['picture', 'file']);
+  expect(dom.window.document.querySelectorAll('.trajectory-attachment-name')).toHaveLength(0);
+  expect(dom.window.document.querySelector('[role="status"]')?.textContent).toContain(
+    '已保存的附件描述格式无法识别',
+  );
   expect(dom.window.document.querySelectorAll('img')).toHaveLength(0);
   dom.window.close();
 });

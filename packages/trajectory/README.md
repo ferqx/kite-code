@@ -10,13 +10,13 @@
 
 ## 事实与身份
 
-Job 的可选 [diagnostic](src/diagnostics.ts) 只接纳闭合枚举、布尔值和有界计数，兼容无此字段的旧记录。版本号保持不变，旧版严格解析器不保证能识别新字段。第一方详情可显示它，第三方 [Trace 投影](src/delivery.ts) 明确排除该字段。
+Job 的可选 [diagnostic](src/diagnostics.ts) 接受闭合枚举、布尔值和有界计数。第一方详情可显示诊断信息，第三方 [Trace 投影](src/delivery.ts)按自身授权范围处理。
 
 一个持久来源 cursor 至多对应一个规范 `TrajectoryEvent`。`kind` 选择闭合 attributes，不接受任意 payload、完整模型／工具正文、自由错误或私有材料 binding；第一方明确允许下述有界公开消息摘录。`recordedStatus` 保留原状态，`phase` 是展示分类；派发、等待、取消中和结果未知都不等于完成。无 Run 的观察不补造 Run，也不补造开始／结束。
 
 `message` 事实保留原 messageId、user／assistant 角色、消息序号、观察修订和 complete／incomplete 状态；可核实的 `messageOriginStoreId` 与当前提交出处分别保留。Projector 按原出处／Session／messageId 聚合同一消息的流式版本，并保留全部来源事件。完整消息正文使用独立 `message` Evidence；第一方事件另可有不超过 160 字符的公开 `display.summary` 摘录，不开放 reasoning、附件编码或私有检查点。原 Model 的执行生命周期和模型材料保持独立。后续消息版本没有唯一 Model 关联时不会继承旧父链；缺少新版本摘录时也不借用旧版本文本。此前未封存消息身份的旧事实不派生新消息；事实格式、API及Projector版本保持原值。
 
-`trajectoryIdentityPayload` 返回带固定域的 canonical JSON；`createTrajectoryEventId` 使用 WebCrypto 对同一 UTF-8 内容计算 SHA-256。同步写入 owner 可用其运行时的 SHA-256 计算相同 payload。事件身份由已封存的原 Store／cursor 决定，不随当前读 Store 或 Projector 版本变化。无法证明原来源的旧记录使用独立 legacy-local 域及 `identityConfidence=legacy_local`，不能据此跨副本去重。`canonicalSerialize` 排序对象键、保留数组顺序，并拒绝 JSON 会省略或改变的值。
+`trajectoryIdentityPayload` 返回带固定域的 canonical JSON。`createTrajectoryEventId` 使用 WebCrypto 对其 UTF-8 内容计算 SHA-256。事件身份由原 Store 和游标决定，恢复后保留原出处。缺失来源或身份无法核实的事件拒绝读取。`canonicalSerialize` 排序对象键，保留数组顺序，拒绝 JSON 会省略或改变的值。
 
 原 Execution、Run、Operation 及父 Execution 的来源可由对应 `*OriginStoreId` 独立封存；Model 重试前驱另有 `previousExecutionOriginStoreId`。它们与本条事件的 `origin.storeId` 不必相同，缺少原来源时不能按当前读 Store 或事件来源猜测。Model 原 `retryReason`、`retryAttempt`、`maxAttempts` 与 `resultRevision` 保留各自来源语义，不以当前 Execution attempt 或事件 cursor 代替。
 
@@ -36,17 +36,17 @@ Decimal64 是不超过 `9223372036854775807` 的规范非负十进制字符串�
 
 `tool_input` 只描述原 Tool 已公开的执行请求 JSON，实际值由原请求事务封存和 typed reader 返回，不进入事件 attributes；Model 请求、Job 程序和恢复清单不能借此公开。`tool_result` 可包含按原定义／版本验证的闭合 `ToolResultPresentation`，覆盖 Files、Shell、网页／浏览器、协作、计划、Git、技能、MCP 与正式媒体的有限只读展示；未验证类型使用公开文本／JSON 回退，不透传任意 `details`、执行句柄或 transport。闭合材料定义见[presentation](src/presentation.ts)。
 
-[Shell 输出投影](src/shell-output-preview.ts)按调用预算和模型输入容量计算 UTF-8 头尾输出段。Agent 用它形成原轮次保存的输出，并在后续模型容量更小时限制请求里的历史输出。桌面使用保存的输出，读取仅保存结构化流的旧回执时复用相同的投影。前台与分页回执沿原记录顺序拼接标准输出和错误输出的内容块，相邻原文直接相接。旧回执如果只保存了分流聚合结果，按原分流格式预览。输出缺口以 `stream/droppedBytes` 结构化事实随保存回执保留，后续缩小预算时继续作为缺口提示参与裁剪，不从命令正文解析缺口；预算过小时仍按原有有界省略规则处理。它只处理调用方已核验的输出数据。
+[Shell 输出投影](src/shell-output-preview.ts)按调用预算和模型输入容量裁剪 UTF-8 头尾文本。前台与分页回执沿原顺序拼接标准输出和错误输出的内容块。缺口由 `stream/droppedBytes` 记录，裁剪时保留结构化缺口提示。调用方先核验来源和内容。
 
 桌面后台 Shell 详情复用有序文本拼接与缺口格式，在读取完整的固定水位后显示全部已保存正文。工具回执的模型预算裁剪继续在文本拼接之后执行。
 
-本轮保持事件、Evidence 接口、Projector 与 bundle 的原版本号。现读端继续接纳缺少新增可选字段的旧 V1 事实，旧事件未封存的参数保持缺失；新增材料种类不表示所有旧闭合 schema 读端自动理解。Trace manifest／grant 仍逐项声明种类，既有授权数组不会因 `tool_input` 新成员扩大，重新授权与 epoch 由独立消费者 owner 核验。未知 major 的 canonical 事件只提供安全 envelope，未知 V1 字段／材料种类按闭合校验拒绝，不解释未知正文。
+当前事件、Evidence 接口、Projector 和 bundle 使用各自的闭合协议。Trace 授权逐项绑定材料种类。未知 major 只提供可核实的安全字段，未知 V1 字段或材料种类拒绝读取。
 
 ## 投影与投递
 
 `TrajectoryProjector` 按顺序增量处理已验证事实，不持有源日志 payload、私有 binding 或完整材料正文；`projectTrajectory` 复用同一实现，仅应用 `atCursor` 及之前的事实。Model／Tool／Job 按原 Store、Session 和真实 Execution 聚合，同名但不同来源的对象保持独立，重试仍是独立 Execution。Interaction、Verification、Context、Recovery 和 unknown 保留各自对象／事件身份，与 Execution 的关联不接管其生命周期。每步保留原 event／Evidence ID、原身份及父执行来源、定义、子会话／轮次、重试关系、attempt 和 `projectorVersion`，供 UI 在无需完整材料正文的索引上构树；这些纯索引字段不增加事件协议版本或执行权。原失败、开放／未知结果、缺前缀与 legacy 身份不被后续事实改写成成功。播放、传输、文件读取和材料获取由各自 owner 实施。
 
-投影另保留原 `sourceEventType` 和 `identityConfidence` 标量，供 UI 区分旧格式与现行未知来源；这些名称不改变原 `unknown` kind，不补造缺失字段，事件协议及 Projector 版本保持。
+投影保留 `sourceEventType` 和 `identityConfidence`。只接受已核实的来源身份，未知事件沿用 `unknown` 类型。
 
 Model 的可选 `compressionId/compressionTrigger`、Context 的可选 `compressionTrigger` 和 Interaction 的可选 `interactionKind` 只封存原 owner 已确认的有限分类；Projector 将其作为轻量标量保留，供默认执行树区分自动压缩、审批与普通问答。缺字段的旧事实继续合法，不从后来状态或材料猜测分类，仍可在全量模式查看。事件、Projector 和 API 版本均保持原值。
 

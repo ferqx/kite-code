@@ -19,13 +19,9 @@ type Change = {
 
 /** Private transactional index, not a second ledger or a grant to replay effects. */
 export class RecoveryAudit {
-  readonly available: boolean;
   private readonly db: SqliteOperations;
   constructor(db: SqliteOperations) {
     this.db = db;
-    this.available = !!db.row(
-      "SELECT name FROM sqlite_schema WHERE type='table' AND name='recovery_audit'",
-    );
   }
   private cookie(): bigint {
     return BigInt(this.db.row('PRAGMA schema_version')!.schema_version!);
@@ -91,7 +87,7 @@ export class RecoveryAudit {
       }
       afterKind = String(batch.at(-1)!.kind);
       afterId = String(batch.at(-1)!.record_id);
-      // No iterator is held across pages. Legacy bootstrap and large external
+      // No iterator is held across pages. Large external
       // deltas retain neither full row bodies nor unbounded native statements.
       this.db.releaseStatements();
       if (batch.length < 200) return;
@@ -99,7 +95,6 @@ export class RecoveryAudit {
   }
   /** Called only inside the business writer transaction, immediately before its COMMIT. */
   flush(): void {
-    if (!this.available) return;
     const runs = this.db.rows(
       'SELECT run_id,MAX(seq) AS tip FROM recovery_audit_change GROUP BY run_id',
     );
@@ -133,7 +128,7 @@ export class RecoveryAudit {
           continue;
         }
         if (!prior) {
-          // Only a new Run or explicit migration bootstrap can mint its first proof.
+          // Only a new Run can mint its first proof.
           // A lost proof never turns a later partial write into a complete certificate.
           if (
             !this.db.row(
@@ -194,10 +189,7 @@ export class RecoveryAudit {
   }
   /** Same-snapshot read: only uncertified deltas and indexed prior failures are visited. */
   read(run: AuditRow, storeId: string): { version: 1; revision: string } | null {
-    if (
-      !this.available ||
-      this.db.row('SELECT writing FROM recovery_audit_writer WHERE singleton=1')?.writing !== 0n
-    )
+    if (this.db.row('SELECT writing FROM recovery_audit_writer WHERE singleton=1')?.writing !== 0n)
       return null;
     const proof = this.db.row('SELECT * FROM recovery_audit WHERE run_id=?', run.id!);
     if (

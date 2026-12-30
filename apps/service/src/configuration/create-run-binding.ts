@@ -43,10 +43,7 @@ import { visualOwner, visualTool } from '@kite-ai/client/visualize';
 import { PluginSkillSnapshotUnavailable } from '../agent-plugin-store';
 import { createWorkspaceAssembly } from '../assembly';
 import type { SkillSelection } from '../child-configuration';
-import {
-  createSummaryCompressor,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
-} from '../compression-configuration';
+import { createSummaryCompressor } from '../compression-configuration';
 import { ordinaryHostConfigurationDefaults } from '../configuration-defaults';
 import { readProject } from '../configuration-document';
 import { projectCatalogueSkills } from '../control-settings';
@@ -57,7 +54,7 @@ import {
   inheritEnabledPluginSkills,
   isManagedPluginSkillId,
 } from '../installed-user-skills';
-import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from '../mcp-source-configuration';
+import { mcpSourceRegistrationToolId } from '../mcp-source-configuration';
 import { pluginReferenceSource } from '../mcp-sources/discovery';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
 import {
@@ -65,7 +62,6 @@ import {
   modelProtocol,
   requiresChatToolsWithoutReasoning,
 } from '../model-providers';
-import { roleTargetModel, sealedRoleModel, sealedTitleRoleTarget } from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { defaultAutoReviewContract, directoryIndependentTool } from '../permission-configuration';
@@ -76,11 +72,7 @@ import {
 } from '../planning-configuration';
 import { projectSkills } from '../project-skills';
 import { sandboxJavaScript } from '../sandbox-javascript';
-import {
-  assertSessionModelPreference,
-  hasCompressionArchiveTools,
-  sessionModelPreference,
-} from '../session-compression-model';
+import { assertSessionModelPreference, sessionModelPreference } from '../session-compression-model';
 import {
   resolveDecisionRoot,
   resolveSessionExecutionRoot,
@@ -97,11 +89,7 @@ import {
   workspaceShellEnvironment,
   workspaceShellRoots,
 } from '../workspace-shell-environment';
-import {
-  childUsesSameCheckout,
-  createWorktreeHost,
-  shellSnapshotForHistory,
-} from '../worktree-host';
+import { childUsesSameCheckout, createWorktreeHost } from '../worktree-host';
 import type { createBindings } from './create-bindings';
 import { resolveSettings } from './resolve-settings';
 import {
@@ -114,10 +102,37 @@ import {
   type readServiceRecoverySnapshot,
   recoverProjectSkillCapabilityFacts,
   reviewBindings,
-  reviewCapabilities,
-  savedBatchFetch,
+  selectMcpHumanConnectionHandoff,
 } from './shared';
 import { normalEnvironment, shellInputs } from './shell-inputs';
+
+async function readSessionPreference(
+  runtime: ReturnType<typeof createBindings>['policyRuntime'],
+  command: ResolveInput['command'],
+  session: ResolveInput['session'],
+) {
+  if (!runtime) throw new AgentError('execution_scope_unavailable');
+  const metadata = await runtime.getMetadata();
+  // A real model attempt still records the user's choice if the turn was stopped.
+  // Compression targets continue to require successfully completed business work.
+  const conversationInput = command.kind === 'run.start' || command.kind === 'input.follow_up';
+  const preference = await runtime.readLatestBusinessModelPreference({
+    expectedStoreId: metadata.storeId,
+    sessionId: session.id,
+    subjectId: command.subjectId,
+    ...(conversationInput ? { includeUnsuccessful: true as const } : {}),
+  });
+  if (!preference) throw new AgentError('model_selection_required');
+  const run = await runtime.getRun(preference.runId);
+  if (
+    !run ||
+    run.sessionId !== session.id ||
+    (run.status !== 'completed' &&
+      !(conversationInput && (run.status === 'failed' || run.status === 'cancelled')))
+  )
+    throw new AgentError('session_model_preference_unavailable');
+  return sessionModelPreference(run, preference.modelId);
+}
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
   const {
@@ -165,7 +180,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       toolIds?: readonly string[];
       inheritedModelHiddenToolIds?: readonly string[];
       parentSearch?: SearchRoute | null;
-      parentBatchFetch?: boolean;
       allowChildNative?: boolean;
       skillSelection?: SkillSelection;
       mcpParent?: Parameters<typeof mcpSources.deriveChildSelection>[0];
@@ -176,10 +190,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
-      defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell' | null;
+      defaultAutoReview?: 'dangerous_shell' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
-      manifestTools?: Json;
       signal: AbortSignal;
       runIdentity?: { runId: string; sessionId: string };
 
@@ -200,23 +213,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (!builtinPolicy && (recovery?.defaultAutoReview || selection?.defaultAutoReview))
         throw new AgentError('recovery_configuration_changed');
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
-      const parentReview = selection?.defaultAutoReview;
       let defaultAutoReview: ReturnType<typeof defaultAutoReviewContract>;
       if (recovery) defaultAutoReview = recovery.defaultAutoReview;
-      else if (builtinPolicy && parentReview !== null) {
-        if (activeSnapshot) defaultAutoReview = defaultAutoReviewContract(activeSnapshot);
-        else if (parentReview === 'shell_risk' || parentReview === 'deterministic')
-          defaultAutoReview = 'deterministic';
-        else defaultAutoReview = 'dangerous_shell';
-      }
-      const defaultAutoReviewDigest = recovery?.defaultAutoReviewDigest;
+      else if (builtinPolicy && selection?.defaultAutoReview !== null)
+        defaultAutoReview = activeSnapshot
+          ? defaultAutoReviewContract(activeSnapshot)
+          : 'dangerous_shell';
       const businessInputs = readBusinessRunInputs(command.request);
-      const {
-        mcpConnectionReviewHandoff,
-        mcpHumanConnectionReviewHandoff,
-        shellReviewEquivalence,
-        shellReviewWorktree,
-      } = reviewCapabilities(!!existingRunIdentity, activeSnapshot, recovery);
+      const mcpConnectionReviewHandoff = true;
+      const mcpHumanConnectionReviewHandoff = selectMcpHumanConnectionHandoff(
+        !!existingRunIdentity,
+        activeSnapshot?.mcpHumanConnectionReviewHandoff,
+        recovery?.mcpHumanConnectionReviewHandoff,
+      );
+      const shellReviewEquivalence = true;
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
       const hasFrozenTool = (id: string, extensionId: string) =>
         frozenCapabilities &&
@@ -231,25 +241,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             tool.id === id &&
             tool.definitionVersion === '1' &&
             tool.extensionId === extensionId,
-        );
-      // MCP source tools are owned by the process extension, so their frozen selection
-      // is recorded in the Run manifest rather than the workspace assembly's facts.
-      const activeManifest = activeRun?.configuration;
-      const frozenTools = recovery
-        ? recovery.manifestTools
-        : activeManifest && typeof activeManifest === 'object' && !Array.isArray(activeManifest)
-          ? activeManifest.tools
-          : undefined;
-      const restoreMcpRegistration =
-        Array.isArray(frozenTools) &&
-        frozenTools.some(
-          (tool) =>
-            tool &&
-            typeof tool === 'object' &&
-            !Array.isArray(tool) &&
-            tool.id === mcpSourceRegistrationToolId &&
-            tool.version === '1' &&
-            tool.extensionId === mcpSourcesExtensionId,
         );
       let planningIntent =
         recovery || activeSnapshot
@@ -323,7 +314,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       } catch {
         throw new ConfigurationError('workspace_configuration_unavailable');
       }
-      // A recovered binding uses its original source, never today's role text. Old runs retain absence.
+      // A recovered read-only task requires its original source.
       const readOnlyTaskSource = recovery
         ? recovery.readOnlyTaskSource === undefined
           ? undefined
@@ -331,7 +322,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         : selection?.readOnlyTask
           ? readOnlyTaskGuidanceSource(root, selection.readOnlyTaskDescription)
           : undefined;
-      if (readOnlyTaskSource && !selection?.readOnlyTask)
+      if (Boolean(readOnlyTaskSource) !== Boolean(selection?.readOnlyTask))
         throw new AgentError('recovery_configuration_unavailable');
       const project = withoutWorkspace()
         ? {}
@@ -341,58 +332,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (user.browser !== undefined || project.browser !== undefined)
         throw new ConfigurationError('browser_configuration_host_owned');
       const current = explicitConfiguration(explicit);
-      const titleRole =
-        selection?.modelOnly && selection.titleSource
-          ? sealedTitleRoleTarget(selection.titleSource)
-          : undefined;
       const request =
         modelSelection ??
         (command.request as { modelId?: string; reasoningEffort?: ReasoningEffort });
-      let inheritedPreference: ReturnType<typeof sessionModelPreference> | undefined;
-      let historicalTarget: ReturnType<typeof sessionModelPreference> | undefined;
-      const implicitModel =
-        !selection && !recovery && !modelSelection && request.modelId === undefined;
-      // A command without a model can only inherit a verified choice from this
-      // subject's current session and context. A fresh session has no such choice.
-      if (
-        !selection &&
-        !recovery &&
-        (implicitModel ||
-          command.kind === 'context.compress' ||
-          command.kind === 'context.compression.reset')
-      ) {
-        if (!processBindings.policyRuntime) throw new AgentError('execution_scope_unavailable');
-        const metadata = await processBindings.policyRuntime.getMetadata();
-        // A real model attempt still records the user's choice if the turn was stopped.
-        // Compression targets continue to require successfully completed business work.
-        const conversationInput =
-          command.kind === 'run.start' || command.kind === 'input.follow_up';
-        const preference = await processBindings.policyRuntime.readLatestBusinessModelPreference({
-          expectedStoreId: metadata.storeId,
-          sessionId: session.id,
-          subjectId: command.subjectId,
-          ...(conversationInput ? { includeUnsuccessful: true as const } : {}),
-        });
-        if (implicitModel && !preference) throw new AgentError('model_selection_required');
-        if (preference) {
-          const run = await processBindings.policyRuntime.getRun(preference.runId);
-          if (
-            !run ||
-            run.sessionId !== session.id ||
-            (run.status !== 'completed' &&
-              !(conversationInput && (run.status === 'failed' || run.status === 'cancelled')))
-          )
-            throw new AgentError('session_model_preference_unavailable');
-          historicalTarget = sessionModelPreference(run, preference.modelId);
-          if (implicitModel) {
-            inheritedPreference = historicalTarget;
-            current.modelId = inheritedPreference.modelId;
-          }
-        }
-      }
-      if (modelSelection) current.modelId = modelSelection.modelId;
-      else if (selection) current.modelId = titleRole?.target.model ?? selection.modelId;
-      else if (request.modelId !== undefined) current.modelId = request.modelId;
+      // A child or a recovery already carries an exact selection. Only a fresh
+      // command with no explicit model may inherit this subject's session choice.
+      const explicitModelId = modelSelection?.modelId ?? selection?.modelId ?? request.modelId;
+      const inheritedPreference =
+        !recovery && explicitModelId === undefined
+          ? await readSessionPreference(processBindings.policyRuntime, command, session)
+          : undefined;
+      if (explicitModelId !== undefined) current.modelId = explicitModelId;
+      else if (inheritedPreference) current.modelId = inheritedPreference.modelId;
       const runShellOptions = await shellForSession(session.rootSessionId);
       const scopeHostEnvironment = !!(options.ordinaryHostTools || options.shellForSession);
       const workspaceRoots =
@@ -424,18 +375,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         explicit: current,
       });
       const { effective, allowedTool, allowedSkill } = settings;
-      // Legacy role settings can still be read from user documents, but only
-      // an already-admitted Run may reconstruct its sealed reviewer route.
-      const activeConfiguration = activeSnapshot?.configuration;
-      const legacyRoles = recovery
-        ? recovery.legacyModelRoles
-        : activeConfiguration &&
-            typeof activeConfiguration === 'object' &&
-            !Array.isArray(activeConfiguration)
-          ? activeConfiguration.modelRoles
-          : undefined;
-      if (legacyRoles === undefined) delete effective.modelRoles;
-      else effective.modelRoles = legacyRoles as NonNullable<typeof effective.modelRoles>;
       const toolsForRun = settings.runTools(() => [
         ...fileTools.keys(),
         ...browserTools.keys(),
@@ -447,17 +386,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ...(runShellOptions ? shellToolIds : []),
       ]);
       if (toolsForRun) effective.tools = toolsForRun;
-      // Old Run snapshots retain the legacy entry to reproduce their exact binding.
-      const restoreImageReinspection =
-        !!existingRunIdentity && hasFrozenTool('files.reinspect_images', 'builtin.files');
-      // Ordinary defaults include the legacy row for old Runs. Exact recovery
-      // reconstructs the saved configured shape; a fresh turn never reintroduces it.
-      // The actual exposure check above remains limited to frozen Run tools.
       if (
-        effective.tools &&
-        (recovery ? !recovery.legacyReinspectionConfigured : !existingRunIdentity)
+        effective.tools?.some(
+          ({ id }) => id === 'files.reinspect_images' || id === mcpSourceRegistrationToolId,
+        )
       )
-        effective.tools = effective.tools.filter(({ id }) => id !== 'files.reinspect_images');
+        throw new ConfigurationError('tool_definition_version_unavailable');
       const selected = effective.models?.find((model) => model.id === effective.modelId);
       if (!selected || selected.enabled === false)
         throw new ConfigurationError('model_unavailable');
@@ -477,7 +411,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           processBindings.policyRuntime,
           selection?.followUpSessionId ?? session.id,
           modelProtocol(selected.provider, selected.protocol),
-          !!selection?.followUpSessionId,
         );
       // Default child roles use the settings that actually bound the parent's model.
       // Explicit role models and their persisted recovery retain their own preset.
@@ -485,13 +418,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         if (selection.inheritedModelPreset.options === undefined) delete selected.options;
         else selected.options = structuredClone(selection.inheritedModelPreset.options);
       }
-      if (titleRole) {
-        if (titleRole.target.reasoningEffort !== undefined)
-          selected.options = {
-            ...selected.options,
-            reasoningEffort: titleRole.target.reasoningEffort,
-          };
-      } else if (
+      if (
         (!selection || workspaceUnavailable || recovery?.runIdentity || selection.titleSource) &&
         request.reasoningEffort !== undefined
       ) {
@@ -533,9 +460,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             modelId?: string;
             snapshot?: Json;
           };
-          let saved = manifest.snapshot as Record<string, Json> | undefined;
-          if (saved?.kind === 'human_input_processing')
-            saved = saved.originalConfiguration as Record<string, Json>;
+          const saved = manifest.snapshot as Record<string, Json> | undefined;
           const savedValid =
             !!saved &&
             saved.version === 1 &&
@@ -547,37 +472,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           const transportMatches =
             planningSnapshotDigest(saved?.modelTransport ?? null) ===
             planningSnapshotDigest(modelTransport.snapshot);
-          if (titleRole) {
-            const sealed = savedValid ? sealedRoleModel(saved!, titleRole.target) : undefined;
-            if (
-              !sealed ||
-              modelBindingDigest(selected) !==
-                modelBindingDigest(
-                  roleTargetModel(sealed, titleRole.target.reasoningEffort as ReasoningEffort),
-                ) ||
-              !transportMatches
-            )
-              throw new AgentError('session_title_configuration_changed');
-          } else {
-            const digest = modelBindingDigest(selected);
-            // Older seals included the maintenance estimate when the model declared no window.
-            if (
-              manifest.modelId !== selected.id ||
-              !savedValid ||
-              (saved!.modelBindingDigest !== digest &&
-                (selected.modelCapabilities?.contextWindowTokens !== undefined ||
-                  saved!.modelBindingDigest !==
-                    modelBindingDigest({
-                      ...selected,
-                      modelCapabilities: {
-                        ...selected.modelCapabilities,
-                        contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-                      },
-                    }))) ||
-              !transportMatches
-            )
-              throw new AgentError('session_title_configuration_changed');
-          }
+          if (
+            manifest.modelId !== selected.id ||
+            !savedValid ||
+            saved!.modelBindingDigest !== modelBindingDigest(selected) ||
+            !transportMatches
+          )
+            throw new AgentError('session_title_configuration_changed');
         }
         const snapshot = {
           ...createConfigurationSnapshot({ ...effective, tools: [], skills: [] }),
@@ -603,7 +504,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           snapshot,
         } satisfies RunConfiguration;
       }
-      if (recovery?.searchPresent && !recovery.searchRoute)
+      if (recovery && !recovery.searchRoute)
         throw new AgentError('recovery_configuration_unavailable');
       const searchBinding = await search.bind({
         user,
@@ -657,9 +558,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined;
       const currentTool = (id: string) =>
         id !== visualTool &&
-        (id !== 'files.reinspect_images' || restoreImageReinspection) &&
         !['skills.resource', 'skills.install', 'skills.register.github'].includes(id) &&
-        (id !== mcpSourceRegistrationToolId || restoreMcpRegistration);
+        id !== mcpSourceRegistrationToolId;
       const imageSetting = effective.tools?.find((tool) => tool.id === imageGenerationToolId);
       // Resolve credentials only after the original Run's configuration has passed preflight.
       let generateImage: ImageGenerationPort | undefined;
@@ -819,19 +719,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             : []),
           ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
           ...browserInternalTools.filter((id) => unifiedBrowser || toolIds.includes(id)),
-          ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
-            ? ['task.events']
-            : []),
+          ...(toolIds.includes('task.events') ? ['task.events'] : []),
         ]),
       ];
-      const agentCompletionWake = recovery
-        ? recovery.agentCompletionWake
-        : toolIds.includes('task.spawn') || toolIds.includes('task.follow_up')
+      const agentCompletionWake =
+        toolIds.includes('task.spawn') || toolIds.includes('task.follow_up')
           ? 'after_parent_turn'
           : undefined;
-      const agentCompletionBatchStatus =
-        agentCompletionWake === 'after_parent_turn' &&
-        (!recovery || recovery.agentCompletionBatchStatus);
+      const agentCompletionBatchStatus = agentCompletionWake === 'after_parent_turn';
       if (unifiedBrowser) {
         for (const id of browserInternalTools) {
           if (effective.tools?.some((tool) => tool.id === id && tool.enabled === false))
@@ -851,17 +746,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 sourceSelection,
               )
           : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
-      if (
-        restoreMcpRegistration &&
-        processBindings.policyRuntime &&
-        !selection?.toolIds &&
-        !selection?.readOnlyTask &&
-        !effective.tools?.some(
-          (tool) => tool.id === mcpSourceRegistrationToolId && tool.enabled === false,
-        ) &&
-        !toolIds.includes(mcpSourceRegistrationToolId)
-      )
-        if (allowedTool(mcpSourceRegistrationToolId)) toolIds.push(mcpSourceRegistrationToolId);
       const discoverMcp =
         !!processBindings.policyRuntime &&
         !workspaceUnavailable &&
@@ -954,7 +838,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           desktopAccess: options.computerAccess,
           workspaceRoot,
           bundledScript: processBindings.options.systemSkills?.installerScript,
-          reviewProjectRoot: shellReviewWorktree ? workspaceContext?.projectRoot : undefined,
+          reviewProjectRoot: workspaceContext?.projectRoot,
           async hasShellCreation(scope) {
             if (scope.shellInspection.rootWorkCommandId !== command.rootWorkCommandId) return false;
             return (await processBindings.policyRuntime?.hasWorktreeCreation(scope)) ?? false;
@@ -996,10 +880,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         });
       };
       const shell = await makeShell(root, rootSelection);
-      const shellSnapshot = shellSnapshotForHistory(
-        shell.snapshot as unknown as Json,
-        recovery?.shellSnapshot,
-      );
+      const shellSnapshot = shell.snapshot as unknown as Json;
       // Returning to the same directory can have a different set of inherited
       // tools. Authorization and dispatch must share that exact checkout revision.
       const shellsByRevision = new Map<string, Promise<typeof shell>>();
@@ -1217,7 +1098,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...browser.toolIds,
             ...mcp.tools.keys(),
             selectedSources.directoryToolId,
-            mcpSourceRegistrationToolId,
           ],
           allowedCapabilities: [
             ...(options.allowedToolCapabilities ?? []),
@@ -1229,9 +1109,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const ownedRuns = new Set<string>();
       let webBinding: ReturnType<typeof web.bind> | undefined;
       let runWeb = web;
-      const batchFetch =
-        (selection?.parentBatchFetch ?? true) &&
-        (!recovery || savedBatchFetch(recovery.webSnapshot));
       let disposal: Promise<void> | undefined;
       const dispose = () =>
         (disposal ??= Promise.allSettled([
@@ -1278,7 +1155,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             runWeb = processBindings.automaticWeb;
           } else if (user.webFetch !== undefined)
             throw new ConfigurationError('web_configuration_host_owned');
-          webBinding = runWeb.bind(batchFetch);
+          webBinding = runWeb.bind();
           assembly.extensions.push(webBinding.extension);
         }
         // The original selection and parent fence narrow the catalogue before credential reads.
@@ -1333,7 +1210,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             configuration: !!pendingWeb || snapshot.digest === recovery.digest,
             search:
               (pendingWeb && !pendingWeb.includes('web.search')) ||
-              !recovery.searchPresent ||
               planningSnapshotDigest(searchBinding.route) ===
                 planningSnapshotDigest(recovery.searchRoute),
             shell:
@@ -1343,14 +1219,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               planningSnapshotDigest(shellSnapshot) ===
                 planningSnapshotDigest(recovery.shellSnapshot),
             transport:
-              recovery.modelTransportSnapshot === null ||
               planningSnapshotDigest(modelTransport.snapshot) ===
-                planningSnapshotDigest(recovery.modelTransportSnapshot),
+              planningSnapshotDigest(recovery.modelTransportSnapshot),
             web:
               (pendingWeb && !pendingWeb.includes('web_fetch')) ||
               planningSnapshotDigest(
                 (assembly.toolIds.includes('web_fetch')
-                  ? runWeb.snapshotFor(batchFetch)
+                  ? runWeb.snapshot
                   : null) as unknown as Json,
               ) === planningSnapshotDigest(recovery.webSnapshot),
             browser:
@@ -1384,8 +1259,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         const resolved = await resolveModel(selected, modelTransport, session.id, effective.models);
         const { model } = resolved;
         generateImage = resolved.generateImage;
-        // Retain the saved preset only as historical data. It must never cause
-        // a provider lookup, a credential read or a model execution.
         const authorizationCheckPreset = recovery?.authorizationCheckPreset ?? {
           kind: 'disabled',
         };
@@ -1414,7 +1287,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           mcpConnectionReviewHandoff,
           mcpHumanConnectionReviewHandoff,
           shellReviewEquivalence,
-          ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
+          ...(defaultAutoReview ? { defaultAutoReview } : {}),
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
           workspaceUnavailable: withoutWorkspace,
@@ -1545,7 +1418,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 mcpConnectionReviewHandoff,
                 mcpHumanConnectionReviewHandoff,
                 shellReviewEquivalence,
-                ...(defaultAutoReview ? { defaultAutoReview, defaultAutoReviewDigest } : {}),
+                ...(defaultAutoReview ? { defaultAutoReview } : {}),
                 trustedExtensions: extensions,
                 readOnlyTask: selection?.readOnlyTask === true,
               });
@@ -1629,11 +1502,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ...(searchBinding.nativeWebSearch
             ? { nativeWebSearch: searchBinding.nativeWebSearch }
             : {}),
-          ...(command.kind === 'context.compress' &&
-          historicalTarget?.bindingDigest === modelBindingDigest(selected) &&
-          hasCompressionArchiveTools(runExtensions, assembly.toolIds, modelHiddenToolIds)
-            ? { verifiedSessionCompressionTarget: true as const }
-            : {}),
           ...(permissionConfiguration.afterTurn
             ? { afterTurn: permissionConfiguration.afterTurn }
             : {}),
@@ -1677,11 +1545,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !Array.isArray(saved.executionRoot)
                 ? saved.executionRoot
                 : undefined;
-            // Live revalidation omits the original Step. Carry forward the Run's
-            // historical digest while rebuilding all current Shell facts.
-            const historicalShell = saved
-              ? saved.shell
-              : savedServiceSnapshot(input.run.configuration)?.shell;
             const stepContext =
               processBindings.policyRuntime && !workspaceUnavailable
                 ? await workspaceExecutionContext(
@@ -1782,10 +1645,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               snapshot: {
                 catalogue: step.snapshot,
                 ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
-                shell: shellSnapshotForHistory(
-                  bundle.shell.snapshot as unknown as Json,
-                  historicalShell,
-                ),
+                shell: bundle.shell.snapshot as unknown as Json,
                 ...(bound ? { executionRoot: bound.binding as unknown as Json } : {}),
               },
               ...(bound ? { executionRoot: bound.binding } : {}),
@@ -1856,21 +1716,17 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
-            ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
+            mcpConnectionReviewHandoff: true,
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
-            ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
+            shellReviewEquivalence: 1,
+            shellReviewWorktree: 1,
             ...(defaultAutoReview === 'dangerous_shell' ? { toolReview: toolReviewContract } : {}),
-            ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
-            ...(!recovery
-              ? { contextTokenModelBindingDigest }
-              : recovery.contextTokenModelBindingDigest === undefined
-                ? {}
-                : { contextTokenModelBindingDigest: recovery.contextTokenModelBindingDigest }),
+            contextTokenModelBindingDigest:
+              recovery?.contextTokenModelBindingDigest ?? contextTokenModelBindingDigest,
             ...(modelSelection ? { modelSelection } : {}),
-            ...(!recovery || recovery.searchPresent ? { webSearch: searchBinding.route } : {}),
+            webSearch: searchBinding.route,
             authorizationCheckPreset,
             defaultAutoReview: defaultAutoReview ?? null,
-            ...(defaultAutoReviewDigest ? { defaultAutoReviewDigest } : {}),
             ...(readOnlyTaskSource ? { readOnlyTaskSource } : {}),
             modelTransport: modelTransport.snapshot,
             skillSelection: {
@@ -1880,9 +1736,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               resolvedIds: assembly.snapshotFacts.skills.map((entry) => entry.id),
             },
             actualCapabilities,
-            ...(!recovery || recovery.projectSkillBindings !== undefined
-              ? { projectSkillBindings: assembly.projectSkillBindings }
-              : {}),
+            projectSkillBindings: assembly.projectSkillBindings,
             ...(modelHiddenToolIds.length ? { modelHiddenToolIds } : {}),
             ...(agentCompletionWake ? { agentCompletionWake } : {}),
             ...(agentCompletionBatchStatus ? { agentCompletionBatchStatus: true } : {}),
@@ -1892,14 +1746,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               ...(toolLabels.length ? { toolLabels } : {}),
             },
             shell: shellSnapshot,
-            web: assembly.toolIds.includes('web_fetch') ? runWeb.snapshotFor(batchFetch) : null,
-            ...(recovery && !recovery.browserSnapshotPresent
-              ? {}
-              : {
-                  browser: assembly.toolIds.some((id) => browserTools.has(id))
-                    ? browserRunSnapshot
-                    : null,
-                }),
+            web: assembly.toolIds.includes('web_fetch') ? runWeb.snapshot : null,
+            browser: assembly.toolIds.some((id) => browserTools.has(id))
+              ? browserRunSnapshot
+              : null,
             task: {
               ...task.snapshot,
               tools: task.snapshot.tools.filter((tool) => assembly.toolIds.includes(tool.id)),

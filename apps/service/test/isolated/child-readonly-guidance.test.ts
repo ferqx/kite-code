@@ -44,7 +44,6 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
   const configPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
     agent: {
-      model: 'local:original',
       tools: { mode: 'selected', include: ['files.read', 'files.write', 'task.spawn'] },
     },
     providers: {
@@ -280,10 +279,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     service = undefined;
     runtime = undefined;
     store = undefined;
-    writeFileSync(
-      configPath,
-      JSON.stringify({ ...configuration, agent: { ...configuration.agent, model: 'local:later' } }),
-    );
+    writeFileSync(configPath, JSON.stringify(configuration));
     const coldHost = createDefaultProcessConfiguration({
       ...hostOptions,
       child: defaultTaskRoles.map((role) => ({
@@ -318,12 +314,9 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     }
     const old = { ...saved!, run: structuredClone(saved!.run) };
     delete object(object(old.run.configuration).snapshot).readOnlyTaskSource;
-    const legacy = await coldHost.resolveRecoveryRunConfiguration!(old);
-    try {
-      expect((await legacy.sources!.capture(request)).some((s) => s.id === sourceId)).toBe(false);
-    } finally {
-      await legacy.dispose?.();
-    }
+    expect(
+      await coldHost.resolveRecoveryRunConfiguration!(old).catch((error: unknown) => error),
+    ).toMatchObject({ code: 'recovery_configuration_unavailable' });
     const damaged = { ...saved!, run: structuredClone(saved!.run) };
     object(object(object(damaged.run.configuration).snapshot).readOnlyTaskSource).content =
       'damaged';

@@ -748,12 +748,6 @@ export async function fixture(
     store,
     model,
     modelId: 'fixture',
-    authorizationCheck: {
-      id: 'browser-fixture-checker',
-      version: '1',
-      modelId: 'browser-checker',
-      model: checker,
-    },
     ...(options.processConcurrency ? { processConcurrency: options.processConcurrency } : {}),
     extensions: [extension],
     ...(options.archivedDecisionSource

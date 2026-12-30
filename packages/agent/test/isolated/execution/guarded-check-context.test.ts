@@ -22,11 +22,8 @@ async function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-guarded-context-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'owned' });
   let effects = 0;
-  let reviews = 0;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const reviews = 0;
+
   const runtime = createRuntime({
     store,
     model: createFixedModel([
@@ -34,23 +31,6 @@ async function fixture() {
     ]),
     modelId: 'ordinary',
     modelConcurrency: 1,
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'check-model',
-      model: {
-        async *stream(input) {
-          expect(input.tools).toEqual([]);
-          reviews++;
-          await gate;
-          yield {
-            type: 'text_delta',
-            text: '{"decision":"approve_once","reason":"Original operation only"}',
-          };
-          yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
-        },
-      },
-    },
     permissions: {
       async authorize(request) {
         return request.definitionId === 'fixture/guarded'
@@ -142,7 +122,6 @@ async function fixture() {
     ).run(...(columns.map((key) => row[key]) as never[]));
   };
   const ask = async () => {
-    release();
     return eventually(
       async () =>
         (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
@@ -156,7 +135,7 @@ async function fixture() {
     base,
     target,
     clone,
-    release,
+
     ask,
     effects: () => effects,
     async answer(interaction: Awaited<ReturnType<typeof ask>>) {
@@ -184,7 +163,6 @@ async function fixture() {
       ).toEqual({ n: 0 });
     },
     async close() {
-      release();
       db.close();
       try {
         await runtime.close();

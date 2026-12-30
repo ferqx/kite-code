@@ -320,7 +320,7 @@ export async function getModelSettings(
   if (
     result.credentialReadiness &&
     (query.checkModelCredential !== 'true' ||
-      result.credentialReadiness.modelId !== (query.credentialModelId ?? result.defaultModelId))
+      result.credentialReadiness.modelId !== (query.credentialModelId ?? null))
   )
     throw new ClientError('invalid_response');
   await this.verifyConnection({ signal });

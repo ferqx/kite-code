@@ -5,7 +5,7 @@ import { _electron } from 'playwright';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import type { MenuSnapshot } from './macos-context-menu.fixture';
-import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeFixtureModelId, selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
   nativeRootPage,
   observeNativeFixtureGeneration,
@@ -517,8 +517,8 @@ try {
   );
   expect(await count()).toBe(0);
   const start = await page.evaluate(
-    async ({ generation, storeId }) =>
-      await window.kiteNative!.request({
+    async ({ generation, storeId, modelId }) =>
+      window.kiteNative!.request({
         method: 'submit',
         generation,
         sessionId: 's',
@@ -526,10 +526,11 @@ try {
           kind: 'run.start',
           expectedStoreId: storeId,
           commandId: 'native-original',
+          modelId,
           content: 'harmless local model',
         },
       }),
-    { generation, storeId },
+    { generation, storeId, modelId: await nativeFixtureModelId(page, generation, 'local') },
   );
   expect(start).toMatchObject({ sessionId: 's' });
   await waitForModel();

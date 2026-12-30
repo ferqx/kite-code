@@ -290,12 +290,12 @@ function fixture(
     });
     return requestId;
   };
-  const commit = (requestId: string, interactionId = 'question') =>
+  const commit = (requestId: string) =>
     host.request({
       op: 'commitGrant',
       requestId,
-      interactionId,
-      decisionRevision: '1',
+      executionId: 'tool',
+      authorizationDigest: 'a'.repeat(64),
     }) as Promise<{ state: string; page: { id: string } }>;
   return { host, owner, window, children, handlers, scope, dispose, prepare, commit, ports };
 }
@@ -1687,8 +1687,8 @@ test('Native grant context is passive until consent, initializes one blank rende
     const committed = (await host.request({
       op: 'commitGrant',
       requestId,
-      interactionId: 'question',
-      decisionRevision: '1',
+      executionId: 'tool',
+      authorizationDigest: 'a'.repeat(64),
     })) as { page: { id: string } };
     expect(views).toHaveLength(1);
     expect(views[0]!.webContents.loads).toBe(1);
@@ -1709,8 +1709,8 @@ test('Native grant context is passive until consent, initializes one blank rende
     await host.request({
       op: 'commitGrant',
       requestId,
-      interactionId: 'question',
-      decisionRevision: '1',
+      executionId: 'tool',
+      authorizationDigest: 'a'.repeat(64),
     });
     expect(views).toHaveLength(1);
     await host.request({ op: 'cancelGrant', requestId });

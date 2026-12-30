@@ -5,10 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { AgentError, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import {
-  createConfigurationSnapshot,
   createTemporaryCredentialBackend,
   type EffectiveConfiguration,
-  type JsonObject,
 } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -39,7 +37,6 @@ test(
     privateDirectory(profile.profilePath);
     const configPath = join(profile.profilePath, 'config.jsonc');
     const config = {
-      agent: { model: 'fixture:owned-model' },
       providers: {
         fixture: {
           type: 'ollama',
@@ -56,20 +53,6 @@ test(
       localCodex: false,
       browser: false,
       credentialBackend: createTemporaryCredentialBackend(),
-      authorizationCheck: {
-        id: 'owned-review',
-        version: '1',
-        modelId: 'fixture:owned-model',
-        model: {
-          async *stream() {
-            yield {
-              type: 'text_delta',
-              text: JSON.stringify({ decision: 'approve_once', reason: 'Owned fixture' }),
-            };
-            yield finish('stop');
-          },
-        },
-      },
     });
     const store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
@@ -151,7 +134,6 @@ test(
     };
     const diagnostics: string[] = [];
     const approvals = historyReview(true);
-    let legacyProbed = false;
     const runtime = createRuntime({
       ...host,
       store,
@@ -170,41 +152,6 @@ test(
       },
       async resolveChildRunConfiguration(input) {
         try {
-          if (input.followUpSessionId && input.originalConfiguration && !legacyProbed) {
-            // Simulate an older, valid structural shape/version of this same child.
-            // The fresh preparer must use current authority, not replay that shape.
-            // This synthetic preparation is disposed without publishing a Run.
-            const originalConfiguration = structuredClone(input.originalConfiguration);
-            const outer = originalConfiguration.snapshot as JsonObject;
-            const marker = outer.snapshot as JsonObject;
-            const service = marker.configuration as JsonObject;
-            const effective = service.configuration as EffectiveConfiguration;
-            const tools = [...(effective.tools ?? [])];
-            const afterImage = tools.findIndex(({ id }) => id === 'files.view_images') + 1;
-            expect(afterImage).toBeGreaterThan(0);
-            tools.splice(afterImage, 0, { id: 'files.reinspect_images' });
-            const legacySnapshot = createConfigurationSnapshot({ ...effective, tools });
-            marker.configuration = { ...service, ...legacySnapshot };
-            marker.roleVersion = 'legacy-fixture-version';
-            const legacy = await host.resolveChildRunConfiguration!({
-              ...input,
-              originalConfiguration: {
-                ...originalConfiguration,
-                version: 'legacy-fixture-version',
-              },
-            });
-            try {
-              const legacyMarker = legacy.snapshot as JsonObject;
-              const recovered = legacyMarker.configuration as JsonObject;
-              expect(recovered.digest).not.toBe(legacySnapshot.digest);
-              expect(legacyMarker.roleVersion).not.toBe('legacy-fixture-version');
-              expect(legacy.toolIds).not.toContain('files.reinspect_images');
-              expect(legacy.toolIds).not.toContain('files.write');
-              legacyProbed = true;
-            } finally {
-              await legacy.dispose?.();
-            }
-          }
           return {
             ...approvals.delegation(await host.resolveChildRunConfiguration!(input)),
             model: child,
@@ -283,7 +230,7 @@ test(
         configPath,
         JSON.stringify({
           ...config,
-          agent: { ...config.agent, autoApproval: { timeoutMs: 45000 } },
+          agent: { compression: { thresholdTokens: 45000 } },
         }),
       );
       await begin('second');
@@ -299,7 +246,6 @@ test(
         const runs = (await store.getView(childId)).runs;
         return runs.length === 2 && runs[1]?.status === 'completed' ? runs[1] : undefined;
       });
-      expect(legacyProbed).toBeTrue();
       expect(next.id).not.toBe(first.id);
       expect((await directory()).items).toHaveLength(1);
       expect((await directory()).items[0]!.agentId).toBe(childId);
@@ -320,7 +266,7 @@ test(
       // provider fingerprint. The previous Run's stored configuration is untouched.
       const changedConfig = {
         ...config,
-        agent: { ...config.agent, model: 'fixture:second-model' },
+        agent: { compression: { thresholdTokens: 45000 } },
         providers: {
           fixture: {
             ...config.providers.fixture,
@@ -434,6 +380,13 @@ test(
           .filter(({ childSessionId }) => childSessionId)
           .map(({ childSessionId }) => childSessionId),
       ).toEqual([childId, childId, childId, childId]);
+      expect(approvals.inputs.map(({ operation }) => operation)).toEqual([
+        'task.spawn',
+        'task.follow_up',
+        'task.follow_up',
+        'task.follow_up',
+        'task.message',
+      ]);
       expect(diagnostics).toEqual([]);
     } finally {
       await runtime.close();

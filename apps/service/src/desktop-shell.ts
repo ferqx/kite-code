@@ -13,12 +13,7 @@ export const desktopSandboxRequest = z.strictObject({
   enabled: z.boolean().optional(),
 });
 export const desktopSandboxReply = z.enum(['ready', 'hidden', 'offer']);
-export const desktopShellPreferenceSchema = z.enum([
-  'auto',
-  'git-bash',
-  'powershell',
-  'powershell-7',
-]);
+export const desktopShellPreferenceSchema = z.enum(['auto', 'git-bash', 'powershell']);
 export const desktopShellSettingsSchema = z.strictObject({
   kind: z.literal('settings.general.shell'),
   storeId: z.string().min(1).max(128),
@@ -27,7 +22,6 @@ export const desktopShellSettingsSchema = z.strictObject({
   gitBashAvailable: z.boolean(),
   powerShellAvailable: z.boolean(),
   powerShellVersion: z.string().min(1).max(64).nullable(),
-  powerShell7Version: z.string().min(1).max(64).nullable(),
 });
 export const desktopShellSaveSchema = z.strictObject({
   expectedStoreId: desktopShellSettingsSchema.shape.storeId,
@@ -92,8 +86,6 @@ export function createDesktopShellEnvironments(
       gitBashAvailable: !!gitBash,
       powerShellAvailable: !!powerShell,
       powerShellVersion: selected?.version ?? null,
-      // Compatibility for older private settings consumers; no separate backend.
-      powerShell7Version: selected?.installation ? selected.version : null,
     };
   }
   return {
@@ -107,7 +99,6 @@ export function createDesktopShellEnvironments(
       const backend = await store.readSessionDesktopShell(rootSessionId);
       if (backend === null) return (await get('git-bash')) ?? get('powershell');
       if (backend === 'unavailable') return undefined;
-      if (backend === 'powershell-7') return get('powershell');
       return get(backend);
     },
     settings(store: Store): DesktopShellSettingsPort {
@@ -119,17 +110,11 @@ export function createDesktopShellEnvironments(
         return {
           kind: 'settings.general.shell',
           storeId,
-          preference:
-            preference === 'auto'
-              ? (choices.automatic ?? 'git-bash')
-              : preference === 'powershell-7'
-                ? 'powershell'
-                : preference,
+          preference: preference === 'auto' ? (choices.automatic ?? 'git-bash') : preference,
           automatic: choices.automatic,
           gitBashAvailable: choices.gitBashAvailable,
           powerShellAvailable: choices.powerShellAvailable,
           powerShellVersion: choices.powerShellVersion,
-          powerShell7Version: choices.powerShell7Version,
         };
       }
       return {
@@ -143,8 +128,7 @@ export function createDesktopShellEnvironments(
           const choices = await availability();
           if (
             (preference === 'git-bash' && !choices.gitBashAvailable) ||
-            (preference === 'powershell' && !choices.powerShellAvailable) ||
-            (preference === 'powershell-7' && !choices.powerShellAvailable)
+            (preference === 'powershell' && !choices.powerShellAvailable)
           )
             throw new AgentError('desktop_shell_backend_unavailable');
           await store.saveDesktopShellPreference(storeId, preference);

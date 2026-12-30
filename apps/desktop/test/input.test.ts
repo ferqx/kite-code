@@ -239,23 +239,13 @@ const publicWork: Command = {
   kind: 'run.start',
   originStoreId: 'store',
   status: 'applied',
-  receipt: {
-    outcome: 'human_input_applied',
-    businessCommandId: 'business',
-    sourceCommandId: 'business',
-    runId: 'business-run',
-  },
+  receipt: { runId: 'new-run' },
   cancelRequestedAt: null,
 };
-const businessWork: Command = {
-  ...publicWork,
-  id: 'business',
-  receipt: { runId: 'business-run' },
-};
-const businessRun: Run = {
-  id: 'business-run',
+const savedRun: Run = {
+  id: 'new-run',
   sessionId: 'a',
-  originCommandId: 'business',
+  originCommandId: 'public',
   originStoreId: 'store',
   rootWorkCommandId: 'public',
   rootWorkSeq: '1',
@@ -265,14 +255,7 @@ const businessRun: Run = {
   finishedAt: 2,
   reason: null,
 };
-function applicationFixture(
-  options: {
-    command?: Command;
-    business?: Command;
-    run?: Run;
-    execution?: Record<string, unknown>;
-  } = {},
-) {
+function applicationFixture(options: { command?: Command; run?: Run } = {}) {
   const command = options.command ?? publicWork;
   const reads: string[] = [];
   let submissions = 0;
@@ -288,25 +271,11 @@ function applicationFixture(
     async getCommand(id: string) {
       reads.push(`command:${id}`);
       if (id === 'public') return command;
-      if (id === 'business') return options.business ?? businessWork;
       throw Error('unexpected_command_read');
     },
     async getRun(id: string) {
       reads.push(`run:${id}`);
-      return options.run ?? businessRun;
-    },
-    async getExecution(id: string) {
-      reads.push(`execution:${id}`);
-      return (
-        options.execution ?? {
-          id: 'model',
-          kind: 'model',
-          status: 'succeeded',
-          runId: 'processing-run',
-          sessionId: 'a',
-          originStoreId: 'store',
-        }
-      );
+      return options.run ?? savedRun;
     },
     async cancelCommand() {
       cancellations++;
@@ -331,7 +300,7 @@ const publicIntent = {
   content: 'New task: precise work',
 };
 
-test('lookup projects the exact applied business Run while preserving the public intent and root work', async () => {
+test('lookup projects the exact applied Run while preserving the original intent and root work', async () => {
   const f = applicationFixture();
   try {
     expect((await f.input.start('a', publicIntent)).phase).toBe('applied');
@@ -340,10 +309,10 @@ test('lookup projects the exact applied business Run while preserving the public
       phase: 'terminal',
       intent: publicIntent,
       command: publicWork,
-      run: { ...businessRun, originCommandId: 'business', rootWorkCommandId: 'public' },
+      run: savedRun,
     });
-    expect(f.reads).toEqual(['command:public', 'run:business-run', 'command:business']);
-    expect((await f.input.lookup('public')).run).toEqual(businessRun);
+    expect(f.reads).toEqual(['command:public', 'run:new-run']);
+    expect((await f.input.lookup('public')).run).toEqual(savedRun);
     expect(f.submissions).toBe(1);
     expect(f.cancellations).toBe(0);
   } finally {
@@ -357,14 +326,14 @@ test('pending steer never becomes terminal merely because its original target Ru
       ...publicWork,
       kind: 'input.steer',
       status: 'accepted',
-      receipt: { runId: businessRun.id },
+      receipt: { runId: savedRun.id },
     },
   });
   try {
     await f.input.steer('a', {
       ...publicIntent,
       kind: 'input.steer',
-      targetRunId: businessRun.id,
+      targetRunId: savedRun.id,
       contextSelectionId: 'selection',
     });
     for (let i = 0; i < 2; i++) {
@@ -380,67 +349,21 @@ test('pending steer never becomes terminal merely because its original target Ru
   }
 });
 
-const observation = {
-  runId: 'processing-run',
-  executionId: 'model',
-  messageId: 'message',
-  answer: null,
-  clarification: 'Which original work does this input concern?',
-};
-function observedCommand(unresolved: boolean): Command {
-  return {
-    ...publicWork,
-    status: unresolved ? 'accepted' : 'applied',
-    receipt: {
-      outcome: unresolved ? 'human_input_unresolved' : 'human_input_observed',
-      humanInputCommandId: 'raw',
-      decisionCommandId: 'decision',
-      businessCommandId: null,
-      runId: null,
-      observation,
-    },
-  };
-}
-const processingRun: Run = {
-  ...businessRun,
-  id: 'processing-run',
-  originCommandId: 'processing',
-  rootWorkCommandId: 'processing',
-};
-
-for (const unresolved of [false, true])
-  test(`${unresolved ? 'accepted sealed clarification' : 'applied observation'} reads the exact Model without projecting a processing Run as business completion`, async () => {
-    const command = observedCommand(unresolved);
-    const f = applicationFixture({ command, run: processingRun });
+test('retired input receipts fail lookup without authorizing a Run or replay', async () => {
+  for (const outcome of ['human_input_applied', 'human_input_observed', 'human_input_unresolved']) {
+    const command: Command = {
+      ...publicWork,
+      status: outcome === 'human_input_unresolved' ? 'accepted' : 'applied',
+      receipt: { outcome, runId: savedRun.id },
+    };
+    const f = applicationFixture({ command });
     try {
-      await f.input.start('a', publicIntent);
-      const state = await f.input.lookup('public');
-      expect(state.phase).toBe(unresolved ? 'accepted' : 'applied');
-      expect(state.run).toBeUndefined();
-      expect(state.command).toEqual(command);
-      expect(f.reads).toEqual(['command:public', 'run:processing-run', 'execution:model']);
-      expect(f.submissions).toBe(1);
-      expect(f.cancellations).toBe(0);
-    } finally {
-      f.input.disposeObserver();
-    }
-  });
-
-test('foreign or unapplied business receipts cannot attach another Run to the saved public input', async () => {
-  const patches: Partial<Command>[] = [
-    { id: 'foreign' },
-    { originStoreId: 'foreign' },
-    { sessionId: 'foreign' },
-    { subjectId: 'foreign' },
-    { status: 'accepted' },
-    { receipt: { runId: 'foreign' } },
-  ];
-  for (const patch of patches) {
-    const f = applicationFixture({ business: { ...businessWork, ...patch } });
-    try {
-      await f.input.start('a', publicIntent);
-      await expect(f.input.lookup('public')).rejects.toThrow('ordinary_command_business_mismatch');
+      const original = await f.input.start('a', publicIntent);
+      expect(original.phase).toBe('unknown');
+      expect(original.command).toBeUndefined();
+      await expect(f.input.lookup('public')).rejects.toThrow('ordinary_command_format_unsupported');
       expect(f.input.submissions[0]?.run).toBeUndefined();
+      expect(f.reads).toEqual(['command:public']);
       expect(f.submissions).toBe(1);
       expect(f.cancellations).toBe(0);
     } finally {
@@ -449,33 +372,17 @@ test('foreign or unapplied business receipts cannot attach another Run to the sa
   }
 });
 
-test('foreign or unfinished observation Models are rejected without publishing a business Run or replaying input', async () => {
+test('foreign Run bindings are rejected without publishing a Run or replaying input', async () => {
   for (const patch of [
+    { id: 'foreign' },
     { originStoreId: 'foreign' },
     { sessionId: 'foreign' },
-    { runId: 'foreign' },
-    { status: 'running' },
-    { kind: 'tool' },
+    { originCommandId: 'foreign' },
   ]) {
-    const f = applicationFixture({
-      command: observedCommand(true),
-      run: processingRun,
-      execution: {
-        id: 'model',
-        kind: 'model',
-        status: 'succeeded',
-        runId: 'processing-run',
-        sessionId: 'a',
-        originStoreId: 'store',
-        ...patch,
-      },
-    });
+    const f = applicationFixture({ run: { ...savedRun, ...patch } });
     try {
       await f.input.start('a', publicIntent);
-      await expect(f.input.lookup('public')).rejects.toThrow(
-        'ordinary_command_observation_mismatch',
-      );
-      expect(f.input.submissions[0]?.phase).toBe('accepted');
+      await expect(f.input.lookup('public')).rejects.toThrow('ordinary_command_');
       expect(f.input.submissions[0]?.run).toBeUndefined();
       expect(f.submissions).toBe(1);
       expect(f.cancellations).toBe(0);

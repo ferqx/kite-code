@@ -584,6 +584,13 @@ export class NativeCallerJournal {
     )
       throw Error('caller_receipt_unavailable');
     if (command.status === 'needs_review') throw Error('caller_receipt_unavailable');
+    if (r.kind === 'run.start' || r.kind === 'input.follow_up' || r.kind === 'input.steer') {
+      const applied = await readOrdinaryCommandApplication(this.client, command, {
+        ...(r.kind === 'input.steer' ? { targetRunId: r.targetRunId } : {}),
+        ...(signal ? { signal } : {}),
+      });
+      if (command.status === 'applied' && !applied) throw Error('caller_receipt_unavailable');
+    }
     if (command.status === 'applied') {
       const receipt = command.receipt;
       if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt))
@@ -629,20 +636,8 @@ export class NativeCallerJournal {
             receipt.outcome !== 'cancel_requested'))
       )
         throw Error('caller_receipt_unavailable');
-      if (r.kind === 'run.start' || r.kind === 'input.follow_up' || r.kind === 'input.steer') {
-        const applied = await readOrdinaryCommandApplication(this.client, command, {
-          ...(r.kind === 'input.steer' ? { targetRunId: r.targetRunId } : {}),
-          ...(signal ? { signal } : {}),
-        });
-        if (!applied) throw Error('caller_receipt_unavailable');
-        if (
-          r.kind === 'input.steer' &&
-          receipt.outcome !== 'human_input_applied' &&
-          receipt.outcome !== 'human_input_observed' &&
-          receipt.contextSelectionId !== r.contextSelectionId
-        )
-          throw Error('caller_receipt_unavailable');
-      }
+      if (r.kind === 'input.steer' && receipt.contextSelectionId !== r.contextSelectionId)
+        throw Error('caller_receipt_unavailable');
     }
     const queueRejection =
       command.status === 'rejected' && (r.kind === 'input.follow_up' || r.kind === 'input.steer');

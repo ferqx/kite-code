@@ -38,12 +38,6 @@
 
 Core只为准确`files.view_images@1`接纳最多10张、每张8MiB、整批16MiB；其他工具的4张／16MiB合同保持。Native同样按原Execution读取1至10张，并保持每张尺寸和总量校验，不依赖renderer上报计数。
 
-### 从已选历史复看
-
-**旧轮次兼容：** 新执行轮次不注册此模型工具；归档、历史 UI 和旧轮次恢复不改。`builtin.files/files.reinspect_images@1` 原为独立只读工具，不重跑原 `files.view_images@1`。[来源读取](../../model-body/selected-image-source.ts)按当前 store、主体、活动 Run 和选中历史找回原 Decision、原 Tool、原引用与顺序；路径、哈希和 callId 均不能单独授权。当前真实决策还须启用同一 builtin.files 的两个工具。`{list:true,beforeSeq?}` 从近期倒序分页，只读元数据（每页最多16个序号、返回最多8项）；没有结果但仍有游标时可以继续。`{locator:{messageId,seq,executionId},ordinals:[1,3]}` 选择1至4个严格递增、从1起算的原始序位。同内容不同序位不合并。复看结果在当前分支继续标记原父工具定位与原序位（例如原第4张仍是第4张），不会将派生工具的第1项冒充新来源，也不接受以派生工具为父递归读取。复看的是已归档的规范化 PNG，并非读取已变更的磁盘原件。成功执行工具不等于模型已确认收图。
-
-若选中的某个受管文件可证缺失，已授权的来源才返回可用／缺失序位，本次整组零发图；定位、权限、内容完整性或读取原因不可核实则不给来源细节。[隔离测试](../../../test/isolated/artifacts/selected-image-source.test.ts)覆盖原路径移除、重复内容、Fork 和冷重开。
-
 ### 本地保存与缓存目录
 
 `profilePath = <dataRoot>/<profile>`，沿现有 Profile 选择器取得，不从工作区或模型参数推导。
@@ -150,9 +144,9 @@ Native 发送非图片附件时向模型提供名称和 Artifact Store 只读资
 
 [资源文件准备](../input-working-files.ts)通过目录句柄只读核验 Artifact Store 已有 Blob 的身份、大小和摘要。带扩展名的入口只允许指向同分片内的原件，文本和图片读取核验后用原生接口直接打开摘要文件，拒绝链接替换。启动工作树失败或取消时仅核对绑定，不删除共享内容。
 
-历史[输出文件](../session-outputs.ts)只保留 `builtin.files` typed records、查询与 Fork 来源投影，不再包装 Files 工具、赋予写入权限或注入输出目录。已有 `<profile>/files/<SHA256 Store>/<SHA256 Session>/outputs/` 工作副本不删除；[共享名称／路径合同](../session-output-path.ts)继续供历史记录、维护与 Native 准确入口校验。历史 Artifact 仍按原 Store／Session／主体／Execution 校验，原精确链接不因新交付入口移除而改变字节。
+[文件交付](../../business/output-collection.README.md)使用 `builtin.files` 的 delivery 记录。查询和 Fork 沿原会话、交付来源与不可变引用核验权限。普通文件工具读写工作区内已授权的路径。
 
-`files.outputs`／`files.output-source` 只查询已登记历史，不新增模型缓存工具或重建工作副本。Fork 保留只读来源锚点；模型读取既有附件沿已授权的输入文件／Artifact 链路，不能凭历史路径恢复已移除的 Files 写入特例。工作区源码与检查点、Plan 文件和批准保持各自原链路。
+[交付读取](../../storage/sqlite/output-collection.ts)只接受当前定位符。模型读取附件仍通过已授权的输入文件与 Artifact 链路。方案文件沿用独立的[路径合同](../session-output-path.ts)。
 
 Canvas 固定为必需依赖 `@napi-rs/canvas@1.0.10`，Agent 构建纳入 PDF Worker、校验摘要和本地资源；宿主保护范围包含实际 parser／Canvas 与平台 native 依赖根。缓存内容按字节基线读取，坏 JSON／非法 UTF-8／无效页范围或图像可在原权限核验后重新解析，发布沿相同基线 CAS；链接和不可核实 IO 不降格为普通缓存 miss。超过本地缓存字节预算仍明确失败，不承诺任意大小损坏缓存能自动修复。Worker 取消和60秒超时不等同于 OS 硬内存限制，Win/Linux 原线程退出资格仍沿现有 owner 保留 unknown。
 
@@ -239,7 +233,6 @@ Agent／Service／Desktop typecheck、原包边界与 API／测试归属、文�
 
 2026-11-05，macOS ARM64／Bun1.4.2，当前任务未提交改动：[Full native 回归](../../../test/isolated/files/full-access-files.test.ts)13项75断言通过，覆盖外部创建／读取／替换／编辑、完整基线、缺失父目录、非 Full 与继承证明拒绝、保护路径与链接只读兼容、过期基线、最终打开前父目录替换、取消、发布与 close 双重故障保留 unknown、原 Workspace capture 以及共享父目录。[Service Full 回归](../../../../../apps/service/test/isolated/full-external-files.test.ts)与[原生资产保护](../../../../../apps/service/test/isolated/files-native-boundary.test.ts)同次9项82断言通过，覆盖默认装配、不可变 Artifact、无外部 checkpoint、请求批准／Auto 零效果拒绝、Profile／资产保护、派发前降权与信任变化，以及 code／explore 子 Agent 工具边界。Agent typecheck 和变更 TS 的 Biome 通过；这些确定性回归不代表真实模型任务稳定完成或 Windows／Linux 运行资格。持久取舍见[Full 外部修改决定](../../../../../.agents/notes/implemented/architecture/2026-11-05-full-mode-external-file-mutations.md)。
 
-
 ## Windows Workspace 文件源码
 
 [平台交接](../files-io.ts)让同一个 `WorkspaceFiles` 语义层使用 [Node-API 原资源 owner](../../../native/files/README.md)。正式 Service／三个 Files 模型工具、完整 Artifact／Model 正文和检查点 restore／remove 沿原公开入口使用该后端；不增加第二套工具、权限来源、恢复状态或旧 filesystem fallback。源码接入不等于原生、全部正式客户端或安装制品资格已通过。
@@ -296,11 +289,9 @@ read/write/edit 的 Model JSON 结果另带当前真实 `executionId/runId`，�
 
 [产品语义测试](../../../test/isolated/files/product.test.ts)验证行续读完整 hash、同 mtime 的未选中正文变化、glob 根/深层/分页/逃逸与真实 UnifiedExecution 拒绝零适配器 I/O。[完整独立制品测试](../../../../../tests/isolated/unified-agent/built-package.test.ts)同次构建所有 manifest 入口和资产后在源码树外实际执行文件行读取/glob，而非仅 import 成功。当前本地证据为 macOS；Linux/Windows 和安装制品资格分开验证。
 
-
 [大正文回归](../../../test/isolated/files/large.test.ts)验证超过 8 MiB 的完整内容、完整 hash、原文级 edit、旧匹配/长行/文件数门槛解除，以及真实 UnifiedExecution 的 scoped Artifact 写入与全文产物、权限拒绝零 File IO。
 
 [正文读取中的取消](../../../test/isolated/files/artifact-cancel.test.ts)验证真实 scoped Artifact 读取等待期间取消原 Command，返回后不发布文件。[大正文独立制品](../../../test/isolated/files/built-large.test.ts)在源树外同次构建全部 manifest 入口和 Worker/guardian 资产，实际运行 9 MiB 文件与超过 16 MiB 的 Artifact stream，不使用源码 fallback。
-
 
 可信宿主另可调用 `readBytes(path,{maxBytes})`、`restore({path,bytes,base,maxBytes})` 和 `remove({path,base,maxBytes})`。每次必须声明正安全整数字节预算，实际读取和恢复同时受该预算及宿主已有 maxFileBytes 约束；不对普通 UTF-8 read/write/edit 增加默认总额度。FileByteSnapshot 保存完整 Uint8Array 与原完整 baseline，二进制、非法 UTF-8、BOM、CRLF 均按字节保留，不进行文字编码或 EOL 转换。restore 的 base=null 只准 create-only；remove 必须使用准确已观察 existing baseline，不把缺失当成功。
 
@@ -336,7 +327,7 @@ read 的 observation 另含 `excerpt:{text,truncated}`：仅取本次真实选�
 
 本次确定性验证通过 [默认 Service](../../../../../apps/service/test/isolated/full-external-files.test.ts)、[叶适配](../../../test/isolated/files/full-access-files.test.ts)、[外部只读](../../../test/isolated/files/external-file-reads.test.ts)与 [Core 准备生命周期](../../../test/isolated/execution/tool-preparation.test.ts)：大正文 canary 在审核等待与拒绝／取消／失败后不出现在业务／审核请求、SQLite 或公开 Blob；批准后保持冻结字节，覆盖替换、分页、缺失后出现、一次消费、跨调用拒借和独立人工要求。此为 macOS 本地受控 Provider／真实 Store 和 native 回归，不替代真实模型或客户端全过程验收。
 
-[Service 冷恢复回归](../../../../../apps/service/test/isolated/private-read-recovery.test.ts)使用独立进程的默认装配，在真实 SQLite 审核已结算、Files 尚未派发时 SIGKILL，再通过 HTTP 恢复：`approve_once`、`ask_user`、技术失败均因私有快照丢失明确失败，原／替换正文不进入请求、Store 或 Blob，也不新增读取执行或审核；原检查 owner 被破坏且公开 check 投影缺失时，恢复准入拒绝并保原 owner。该覆盖不包含尚未证明可达的同一目标多检查状态，不代替其他平台或真实客户端验收。
+[Service 冷恢复回归](../../../../../apps/service/test/isolated/private-read-recovery.test.ts)在原审批落盘、Files 尚未派发时终止进程。Auto 在私有快照丢失后返回 file_preparation_unavailable。人工批准后目标绑定变化返回 interaction_binding_changed。两条路径都核对原执行不派发、不重新读取替换内容。
 
 [真实工作树冷恢复](../../../../../apps/service/test/isolated/worktree-read-recovery.test.ts)在 Auto 同一 Run 激活真实 linked worktree，后继 Model 和普通工作区读取已封存 epoch 1、尚未派发时 SIGKILL，再由 HTTP 恢复原读取执行并取得目标树字节；随后显式 exit 和新读取回到原根。原 Model 不重复调用，项目说明与 Files 同根，共享 Workspace 不改。此 macOS native 装配回归不包含 Shell 子进程执行；外部私有快照丢失仍按上一段失败，不借普通工作区恢复重建正文。
 

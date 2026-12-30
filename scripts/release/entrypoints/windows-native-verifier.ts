@@ -77,16 +77,11 @@ export async function runWindowsNativeVerifier(
 ): Promise<number> {
   const electron = windowsVerifierEnvironment();
   const executable = realpathSync(process.execPath);
-  const legacyDesktop = !electron && executable !== join(prefix, 'bin', 'native-verifier.exe');
   if (
     process.platform !== 'win32' ||
     process.arch !== 'x64' ||
     !['cli', 'tui', 'desktop'].includes(kind) ||
-    (legacyDesktop &&
-      (kind !== 'desktop' ||
-        !expectedCandidateId ||
-        executable !==
-          join(prefix, 'releases', expectedCandidateId, 'terminal/runtime/bun.exe'))) ||
+    (!electron && executable !== join(prefix, 'bin', 'native-verifier.exe')) ||
     argv.some(
       (arg) => arg.startsWith('--kite-native-handoff') || arg.startsWith('--kite-native-candidate'),
     ) ||
@@ -110,7 +105,7 @@ export async function runWindowsNativeVerifier(
     const desktopRuntime = marker.bootstrap.files.length === 2;
     if (
       electron !== marker.bootstrap.files.some(({ name }) => name === windowsNodeNativeVerifier) ||
-      (!electron && legacyDesktop !== desktopRuntime) ||
+      (!electron && desktopRuntime) ||
       (desktopRuntime &&
         (kind !== 'desktop' || marker.bootstrap.candidateId !== expectedCandidateId))
     )

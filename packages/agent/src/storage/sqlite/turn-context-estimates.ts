@@ -1,3 +1,4 @@
+import { CONTEXT_ESTIMATE_VERSION } from '../../context-estimate';
 import { canonicalJson } from '../../json';
 import type {
   ForkContextSource,
@@ -143,7 +144,7 @@ export function listPendingTurnContexts(
   input: Parameters<Store['listPendingTurnContexts']>[0],
 ) {
   db.identity(input.expectedStoreId);
-  if (!db.hasPendingTurnContext) return [];
+
   return db
     .rows(
       `${pendingContextQuery} AND p.snapshot_cursor>? ORDER BY p.snapshot_cursor LIMIT 8`,
@@ -161,7 +162,7 @@ export function readPendingTurnContext(
   input: Parameters<Store['readPendingTurnContext']>[0],
 ) {
   db.identity(input.expectedStoreId);
-  if (!db.hasPendingTurnContext) return null;
+
   const row = db.row(
     `${pendingContextQuery} AND p.execution_id=? AND r.session_id=?`,
     input.expectedStoreId,
@@ -179,7 +180,8 @@ export function readPendingTurnContext(
 
 // Only a terminal forecast can be saved. A live last-known receipt may belong
 // to an earlier attempt. Never promote it to this execution's measured input.
-function validTurnCounts(db: SqliteOperations, value: TurnContextProjection, reading = false) {
+function validTurnCounts(db: SqliteOperations, value: TurnContextProjection) {
+  if (value.accountingVersion !== CONTEXT_ESTIMATE_VERSION) return false;
   const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
   const {
     measuredInputTokens: measured,
@@ -196,7 +198,6 @@ function validTurnCounts(db: SqliteOperations, value: TurnContextProjection, rea
   )
     return false;
   const parts = value.breakdown;
-  // Prior to revision 3 the category weights were independent local estimates.
   if (parts) {
     const values = [
       parts.mcpTools,
@@ -207,12 +208,7 @@ function validTurnCounts(db: SqliteOperations, value: TurnContextProjection, rea
       parts.messages,
       parts.other,
     ];
-    if (
-      !values.every(count) ||
-      ((!reading || (value.accountingVersion ?? 0) >= 3) &&
-        values.reduce((sum, n) => sum + n, 0) !== total)
-    )
-      return false;
+    if (!values.every(count) || values.reduce((sum, n) => sum + n, 0) !== total) return false;
   }
   if (value.source === 'local_estimate')
     return measured === 0 && value.baselineExecutionId === undefined;
@@ -422,7 +418,6 @@ export function readSavedTurnContext(
   db: SqliteOperations,
   input: Parameters<Store['readSavedTurnContext']>[0],
 ): TurnContextEstimate | null {
-  if (!db.hasTurnContextEstimates) return null;
   db.db.run('BEGIN');
   try {
     const estimate = readTurnContextInTransaction(db, input);
@@ -511,7 +506,7 @@ function readTurnContextInTransaction(
       estimate.runId !== stored.run_id ||
       estimate.modelInputExecutionId !== input.executionId ||
       estimate.modelId !== execution.adapter_id ||
-      !validTurnCounts(db, estimate, true)
+      !validTurnCounts(db, estimate)
     )
       throw new AgentError('context_estimate_unavailable');
     const snapshotCursor = db.metadata().lastChangeCursor;
@@ -546,7 +541,7 @@ function readTurnContextInTransaction(
     estimate.modelInputExecutionId !== bound.executionId ||
     estimate.modelId !== bound.modelId ||
     !['succeeded', 'failed', 'cancelled'].includes(bound.status) ||
-    !validTurnCounts(db, estimate, true)
+    !validTurnCounts(db, estimate)
   )
     throw new AgentError('context_estimate_unavailable');
   if (input.atTurnEnd) return estimate;
@@ -555,9 +550,7 @@ function readTurnContextInTransaction(
     contextChanged(db, input.sessionId, estimate.snapshotCursor)
   )
     return null;
-  // Current presentation is a read of current canonical Provider receipts, not
-  // the accounting convention embedded in an older terminal estimate. Preserve
-  // the original atTurnEnd object above without rewriting historical records.
+  // Current usage comes from the canonical Provider receipts. Keep the saved turn unchanged.
   const snapshotCursor = db.metadata().lastChangeCursor;
   return {
     ...estimate,

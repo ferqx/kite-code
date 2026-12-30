@@ -537,6 +537,7 @@ test('normal conversation has no anomaly chrome and recovers a lost submission b
     await Bun.sleep(30);
     expect(app.lastFrame()).not.toContain('Observation unknown');
     expect(app.lastFrame()).not.toContain('Outcome unknown');
+    expect(app.lastFrame()).toContain('Checking the original request automatically in its Session');
     expect(app.lastFrame()).not.toContain('Ctrl+L');
     expect(app.lastFrame()).not.toContain('Error:');
     const deadline = Date.now() + 2000;

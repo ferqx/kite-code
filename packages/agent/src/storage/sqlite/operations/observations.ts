@@ -153,16 +153,6 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
               return batches ? [this.executionState(row, { agentSpawnBatches: batches })] : [];
             })
           : [];
-        const humanInputSources = [...new Set(assistantSources)];
-        const humanInputModels = humanInputSources.length
-          ? (yield* this.batch(
-              `SELECT * FROM execution WHERE session_id=?
-                  AND id IN (${humanInputSources.map(() => '?').join(',')})
-                  AND json_type(decision_source_json, '$.humanInputInterpretation') IS NOT NULL`,
-              selected.id,
-              ...humanInputSources,
-            )).map((row) => this.execution(row))
-          : [];
         const runIds = [
           ...new Set(
             [...messages, ...tools, ...deferredTools].flatMap(({ runId }) =>
@@ -231,7 +221,6 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
           tools,
           deferredTools,
           models,
-          humanInputModels,
           reviews,
           ...(outputs ? { outputs } : {}),
         };

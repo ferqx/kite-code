@@ -1,6 +1,6 @@
 import type { AgentRuntime } from '@kite-ai/agent';
 import type { ExecutionRecord, MessageRecord, SessionStateExecution } from '@kite-ai/agent/storage';
-import { AgentError } from '@kite-ai/agent/storage';
+import { AgentError, readModelRetry } from '@kite-ai/agent/storage';
 
 /** The output head is private. Public history exposes only the original Execution and preview facts. */
 export function messageResponse(
@@ -13,6 +13,7 @@ export function messageResponse(
   },
   unsupported = false,
 ) {
+  if (Object.hasOwn(message, 'humanInput')) throw new AgentError('input_processing_removed');
   const projected =
     origin && origin.message.id !== message.id
       ? {
@@ -98,36 +99,17 @@ export function executionResponse(execution: ExecutionRecord | SessionStateExecu
     typeof source === 'object' &&
     !Array.isArray(source) &&
     source.kind === 'model_request'
-      ? source.retry
+      ? readModelRetry(source.retry, execution.id)
       : undefined;
-  const publicExecution =
-    retry &&
-    typeof retry === 'object' &&
-    !Array.isArray(retry) &&
-    typeof retry.previousExecutionId === 'string' &&
-    typeof retry.attempt === 'number' &&
-    Number.isInteger(retry.attempt) &&
-    retry.attempt >= 2 &&
-    (retry.maxAttempts === null ||
-      (typeof retry.maxAttempts === 'number' &&
-        Number.isSafeInteger(retry.maxAttempts) &&
-        retry.maxAttempts >= retry.attempt)) &&
-    ['provider_unavailable', 'connection_failed', 'stream_incomplete'].includes(
-      String(retry.reason),
-    )
-      ? {
-          ...execution,
-          ...('modelDispatched' in execution && typeof execution.modelDispatched === 'boolean'
-            ? { authorization: { dispatched: execution.modelDispatched } }
-            : {}),
-          modelRetry: {
-            previousExecutionId: retry.previousExecutionId,
-            attempt: retry.attempt,
-            maxAttempts: retry.maxAttempts as number | null,
-            reason: retry.reason,
-          },
-        }
-      : execution;
+  const publicExecution = retry?.reason
+    ? {
+        ...execution,
+        ...('modelDispatched' in execution && typeof execution.modelDispatched === 'boolean'
+          ? { authorization: { dispatched: execution.modelDispatched } }
+          : {}),
+        modelRetry: { ...retry, reason: retry.reason },
+      }
+    : execution;
   // A Tool's model-facing arguments are display facts. Never publish Model
   // request bodies, credential-bearing Job programs or recovery manifests here.
   if (execution.kind === 'tool') {

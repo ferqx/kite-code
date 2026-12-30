@@ -229,7 +229,7 @@ winTest(
       const server = join(root, 'server.js');
       writeFileSync(
         server,
-        `let b='';for await(const c of process.stdin){b+=c.toString();while(b.includes('\\n')){const i=b.indexOf('\\n'),m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id===undefined)continue;const result=m.method==='initialize'?{protocolVersion:'2024-11-05',serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:m.method==='tools/list'?{tools:[{name:'read',inputSchema:{type:'object'}}]}:{content:[{type:'text',text:'完整🙂'+('x'.repeat(40000))}]};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')}}`,
+        `let b='';for await(const c of process.stdin){b+=c.toString();while(b.includes('\\n')){const i=b.indexOf('\\n'),m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id===undefined)continue;const result=m.method==='server/discover'?{supportedVersions: ['2026-07-28'],serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:m.method==='tools/list'?{tools:[{name:'read',inputSchema:{type:'object'}}]}:{content:[{type:'text',text:'完整🙂'+('x'.repeat(40000))}]};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{resultType:'complete',ttlMs:0,cacheScope:'private',...result}})+'\\n')}}`,
       );
       const configuration = {
         type: 'stdio' as const,
@@ -248,7 +248,10 @@ winTest(
         allowedEnvNames: [],
         admit: async () => {},
       }).open(actual, { signal: new AbortController().signal });
-      client = new Client({ name: 'fixture', version: '1' });
+      client = new Client(
+        { name: 'fixture', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
       await client.connect(owned.transport);
       expect((await client.listTools()).tools[0]?.name).toBe('read');
       expect((await client.callTool({ name: 'read', arguments: {} })).content).toEqual([

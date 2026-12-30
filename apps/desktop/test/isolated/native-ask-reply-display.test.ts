@@ -111,6 +111,26 @@ test('a later Run displays a skipped reply using the original persisted question
   expect(nativeAskReplyRows({ ...input, originCommandId: 'different-command' })).toBeUndefined();
 });
 
+test('a sealed answer shows its original question and text without a local receiving Run', () => {
+  const sealed: Message = {
+    ...message({
+      originRunId: 'original',
+      status: 'answered',
+      questions: [{ questionId: 'q2', question: '说明？', answer: { text: '  原文\n保留  ' } }],
+    }),
+    sessionId: 'fork',
+    runId: null,
+    originCommandId: 'command',
+    originMessage: { storeId: 'source', sessionId: 's', messageId: 'answer', runId: 'later' },
+  };
+  expect(desktopMessages([sealed])[0]!.askReply).toEqual([
+    { question: '说明？', answer: '  原文\n保留  ' },
+  ]);
+  expect(nativeAskReplyRows({ ...sealed, runId: 'unexpected' })).toBeUndefined();
+  expect(nativeAskReplyRows({ ...sealed, originMessage: undefined })).toBeUndefined();
+  expect(nativeAskReplyRows({ ...sealed, sourceIds: ['wrong', 'execution'] })).toBeUndefined();
+});
+
 test('late legacy-shaped skip fallback only resolves the original Run in the same session', () => {
   const input: Message = {
     ...message({ originRunId: 'original', status: 'declined_to_answer' }),

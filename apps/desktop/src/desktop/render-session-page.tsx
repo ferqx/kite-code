@@ -609,7 +609,11 @@ export function renderSessionPage(
         restoreInteractiveConversation &&
         desktopState.failedReads.selection?.sessionId !== selected.current &&
         (pendingReading
-          ? !!cachedComposer && !(pageOptions.canPreviewComposer && cachedComposer.legacyHistory)
+          ? !!cachedComposer &&
+            !(
+              pageOptions.canPreviewComposer &&
+              cachedComposer.checkedActivation === viewIntent.current
+            )
           : !!displayedSelection &&
             historyState.cacheValidation === 'pending' &&
             historyState.messages.length > 0)
@@ -618,8 +622,7 @@ export function renderSessionPage(
         restoreInteractiveConversation &&
         (pendingReading
           ? pageOptions.canPreviewComposer &&
-            (cachedComposer?.checkedActivation === viewIntent.current ||
-              !!cachedComposer?.legacyHistory)
+            cachedComposer?.checkedActivation === viewIntent.current
           : historyState.cacheValidation === 'matched')
       }
       renderMessageContent={renderNativeMessage}

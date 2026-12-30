@@ -1,9 +1,11 @@
+import { dlopen, ptr } from 'bun:ffi';
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import {
   linkSync,
   mkdirSync,
   readFileSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   utimesSync,
@@ -169,7 +171,7 @@ const settings = {
 nativeFileTest(
   'project references stay in the reply even with the retired delivery title',
   async () => {
-    const f = await fixture({ ...settings, commands: [] });
+    const f = await fixture({ ...settings, filesOnly: true, commands: [] });
     try {
       const paths = [
         'README.zh-CN.md',
@@ -207,7 +209,7 @@ nativeFileTest(
 nativeFileTest(
   'a code edit remains navigable but only the document and SVG become outputs',
   async () => {
-    const f = await fixture({ ...settings, commands: [] });
+    const f = await fixture({ ...settings, filesOnly: true, commands: [] });
     try {
       const source = join(f.workspace, 'app.ts');
       writeFileSync(source, 'before');
@@ -241,6 +243,7 @@ nativeFileTest(
   async () => {
     const f = await fixture({
       ...settings,
+      filesOnly: true,
       fileWrites: true,
       commands: [
         () => ({ name: 'write_file', input: { path: 'report.md', content: 'draft' } }),
@@ -315,7 +318,7 @@ nativeFileTest(
 nativeFileTest(
   'ordinary links select only files created or updated during this turn',
   async () => {
-    const f = await fixture({ ...settings, commands: [] });
+    const f = await fixture({ ...settings, filesOnly: true, commands: [] });
     try {
       const file = (path: string) => join(f.workspace, path);
       for (const name of ['source.pdf', 'edited.md', 'metadata.md', 'later.csv', 'old.md'])
@@ -335,7 +338,27 @@ nativeFileTest(
         readFileSync(file('source.pdf'));
         writeFileSync(file('edited.md'), 'revised');
         writeFileSync(file('new report.xlsx'), 'copy');
-        utimesSync(file('new report.xlsx'), old, old);
+        const copy = file('new report.xlsx');
+        const created = statSync(copy, { bigint: true }).birthtimeNs;
+        utimesSync(copy, old, old);
+        // APFS also backdates birthtime on utimes. Restore the copy's actual creation time.
+        if (process.platform === 'darwin') {
+          const libc = dlopen('/usr/lib/libSystem.B.dylib', {
+            setattrlist: { args: ['ptr', 'ptr', 'ptr', 'usize', 'u32'], returns: 'i32' },
+          });
+          try {
+            const attrs = new Uint32Array([5, 0x200, 0, 0, 0, 0]); // ATTR_CMN_CRTIME
+            const time = new BigInt64Array([created / 1000000000n, created % 1000000000n]);
+            const path = Buffer.from(copy + '\0');
+            expect(
+              libc.symbols.setattrlist(ptr(path), ptr(attrs), ptr(time), time.byteLength, 0),
+            ).toBe(0);
+          } finally {
+            libc.close();
+          }
+        }
+        expect(statSync(copy, { bigint: true }).birthtimeNs).toBe(created);
+        expect(statSync(copy).mtimeMs).toBe(old.getTime());
         utimesSync(file('metadata.md'), new Date(), old);
         utimesSync(file('later.csv'), new Date(), new Date(Date.now() + 60_000));
         writeFileSync(file('chart.png'), 'chart');
@@ -515,7 +538,7 @@ for (const action of ['cancel', 'steer', 'fail']) {
   nativeFileTest(
     `no session artifact after ${action} between final files`,
     async () => {
-      const f = await fixture({ ...settings, commands: [] });
+      const f = await fixture({ ...settings, filesOnly: true, commands: [] });
       const db = new Database(f.profile.databasePath, { readonly: true });
       try {
         f.a.reply(() => {
@@ -576,7 +599,7 @@ for (const action of ['cancel', 'steer', 'fail']) {
 nativeFileTest(
   'canonical aliases count once across deferred artifact verification',
   async () => {
-    const f = await fixture({ ...settings, commands: [] });
+    const f = await fixture({ ...settings, filesOnly: true, commands: [] });
     try {
       const path = join(f.workspace, 'big.csv');
       f.a.reply(() => {

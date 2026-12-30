@@ -96,9 +96,8 @@ async function fixture(many = false) {
   });
   const source = {
     type: 'http',
-    url: peer.url.href,
+    url: peer.url.href + 'PRIVATE_RAW_SOURCE_MARKER',
     auth: { type: 'none' },
-    private: 'PRIVATE_RAW_SOURCE_MARKER',
   };
   const declarations = Object.fromEntries(
     Array.from({ length: many ? 102 : 2 }, (_, i) => [
@@ -112,10 +111,9 @@ async function fixture(many = false) {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${model.url.href}v1` },
-      ],
+      providers: {
+        fixed: { type: 'openai-compatible', baseURL: model.url.href + 'v1', models: { fixed: {} } },
+      },
     }),
     { mode: 0o600 },
   );
@@ -381,7 +379,7 @@ test('Source Host uses complete public Workspace and safe Source pagination; inv
     expect(snapshot.workspaceId).toBe('w-zz');
     expect(snapshot.items).toHaveLength(103);
     const invalid = snapshot.items.find((row) => row.name.startsWith('invalid-'))!;
-    expect(invalid.id).toBe(`mcp-${mcpSha({ name: 'invalid name 🙂' })}`);
+    expect(invalid.id).toBe(`mcp-${mcpSha({ name: 'invalid name 🙂', scope: 'workspace' })}`);
     expect(invalid.id).not.toBe(`mcp-${mcpSha({ name: invalid.name })}`);
     expect(invalid.transport).toBeNull();
     expect(JSON.stringify(snapshot.items)).not.toContain('PRIVATE_RAW_SOURCE_MARKER');
@@ -798,7 +796,7 @@ test('public backup v10 A→B preserves original Source bytes and real current B
       profile: f.profile,
       destinationRoot: join(f.root, 'backups'),
     });
-    expect(backup.manifest.version).toBe(16);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.mcpApprovals?.present).toBe(true);
     expect(backup.manifest.assets.mcpSourceApprovalIntents?.proof?.sha256).toBe(
       mcpShaFromBytes(bytes),

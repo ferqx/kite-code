@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openMcpComposer } from './tui-mcp-startup';
 import { ptyDeadline, spawnTuiPTY, type TuiPTY, terminateTuiTree } from './tui-pty';
 
 const settings = JSON.parse(process.argv[2]!) as {
@@ -87,7 +88,7 @@ const start = async () => {
   });
   owners.push(active);
   record('pids.jsonl', { phase, tuiPid: active.host.pid });
-  await wait('New Run >');
+  await openMcpComposer(current, key);
 };
 const requestConnection = async () => {
   await key('/mcp');

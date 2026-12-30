@@ -23,10 +23,13 @@ function result(source: Source, request: LoopbackMcpRequest) {
   const uri = `smoke://${source}/note`;
   const invalid = { error: { code: -32602, message: 'Invalid params' } };
   switch (method) {
-    case 'initialize':
+    case 'server/discover':
       return {
         result: {
-          protocolVersion: '2025-06-18',
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           serverInfo: { name: `smoke-${source}`, version: '1.0.0' },
           capabilities: { tools: {}, resources: {}, prompts: {} },
         },
@@ -58,37 +61,68 @@ function result(source: Source, request: LoopbackMcpRequest) {
           description: 'Return a protocol error.',
           inputSchema: noInput,
         });
-      return { result: { tools } };
+      return { result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', tools } };
     }
     case 'tools/call':
       if (params.name === 'echo' && object(args) && typeof args.text === 'string')
         return {
           result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
             content: [{ type: 'text', text: `${source}:${args.text}` }],
             structuredContent: { source, text: args.text },
           },
         };
       if (params.name === 'reject')
         return {
-          result: { isError: true, content: [{ type: 'text', text: `${source}:rejected` }] },
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            isError: true,
+            content: [{ type: 'text', text: `${source}:rejected` }],
+          },
         };
       if (source === 'alpha' && params.name === 'rpc_error')
         return { error: { code: -32603, message: 'alpha:rpc_error' } };
       return invalid;
     case 'resources/list':
-      return { result: { resources: [{ uri, name: 'note', mimeType: 'text/plain' }] } };
+      return {
+        result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          resources: [{ uri, name: 'note', mimeType: 'text/plain' }],
+        },
+      };
     case 'resources/read':
       if (params.uri !== uri) return invalid;
-      return { result: { contents: [{ uri, mimeType: 'text/plain', text: `${source}:note` }] } };
+      return {
+        result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          contents: [{ uri, mimeType: 'text/plain', text: `${source}:note` }],
+        },
+      };
     case 'prompts/list':
       return {
-        result: { prompts: [{ name: 'greeting', arguments: [{ name: 'name', required: true }] }] },
+        result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          prompts: [{ name: 'greeting', arguments: [{ name: 'name', required: true }] }],
+        },
       };
     case 'prompts/get':
       if (params.name !== 'greeting' || !object(args) || typeof args.name !== 'string')
         return invalid;
       return {
         result: {
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
           messages: [
             { role: 'user', content: { type: 'text', text: `${source}:hello ${args.name}` } },
           ],

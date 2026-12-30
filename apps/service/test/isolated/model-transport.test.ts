@@ -384,7 +384,6 @@ for (const desktopVisuals of [false, true])
               models: { fixture: {} },
             },
           },
-          agent: { model: 'local:fixture' },
         }),
       );
       const { createDefaultProcessConfiguration } = await import('../../src/configuration');
@@ -451,14 +450,12 @@ for (const desktopVisuals of [false, true])
         expect(originalConfiguration.snapshot.browser).toBeNull();
         const legacyConfiguration = structuredClone(originalConfiguration);
         delete legacyConfiguration.snapshot.browser;
-        const legacyReopened = await host.resolveRecoveryRunConfiguration!({
-          ...recovery,
-          run: { ...recovery.run, configuration: legacyConfiguration },
-        });
-        expect(legacyReopened.snapshot).not.toHaveProperty('browser');
-        const { authorizationCheck: _check, ...legacySnapshot } = legacyConfiguration.snapshot;
-        expect(legacyReopened.snapshot).toEqual(legacySnapshot);
-        await legacyReopened.dispose?.();
+        await expect(
+          host.resolveRecoveryRunConfiguration!({
+            ...recovery,
+            run: { ...recovery.run, configuration: legacyConfiguration },
+          }),
+        ).rejects.toThrow('recovery_configuration_unavailable');
         expect(reopened.snapshot).toHaveProperty('browser', null);
         selectedProxy = 'http://127.0.0.1:1';
         await expect(host.resolveRecoveryRunConfiguration!(recovery)).rejects.toMatchObject({

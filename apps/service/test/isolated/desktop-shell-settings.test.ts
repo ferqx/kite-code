@@ -175,12 +175,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         method: 'PUT',
         body: JSON.stringify({ expectedStoreId: storeId, preference: 'powershell-7' }),
       });
-      expect(selected.status).toBe(200);
-      expect(await selected.json()).toMatchObject({
-        preference: 'powershell',
-        powerShell7Version: '7.6.9',
-        automatic: 'git-bash',
-      });
+      expect(selected.status).toBe(400);
       await client.createSession(creation(storeId, 'with-seven'));
       expect(await store.readSessionDesktopShell('with-seven')).toBe('powershell');
     } finally {
@@ -192,7 +187,6 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
       expect(await (await cold.request()).json()).toMatchObject({
         preference: 'powershell',
         powerShellVersion: '5.1.26100.10066',
-        powerShell7Version: null,
         powerShellAvailable: true,
       });
       expect(await cold.store.readDesktopShellPreference(cold.storeId)).toBe('powershell');
@@ -287,7 +281,6 @@ test('Shell settings retry failed preparation without writing a preference or re
     expect(await settings.save(storeId, 'powershell')).toMatchObject({
       preference: 'powershell',
       powerShellVersion: '7.6.9',
-      powerShell7Version: '7.6.9',
     });
     expect(await settings.selection()).toBe('powershell');
     const previous = installed;
@@ -327,13 +320,11 @@ test('Shell settings retry failed preparation without writing a preference or re
     expect(await settings.read(storeId)).toMatchObject({
       preference: 'powershell',
       powerShellVersion: '5.1.26100.10066',
-      powerShell7Version: null,
     });
     installed = undefined;
     expect(await settings.read(storeId)).toMatchObject({
       preference: 'powershell',
       powerShellVersion: null,
-      powerShell7Version: null,
     });
     expect(await settings.selection()).toBe('unavailable');
   } finally {
@@ -343,7 +334,7 @@ test('Shell settings retry failed preparation without writing a preference or re
   }
 });
 
-test('legacy PowerShell records remain readable without rewriting history and new bindings use the family', async () => {
+test('legacy PowerShell records are rejected and remain unchanged', async () => {
   const root = temporaryDirectory('kite-shell-family-legacy-');
   const profile = selectProfile({ dataRoot: root, profile: 'shell' });
   privateDirectory(profile.profilePath);
@@ -373,8 +364,12 @@ test('legacy PowerShell records remain readable without rewriting history and ne
       db.query("UPDATE extension_record SET json=? WHERE extension_id='host.desktop-shell'").run(
         JSON.stringify('powershell-7'),
       );
-      expect(await store.readDesktopShellPreference(expectedStoreId)).toBe('powershell');
-      expect(await store.readSessionDesktopShell('legacy')).toBe('powershell');
+      expect(
+        await store.readDesktopShellPreference(expectedStoreId).catch((error: unknown) => error),
+      ).toMatchObject({ code: 'desktop_shell_state_invalid' });
+      expect(
+        await store.readSessionDesktopShell('legacy').catch((error: unknown) => error),
+      ).toMatchObject({ code: 'desktop_shell_state_invalid' });
       expect(
         db
           .query(
@@ -382,15 +377,6 @@ test('legacy PowerShell records remain readable without rewriting history and ne
           )
           .get(),
       ).toMatchObject({ json: JSON.stringify('powershell-7') });
-      await store.createSession(create('new'), 'powershell-7');
-      expect(await store.readSessionDesktopShell('new')).toBe('powershell');
-      expect(
-        db
-          .query(
-            "SELECT json FROM extension_record WHERE extension_id='host.desktop-shell' AND key='backend' AND scope_id='new'",
-          )
-          .get(),
-      ).toMatchObject({ json: JSON.stringify('powershell') });
     } finally {
       db.close();
     }

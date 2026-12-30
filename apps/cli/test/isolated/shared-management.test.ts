@@ -203,7 +203,7 @@ nativeTest(
       await until(() => existsSync(join(f.base, 'entered-peer')));
       const peerCommand = await f.client.getCommand('peer-held');
       const peerWork = await readOrdinaryCommandApplication(f.client, peerCommand);
-      expect(peerWork?.observation).toBeNull();
+      expect(peerWork).not.toHaveProperty('observation');
       expect(peerWork?.run).toMatchObject({
         sessionId: 'peer',
         rootWorkCommandId: peerCommand.id,

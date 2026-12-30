@@ -121,18 +121,6 @@ for (const unsupported of [undefined, 'parent', 'child'] as const)
           snapshot: { fixture: 'child-confirmation' },
         },
       ],
-      authorizationCheck: {
-        id: 'independent',
-        version: '1',
-        modelId: 'reviewer',
-        model: {
-          async *stream() {
-            reviews++;
-            yield { type: 'text_delta', text: '{"decision":"approve_once","reason":"fixture"}' };
-            yield finish;
-          },
-        },
-      },
     });
     try {
       await runtime.createWorkspace({

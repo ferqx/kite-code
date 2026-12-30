@@ -419,62 +419,67 @@ export function resetCompression(
   db: SqliteOperations,
   input: Parameters<Store['resetCompression']>[0],
 ): { reset: boolean } {
-  return db.tx(() => {
-    db.identity(input.expectedStoreId);
-    const run = db.row('SELECT * FROM run WHERE id=?', input.runId);
-    if (!run) throw new AgentError('run_not_found');
-    const command = db.row(
-      'SELECT id,kind,request_json FROM command WHERE id=?',
-      run.origin_command_id!,
-    );
-    if (command?.kind !== 'context.compression.reset')
-      throw new AgentError('compression_unverifiable');
-    const request = JSON.parse(String(command.request_json));
-    if (
-      request.expectedContextSelectionId !== input.expectedContextSelectionId ||
-      request.expectedCompressionId !== input.expectedCompressionId
-    )
-      throw new AgentError('compression_conflict');
-    db.owner(input.owner, String(run.session_id));
-    const id = `compression-reset-${run.origin_command_id}`;
-    const prior = db.row(
-      "SELECT request_json FROM context_snapshot WHERE id=? AND kind='compression_reset'",
+  return db.tx(() => resetCompressionBody(db, input));
+}
+
+export function resetCompressionBody(
+  db: SqliteOperations,
+  input: Parameters<Store['resetCompression']>[0],
+): { reset: boolean } {
+  db.identity(input.expectedStoreId);
+  const run = db.row('SELECT * FROM run WHERE id=?', input.runId);
+  if (!run) throw new AgentError('run_not_found');
+  const command = db.row(
+    'SELECT id,kind,request_json FROM command WHERE id=?',
+    run.origin_command_id!,
+  );
+  if (command?.kind !== 'context.compression.reset')
+    throw new AgentError('compression_unverifiable');
+  const request = JSON.parse(String(command.request_json));
+  if (
+    request.expectedContextSelectionId !== input.expectedContextSelectionId ||
+    request.expectedCompressionId !== input.expectedCompressionId
+  )
+    throw new AgentError('compression_conflict');
+  db.owner(input.owner, String(run.session_id));
+  const id = `compression-reset-${run.origin_command_id}`;
+  const prior = db.row(
+    "SELECT request_json FROM context_snapshot WHERE id=? AND kind='compression_reset'",
+    id,
+  );
+  if (prior) return JSON.parse(String(prior.request_json));
+  db.active(input.owner, String(run.origin_command_id), input.runId);
+  assertInputBoundary(db, input.runId);
+  const session = db.row('SELECT * FROM session WHERE id=?', run.session_id!)!;
+  if (session.context_selection_id !== input.expectedContextSelectionId)
+    throw new AgentError('context_selection_changed');
+  const active = activeCompression(
+    db,
+    String(run.session_id),
+    input.expectedContextSelectionId,
+    String(session.next_seq),
+  );
+  if (
+    active &&
+    (!input.expectedHighWaterSeq ||
+      BigInt(input.expectedHighWaterSeq) !== BigInt(session.next_seq!))
+  )
+    throw new AgentError('compression_context_changed');
+  if ((active?.id ?? null) !== input.expectedCompressionId)
+    throw new AgentError('compression_conflict');
+  const result = { reset: Boolean(active) };
+  if (active) {
+    db.allocateSessionSequence(String(run.session_id));
+    db.run(
+      "INSERT INTO context_snapshot(id,session_id,selection_id,seq,sources_json,request_json,kind) VALUES(?,?,?,?,'[]',?,'compression_reset')",
       id,
-    );
-    if (prior) return JSON.parse(String(prior.request_json));
-    db.active(input.owner, String(run.origin_command_id), input.runId);
-    assertInputBoundary(db, input.runId);
-    const session = db.row('SELECT * FROM session WHERE id=?', run.session_id!)!;
-    if (session.context_selection_id !== input.expectedContextSelectionId)
-      throw new AgentError('context_selection_changed');
-    const active = activeCompression(
-      db,
-      String(run.session_id),
+      run.session_id!,
       input.expectedContextSelectionId,
-      String(session.next_seq),
+      db.row('SELECT next_seq FROM session WHERE id=?', run.session_id!)!.next_seq!,
+      canonicalJson(result),
     );
-    if (
-      active &&
-      (!input.expectedHighWaterSeq ||
-        BigInt(input.expectedHighWaterSeq) !== BigInt(session.next_seq!))
-    )
-      throw new AgentError('compression_context_changed');
-    if ((active?.id ?? null) !== input.expectedCompressionId)
-      throw new AgentError('compression_conflict');
-    const result = { reset: Boolean(active) };
-    if (active) {
-      db.allocateSessionSequence(String(run.session_id));
-      db.run(
-        "INSERT INTO context_snapshot(id,session_id,selection_id,seq,sources_json,request_json,kind) VALUES(?,?,?,?,'[]',?,'compression_reset')",
-        id,
-        run.session_id!,
-        input.expectedContextSelectionId,
-        db.row('SELECT next_seq FROM session WHERE id=?', run.session_id!)!.next_seq!,
-        canonicalJson(result),
-      );
-      db.event(String(run.session_id), id, 'context.compression.reset');
-    }
-    db.finishRun({ ...input, status: 'completed', requirements: input.requirements ?? [] });
-    return result;
-  });
+    db.event(String(run.session_id), id, 'context.compression.reset');
+  }
+  db.finishRun({ ...input, status: 'completed', requirements: input.requirements ?? [] });
+  return result;
 }

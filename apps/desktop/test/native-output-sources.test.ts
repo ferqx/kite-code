@@ -194,7 +194,7 @@ test('unrelated roots, foreign stores, unproven child runs and changed exact tar
   expect(() =>
     f.owner.checkTarget(1, {
       ...target,
-      locator: { kind: 'legacy-operation', executionId: 'forged' },
+      locator: { kind: 'delivery', key: 'forged' },
     }),
   ).toThrow('output_scope_unavailable');
   expect(() => f.owner.checkTarget(1, { ...target, fileId: 'forged' })).toThrow(
@@ -202,6 +202,18 @@ test('unrelated roots, foreign stores, unproven child runs and changed exact tar
   );
   f.resolveRun('foreign-run');
   await expect(f.owner.resolve(1, target)).rejects.toThrow('output_scope_unavailable');
+});
+
+test('a nested child cannot supply output sources through a previous generation of carriers', async () => {
+  const f = fixture();
+  const parent = f.items[0]!;
+  const child = f.items[1]!;
+  child.session = structuredClone(parent.childSession!);
+  child.run = structuredClone(parent.childRun!);
+  child.execution.sessionId = child.session.id;
+  child.childSession!.parentSessionId = child.session.id;
+  await expect(f.owner.read(1, f.scope)).rejects.toThrow('output_source_unavailable');
+  expect(f.owner.includesSession(child.childSession!.id)).toBe(false);
 });
 
 test('fresh carrier proofs reject changed ancestry, deletion and later work substituted for an earlier source', async () => {

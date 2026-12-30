@@ -134,10 +134,6 @@ export interface PermissionPolicyOptions {
     /** Isolated copy of this authorization's validated policy; never a second host read. */
     policy?: Readonly<PermissionPolicySnapshot>,
   ): CapabilityDescription | null | Promise<CapabilityDescription | null>;
-  /** Legacy callback accepted for source compatibility. Deterministic policy never reads it. */
-  readCheckContext?(
-    request: AuthorizationRequest,
-  ): AuthorizationCheckContext | Promise<AuthorizationCheckContext>;
 }
 const effects = new Set<CapabilityEffect>([
   'read',

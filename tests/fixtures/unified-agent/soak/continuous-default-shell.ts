@@ -33,6 +33,7 @@ import type { PairedServiceResources } from '../../../../scripts/runtime/unified
 import { loopbackModelEnvironment } from '../../loopback-model-environment';
 import { privateDirectory } from '../../test-filesystem';
 import { preDispatchRefreshFeedbackMatches } from '../shell-model-feedback';
+import { fixtureModelId } from './common';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -458,7 +459,6 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
           },
         },
         agent: {
-          model: 'fixed:fixed',
           tools: {
             mode: 'selected',
             include: ['files.write', 'task.spawn', 'shell.execute', 'shell.read'],
@@ -533,6 +533,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
       name: 'default load',
       rootUri: pathToFileURL(workspace).href,
     });
+    const modelId = await fixtureModelId(clients[0]!, storeId);
     const sessionIds = Array.from({ length: 20 }, (_, index) => `load-${index}`);
     for (const sessionId of sessionIds)
       await clients[0]!.createSession({
@@ -662,6 +663,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                     expectedStoreId: storeId,
                     commandId: operation.commandId,
                     kind: 'run.start',
+                    modelId,
                     content: `New task: load-parent:${operation.commandId}`,
                   });
                   operation.admissionMs = performance.now() - operation.began;

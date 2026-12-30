@@ -1003,18 +1003,8 @@ export function registerContextTests() {
         truncated: false,
         timedOut: false,
       });
-      expect((await foreground.read()).message).toMatchObject({
-        toolName: 'shell_execute',
-        status: 'completed',
-        shell: {
-          operation: 'execute',
-          command: 'printf first\nprintf second\n',
-          jobStatus: 'succeeded',
-          exitCode: 0,
-          output: 'first\nsecond\n\nwarning\n',
-          outputComplete: true,
-        },
-      });
+      expect((await foreground.read()).fact.shellResultVerified).toBeUndefined();
+      expect((await foreground.read()).message.shell?.output).toBeUndefined();
 
       const numeric = receipt('execute', 'succeeded');
       Object.assign(numeric.job, {
@@ -1049,6 +1039,16 @@ export function registerContextTests() {
         }),
       );
       expect((await numeric.read()).fact.shellResultVerified).toBe(true);
+      const projected = (await numeric.read()).fact;
+      expect(projected.shellDisplay).toMatchObject({
+        jobStatus: 'succeeded',
+        output: 'visible output\nwarning\n',
+        outputComplete: true,
+      });
+      expect(desktopToolMessage(projected, numeric.id, '{"output":"forged"}').shell).toMatchObject({
+        jobStatus: 'succeeded',
+        output: 'visible output\nwarning\n',
+      });
       numeric.execution.authorization = { dispatched: true };
       Object.assign(numeric.job.result.details, { executionCwd: '/registered-worktree' });
       const unavailable = (await numeric.read()).fact;
@@ -1075,12 +1075,6 @@ export function registerContextTests() {
       });
       numeric.details.truncated = true;
       expect((await numeric.read()).message.shell?.outputComplete).toBe(false);
-
-      foreground.details.droppedBytes = '2';
-      foreground.save();
-      expect((await foreground.read()).message.shell).toMatchObject({
-        outputComplete: false,
-      });
 
       const current = receipt('execute', 'succeeded', {
         outputFormat: 'model-preview',
@@ -1270,11 +1264,8 @@ export function registerContextTests() {
       expect(conflicting.message.shell?.command).toBeUndefined();
 
       const keylessForeground = receipt('execute', 'succeeded', {
-        stdout: 'first\nsecond\n',
-        stderr: '',
-        stdoutBytes: '13',
-        stderrBytes: '0',
-        droppedBytes: '0',
+        outputFormat: 'model-preview',
+        outputLimited: false,
         truncated: false,
         timedOut: false,
       });
@@ -1283,7 +1274,7 @@ export function registerContextTests() {
       f.messages.get(`call-${keylessForeground.id}`)!.toolCalls![0]!.arguments =
         JSON.stringify(keylessInput);
       keylessForeground.details.shell_id = keylessForeground.id;
-      keylessForeground.save();
+      keylessForeground.save('first\nsecond\n');
       expect((await keylessForeground.read()).message.shell).toMatchObject({
         operation: 'execute',
         shellId: keylessForeground.id,
@@ -1292,51 +1283,25 @@ export function registerContextTests() {
         output: 'first\nsecond\n',
       });
       keylessForeground.details.shell_id = 'unrelated-handle';
-      keylessForeground.save();
+      keylessForeground.save('first\nsecond\n');
       expect((await keylessForeground.read()).message.shell?.jobStatus).toBeUndefined();
 
       const read = receipt('read', 'succeeded');
       read.job.status = 'running';
       read.job.result = null as never;
-      read.details.output = {
-        highWaterSeq: '4',
-        items: [
-          {
-            executionId: read.ref.executionId,
-            seq: '1',
-            throughSeq: '1',
-            stream: 'stdout',
-            content: 'one\n',
-            droppedBytes: null,
-          },
-          {
-            executionId: read.ref.executionId,
-            seq: '2',
-            throughSeq: '2',
-            stream: 'stderr',
-            content: 'two\n',
-            droppedBytes: null,
-          },
-          {
-            executionId: read.ref.executionId,
-            seq: '3',
-            throughSeq: '3',
-            stream: 'stdout',
-            content: 'three\n',
-            droppedBytes: null,
-          },
-        ],
-      };
-      read.save();
-      expect((await read.read()).message).toMatchObject({
-        status: 'completed',
-        shell: {
-          operation: 'read',
-          jobStatus: 'running',
-          output:
-            'one\n\nOutput gap in stdout (byte count unavailable for this page).\ntwo\n\nOutput gap in stderr (byte count unavailable for this page).\nthree\n\nOutput gap in stdout (byte count unavailable for this page).',
-          outputComplete: false,
-        },
+      Object.assign(read.details, {
+        outputFormat: 'model-preview',
+        outputLimited: false,
+        next_cursor: 'next',
+        caught_up: true,
+        terminal: false,
+      });
+      read.save('one\ntwo\nthree\n');
+      expect((await read.read()).message.shell).toMatchObject({
+        operation: 'read',
+        jobStatus: 'running',
+        output: 'one\ntwo\nthree\n',
+        outputComplete: false,
       });
       const wait = receipt('wait', 'succeeded', { timedOut: true });
       wait.job.status = 'running';
@@ -1360,11 +1325,8 @@ export function registerContextTests() {
 
       const timeout = receipt('execute', 'failed', {
         timedOut: true,
-        stdout: '',
-        stderr: 'deadline',
-        stdoutBytes: '0',
-        stderrBytes: '8',
-        droppedBytes: '0',
+        outputFormat: 'model-preview',
+        outputLimited: false,
         truncated: false,
       });
       timeout.job.status = 'cancelled';
@@ -1373,7 +1335,7 @@ export function registerContextTests() {
         content: 'Shell cancelled',
         details: { exitCode: 143 },
       };
-      timeout.save();
+      timeout.save('deadline');
       expect((await timeout.read()).message).toMatchObject({
         status: 'failed',
         shell: { jobStatus: 'cancelled', timedOut: true, exitCode: 143 },
@@ -1393,13 +1355,9 @@ export function registerContextTests() {
       expect((await observed.read()).message.shell?.stdout).toBeUndefined();
 
       const unknown = receipt('execute', 'outcome_unknown', {
-        stdout: 'partial\n',
-        stderr: '',
-        stdoutBytes: '8',
-        stderrBytes: '0',
-        droppedBytes: '0',
+        outputFormat: 'model-preview',
+        outputLimited: false,
         truncated: false,
-        timedOut: false,
       });
       unknown.job.status = 'outcome_unknown';
       unknown.job.result = {
@@ -1407,7 +1365,7 @@ export function registerContextTests() {
         content: 'stop unconfirmed',
         details: { exitCode: 0 },
       };
-      unknown.save();
+      unknown.save('partial\n');
       expect((await unknown.read()).message).toMatchObject({
         status: 'unknown',
         shell: { jobStatus: 'outcome_unknown', output: 'partial\n' },

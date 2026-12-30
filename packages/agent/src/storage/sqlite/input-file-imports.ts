@@ -22,8 +22,6 @@ function scope(ops: SqliteOperations, input: InputFileImportScope, write: boolea
   );
   if (!session || session.subject_id !== input.subjectId || (write && session.delete_requested))
     throw new AgentError('input_file_scope_denied');
-  if (!ops.row("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='input_file_import'"))
-    throw new AgentError('input_files_unavailable');
 }
 
 /** Read within an existing transaction after the caller verifies the original session and subject. */

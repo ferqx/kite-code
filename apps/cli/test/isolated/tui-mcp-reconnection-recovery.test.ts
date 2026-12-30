@@ -35,7 +35,12 @@ test('physical accepted POST loss and cold GET loss preserve original unknown; d
     const blocked = await f.ordinary('unknown_fenced_C');
     expect(blocked.outcome.phase).toBe('outcome_unknown');
     expect(relay.counts().posts).toBe(1);
-    expect(f.counts().rpc).toEqual(['initialize', 'tools/list', 'initialize', 'tools/list']);
+    expect(f.counts().rpc).toEqual([
+      'server/discover',
+      'tools/list',
+      'server/discover',
+      'tools/list',
+    ]);
     const path = join(f.profile.profilePath, 'ui/mcp-reconnection-intents.json');
     const unknownBytes = readFileSync(path);
     await f.offline();
@@ -81,7 +86,7 @@ test('physical accepted POST loss and cold GET loss preserve original unknown; d
   }
 }, 30000);
 
-test('replacement Job Ask Source drift occurs after exact old stop and prevents new remote initialize', async () => {
+test('replacement Job Ask Source drift occurs after exact old stop and prevents new remote server/discover', async () => {
   const f = await reconnectionHostFixture(true);
   const finish = f.store.finishExecution.bind(f.store);
   let releaseTerminal!: () => void;
@@ -108,7 +113,7 @@ test('replacement Job Ask Source drift occurs after exact old stop and prevents 
     expect(
       (await f.store.getExecution(observed.target.connectionExecutionId))?.result,
     ).toMatchObject({ details: { transportStopped: true } });
-    expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
     f.store.finishExecution = async (input) => {
       if (input.executionId === replacement.executionId) {
         terminalAttempt = input;
@@ -132,7 +137,7 @@ test('replacement Job Ask Source drift occurs after exact old stop and prevents 
     expect(pending.phase).toBe('pending');
     expect(pending.fact?.oldStop.confirmed).toBe(true);
     expect(pending.fact?.ready).toBeNull();
-    expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
     releaseTerminal();
     const refused = await until(async () => {
       const value = await f.port().lookup(r, signal());
@@ -150,7 +155,7 @@ test('replacement Job Ask Source drift occurs after exact old stop and prevents 
       resultRevision: '1',
       result: { content: 'mcp_source_stale', details: { transportStopped: true } },
     });
-    expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
     expect(f.counts()).toMatchObject({ models: 0, vault: 0, effects: 0 });
   } finally {
     releaseTerminal();

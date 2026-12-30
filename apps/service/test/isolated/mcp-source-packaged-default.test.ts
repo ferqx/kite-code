@@ -2,10 +2,12 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
+import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -35,12 +37,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
   const home = join(root, 'home');
   mkdirSync(workspace);
   mkdirSync(home);
-  const { buildTerminalBundle } = await import('../../../../scripts/release/terminal-bundle');
-  const built = await buildTerminalBundle({
-    destination: join(root, 'bundle'),
-    repositoryRoot: resolve(import.meta.dir, '../../../..'),
-    bunExecutable: process.execPath,
-  });
+  const built = await testTerminalBundle(root, join(root, 'bundle'));
   const runtime = join(built.root, built.manifest.entries.runtime);
   for (const asset of [
     built.manifest.entries.service,
@@ -235,6 +232,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('fixed', 'fixed'),
       content: 'owned packaged MCP',
     });
     const view = await until(
@@ -407,6 +405,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
       expectedStoreId,
       commandId: 'ordinary',
       kind: 'run.start',
+      modelId: routeId('fixed', 'fixed'),
       content: 'ordinary chat with unavailable optional source',
     });
     await until(

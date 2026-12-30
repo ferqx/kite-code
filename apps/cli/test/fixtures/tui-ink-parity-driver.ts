@@ -56,6 +56,9 @@ try {
   assert.ok(gate.text.includes('trust') || gate.text.includes('Trust'));
   await key('\u001b[A');
   await key('\r');
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   const initial = await wait('❯');
   assert.ok(initial.includes('──◆ Kite Code'));
   assert.ok(!initial.includes('New Run >'));

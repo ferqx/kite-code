@@ -81,7 +81,7 @@ function label(step: TrajectoryStep): string {
         ? displayText('content', 'agentReply')
         : labels.message;
   if (step.kind === 'unknown' && step.sourceEventType)
-    return `${step.identityConfidence === 'legacy_local' ? displayText('content', 'legacyRecord') : labels.unknown} · ${step.sourceEventType}`;
+    return `${labels.unknown} · ${step.sourceEventType}`;
   if (step.kind === 'model')
     return `${step.compressionTrigger === 'automatic' ? displayText('content', 'autoCompaction') : labels.model}${step.attempt === undefined ? '' : displayText('content', 'attempt', { 0: String(step.attempt) })}`;
   if (step.kind === 'context' && step.sourceEventType === 'context.compressed')
@@ -304,7 +304,14 @@ export function buildTrajectoryTree(
 ): { root: TrajectoryTreeNode; byId: Map<string, TrajectoryTreeNode> } {
   const at = projection?.atCursor ?? events.at(-1)?.sequence ?? '0';
   const visible = events.filter((event) => parseDecimal64(event.sequence) <= parseDecimal64(at));
+  if (visible.some((event) => event.identityConfidence !== 'verified_origin'))
+    throw Error('trajectory_identity_unsupported');
   const indexed = projection ?? projectTrajectory(visible, { atCursor: at });
+  if (
+    indexed.integrity.identityConfidence !== 'verified_origin' ||
+    indexed.steps.some((step) => step.identityConfidence !== 'verified_origin')
+  )
+    throw Error('trajectory_identity_unsupported');
   const eventOrder = [...indexed.sourceEventIds];
   const knownEvents = new Set(eventOrder);
   for (const event of visible)
@@ -333,71 +340,7 @@ export function buildTrajectoryTree(
   for (const event of visible)
     if (!indexedFacts.has(event.eventId))
       steps.push(...projectTrajectory([event], { atCursor: at }).steps);
-  const rawById = new Map(visible.map((event) => [event.eventId, event]));
-  for (const source of steps) {
-    const raw = source.sourceEventIds
-      .map((id) => rawById.get(id))
-      .find((event) => event !== undefined);
-    const step: TrajectoryStep = {
-      ...source,
-      ...(source.sourceEventType === undefined && raw
-        ? { sourceEventType: raw.sourceEventType }
-        : {}),
-      ...(source.identityConfidence === undefined && raw
-        ? { identityConfidence: raw.identityConfidence }
-        : {}),
-      ...(source.messageId === undefined && raw?.kind === 'message'
-        ? { messageId: raw.attributes.messageId }
-        : {}),
-      ...(source.messageOriginStoreId === undefined &&
-      raw?.kind === 'message' &&
-      raw.messageOriginStoreId
-        ? { messageOriginStoreId: raw.messageOriginStoreId }
-        : {}),
-      ...(source.messageRole === undefined && raw?.kind === 'message'
-        ? { messageRole: raw.attributes.role }
-        : {}),
-      ...(source.messageSeq === undefined && raw?.kind === 'message'
-        ? { messageSeq: raw.attributes.messageSeq }
-        : {}),
-      ...(source.messageRevision === undefined && raw?.kind === 'message'
-        ? { messageRevision: raw.attributes.revision }
-        : {}),
-      ...(source.messageStatus === undefined && raw?.kind === 'message'
-        ? { messageStatus: raw.attributes.status }
-        : {}),
-      ...(source.interactionKind === undefined &&
-      raw?.kind === 'interaction' &&
-      'interactionKind' in raw.attributes &&
-      (raw.attributes.interactionKind === 'approval' ||
-        raw.attributes.interactionKind === 'question' ||
-        raw.attributes.interactionKind === 'plan_review')
-        ? { interactionKind: raw.attributes.interactionKind }
-        : {}),
-      ...(source.compressionId === undefined &&
-      raw &&
-      'compressionId' in raw.attributes &&
-      typeof raw.attributes.compressionId === 'string'
-        ? { compressionId: raw.attributes.compressionId }
-        : {}),
-      ...(source.compressionTrigger === undefined &&
-      raw &&
-      'compressionTrigger' in raw.attributes &&
-      (raw.attributes.compressionTrigger === 'automatic' ||
-        raw.attributes.compressionTrigger === 'manual')
-        ? { compressionTrigger: raw.attributes.compressionTrigger }
-        : {}),
-      ...(source.originStoreId === undefined && raw ? { originStoreId: raw.origin.storeId } : {}),
-      ...(source.executionOriginStoreId === undefined && raw?.executionId
-        ? { executionOriginStoreId: raw.executionOriginStoreId ?? raw.origin.storeId }
-        : {}),
-      ...(source.runOriginStoreId === undefined && raw?.runId
-        ? { runOriginStoreId: raw.runOriginStoreId ?? raw.origin.storeId }
-        : {}),
-      ...(source.parentExecutionOriginStoreId === undefined && raw?.parentExecutionId
-        ? { parentExecutionOriginStoreId: raw.parentExecutionOriginStoreId ?? raw.origin.storeId }
-        : {}),
-    };
+  for (const step of steps) {
     const sourceEventIds = step.sourceEventIds.filter((id) => {
       if (owners.has(id)) return false;
       owners.add(id);
@@ -420,7 +363,7 @@ export function buildTrajectoryTree(
       eventOrder,
     });
   }
-  // Do not silently drop source IDs when an older/incomplete host index omitted their step.
+  // Do not silently drop source IDs when an incomplete host index omitted their step.
   for (const eventId of eventOrder)
     if (!owners.has(eventId)) {
       const id = `unloaded:${eventId}`;

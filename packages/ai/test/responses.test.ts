@@ -203,6 +203,21 @@ for (const source of [
     }
   });
 
+test('Responses added with completed status and empty content is only an announcement', async () => {
+  const message = completedText('msg_codex', 0, ['你好'], '你好');
+  const frames = message.frames.replace('"status":"in_progress"', '"status":"completed"');
+  const f = endpoint(() => sse(created() + frames + completed([message.item])));
+  try {
+    const events = await collect(f.adapter);
+    expect(events.filter((part) => part.type === 'text_delta')).toEqual([
+      { type: 'text_delta', text: '你好' },
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', reason: 'stop' });
+  } finally {
+    f.close();
+  }
+});
+
 test('Responses accepts an empty completed placeholder before Codex streams the message', async () => {
   const text = '[报告](report.md)';
   const { item } = completedText('msg_placeholder', 0, [], text);
@@ -265,6 +280,35 @@ test('Responses recovers the first visible text from the terminal response alone
   }
 });
 
+test('Responses requires a terminal frame even after a completed message item', async () => {
+  const message = completedText('msg_unclosed', 0, ['partial'], 'partial');
+  const f = endpoint(() => sse(created() + message.frames));
+  try {
+    await expect(collect(f.adapter)).rejects.toMatchObject({
+      reason: 'stream_incomplete',
+      detail: 'missing_terminal',
+    });
+    expect(f.bodies).toHaveLength(1);
+  } finally {
+    f.close();
+  }
+});
+
+test('Responses rejects a changed message identity even when the text matches', async () => {
+  const message = completedText('msg_original', 0, ['same'], 'same');
+  const f = endpoint(() =>
+    sse(created() + message.frames + completed([{ ...message.item, id: 'msg_different' }])),
+  );
+  try {
+    await expect(collect(f.adapter)).rejects.toMatchObject({
+      reason: 'stream_incomplete',
+      detail: 'output_identity_conflict',
+    });
+  } finally {
+    f.close();
+  }
+});
+
 for (const conflict of ['delta', 'finished-item'] as const)
   test(`Responses rejects completed text conflicting with the ${conflict}`, async () => {
     const message = completedText('msg_conflict', 0, ['Approved'], 'Approved');
@@ -302,7 +346,10 @@ for (const conflict of ['delta', 'finished-item'] as const)
         }))
           emitted.push(part);
       };
-      await expect(read()).rejects.toMatchObject({ reason: 'stream_incomplete' });
+      await expect(read()).rejects.toMatchObject({
+        reason: 'stream_incomplete',
+        detail: 'output_text_conflict',
+      });
       expect(emitted.filter((part) => part.type === 'text_delta')).toEqual([
         { type: 'text_delta', text: 'Approved' },
       ]);
@@ -773,7 +820,9 @@ test('Responses partial tool input is rejected even when provider sends complete
     ),
   );
   try {
-    await expect(collect(data.adapter)).rejects.toThrow('stream_incomplete');
+    const result = collect(data.adapter);
+    await expect(result).rejects.toThrow('stream_incomplete');
+    await expect(result).rejects.toMatchObject({ detail: 'tool_input_incomplete' });
   } finally {
     data.close();
   }

@@ -260,8 +260,6 @@ export type NativeToolMessageFact = Pick<
     NonNullable<import('@kite-ai/ui/desktop').Message['shell']>,
     'jobStatus' | 'exitCode' | 'timedOut' | 'outputComplete' | 'failureReason' | 'deniedBeforeStart'
   >;
-  /** Original call and frozen model budget for a legacy Shell receipt. */
-  shellOutputLimit?: { requestedTokens?: number; modelTokenLimit?: number };
   /** Deferred receipts carry only the verified output projection, never the raw receipt. */
   shellDisplay?: Pick<
     NonNullable<import('@kite-ai/ui/desktop').Message['shell']>,
@@ -283,8 +281,6 @@ export type NativeToolMessageFact = Pick<
     reference: { mediaType: string; size: string };
   }[];
   /** Verified history image observation, without granting an image reader. */
-  reinspectedImages?: number;
-  imageSourcesListed?: true;
   /** Read-only original Execution authorization; never a grant or answer capability. */
   authorization?: Execution['authorization'];
   /** Known ask_user v1 request and successful result; no Interaction authority. */
@@ -414,6 +410,9 @@ export type NativeRunFact = Pick<
     Pick<
       Run,
       | 'originCommandId'
+      | 'carrierExecutionId'
+      | 'rootWorkCommandId'
+      | 'rootWorkSeq'
       | 'agentContinuationOf'
       | 'conversationTurnId'
       | 'compressionReset'
@@ -449,6 +448,8 @@ export type NativeToolExecution = Pick<
   | 'authorization'
   | 'cancelRequestedAt'
   | 'parentExecutionId'
+  | 'rootWorkCommandId'
+  | 'rootWorkSeq'
 > & {
   mcpDisplay?: Execution['mcpDisplay'];
   inputReady?: boolean;
@@ -456,7 +457,8 @@ export type NativeToolExecution = Pick<
   computerScript?: string;
   target?: string;
   planReviewSkipped?: boolean;
-  modelRetry?: Execution['modelRetry'];
+  modelRetry?: Omit<NonNullable<Execution['modelRetry']>, 'reason'> &
+    Partial<Pick<NonNullable<Execution['modelRetry']>, 'reason'>>;
   result?: Execution['result'];
   shellExitCode?: number;
 };
@@ -504,19 +506,57 @@ export function nativeShellJobMatches(
   );
 }
 
+/** Child Models inherit their Run's carrier. A nested approval Model has a different parent. */
+export function isRunCarrier(run: NativeRunFact | undefined, parent: string) {
+  return (
+    !!parent &&
+    run?.originCommandId === `child-start-${parent}` &&
+    (run.carrierExecutionId === undefined || run.carrierExecutionId === parent)
+  );
+}
+
+export function isRunModel(
+  execution: Pick<
+    NativeToolExecution,
+    | 'kind'
+    | 'runId'
+    | 'sessionId'
+    | 'originStoreId'
+    | 'parentExecutionId'
+    | 'rootWorkCommandId'
+    | 'rootWorkSeq'
+  >,
+  run?: NativeRunFact,
+) {
+  if (execution.kind !== 'model') return false;
+  const parent = execution.parentExecutionId;
+  return (
+    parent == null ||
+    (!!run &&
+      isRunCarrier(run, parent) &&
+      run.id === execution.runId &&
+      run.sessionId === execution.sessionId &&
+      run.originStoreId === execution.originStoreId &&
+      !!run.rootWorkCommandId &&
+      run.rootWorkCommandId === execution.rootWorkCommandId &&
+      run.rootWorkSeq !== undefined &&
+      run.rootWorkSeq === execution.rootWorkSeq)
+  );
+}
+
 export function childPresentationExecutions(
   rows: readonly Execution[],
   storeId: string,
   sessionId: string,
-  runs: ReadonlyMap<string, unknown>,
+  runs: ReadonlyMap<string, NativeRunFact>,
 ) {
   const scoped = rows.filter(
     (e) =>
-      (e.kind === 'tool' || (e.kind === 'model' && e.parentExecutionId == null)) &&
       e.sessionId === sessionId &&
       e.originStoreId === storeId &&
       e.runId !== null &&
-      runs.has(e.runId),
+      runs.has(e.runId) &&
+      (e.kind === 'tool' || isRunModel(e, runs.get(e.runId))),
   );
   const parents = new Map(scoped.map((e) => [e.id, e]));
   return [
@@ -593,6 +633,11 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     id,
     originStoreId,
     originCommandId,
+    ...(originCommandId?.startsWith('child-start-') && {
+      carrierExecutionId: run.carrierExecutionId,
+      rootWorkCommandId: run.rootWorkCommandId,
+      rootWorkSeq: run.rootWorkSeq,
+    }),
     ...(agentContinuationOf ? { agentContinuationOf } : {}),
     ...(conversationTurnId ? { conversationTurnId } : {}),
     ...(compressionReset ? { compressionReset } : {}),
@@ -662,6 +707,22 @@ export function nativeToolExecution(
       : {}),
     inputReady: execution.toolInput !== undefined,
   };
+}
+
+// A dispatched Shell can survive a crash as an execution without a Tool message.
+// Main and Renderer must select the same original request for its read-only card.
+export function needsToolInput(
+  run: Pick<NativeRunFact, 'status' | 'isActive'> | undefined,
+  execution: NativeToolExecution,
+) {
+  return (
+    run?.isActive ||
+    (run?.status === 'interrupted' &&
+      execution.definitionId === 'shell.execute' &&
+      execution.definitionVersion === '1' &&
+      execution.status === 'outcome_unknown' &&
+      execution.authorization?.dispatched === true)
+  );
 }
 
 /** Restored terminal facts retain their original Store; they grant no active authority. */

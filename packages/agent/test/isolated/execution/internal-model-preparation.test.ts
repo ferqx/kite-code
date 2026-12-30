@@ -14,7 +14,7 @@ const finish = {
   usage: { inputTokens: 1, outputTokens: 1 },
 } as const;
 async function fixture(
-  checker: ModelAdapter,
+  _checker: ModelAdapter,
   options: {
     cancelAtDispatchRead?: boolean;
     requireApproval?: boolean;
@@ -97,7 +97,6 @@ async function fixture(
         }
       : {}),
     modelConcurrency: 1,
-    authorizationCheck: { id: 'checker', version: '1', modelId: 'check-model', model: checker },
     permissions: {
       async authorize(request) {
         return request.definitionId === 'fixture.effect'

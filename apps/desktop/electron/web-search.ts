@@ -15,24 +15,11 @@ import type {
   WebSearchSource,
 } from '@kite-ai/ui/desktop';
 import type { NativeSearchRequest, NativeSearchResult } from '../src/native-web-search-bridge';
-import type {
-  SearchAdapter,
-  SearchDraft,
-  SearchProbe,
-  SearchService,
-  SearchView,
-} from '../src/web-search-settings-model';
+import type { SearchDraft, SearchProbe, SearchView } from '../src/web-search-settings-model';
 import { nativeText } from './native-copy';
 import type { VisitedSiteIcons } from './visited-site-icons';
 
-const bases: Record<SearchAdapter, string> = {
-  'deepseek-search': 'https://api.deepseek.com',
-  'perplexity-search': 'https://api.perplexity.ai',
-  'openai-search': 'https://api.openai.com/v1',
-};
 type Settings = WebSearchSettingsView;
-type WireProvider = WebSearchSettingsRequest['searchProviders'][number];
-type Connection = WireProvider['connection'];
 type Scope = {
   generation: number;
   selection: number;
@@ -222,32 +209,14 @@ export class NativeWebSearch {
     if (settings.errors.length) throw new ClientError('web_search_configuration_invalid');
     const revision = randomUUID(),
       saved = settings.webSearch;
-    const draft: SearchDraft = {
-      ...saved,
-      providers: settings.searchProviders.map((p) => ({
-        id: p.id,
-        name: p.name,
-        adapter: p.adapter,
-        account:
-          p.connection.kind === 'provider'
-            ? { kind: 'provider', alias: p.connection.providerAlias }
-            : { kind: 'dedicated', hasCredential: !!p.connection.credentialRef },
-        ...(p.adapter === 'openai-search'
-          ? { modelId: p.modelId }
-          : { maxResults: p.maxResults ?? 5 }),
-      })),
-    };
-    // The Service proves each alias and its credential owner. Connection IDs are hashes, never provider aliases.
-    const accounts = (settings.eligibleConnections ?? []).map((a) => ({
-      alias: a.providerAlias,
-      name: a.name,
-      adapter: a.adapter,
-    }));
+    if (settings.searchProviders.length || 'eligibleConnections' in settings)
+      throw new ClientError('web_search_configuration_invalid');
+    const draft: SearchDraft = { ...saved, providers: [] };
     const bindingChoices = settings.bindingChoices?.map(({ id, name }) => ({
       id,
       name: clean(name, 128),
     }));
-    const selected = (bindingChoices ?? draft.providers).find((p) => p.id === draft.providerId);
+    const selected = bindingChoices?.find((p) => p.id === draft.providerId);
     const routeLabel =
       saved.mode === 'disabled'
         ? nativeText('off')
@@ -259,7 +228,6 @@ export class NativeWebSearch {
     const facts: SearchView = {
       revision,
       draft,
-      accounts,
       ...(bindingChoices && { bindingChoices }),
       ...(settings.derivedDeepSeek && {
         derivedDeepSeek: {
@@ -269,7 +237,7 @@ export class NativeWebSearch {
           }),
         },
       }),
-      canWrite: !!settings.readSet && !settings.errors.length && !scope.readOnly,
+      canWrite: !!settings.readSet && bindingChoices !== undefined && !scope.readOnly,
       route: {
         available:
           !scope.readOnly &&
@@ -332,64 +300,23 @@ export class NativeWebSearch {
         if (!o.facts.canWrite) throw new ClientError('configuration_unavailable');
         const choices = o.settings.bindingChoices;
         if (
-          choices !== undefined &&
-          (req.draft.providers.length ||
-            req.credential !== undefined ||
-            (req.draft.mode === 'provider'
-              ? !choices.some(({ id }) => id === req.draft.providerId)
-              : req.draft.providerId !== undefined))
+          !choices ||
+          req.draft.providers.length ||
+          'credential' in req ||
+          (req.draft.mode === 'provider'
+            ? !choices.some(({ id }) => id === req.draft.providerId)
+            : req.draft.providerId !== undefined)
         )
           throw new ClientError('configuration_changed');
-        if (!choices && req.draft.mode === 'provider' && !req.draft.providers.length)
-          throw new ClientError('web_search_unavailable');
-        const material = (p: SearchService): WireProvider => {
-          const prior = o.settings.searchProviders.find(
-            (x) => x.id === p.id && x.adapter === p.adapter,
-          );
-          if (
-            p.account.kind === 'provider' &&
-            !o.facts.accounts.some(
-              (a) => a.alias === (p.account as { alias: string }).alias && a.adapter === p.adapter,
-            )
-          )
-            throw new ClientError('search_credential_unavailable');
-          const connection: Connection =
-            p.account.kind === 'provider'
-              ? { kind: 'provider', providerAlias: p.account.alias }
-              : prior?.connection.kind === 'dedicated'
-                ? prior.connection
-                : { kind: 'dedicated', baseURL: bases[p.adapter] };
-          if (
-            connection.kind === 'dedicated' &&
-            !('credentialRef' in connection) &&
-            req.credential?.providerId !== p.id
-          )
-            throw new ClientError('search_credential_unavailable');
-          const base = { id: p.id, name: p.name, connection };
-          if (p.adapter === 'openai-search') {
-            if (!p.modelId) throw new ClientError('invalid_request');
-            return { ...base, adapter: p.adapter, modelId: p.modelId };
-          }
-          return { ...base, adapter: p.adapter, maxResults: p.maxResults ?? 5 };
-        };
-        let r: HostMutation;
-        const searchProviders = req.draft.providers.map(material);
-        if (req.draft.mode === 'provider' && !req.draft.providerId)
-          throw new ClientError('invalid_request');
         const input: WebSearchSettingsRequest = {
           ...id,
           webSearch:
-            req.draft.mode === 'disabled'
-              ? { mode: 'disabled' }
-              : req.draft.mode === 'provider'
-                ? { mode: 'provider', providerId: req.draft.providerId! }
-                : {
-                    mode: 'auto',
-                    ...(req.draft.providerId ? { providerId: req.draft.providerId } : {}),
-                  },
-          searchProviders,
-          ...(req.credential ? { credential: req.credential } : {}),
+            req.draft.mode === 'provider'
+              ? { mode: 'provider', providerId: req.draft.providerId! }
+              : { mode: req.draft.mode },
+          searchProviders: [],
         };
+        let r: HostMutation;
         try {
           r = await this.client.saveWebSearchSettings(input);
         } catch (error) {

@@ -114,8 +114,6 @@ export function createPlanFiles(profilePath: string): PlanFiles {
             throw new AgentError('plan_file_changed');
           } catch (error) {
             if (!missing(error)) throw error;
-            // A legacy pending target can also name a previous version's file.
-            if (name === 'plan.md') throw new AgentError('plan_file_missing');
           }
         }
         const written = await files.write({ path: name, content: body, base: null });

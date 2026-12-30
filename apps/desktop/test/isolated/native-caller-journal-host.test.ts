@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { CallerCommandRequest } from '@kite-ai/client';
 import { canonicalCallerCommandRequest } from '@kite-ai/client';
 import { initializeDesktopBuildEnvironment } from '../../../../scripts/development/windows-desktop-environment';
+import { routeId } from '../../../service/src/user-configuration';
 import { callerDigest } from '../../electron/caller-journal';
 import { buildWindowsAccess } from '../../scripts/build-windows-access';
 
@@ -482,6 +483,7 @@ test('actual Node Native cold lookup confirms the completed original public Run 
       kind: 'run.start',
       expectedStoreId: f.storeId,
       commandId: 'native-derived-seed',
+      modelId: routeId('local', 'fixed'),
       content: 'New task: establish the original completed Native work',
     });
     await module.untilRecovery(async () => {

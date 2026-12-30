@@ -81,11 +81,8 @@ test('identity derives from original source and fixed domain, independently of p
     'te_29b039fadcd414ebacb74971b671c0ab8e864cca69c5ad25c5b8e87da9ddd210',
   );
   expect(await createTrajectoryEventId(origin)).toBe(await createTrajectoryEventId({ ...origin }));
-  expect(await createTrajectoryEventId(origin, 'restored-copy')).not.toBe(
+  expect(await createTrajectoryEventId({ ...origin, storeId: 'another-store' })).not.toBe(
     await createTrajectoryEventId(origin),
-  );
-  expect(await createTrajectoryEventId(origin, 'restored-copy')).not.toBe(
-    await createTrajectoryEventId(origin, 'another-copy'),
   );
 });
 
@@ -411,9 +408,8 @@ test('as-of projector preserves attempts, anomalies, waiting states and exact pr
   );
   expect(projectTrajectory(events.slice(2), { atCursor: '9' }).integrity.facts).toBe('unknown');
   expect(
-    projectTrajectory([event('1', { identityConfidence: 'legacy_local' })], { atCursor: '1' })
-      .integrity.identityConfidence,
-  ).toBe('legacy_local');
+    trajectoryEventSchema.safeParse({ ...events[0], identityConfidence: 'legacy_local' }).success,
+  ).toBe(false);
 });
 
 test('restored new event origins preserve independently sealed execution and predecessor namespaces', () => {

@@ -161,6 +161,56 @@ function fixture() {
   };
 }
 
+test('read-only onboarding preserves the selection and in-flight reset baseline', async () => {
+  const f = fixture();
+  const readSession = f.port.readSession;
+  f.port.readSession = async (id, signal) => ({
+    ...(await readSession(id, signal)),
+    environment: { workspacePath: 'missing', observer: 'workspace_missing' },
+  });
+  const forbidden = async () => {
+    throw Error('unexpected onboarding mutation');
+  };
+  f.port.onboarding = {
+    read: async () => ({
+      observer: 'workspace_missing',
+      trusted: false,
+      hasModels: false,
+      readScopes: [],
+    }),
+    trust: forbidden,
+    selectModel: forbidden,
+    connect: forbidden,
+    recover: forbidden,
+    resume: forbidden,
+  };
+  const held = deferred<void>();
+  f.port.readSessionDomain = async (domain, source, cursor, signal) => {
+    if (domain === 'execution') await held.promise;
+    return f.read(domain, source, cursor, signal);
+  };
+  await f.controller.select('a');
+  f.controller.observationUnavailable('cursor_expired');
+  const reset = f.controller.refresh();
+  const app = render(<TuiSession controller={f.controller} testDiagnostics />);
+  try {
+    await until(() => app.lastFrame()?.includes('Session a') === true);
+    expect(f.controller.state.stale).toBe(true);
+    held.resolve();
+    await reset;
+    expect(f.counts).toEqual({ fullReads: 1, reconciliations: 1, writes: 0 });
+    expect(f.controller.state.snapshotStale).toBe(false);
+    expect(f.controller.state.stale).toBe(true);
+    f.controller.observationReady('store');
+    await f.controller.refresh();
+    expect(f.controller.state.stale).toBe(false);
+  } finally {
+    held.resolve();
+    app.unmount();
+    f.controller.dispose();
+  }
+});
+
 test('terminal execution publishes before held admission/history; draft and write fences remain', async () => {
   const f = fixture(),
     admission = deferred<void>(),

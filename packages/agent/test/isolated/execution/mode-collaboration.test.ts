@@ -33,7 +33,7 @@ async function until<T>(read: () => Promise<T | null>): Promise<T> {
     await Bun.sleep(5);
   }
 }
-async function fixture(holdActivation = false, holdDispatch = false, reviewer?: ModelAdapter) {
+async function fixture(holdActivation = false, holdDispatch = false) {
   const root = temporaryDirectory('kite-mode-collaboration-');
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const actual = await openSqliteStore(profile),
@@ -213,16 +213,6 @@ async function fixture(holdActivation = false, holdDispatch = false, reviewer?: 
     modelId: 'parent',
     modelConcurrency: 3,
     permissions: policy,
-    ...(reviewer
-      ? {
-          authorizationCheck: {
-            id: 'reviewer',
-            version: '1',
-            modelId: 'reviewer',
-            model: reviewer,
-          },
-        }
-      : {}),
     extensions: [
       createTaskExtension({
         roles: [
@@ -446,20 +436,7 @@ test('a child old full proof cannot dispatch when the durable root revision chan
 });
 
 test('an ended parent child replaces stale pending cards across Auto transitions without invoking a reviewer', async () => {
-  const review = gate();
-  let calls = 0;
-  const f = await fixture(false, false, {
-    async *stream(request) {
-      calls++;
-      expect(request.tools).toHaveLength(0);
-      await review.promise;
-      yield {
-        type: 'text_delta',
-        text: '{"decision":"approve_once","reason":"late automatic permit"}',
-      };
-      yield finish;
-    },
-  });
+  const f = await fixture();
   try {
     await f.setMode('accept_edits');
     await f.submit();
@@ -481,7 +458,12 @@ test('an ended parent child replaces stale pending cards across Auto transitions
         : null,
     );
     const automatic = await f.pending();
-    expect(calls).toBe(0);
+    for (const sessionId of ['s', child])
+      expect(
+        (await f.actual.listExecutions(sessionId)).filter(
+          (e) => e.kind === 'model' && e.runId === null,
+        ),
+      ).toHaveLength(0);
     expect(
       (
         await f.actual.getInteraction({
@@ -505,7 +487,6 @@ test('an ended parent child replaces stale pending cards across Auto transitions
     );
     const current = await f.pending();
     expect(current.id).not.toBe(original.id);
-    review.release();
     expect(f.effects()).toBe(0);
     await f.runtime.answerInteraction({
       ...f.base,
@@ -523,10 +504,14 @@ test('an ended parent child replaces stale pending cards across Auto transitions
     expect(f.dispatches[0]?.authorization).toMatchObject({
       controlReads: [{ kind: 'permission.mode', scope: 'session:s', revision: strict.revision }],
     });
-    expect(calls).toBe(0);
+    for (const sessionId of ['s', child])
+      expect(
+        (await f.actual.listExecutions(sessionId)).filter(
+          (e) => e.kind === 'model' && e.runId === null,
+        ),
+      ).toHaveLength(0);
     expect(f.effects()).toBe(1);
   } finally {
-    review.release();
     await f.close();
   }
 });

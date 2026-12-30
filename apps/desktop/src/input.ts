@@ -1,5 +1,6 @@
 import {
   type AgentClient,
+  assertCurrentOrdinaryReceipt,
   type CallerCommandRequest,
   type CancelCommandRequest,
   ClientError,
@@ -187,6 +188,7 @@ export class DesktopInput {
       command.kind !== intent.kind
     )
       throw new Error('input_receipt_identity_mismatch');
+    if (intent.kind !== 'command.cancel') assertCurrentOrdinaryReceipt(command);
     const originalStatus = entry.state.command?.status;
     if (
       entry.state.phase === 'terminal' ||
@@ -277,8 +279,7 @@ export class DesktopInput {
             : {}),
         });
         if (generation !== entry.readGeneration) return entry.state;
-        // A processing Run proves an observation; it is not the input's business Run.
-        const run = application?.observation ? undefined : application?.run;
+        const run = application?.run;
         if (!run) return entry.state;
         this.publish(entry, {
           ...entry.state,

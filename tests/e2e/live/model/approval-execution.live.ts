@@ -89,7 +89,7 @@ try {
       artifacts: createArtifactStore({ profile, store }),
       resolveRunConfiguration: async (input) => {
         const selected = await host.resolveRunConfiguration!(input);
-        assert.equal(selected.authorizationCheck, undefined);
+        assert.equal('authorizationCheck' in selected, false);
         return { ...selected, model };
       },
     });

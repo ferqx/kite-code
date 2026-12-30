@@ -4,7 +4,6 @@ import { coveredFileEdit, fileEditBatchSeal } from '../file-edit-batch';
 import type { CancelCommandInput, CancelWorkInput } from '../port';
 import type { StoppedModelProof } from '../recovery-history';
 import { AgentError, type Json, USER_STOPPED_UNDISPATCHED_TOOL } from '../types';
-import { cancelHumanCommandBindings } from './human-work-control';
 import { savedApprovalDenial } from './interaction-operations';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
@@ -47,17 +46,18 @@ function commandCancelled(db: SqliteOperations, id: string, now: number) {
 function expand(db: SqliteOperations, rootId: string, seeds: string[]): string[] {
   const seen = new Set<string>();
   const pending = [...seeds];
-  for (let cursor = 0; cursor < pending.length; cursor++) {
-    const id = pending[cursor]!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const child of rows(
-      db,
-      'SELECT id FROM execution WHERE parent_execution_id=? AND root_session_id=? AND cancel_with_parent=1 ORDER BY id',
-      id,
-      rootId,
-    ))
-      pending.push(String(child.id));
+  const children = db.db.prepare<{ id: string }, [string, string]>(
+    'SELECT id FROM execution WHERE parent_execution_id=? AND root_session_id=? AND cancel_with_parent=1 ORDER BY id',
+  );
+  try {
+    for (let cursor = 0; cursor < pending.length; cursor++) {
+      const id = pending[cursor]!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const child of children.all(id, rootId)) pending.push(child.id);
+    }
+  } finally {
+    children.finalize();
   }
   return [...seen];
 }
@@ -350,9 +350,6 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
   if (isCommand) {
     subject(input.targetCommandId);
     commandIds.add(input.targetCommandId);
-    const related = cancelHumanCommandBindings(db, input.targetCommandId, Date.now());
-    for (const commandId of related.commandIds) commandIds.add(commandId);
-    for (const runId of related.runIds) runSeed(runId, false);
     for (const run of rows(
       db,
       'SELECT id FROM run WHERE origin_command_id=? AND session_id=?',
@@ -455,7 +452,17 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
   }
   const uniqueSeeds = [...new Set(seedIds)];
   const executions = expand(db, String(session.root_id), uniqueSeeds);
+  const executionSessions = new Map<string, string>();
+  const origins = new Map<string, ReturnType<typeof subject>>();
   // Resolve the entire effect set before the first write. Prior receipts above stay read-only.
+  // Queued guidance belongs to its exact carrier even before its Run exists.
+  // Without a carrier index, a per-execution lookup scans the entire command
+  // table once for every execution in a cancellation tree.
+  for (const queued of db.rows(
+    "SELECT id FROM command WHERE kind='agent.queued_input' AND status='accepted' AND agent_carrier_execution_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(executions),
+  ))
+    commandIds.add(String(queued.id));
   for (const id of executions) {
     const execution = db.row(
       'SELECT * FROM execution WHERE id=? AND root_session_id=?',
@@ -464,7 +471,13 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
     )!;
     if (execution.origin_store_id !== input.expectedStoreId)
       throw new AgentError('permission_denied');
-    const own = subject(String(execution.origin_command_id), false);
+    executionSessions.set(id, String(execution.session_id));
+    const origin = String(execution.origin_command_id);
+    let own = origins.get(origin);
+    if (!own) {
+      own = subject(origin, false);
+      origins.set(origin, own);
+    }
     if (execution.child_session_id !== null) {
       for (const childRun of rows(
         db,
@@ -483,13 +496,6 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
       ))
         commandIds.add(String(childCommand.id));
     }
-    // Queued guidance belongs to one exact carrier even before its Run exists.
-    for (const queuedInput of rows(
-      db,
-      "SELECT id FROM command WHERE kind='agent.queued_input' AND agent_carrier_execution_id=? AND status='accepted'",
-      id,
-    ))
-      commandIds.add(String(queuedInput.id));
     const receipt = own.receipt_json
       ? (JSON.parse(String(own.receipt_json)) as { executionId?: string })
       : {};
@@ -514,8 +520,7 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
       boundary.seq,
       boundary.id,
     );
-  for (const id of executions) {
-    const execution = db.row('SELECT * FROM execution WHERE id=?', id)!;
+  for (const [id, sessionId] of executionSessions) {
     db.run(
       'UPDATE execution SET cancel_requested=1,cancel_requested_at=COALESCE(cancel_requested_at,?) WHERE id=?',
       now,
@@ -538,7 +543,7 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
         String(interaction.id),
         'interaction.cancelled',
       );
-    db.event(String(execution.session_id), id, 'execution.cancel_requested');
+    db.event(sessionId, id, 'execution.cancel_requested');
   }
   for (const id of commandIds) {
     subject(id, false);

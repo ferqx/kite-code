@@ -1,6 +1,5 @@
 import { canonicalJson } from '../json';
 import type { Database } from '../storage/sqlite/driver';
-import { hasModelBodyParts } from '../storage/sqlite/model-body-parts';
 import {
   sessionHistoryCollections,
   workspaceHistoryCollectedAt,
@@ -291,14 +290,7 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
         const executions = `SELECT id FROM execution WHERE session_id IN (${members})`;
         const messages = `SELECT id FROM message WHERE session_id IN (${members})`;
         // Session tombstones survive collection, so their private frontier needs explicit erasure.
-        if (
-          db
-            .query(
-              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_reconciliation'",
-            )
-            .get()
-        )
-          db.run(`DELETE FROM session_reconciliation WHERE root_session_id IN (${members})`, [id]);
+        db.run(`DELETE FROM session_reconciliation WHERE root_session_id IN (${members})`, [id]);
         for (const table of [
           'permission_grant',
           'permission_grant_change',
@@ -307,44 +299,25 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
         ])
           db.run(`DELETE FROM ${table} WHERE session_id IN (${members})`, [id]);
         db.run(`DELETE FROM execution_output WHERE execution_id IN (${executions})`, [id]);
-        if (
-          db
-            .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='input_file_import'")
-            .get()
-        )
-          db.run(`DELETE FROM input_file_import WHERE session_id IN (${members})`, [id]);
+        db.run(`DELETE FROM input_file_import WHERE session_id IN (${members})`, [id]);
         db.run(`DELETE FROM blob_ref WHERE session_id IN (${members})`, [id]);
-        if (
-          db
-            .query(
-              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_project_instructions'",
-            )
-            .get()
-        )
-          db.run(`DELETE FROM session_project_instructions WHERE session_id IN (${members})`, [id]);
+        db.run(`DELETE FROM session_project_instructions WHERE session_id IN (${members})`, [id]);
         db.run(
           `DELETE FROM extension_record WHERE scope_kind='session' AND scope_id IN (${members})`,
           [id],
         );
-        if (
-          db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='history_link'").get()
-        )
-          db.run(
-            `DELETE FROM history_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
-            [id],
-          );
-        if (
-          db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='request_link'").get()
-        ) {
-          db.run(
-            `DELETE FROM request_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
-            [id],
-          );
-          db.run(
-            `DELETE FROM request_link WHERE execution_id IN (SELECT id FROM execution WHERE session_id IN (${members}))`,
-            [id],
-          );
-        }
+        db.run(
+          `DELETE FROM history_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
+          [id],
+        );
+        db.run(
+          `DELETE FROM request_link WHERE command_id IN (SELECT id FROM command WHERE session_id IN (${members}))`,
+          [id],
+        );
+        db.run(
+          `DELETE FROM request_link WHERE execution_id IN (SELECT id FROM execution WHERE session_id IN (${members}))`,
+          [id],
+        );
         db.run(
           `UPDATE command SET request_json='null',run_resume_lease_json=NULL,job_recovery_lease_json=NULL,
                 mail_received_message_id=NULL WHERE session_id IN (${members})`,
@@ -352,17 +325,10 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
         );
         db.run(`DELETE FROM message_part WHERE message_id IN (${messages})`, [id]);
         db.run(`DELETE FROM message WHERE session_id IN (${members})`, [id]);
-        if (
-          db
-            .query(
-              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_context_estimate'",
-            )
-            .get()
-        )
-          db.run(
-            `DELETE FROM turn_context_estimate WHERE run_id IN (SELECT id FROM run WHERE session_id IN (${members}))`,
-            [id],
-          );
+        db.run(
+          `DELETE FROM turn_context_estimate WHERE run_id IN (SELECT id FROM run WHERE session_id IN (${members}))`,
+          [id],
+        );
         db.run(
           `UPDATE run SET config_json='null',requirements_json='[]',waiting_results_json='[]'
                 WHERE session_id IN (${members})`,
@@ -394,8 +360,7 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
           workspaceId,
         ]);
       }
-      if (hasModelBodyParts(db))
-        db.run(`DELETE FROM model_body_part
+      db.run(`DELETE FROM model_body_part
           WHERE NOT EXISTS(SELECT 1 FROM blob_ref WHERE blob_hash=body_hash)
             AND NOT EXISTS(SELECT 1 FROM execution_output WHERE blob_hash=body_hash)`);
       // Removing notification bodies expires old replay cursors, never the retained business facts.

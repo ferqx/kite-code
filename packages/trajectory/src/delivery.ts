@@ -37,7 +37,7 @@ const traceEnvelope = {
   recordedStatus: z.string().max(128).nullable(),
   occurredAt: z.number().finite().nullable(),
   attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-  identityConfidence: z.enum(['verified_origin', 'legacy_local']),
+  identityConfidence: z.literal('verified_origin'),
   evidenceRefs: z.array(evidenceRefSchema),
   originalIdentity: z
     .strictObject({

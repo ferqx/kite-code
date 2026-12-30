@@ -324,7 +324,7 @@ export function registerCollaborationTests() {
       expect(output.textContent).not.toContain('读取结果未提供');
       expect(project([failed])[0]).toMatchObject({ shell: { operation: 'read', output: 'two\n' } });
       const legacy = receipt(2, 'failed', 'legacy\n', undefined, 1);
-      expect(project([starter, legacy])[0]?.shell?.output).toBe('legacy\n');
+      expect(project([starter, legacy]).map((row) => row.shell?.output)).toEqual(['', 'legacy\n']);
       await act(async () => f.root.render(null));
       expect((await render([starter, running, failed]))[0]?.shell?.output).toBe('one\ntwo\n');
       expect(f.host.querySelectorAll('.shell-activity')).toHaveLength(1);
@@ -384,7 +384,6 @@ export function registerCollaborationTests() {
 
   test.each([
     ['files.edit', '2', undefined, '编辑失败'],
-    ['files.reinspect_images', '1', 'list', '图片来源获取失败'],
     ['git.worktree', '1', 'remove', '工作树移除失败'],
     ['browser.structured.tabs', '1', 'close', '标签页关闭失败'],
     ['browser.structured.wait', '1', 'timeout', '等待网页状态超时'],
@@ -1386,11 +1385,8 @@ export function registerCollaborationTests() {
           status: 'succeeded',
           result: { outcome: 'succeeded', content: 'Shell succeeded', details: { exitCode: 0 } },
         },
-        stdout: 'done\n',
-        stderr: '',
-        stdoutBytes: '5',
-        stderrBytes: '0',
-        droppedBytes: '0',
+        outputFormat: 'model-preview',
+        outputLimited: false,
         truncated: false,
         timedOut: false,
       });
@@ -1398,7 +1394,7 @@ export function registerCollaborationTests() {
         ...execution,
         status: 'succeeded',
         resultRevision: '1',
-        result: { outcome: 'succeeded', content: raw, details: JSON.parse(raw) },
+        result: { outcome: 'succeeded', content: 'done\n', details: JSON.parse(raw) },
       };
       selected = { ...selected, executions: [execution] };
       history.set('receipt', {
@@ -1410,7 +1406,7 @@ export function registerCollaborationTests() {
         runId: run.id,
         toolCallId: 'live-call',
         sourceIds: [execution.id],
-        content: raw,
+        content: 'done\n',
       });
       await render();
       const pending = projected.find((model) => model.id === 'receipt')!;

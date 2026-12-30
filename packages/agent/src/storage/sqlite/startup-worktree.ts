@@ -302,7 +302,7 @@ function retainPreparedStartupAttachments(
 
 export function getStartupWorktree(db: SqliteOperations, input: StartupWorktreeScope) {
   db.identity(input.expectedStoreId);
-  if (!db.hasStartupWorktrees) return null;
+
   const row = db.row(
     'SELECT * FROM startup_worktree WHERE command_id=? AND subject_id=?',
     input.commandId,
@@ -320,7 +320,7 @@ function original(db: SqliteOperations, input: StartupWorktreeScope): StartupWor
 
 export function listStartupWorktrees(db: SqliteOperations, input: ListStartupWorktrees) {
   db.identity(input.expectedStoreId);
-  if (!db.hasStartupWorktrees) return [];
+
   const after = input.afterSeq ?? '0';
   const limit = input.limit ?? 200;
   if (!sequence(after) || !Number.isInteger(limit) || limit < 1 || limit > 512) invalid();

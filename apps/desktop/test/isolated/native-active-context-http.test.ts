@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { createAskUserExtension } from '@kite-ai/agent/ask-user';
 import { defineExtension } from '@kite-ai/agent/extensions';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
@@ -64,7 +63,33 @@ for (const deferTurnContext of [false, true]) {
         },
       ],
     });
-    const ask = createAskUserExtension();
+    // Measure a genuinely waiting Run. Native ask_user posts asynchronously.
+    const ask = defineExtension({
+      id: 'fixture.question',
+      version: '1',
+      apiMajor: 1,
+      tools: [
+        {
+          id: 'fixture.question',
+          version: '1',
+          model: { name: 'wait_for_choice' },
+          description: 'Wait for a choice before continuing',
+          inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+          async execute(_, context) {
+            const answer = await context.requestInput({
+              title: 'Continue?',
+              schema: {
+                type: 'object',
+                required: ['q1'],
+                additionalProperties: false,
+                properties: { q1: { type: 'string', enum: ['q1-o1', 'q1-o2'] } },
+              },
+            });
+            return { outcome: 'succeeded', content: JSON.stringify(answer) };
+          },
+        },
+      ],
+    });
     const model: ModelAdapter = {
       async *stream(request, { signal }) {
         requests.push(request);
@@ -89,10 +114,8 @@ for (const deferTurnContext of [false, true]) {
           yield {
             type: 'tool_call',
             id: 'ask',
-            name: 'ask_user',
-            arguments: JSON.stringify({
-              questions: [{ question: 'Continue?', options: ['Yes', 'No'] }],
-            }),
+            name: 'wait_for_choice',
+            arguments: '{}',
           };
           yield {
             type: 'finish',

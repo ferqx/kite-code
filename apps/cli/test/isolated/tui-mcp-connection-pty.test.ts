@@ -114,9 +114,9 @@ test('80x24 TUI explicitly requests cold connections and checks original warm/co
         },
       ];
       const result =
-        row.method === 'initialize'
+        row.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned-connection', version: '1' },
               capabilities: { tools: {} },
             }
@@ -131,7 +131,11 @@ test('80x24 TUI explicitly requests cold connections and checks original warm/co
           error: { code: -32601, message: 'owned_unexpected_rpc' },
         });
       }
-      return Response.json({ jsonrpc: '2.0', id: row.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: row.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   try {
@@ -246,22 +250,21 @@ test('80x24 TUI explicitly requests cold connections and checks original warm/co
     const selectedServerId = directory.items[0]!.id;
     facts.push({ stage: 'configured-source', serverId: selectedServerId });
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        mcp: [{ id: selectedServerId, enabled: true }],
-        modelId: 'forbidden',
-        models: [
-          {
-            id: 'forbidden',
-            provider: 'compatible',
-            model: 'forbidden',
+        agent: { mcp: { mode: 'selected', include: ['owned'] } },
+        providers: {
+          forbidden: {
+            type: 'openai-compatible',
             baseURL: `${model.url.href}v1`,
+            models: { forbidden: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );

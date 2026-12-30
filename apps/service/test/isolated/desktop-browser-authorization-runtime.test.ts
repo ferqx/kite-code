@@ -322,12 +322,6 @@ async function runScenario(options: Scenario) {
         snapshot: { nested: options.nested ?? false },
       };
     },
-    authorizationCheck: {
-      id: 'browser-policy-review',
-      version: '1',
-      modelId: 'check',
-      model: review,
-    },
   });
   try {
     await runtime.createWorkspace({

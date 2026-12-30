@@ -59,11 +59,10 @@ export interface WorkspaceRemoval {
   outcome: 'workspace_removed';
   stopConfirmed: false;
 }
-/** powershell-7 remains readable for historical host records; new bindings use powershell. */
-export type DesktopShellBackend = 'git-bash' | 'powershell' | 'powershell-7' | 'unavailable';
+export type DesktopShellBackend = 'git-bash' | 'powershell' | 'unavailable';
 /** Bind the current explicit preference, or request fresh automatic discovery before committing. */
 export type DesktopShellSelection = DesktopShellBackend | 'use-preference';
-/** auto is the legacy/default discovery sentinel, not a separate settings choice. */
+/** Request automatic discovery of the active shell. */
 export type DesktopShellPreference = 'auto' | Exclude<DesktopShellBackend, 'unavailable'>;
 
 export interface SessionRecord {
@@ -586,12 +585,6 @@ export interface MessageRecord extends MessageContent {
       reason?: string;
     }[];
   };
-  /** Read-only SQL proof linking presentation rows to one original human input. */
-  humanInput?: {
-    inputCommandId: string;
-    publicCommandId?: string;
-    duplicateOfMessageId?: string;
-  };
   /** Read-only proof from the original compression attempt or terminal Run. */
   compression?: {
     id: string;
@@ -792,7 +785,7 @@ export interface InputImage {
 export interface InputFileReference {
   name: string;
   uri: string;
-  /** Absent on legacy path-only inputs. The URI is display data, never access authority. */
+  /** The URI is display data. Only imported files carry a stored reference. */
   reference?: ArtifactReference & { scope: { kind: 'session'; id: string } };
 }
 

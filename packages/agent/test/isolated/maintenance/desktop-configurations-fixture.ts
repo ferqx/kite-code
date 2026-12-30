@@ -4,11 +4,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { selectProfile } from '../../../src/platform/profile';
-import { nodeWindowsAccess, retainLegacyDb6Fixture } from './assets-fixture';
+import { nodeWindowsAccess } from './assets-fixture';
 import { nodeCallerAssets } from './desktop-callers-fixture';
 
 const repository = fileURLToPath(new URL('../../../../../', import.meta.url));
-/** DB6 qualification retains all DB6 assets; only proven empty DB7 additions are removed after owner close. */
 export async function nodeConfigurationAssets(
   root: string,
   profile: { dataRoot: string; profile: string },
@@ -41,7 +40,7 @@ try {data=openPrivateData(input.profilePath,lease);
   const readSet={userEtag:'a'.repeat(64),workspaceEtag:null,explicitDigest:'b'.repeat(64),effectiveDigest:'c'.repeat(64)};
   const operation={provider:'compatible',protocol:'responses',connectionId:null,baseURL:'https://original.invalid/v1',modelNames:['Original-é-模型'],credential:'replace'};
   data.saveConfiguration({kind:'provider',input:{expectedStoreId:input.storeId,commandId:'provider-original',expectedReadSet:readSet,operation},state:{kind:'settings.providers.submission',commandId:'provider-original',storeId:input.storeId,observationId:1,operation,phase:'unknown',credentialState:'outcome_unknown',configurationState:'not_attempted'}});
-  const modelOperation={kind:'default',modelId:'original_model'};
+  const modelOperation={kind:'enabled',modelId:'original_model',enabled:true};
   data.saveConfiguration({kind:'model',input:{expectedStoreId:'historical_store',commandId:'model-original',expectedReadSet:readSet,operation:modelOperation},state:{kind:'settings.models.submission',commandId:'model-original',storeId:'historical_store',observationId:2,operation:modelOperation,scope:'user',phase:'unknown'}});
   data.rememberModelRoute(input.storeId,'original_session','original_model');
   data.rememberModelRoute(input.storeId,'other_session','other_model');
@@ -65,7 +64,7 @@ try {data=openPrivateData(input.profilePath,lease);
       naming: 'driver.js',
     });
     if (!built.success)
-      throw new AggregateError(built.logs, 'owned Node DB6 configuration fixture build');
+      throw new AggregateError(built.logs, 'owned Node DB15 configuration fixture build');
     writeFileSync(join(directory, 'package.json'), '{"type":"module"}', { mode: 0o600 });
   }
   const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -98,7 +97,6 @@ try {data=openPrivateData(input.profilePath,lease);
     new Response(child.stderr).text(),
   ]);
   if (exit !== 0) throw Error('owned_node_db6_configuration_failed:' + stderr);
-  retainLegacyDb6Fixture(profile);
   return JSON.parse(stdout) as {
     configurations: {
       kind: string;

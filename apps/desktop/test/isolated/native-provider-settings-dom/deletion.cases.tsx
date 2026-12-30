@@ -8,56 +8,46 @@ import type {
 import { facts, fixture, NativeProviderSettings, unknownDeletionFixture } from './fixture';
 
 export function registerDeletionTests() {
-  for (const impact of ['default', 'schedule', 'both'] as const) {
-    test(`Deletion shows a Toast after a native confirmation blocks a ${impact} reference`, async () => {
-      const f = fixture(),
-        state = structuredClone(facts),
-        calls: NativeRequest[] = [];
-      const connection = state.providers[2]!.connections[0]!;
-      connection.name = '生产服务';
-      connection.modelNames = ['model-a', 'model-b'];
-      connection.modelIds = ['private-model-a', 'private-model-b'];
-      if (impact !== 'schedule') connection.defaultModelIds = ['private-model-a'];
-      if (impact !== 'default') connection.scheduledTaskNames = ['每日报告', '每周总结'];
-      const bridge: NativeBridge = {
-        watch: () => () => {},
-        request: async (input) => {
-          calls.push(input);
-          if (input.method === 'settings.providers.remove.confirm') return f.requestRemoval();
-          return input.method === 'settings.providers.read' ? structuredClone(state) : null;
-        },
-      };
-      try {
-        await act(async () =>
-          f.root.render(
-            <NativeProviderSettings
-              panelHost={f.panelHost}
-              bridge={bridge}
-              generation={1}
-              submissions={[]}
-            />,
-          ),
-        );
-        const origin = f.button('删除 生产服务');
-        await f.click('删除 生产服务');
-        expect(f.toast()).toBeNull();
-        await f.decideRemoval(
-          true,
-          impact === 'schedule'
-            ? 'provider_scheduled_model_in_use'
-            : 'provider_default_model_in_use',
-        );
-        expect(f.toast()?.textContent).toContain(
-          impact === 'schedule' ? '仍有定时任务使用此连接' : '请先在配置文件中改用其他默认模型',
-        );
-        expect(calls.some((call) => call.method === 'settings.providers.save')).toBe(false);
-        expect(f.dom.window.document.activeElement).toBe(origin);
-        expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(2);
-      } finally {
-        await f.close();
-      }
-    });
-  }
+  test('Deletion shows a Toast after a native confirmation blocks a scheduled task reference', async () => {
+    const f = fixture(),
+      state = structuredClone(facts),
+      calls: NativeRequest[] = [];
+    const connection = state.providers[2]!.connections[0]!;
+    connection.name = '生产服务';
+    connection.modelNames = ['model-a', 'model-b'];
+    connection.modelIds = ['private-model-a', 'private-model-b'];
+    connection.scheduledTaskNames = ['每日报告', '每周总结'];
+    const bridge: NativeBridge = {
+      watch: () => () => {},
+      request: async (input) => {
+        calls.push(input);
+        if (input.method === 'settings.providers.remove.confirm') return f.requestRemoval();
+        return input.method === 'settings.providers.read' ? structuredClone(state) : null;
+      },
+    };
+    try {
+      await act(async () =>
+        f.root.render(
+          <NativeProviderSettings
+            panelHost={f.panelHost}
+            bridge={bridge}
+            generation={1}
+            submissions={[]}
+          />,
+        ),
+      );
+      const origin = f.button('删除 生产服务');
+      await f.click('删除 生产服务');
+      expect(f.toast()).toBeNull();
+      await f.decideRemoval(true, 'provider_scheduled_model_in_use');
+      expect(f.toast()?.textContent).toContain('仍有定时任务使用此连接');
+      expect(calls.some((call) => call.method === 'settings.providers.save')).toBe(false);
+      expect(f.dom.window.document.activeElement).toBe(origin);
+      expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  });
 
   test('Delete requires explicit confirmation, submits once without secret, refreshes list and focuses Add', async () => {
     const f = fixture(),
@@ -65,8 +55,7 @@ export function registerDeletionTests() {
       calls: NativeRequest[] = [];
     Object.assign(state.providers[2]!.connections[0]!, {
       name: '可删除服务',
-      defaultModelIds: ['model-a'],
-      roleModelIds: ['model-a'],
+
       scheduledTaskNames: ['每日报告'],
     });
     let release!: () => void;
@@ -502,14 +491,7 @@ export function registerDeletionTests() {
     }
   });
 
-  for (const changed of [
-    'name',
-    'protocol',
-    'models',
-    'modelIds',
-    'credential',
-    'default',
-  ] as const) {
+  for (const changed of ['name', 'protocol', 'models', 'modelIds', 'credential'] as const) {
     test(`A changed ${changed} snapshot blocks an initialized draft until explicit reopening`, async () => {
       const f = fixture(),
         state = structuredClone(facts),
@@ -541,7 +523,6 @@ export function registerDeletionTests() {
         if (changed === 'models') connection.modelNames = ['external-model'];
         if (changed === 'modelIds') connection.modelIds = ['external-model-id'];
         if (changed === 'credential') connection.hasCredential = false;
-        if (changed === 'default') connection.defaultModelIds = ['new-default-model-id'];
         await f.click('刷新提供商配置');
         expect(f.field('提供商名称').value).toBe('unsaved-label');
         expect(f.button('保存提供商配置').disabled).toBe(true);

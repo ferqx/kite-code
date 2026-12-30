@@ -91,12 +91,16 @@ export function nativeAskReplyRows(
   // execution identify this reply; the receiving Run never identifies its card.
   const recordedOrigin = reply.originRunId;
   const late = recordedOrigin !== undefined;
+  // A sealed Fork keeps the original answer command and execution but clears
+  // the receiving Run. Its verified origin is display-only, never a live card.
+  const receivingRun = message.originMessage
+    ? message.runId === null && message.originMessage.runId
+    : message.runId;
   if (
     late &&
     (typeof recordedOrigin !== 'string' ||
       !recordedOrigin ||
-      !message.runId ||
-      message.originMessage ||
+      !receivingRun ||
       !message.originCommandId ||
       message.sourceIds?.length !== 2 ||
       message.sourceIds[0] !== message.originCommandId ||

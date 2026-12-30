@@ -562,7 +562,6 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
             },
           },
           agent: {
-            model: 'lab:fixture',
             tools: {
               mode: 'selected',
               include: switching

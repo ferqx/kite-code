@@ -40,9 +40,9 @@ import {
   type RunBinding,
   type RuntimeLifecycleState,
   type RuntimeOptions,
+  rejectRetiredChecker,
   sealExtension,
   sealSources,
-  validateLegacyChecker,
 } from './contracts';
 import * as executeRunOps from './execute-run';
 import * as jobReportsOps from './job-reports';
@@ -152,6 +152,7 @@ export class AgentRuntime {
   readonly liveControlCommands = new Map<
     string,
     {
+      revocation: boolean;
       command: CommandRecord;
       ownerKey: string;
       controller: AbortController;
@@ -213,7 +214,7 @@ export class AgentRuntime {
       options.supportsExtensionInputs === true && !!options.resolveRunConfiguration;
     this.changeWaits = new ChangeWaits(options.store);
     this.controlObservation = new ControlObservation(options.store);
-    validateLegacyChecker(options.authorizationCheck);
+    rejectRetiredChecker(options);
     this.instanceId = options.instanceId ?? crypto.randomUUID();
     this.extensions = Object.freeze((options.extensions ?? []).map(sealExtension));
     const extensions = new Set<string>();
@@ -262,7 +263,7 @@ export class AgentRuntime {
           await release();
         };
       });
-      validateLegacyChecker(configuration.authorizationCheck);
+      rejectRetiredChecker(configuration);
       this.childConfigurations.set(configuration.id, {
         binding: {
           model: configuration.model,
@@ -1379,10 +1380,6 @@ export class AgentRuntime {
     return sessionsOps.publicAgentMailMessage.call(this, ...args);
   }
 
-  publicHumanInputMessage(...args: Parameters<typeof sessionsOps.publicHumanInputMessage>) {
-    return sessionsOps.publicHumanInputMessage.call(this, ...args);
-  }
-
   getChanges(...args: Parameters<typeof sessionsOps.getChanges>) {
     return sessionsOps.getChanges.call(this, ...args);
   }
@@ -1497,8 +1494,8 @@ export class AgentRuntime {
     return commandsOps.resolveInputImages.call(this, ...args);
   }
 
-  isLegacyInputProcessing(...args: Parameters<typeof commandsOps.isLegacyInputProcessing>) {
-    return commandsOps.isLegacyInputProcessing.call(this, ...args);
+  isRetiredInputProcessing(...args: Parameters<typeof commandsOps.isRetiredInputProcessing>) {
+    return commandsOps.isRetiredInputProcessing(...args);
   }
 
   submitCommand(...args: Parameters<typeof commandsOps.submitCommand>) {
@@ -1571,12 +1568,6 @@ export class AgentRuntime {
     return jobReportsOps.watchDeferredReport.call(this, ...args);
   }
 
-  transferContinuedReportBinding(
-    ...args: Parameters<typeof jobReportsOps.transferContinuedReportBinding>
-  ) {
-    return jobReportsOps.transferContinuedReportBinding.call(this, ...args);
-  }
-
   releaseReportBinding(...args: Parameters<typeof jobReportsOps.releaseReportBinding>) {
     return jobReportsOps.releaseReportBinding.call(this, ...args);
   }
@@ -1587,10 +1578,6 @@ export class AgentRuntime {
 
   carriedAgentMessageIds(...args: Parameters<typeof jobReportsOps.carriedAgentMessageIds>) {
     return jobReportsOps.carriedAgentMessageIds.call(this, ...args);
-  }
-
-  receiveLegacyReports(...args: Parameters<typeof jobReportsOps.receiveLegacyReports>) {
-    return jobReportsOps.receiveLegacyReports.call(this, ...args);
   }
 
   authorizeJobReport(...args: Parameters<typeof jobReportsOps.authorizeJobReport>) {

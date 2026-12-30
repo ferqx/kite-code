@@ -137,8 +137,8 @@ try {
   page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
   await page
-    .getByText(/owner_busy|restore_reconciliation_required/i)
-    .first()
+    .getByRole('alert')
+    .filter({ hasText: '启动所需的文件正在使用。请关闭占用它的程序后重试。' })
     .waitFor();
   eq(JSON.parse(await request('blocked-ui')).present, false);
   await bounded(app.close());
@@ -147,10 +147,7 @@ try {
   app = await launch(blockedApp!, 'journal');
   page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
-  await page
-    .getByText(/owner_busy|restore_reconciliation_required/i)
-    .first()
-    .waitFor();
+  await page.getByRole('alert').filter({ hasText: 'restore_reconciliation_required' }).waitFor();
   eq(JSON.parse(await request('blocked-ui')).present, false);
   await bounded(app.close());
   await request('clear-journal');

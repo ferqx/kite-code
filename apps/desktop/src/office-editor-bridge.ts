@@ -1,4 +1,4 @@
-/** Read-only legacy snapshots remain available for persisted exact draft references. */
+/** Exact snapshots for persisted draft references. */
 export type OfficeEditorSnapshot = {
   editorId: string;
   revision: number;

@@ -33,9 +33,6 @@ import { validateMessageEdit } from '../context-selection-operations';
 import { bindDesktopShell } from '../desktop-shell';
 import type { Database, Statement } from '../driver';
 import { restoreChildFields } from '../history-bodies';
-import { type HumanInputPage, humanInputDisplay } from '../human-input-display';
-import { recordHumanCommandRejection } from '../human-work-control';
-import { assertHumanRunHandoff } from '../human-work-handoff';
 import { admitInputFiles } from '../input-file-imports';
 import {
   assertFirstInputAdmission,
@@ -133,13 +130,13 @@ export class SqliteOperations {
   readonly db: Database;
   readonly readonly: boolean;
   readonly statements = new Set<Statement>();
+  private readonly requestQueries = new Map<
+    string,
+    Statement<Row, (string | number | bigint | null)[]>
+  >();
   readonly recoveryAudit: RecoveryAudit;
   readonly outputFileIndex: OutputFileIndex;
-  readonly factLookup: 'lookup_fact' | 'trajectory_fact_json';
-  readonly recordedEvents: 'recorded_event' | 'change_event';
-  readonly hasStartupWorktrees: boolean;
-  readonly hasTurnContextEstimates: boolean;
-  readonly hasPendingTurnContext: boolean;
+  readonly recordedEvents = 'recorded_event';
   readonly compactApprovalInputHistory: boolean;
   readonly compactDesktopHistory: boolean;
   readonly leanHistory: boolean;
@@ -155,28 +152,9 @@ export class SqliteOperations {
     this.compactDesktopHistory = compactDesktopHistory;
     this.leanHistory = leanHistory;
     this.compactApprovalInputHistory = compactApprovalInputHistory || compactDesktopHistory;
-    this.recordedEvents = this.row(
-      "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='recorded_event'",
-    )
-      ? 'recorded_event'
-      : 'change_event';
-    this.factLookup =
-      this.recordedEvents === 'recorded_event' &&
-      this.row("SELECT 1 FROM pragma_table_info('event_history') WHERE name='indexed_fact'")
-        ? 'lookup_fact'
-        : 'trajectory_fact_json';
-    this.hasStartupWorktrees = !!this.row(
-      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='startup_worktree'",
-    );
-    this.hasTurnContextEstimates = !!this.row(
-      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_context_estimate'",
-    );
-    this.hasPendingTurnContext = !!this.row(
-      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pending_turn_context'",
-    );
     this.recoveryAudit = new RecoveryAudit(this);
     this.outputFileIndex = new OutputFileIndex(this);
-    if (!readOnly && this.recoveryAudit.available) this.tx(() => retireCancelledJobApprovals(this));
+    if (!readOnly) this.tx(() => retireCancelledJobApprovals(this));
     this.outputFileIndex.initialize();
   }
   sqlDurationMs = 0;
@@ -257,6 +235,7 @@ export class SqliteOperations {
   }
   /** Worker operations return materialized values; no native statement crosses an ACK. */
   releaseStatements(): void {
+    this.requestQueries.clear();
     for (const statement of this.statements) {
       statement.finalize();
       this.statements.delete(statement);
@@ -325,17 +304,24 @@ export class SqliteOperations {
       },
     });
   }
-  row(sql: string, ...args: (string | number | bigint | null)[]): Row | null {
-    // Operation-owned statements are finalized before ACK; do not cache finalized wrappers.
+  private readStatement(sql: string) {
+    // Only materialized reads share a prepared statement, and only until
+    // the worker releases the current operation's statements before ACK.
+    const prepared = this.requestQueries.get(sql);
+    if (prepared) return prepared;
     const query = this.db.prepare<Row, (string | number | bigint | null)[]>(sql);
     (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
+    if (this.requestId !== undefined) this.requestQueries.set(sql, query);
+    return query;
+  }
+  row(sql: string, ...args: (string | number | bigint | null)[]): Row | null {
+    const query = this.readStatement(sql);
     const row = query.get(...args);
     if (row) restoreRequests(this.db, row);
     return row && restoreChildFields(this.db, row);
   }
   rows(sql: string, ...args: (string | number | bigint | null)[]): Row[] {
-    const query = this.db.prepare<Row, (string | number | bigint | null)[]>(sql);
-    (query as typeof query & { safeIntegers(value: boolean): typeof query }).safeIntegers(true);
+    const query = this.readStatement(sql);
     return this.restoreRows(query.all(...args));
   }
   private restoreRows(rows: Row[]) {
@@ -458,8 +444,7 @@ export class SqliteOperations {
       }
     }
     if (!start) return null;
-    if (start.kind === 'job.report' || start.kind === 'job.report.continue')
-      return childReportCarrier(this, start);
+    if (start.kind === 'job.report') return childReportCarrier(this, start);
     if (start.agent_carrier_execution_id !== null && start.agent_carrier_execution_id !== undefined)
       return this.row(
         'SELECT * FROM execution WHERE id=? AND child_session_id=?',
@@ -662,12 +647,12 @@ export class SqliteOperations {
     const full = sessionLogEnvelope(this, session, object, type, payload);
 
     const { occurredAt } = full;
-    const separate = this.compactDesktopHistory && this.recordedEvents === 'recorded_event';
+    const separate = this.compactDesktopHistory;
     const links = new Map<string, number>();
     const fact = encodeTrajectoryFact(
       recordTrajectoryFact(this, session, object, type, occurredAt, verification),
       this.compactDesktopHistory,
-      { db: this.db, links, indexed: separate && this.factLookup === 'lookup_fact' },
+      { db: this.db, links, indexed: separate },
     );
     this.run(
       'INSERT INTO change_event(cursor,scope_session_id,object_id,revision,type,payload_json,trajectory_fact_json) SELECT last_change_cursor,?,?,0,?,?,? FROM storage_meta WHERE singleton=1',
@@ -977,8 +962,9 @@ export class SqliteOperations {
     const modelId = manifest.modelId;
     const snapshot = manifest.snapshot;
     if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null;
-    const original =
-      snapshot.kind === 'human_input_processing' ? snapshot.originalConfiguration : snapshot;
+    if (snapshot.kind === 'human_input_processing')
+      throw new AgentError('input_processing_removed');
+    const original = snapshot;
     if (
       !original ||
       typeof original !== 'object' ||
@@ -1038,10 +1024,7 @@ export class SqliteOperations {
     return {
       modelId,
       ...(tools.length ? { tools } : {}),
-      snapshot:
-        snapshot.kind === 'human_input_processing'
-          ? { kind: 'human_input_processing', originalConfiguration: projected }
-          : projected,
+      snapshot: projected,
     };
   }
   executionState(row: Row, projectedResult?: Json): SessionStateExecution {
@@ -1189,10 +1172,9 @@ export class SqliteOperations {
         row.context_selection_id === null ? null : String(row.context_selection_id),
     };
   }
-  message(row: Row, inputPage?: HumanInputPage): MessageRecord {
+  message(row: Row): MessageRecord {
     const source = parse(row.source_json) as Record<string, Json>;
     const compression = compressionDisplay(this, row, source);
-    const humanInput = humanInputDisplay(this, row, source, inputPage);
     const answerDeliveryKind = questionDeliveryKind(this, row, source);
     const content = String(source.content ?? '');
 
@@ -1222,7 +1204,6 @@ export class SqliteOperations {
       ...(source.images ? { images: source.images as unknown as MessageRecord['images'] } : {}),
       ...(source.files ? { files: source.files as unknown as MessageRecord['files'] } : {}),
       ...(compression ? { compression } : {}),
-      ...(humanInput ? { humanInput } : {}),
       ...(answerDeliveryKind ? { answerDeliveryKind } : {}),
       ...(['content', 'reasoning', 'tool_calls'].includes(String(source.firstOutput))
         ? { firstOutput: source.firstOutput as MessageRecord['firstOutput'] }
@@ -1418,15 +1399,9 @@ export class SqliteOperations {
       }
     }
     if (input.status === 'completed') {
-      const handoffInputId = input.inputHandoffCommandId
-        ? assertHumanRunHandoff(this, {
-            expectedStoreId: input.expectedStoreId,
-            owner: input.owner,
-            runId: input.runId,
-            inputHandoffCommandId: input.inputHandoffCommandId,
-          })
-        : undefined;
-      assertInputBoundary(this, String(input.runId), handoffInputId);
+      if (Object.hasOwn(input, 'inputHandoffCommandId'))
+        throw new AgentError('input_processing_removed');
+      assertInputBoundary(this, String(input.runId));
       if (hasOutstandingAsyncQuestion(this, input.expectedStoreId, input.runId))
         throw new AgentError('input_pending');
       this.active(input.owner, String(run.origin_command_id), input.runId);
@@ -1545,14 +1520,12 @@ export class SqliteOperations {
     const inputBinding = validateInputAdmission(this, input, false, beforeRun);
     if (input.request.kind === 'input.steer' && input.request.queuedInputCommandId) {
       const targetId = input.request.queuedInputCommandId;
-      const target = this.row('SELECT * FROM command WHERE id=?', targetId)!;
       this.run(
         "UPDATE command SET status='rejected',cancelled=1,cancel_requested_at=?,receipt_json=? WHERE id=?",
         Date.now(),
         canonicalJson({ outcome: 'steered_before_apply', steerCommandId: input.commandId }),
         targetId,
       );
-      recordHumanCommandRejection(this, target, 'steered_before_apply', false);
       this.event(input.sessionId, targetId, 'input.withdrawn');
     }
     closeReconciledHistory(this, input);
@@ -1619,7 +1592,7 @@ export class SqliteOperations {
     status: string,
     receipt: Json,
   ): void {
-    if (this.hasStartupWorktrees) {
+    {
       const startup = this.row(
         'SELECT session_id,subject_id,origin_store_id,state FROM startup_worktree WHERE command_id=?',
         input.commandId,

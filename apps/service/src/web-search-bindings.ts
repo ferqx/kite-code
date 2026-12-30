@@ -310,11 +310,9 @@ export function createSearchBindings(
       nativeAllowed: boolean;
       modelFetch?: typeof fetch;
     }) {
-      // An old manifest had no search permission. A frozen off route persists across restarts.
-      if (input.restore && (!input.restore.route || input.restore.route.kind === 'none'))
-        return {
-          route: input.restore.route ?? { kind: 'none' as const, reason: 'disabled' as const },
-        };
+      if (input.restore && !input.restore.route)
+        throw new AgentError('recovery_configuration_unavailable');
+      if (input.restore?.route?.kind === 'none') return { route: input.restore.route };
       const frozen = input.restore?.route;
       const original = frozen ?? input.parent ?? undefined;
       // A recovery already owns an exact route. Revalidate that provider and its complete digest below.

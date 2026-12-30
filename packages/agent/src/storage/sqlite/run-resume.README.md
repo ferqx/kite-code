@@ -69,9 +69,9 @@ Host 在父 Loop 重入前把全部原操作登记到同一 operation 目录，�
 
 有Artifact宿主的新Model在原 `decision_source_json` 封存version3 continuation：原Run/selection、[完整来源请求增量链](../../source-request-journal.ts)的准确链头和同工具相同参数失败streak。每批只发布首次出现的完整输入，后续Model/摘要/重试不重复保存累计输入；压缩不清除早期请求。恢复按原顺序完整核链的Artifact metadata/hash/size、Store/Session/subject/Workspace/Run、重复输入与无环关系；可信Model封存链头不由Provider opaque continuation或扩展Artifact提供。热Model共享Core冻结值，host每次capture得到独立输入副本；现行captureBatch仍保一个完整准确集合，不承诺常量RSS。
 
-版本2的原完整inline集合和准确派发失败分类仍可读；版本1按旧规则计数，恢复时保来源请求并从原历史派发事实重建streak，不直接沿用或清零。具备Artifact时旧集合迁入首个增量节点，无Artifact的Core继续v2小型checkpoint。sourceBody仍承担大来源正文传输，预览不复制checkpoint。当前Model的Tool批次按声明顺序结算一次，恢复保留原失败序列但不恢复五次失败硬停规则；真实失败与未知回执继续交给普通 Loop 解释；缺continuation的旧记录继续完整历史重建，未知版本/范围拒绝。[增量回归](../../../test/isolated/context/source-request-journal.test.ts)与原SIGKILL回归分别核保存增长、完整捕获和准确恢复。
+内联来源集合使用版本 2，增量归档使用版本 3。两者都保留原失败计数。旧格式拒绝恢复。
 
-新封存额外保存本次来源组装的历史上界。接续准确 Model 时，只按上界、封存请求的目录范围和 Skill 身份恢复原来源，继续核对当前可用内容及原摘要。没有该上界的旧封存用完整原请求及原来源身份确定范围。原决策之后已完成的读取从下一次新业务决策开始纳入，保留原 Tool 回执和先后顺序。
+新封存额外保存本次来源组装的历史上界。接续准确 Model 时，只按上界、封存请求的目录范围和 Skill 身份恢复原来源，继续核对当前可用内容及原摘要。缺少上界的封存请求拒绝继续执行。原决策之后已完成的读取从下一次新业务决策开始纳入，保留原 Tool 回执和先后顺序。
 
 原 Model 已成功并产生待处理的内置 Skill 读取时，Core 核原 Tool 注册、Run 配置和能力后接续原调用。知识适配器按目标来源核验读取，同批其他待派发 Tool 在实际派发时复核原决策的来源。当批次含已经派发的可接续 Tool 时，先完整核验原检查点。已完成调用沿用原回执。[冷恢复回归](../../../test/isolated/recovery/source-discovery-resume.test.ts)核对项目指令更新后原 Skill 继续读取，同批旧文件写入保持未派发。
 

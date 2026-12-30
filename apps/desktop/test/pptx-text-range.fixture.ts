@@ -107,20 +107,21 @@ export async function checkTextRange(
   await o.host.executeJavaScript(
     `document.querySelector('iframe').style.width=${JSON.stringify(previousWidth)}`,
   );
+  await waitFor(`innerWidth===${Number.parseInt(previousWidth, 10)}`);
   await ready();
   const choose = dialog.showSaveDialog;
-  let cancelled = false;
+  const cancelled = Promise.withResolvers<boolean>();
   try {
     dialog.showSaveDialog = async () => {
-      cancelled = true;
+      cancelled.resolve(true);
       return { canceled: true, filePath: '' };
     };
     await action('save-options');
     await action('save-as');
+    assert.ok(await cancelled.promise);
     await waitFor(
       "!document.querySelector('.deck-tools').inert && document.querySelector('.deck-copy[data-dirty] .deck-save-caption')?.textContent==='保存'",
     );
-    assert.ok(cancelled);
     assert.deepEqual(await readFile(original), sourceBytes);
   } finally {
     dialog.showSaveDialog = choose;

@@ -17,6 +17,7 @@ import {
   mcpSnapshotLabel,
   nativeShellApplicationName,
   nativeShellJobMatches,
+  needsToolInput,
 } from './tool-messages-bridge';
 import {
   nativeComputerDescription,
@@ -47,9 +48,6 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   },
   get visualize() {
     return [['1'], displayText('activity', 'visualDesign')] as const;
-  },
-  get 'files.reinspect_images'() {
-    return [['1'], displayText('activity', 'reviewImage')] as const;
   },
   get 'shell.launch'() {
     return [['1'], displayText('activity', 'startBackgroundShell')] as const;
@@ -190,9 +188,6 @@ const failureTitles: Readonly<Record<string, string>> = {
   },
   get visualize() {
     return displayText('activity', 'couldNotCreateVisualization');
-  },
-  get 'files.reinspect_images'() {
-    return displayText('activity', 'couldNotReviewImage');
   },
   get 'git.worktree'() {
     return displayText('activity', 'couldNotPerformWorktreeAction');
@@ -361,9 +356,6 @@ const operationFailureTitles: Readonly<Record<string, string>> = {
   },
   get 'browser.structured.wait:timeout'() {
     return displayText('activity', 'timedOutWaitingForPageState');
-  },
-  get 'files.reinspect_images:list'() {
-    return displayText('activity', 'couldNotRetrieveImageSource');
   },
 };
 
@@ -549,7 +541,6 @@ export function desktopToolPresentation(
             'files.edit': 'edit_file',
             'files.view_images': 'view_images',
             'image.generate': 'generate_image',
-            'files.reinspect_images': 'reinspect_images',
             'shell.execute': 'shell_execute',
             'task.spawn': 'spawn_agent',
             'task.follow_up': 'follow_up_agent',
@@ -1012,8 +1003,6 @@ export function desktopToolMessage(
       | 'fileCreated'
       | 'planWriteFile'
       | 'images'
-      | 'reinspectedImages'
-      | 'imageSourcesListed'
       | 'agentMessageAccepted'
       | 'agentMessageRecipient'
       | 'agentDispatchAcceptanceUnknown'
@@ -1027,7 +1016,6 @@ export function desktopToolMessage(
       | 'computerScript'
       | 'shellInput'
       | 'shellDisplay'
-      | 'shellOutputLimit'
       | 'shellOutputReceipt'
       | 'shellResultVerified'
       | 'shellSession'
@@ -1046,6 +1034,7 @@ export function desktopToolMessage(
   text: string,
 ): DesktopMessage {
   const shell = desktopShell(fact, text);
+  const presentation = desktopToolPresentation(fact);
   const worktreeIssue = desktopWorktreeFailure(fact);
   const worktreeSummary = desktopWorktreeSummary(fact);
   const suppressRawWorktree =
@@ -1056,6 +1045,11 @@ export function desktopToolMessage(
   const knownDefinition = nativeKnownToolAction(fact.definitionId)?.[0].includes(
     fact.definitionVersion,
   );
+  const unavailable =
+    fact.definitionVersion === 'unavailable' &&
+    fact.status === 'failed' &&
+    fact.authorization?.dispatched !== true &&
+    text === 'tool_not_available';
   const failureTitle =
     (knownDefinition &&
       (operationFailureTitles[`${fact.definitionId}:${fact.failureOperation}`] ??
@@ -1132,6 +1126,22 @@ export function desktopToolMessage(
     : fact.definitionId === 'mcp.tools.search' && fact.definitionVersion === '1'
       ? fact.mcpSearch
       : undefined;
+  const target =
+    hiddenMcpTargets.has(fact.definitionId) || agentControl || unavailable
+      ? undefined
+      : fact.definitionId === 'task.message' && fact.definitionVersion === '1'
+        ? fact.status === 'failed'
+          ? (fact.agentMessageRecipient ??
+            (fact.target === 'parent' ? displayText('activity', 'mainAgent') : fact.target))
+          : undefined
+        : (fact.target ??
+          (fact.status === 'failed' && mcpTool
+            ? fact.authorization?.dispatched === false
+              ? undefined
+              : fact.label
+            : fact.status === 'failed' && !knownDefinition
+              ? fact.definitionId
+              : undefined));
   return {
     id,
     role: 'tool',
@@ -1148,13 +1158,15 @@ export function desktopToolMessage(
       fact.mcpLogin ||
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
-        : (searchError ??
-          worktreeSummary ??
-          waitText ??
-          (suppressRawWorktree ||
-          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)))
-            ? ''
-            : text)),
+        : unavailable
+          ? displayText('activity', 'toolUnavailable')
+          : (searchError ??
+            worktreeSummary ??
+            waitText ??
+            (suppressRawWorktree ||
+            (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)))
+              ? ''
+              : text)),
     ...(waitText ? { agentWait: true as const } : {}),
     ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
     ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),
@@ -1163,7 +1175,7 @@ export function desktopToolMessage(
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchAppliedMember ? { fileEditBatchAppliedMember: true } : {}),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
-    ...desktopToolPresentation(fact),
+    ...presentation,
     ...(fact.definitionId === 'computer.execute' &&
     fact.definitionVersion === '1' &&
     fact.target &&
@@ -1180,22 +1192,7 @@ export function desktopToolMessage(
     !verifiedNativeAgentUnstartedSpawn(fact)
       ? { failureTitle }
       : {}),
-    target:
-      hiddenMcpTargets.has(fact.definitionId) || agentControl
-        ? undefined
-        : fact.definitionId === 'task.message' && fact.definitionVersion === '1'
-          ? fact.status === 'failed'
-            ? (fact.agentMessageRecipient ??
-              (fact.target === 'parent' ? displayText('activity', 'mainAgent') : fact.target))
-            : undefined
-          : (fact.target ??
-            (fact.status === 'failed' && mcpTool
-              ? fact.authorization?.dispatched === false
-                ? undefined
-                : fact.label
-              : fact.status === 'failed' && !knownDefinition
-                ? fact.definitionId
-                : undefined)),
+    target: !knownDefinition && target === presentation.title ? undefined : target,
     ...(shell ? { shell } : {}),
     ...(worktreeIssue ? { toolResult: { ok: false, stderr: worktreeIssue } } : {}),
     ...(fact.ask ? { ask: fact.ask } : {}),
@@ -1204,9 +1201,7 @@ export function desktopToolMessage(
     ...(fact.status === 'succeeded' &&
     (fact.definitionId === 'files.view_images' || fact.definitionId === 'image.generate')
       ? { toolImageCount: fact.images?.length ?? 0 }
-      : fact.status === 'succeeded' && fact.definitionId === 'files.reinspect_images'
-        ? { toolImageCount: fact.reinspectedImages, imageSourcesListed: fact.imageSourcesListed }
-        : {}),
+      : {}),
     ...(fact.status === 'failed' && fact.decisionRefresh
       ? { decisionRefresh: fact.decisionRefresh }
       : {}),
@@ -1366,7 +1361,13 @@ export function liveToolMessages(
   observedExecutions?: readonly NativeToolExecution[],
 ): { message: DesktopMessage; execution: NativeToolExecution & Pick<Execution, 'toolInput'> }[] {
   if (!selection) return [];
-  const runIds = new Set(selection.runs.filter((run) => run.isActive).map((run) => run.id));
+  const runs = new Map(
+    selection.runs
+      .filter(
+        (run) => run.originStoreId === selection.storeId && run.sessionId === selection.session.id,
+      )
+      .map((run) => [run.id, run]),
+  );
   const reviewedShellJobs = new Map<string, NativeToolExecution | undefined>();
   for (const job of observedExecutions ?? selection.executions) {
     const parent = job.parentExecutionId;
@@ -1407,7 +1408,7 @@ export function liveToolMessages(
         execution.originStoreId === selection.storeId &&
         execution.sessionId === selection.session.id &&
         !!execution.runId &&
-        runIds.has(execution.runId) &&
+        needsToolInput(runs.get(execution.runId), execution) &&
         !results.has(JSON.stringify([execution.id, execution.runId])),
     )
     .map((execution) => {
@@ -1421,13 +1422,7 @@ export function liveToolMessages(
           fact.inputSource.sessionId === selection.session.id &&
           fact.inputSource.runId === execution.runId,
       );
-      const run = selection.runs.find(
-        (run) =>
-          run.id === execution.runId &&
-          run.isActive &&
-          run.originStoreId === selection.storeId &&
-          run.sessionId === selection.session.id,
-      );
+      const run = runs.get(execution.runId!);
       const cards =
         selection.interactions?.filter(
           (card) =>

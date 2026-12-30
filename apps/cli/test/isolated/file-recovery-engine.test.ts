@@ -6,6 +6,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { createFileRecoveryPort } from '../../host/file-recovery';
 import { openFileRecoveryJournal } from '../../host/file-recovery-intents';
@@ -41,7 +42,6 @@ test('actual default file recovery engine seals both legs before POST and cold l
         },
       },
       agent: {
-        model: 'fixed:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
     }),
@@ -90,6 +90,7 @@ test('actual default file recovery engine seals both legs before POST and cold l
       ifRevision: trust.revision,
     });
     await client.startRun('s', {
+      modelId: routeId('fixed', 'fixed'),
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',

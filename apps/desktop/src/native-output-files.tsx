@@ -1222,7 +1222,7 @@ function outputTargetKey(file: OutputFileTarget) {
     file.sessionId,
     file.fileId,
     file.locator.kind,
-    file.locator.kind === 'legacy-operation' ? file.locator.executionId : file.locator.key,
+    file.locator.key,
   ]);
 }
 function outputPageMatches(

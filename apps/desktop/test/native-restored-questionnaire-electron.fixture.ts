@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
 import type { Execution, Message } from '@kite-ai/client';
 import { _electron } from 'playwright';
+import { askUserReply } from '../../../tests/fixtures/ask-user-reply';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
@@ -18,6 +19,8 @@ const [launcher, home, control, originalStoreId, serviceRuntime, serviceEntry] =
   ) as [string, string, string, string, string, string],
   facts = (await (await fetch(`${control}/facts`)).json()) as {
     content: string;
+    awaiting: string;
+    firstSaved: string;
     questions: { question: string }[];
     answers: { q1: string; q2: string };
   };
@@ -119,6 +122,15 @@ async function history(
   expectedStoreId: string,
   upperSeq?: string,
 ) {
+  // Main owns a single history read lane. Do not replace the renderer's
+  // initial read with the audit request while the cold view is still loading.
+  await page
+    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
+    .waitFor();
+  const selection = (await state(page)).selection!;
+  assert.equal(selection.session.id, sessionId);
+  assert.equal(selection.storeId, expectedStoreId);
+  upperSeq ??= selection.session.nextSeq;
   return page.evaluate(
     async ({ expectedStoreId, sessionId, upperSeq }) => {
       const result = await window.kiteNative!.request({
@@ -142,27 +154,69 @@ async function openTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
-async function receipt(page: import('playwright').Page, original: Message) {
-  const process = page.getByRole('button', { name: /展开本轮处理过程/ });
-  if (await process.count()) await process.click();
+type Publication = { questionId: string; interactionId: string };
+type SavedRecord = { id: string; answer: string; body: string[] };
+
+async function receipt(page: import('playwright').Page, original: Message, messages: Message[]) {
+  const turn = page.locator('.conversation-trace-turn').filter({
+    has: page.getByText(facts.awaiting, { exact: true }),
+  });
+  const toggle = turn
+    .locator('button.agent-turn-summary')
+    .and(page.locator('.conversation-cache-entry:not([aria-disabled]):not([aria-busy]) button'));
+  await toggle.waitFor();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await turn.locator('.agent-turn-content').waitFor();
   for (const group of await page.locator('.tool-activity-aggregate > .tool-activity-summary').all())
     if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
   const row = page.getByRole('article', { name: '询问了用户 · 成功', exact: true });
   await row.waitFor();
-  const summary = row.locator('.tool-activity-summary');
-  if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
-  await row.locator('.tool-ask-text').first().waitFor();
-  assert.deepEqual(
-    await row.locator('.tool-ask-text').allTextContents(),
-    facts.questions.map(
-      (question, index) => `${question.question}：${facts.answers[index === 0 ? 'q1' : 'q2']}`,
-    ),
-  );
+  assert.equal(await row.count(), 1);
+  const publication = JSON.parse(original.content) as { status: string; questions: Publication[] };
+  assert.deepEqual(publication, {
+    status: 'pending',
+    questions: [
+      { questionId: 'q1', interactionId: publication.questions[0]!.interactionId },
+      { questionId: 'q2', interactionId: publication.questions[1]!.interactionId },
+    ],
+  });
+  assert.notEqual(publication.questions[0]!.interactionId, publication.questions[1]!.interactionId);
+  const replies = messages.filter((message) => message.inputKind === 'interaction.answer');
+  assert.equal(replies.length, 2);
+  for (const [index, reply] of replies.entries()) {
+    const { questionId, interactionId } = publication.questions[index]!;
+    const question = facts.questions[index]!.question;
+    const answer = index === 0 ? facts.answers.q1 : facts.answers.q2;
+    assert.equal(reply.role, 'user');
+    assert.equal(reply.status, 'complete');
+    assert.ok(reply.originCommandId);
+    assert.deepEqual(reply.sourceIds, [reply.originCommandId, original.sourceIds![0]]);
+    assert.deepEqual(askUserReply(reply.content), {
+      kind: 'ask_user.reply',
+      originRunId: original.runId,
+      interactionId,
+      status: 'answered',
+      questions: [{ questionId, question, answer: index === 0 ? answer : { text: answer } }],
+    });
+    const body = page
+      .locator('[data-message-id]')
+      .and(page.locator('.message.user'))
+      .filter({
+        has: page.getByText(question, { exact: true }),
+      });
+    await body.waitFor();
+    assert.equal(await body.count(), 1);
+    assert.deepEqual(await body.locator('.grid.gap-3 > div > div').allTextContents(), [
+      question,
+      answer,
+    ]);
+    assert.ok(!(await body.innerText()).includes(interactionId));
+  }
   assert.equal(await page.getByRole('form', { name: '问题表单' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '跳过', exact: true }).count(), 0);
-  assert.deepEqual(JSON.parse(original.content).answers, facts.answers);
-  assert.equal(await count(), 2);
+  assert.equal(await count(), 4);
+  return publication.questions;
 }
 async function originalExecution(original: Message) {
   const executions = (await app!.evaluate('globalThis.__restoredAudit.executions')) as Execution[];
@@ -180,46 +234,64 @@ async function originalExecution(original: Message) {
   assert.equal(result.content, original.content);
   return execution.id;
 }
+
+async function assertSealedReads(sourceRunIds: ReadonlySet<string>) {
+  await assertNoReplay(app!, forkId);
+  const requests = await restoredRequests(app!);
+  const forkSelection = requests.findIndex(({ path }) =>
+    path.startsWith(`/v1/sessions/${forkId}/`),
+  );
+  assert.ok(forkSelection >= 0);
+  for (const [index, { method, path }] of requests.entries()) {
+    if (!path.startsWith('/v1/runs/')) continue;
+    // A cold window may reselect the source before the explicit Fork click.
+    assert.ok(index < forkSelection);
+    assert.equal(method, 'GET');
+    assert.ok(sourceRunIds.has(path.slice('/v1/runs/'.length)));
+    assert.ok(requests.slice(0, index).some(({ path }) => path === '/v1/sessions/s/state'));
+  }
+}
 async function records(
   page: import('playwright').Page,
-  expected?: { id: string; answer: string; body: string[] },
+  publication: Publication[],
+  expected?: SavedRecord[],
   sealed = false,
 ) {
   await openTools(page);
   const details = page.locator('details[data-interaction-history]');
   if ((await details.getAttribute('open')) === null) await details.locator('> summary').click();
   const panel = page.getByRole('region', { name: '交互记录', exact: true });
-  await panel.getByText(`已完整读取 ${sealed ? 0 : 1} 项交互记录。`, { exact: true }).waitFor();
-  const cards = panel.locator('[data-interaction-id]');
-  assert.equal(await cards.count(), sealed ? 0 : 1);
-  let saved: { id: string; answer: string; body: string[] } | undefined;
+  const expectedCount = sealed ? 0 : publication.length;
+  await panel.getByText(`已完整读取 ${expectedCount} 项交互记录。`, { exact: true }).waitFor();
+  assert.equal(await panel.locator('[data-interaction-id]').count(), expectedCount);
+  const records: SavedRecord[] = [];
   if (!sealed) {
-    const card = cards.first();
-    await card.locator('> summary').click();
-    const answer = (await card.locator('[data-saved-answer]').textContent())!;
-    saved = {
-      id: (await card.getAttribute('data-interaction-id'))!,
-      answer,
-      body: await card.locator('pre').allTextContents(),
-    };
-    assert.deepEqual(JSON.parse(answer), {
-      kind: 'question',
-      answers: { q1: 'q1-o1', q2: { text: facts.answers.q2 } },
-    });
-    for (const question of facts.questions)
-      assert.ok(saved.body.some((text) => text.includes(question.question)));
-    await card.getByText('本次执行已接收该回答；这不表示执行成功。', { exact: true }).waitFor();
-    if (expected) {
-      assert.deepEqual(saved, expected);
-      await card.getByText('恢复历史，只读。', { exact: true }).waitFor();
+    for (const [index, item] of publication.entries()) {
+      const card = panel.locator(`[data-interaction-id="${item.interactionId}"]`);
+      await card.locator('> summary').click();
+      const answer = (await card.locator('[data-saved-answer]').textContent())!;
+      const saved = {
+        id: (await card.getAttribute('data-interaction-id'))!,
+        answer,
+        body: await card.locator('pre').allTextContents(),
+      };
+      assert.deepEqual(JSON.parse(answer), {
+        kind: 'question',
+        answers: index === 0 ? { q1: 'q1-o1' } : { q2: { text: facts.answers.q2 } },
+      });
+      assert.ok(saved.body.some((text) => text.includes(facts.questions[index]!.question)));
+      await card.getByText('本次执行已接收该回答；这不表示执行成功。', { exact: true }).waitFor();
+      if (expected) await card.getByText('恢复历史，只读。', { exact: true }).waitFor();
+      assert.equal(await card.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
+      for (const button of await card.getByRole('button').all())
+        assert.equal(await button.isDisabled(), true);
+      records.push(saved);
     }
-    assert.equal(await card.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
-    for (const button of await card.getByRole('button').all())
-      assert.equal(await button.isDisabled(), true);
+    if (expected) assert.deepEqual(records, expected);
   }
   await details.locator('> summary').click();
   await panel.waitFor({ state: 'detached' });
-  return saved;
+  return records;
 }
 async function close() {
   const pid = servicePid!;
@@ -309,41 +381,58 @@ try {
     .fill('沿原 PC 问卷填写并保存回答');
   await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
-  await page.getByRole('form', { name: '问题表单' }).waitFor();
-  await page.getByRole('radio', { name: `${facts.answers.q1}（推荐）`, exact: true }).check();
-  await page.getByRole('button', { name: '下一题', exact: true }).click();
-  await page
-    .getByRole('navigation', { name: '题目导航' })
-    .getByText('2/2', { exact: true })
-    .waitFor();
-  await page.getByRole('radio', { name: '自定义输入', exact: true }).check();
-  await page.getByRole('textbox', { name: '自定义输入', exact: true }).fill(facts.answers.q2);
-  assert.equal(
-    await page.getByRole('textbox', { name: '自定义输入', exact: true }).inputValue(),
-    facts.answers.q2,
-  );
-  await page.getByRole('button', { name: '提交回答', exact: true }).click();
-  await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
-  await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-  // The history feed can paint the final reply before Main's selected View reaches that Run.
-  const sourceView = (
-    await selectedState(page, 'Source questions', (selection) => {
-      const [run] = selection.runs;
-      return (
+  const form = page.getByRole('form', { name: '问题表单' });
+  await form.waitFor();
+  const progress = page.getByRole('navigation', { name: '题目导航' });
+  await progress.getByText('1/2', { exact: true }).waitFor();
+  const settled = async (runCount: number, pendingCount: number, content: string) => {
+    await page.locator('.agent-turn-final').getByText(content, { exact: true }).waitFor();
+    const current = await selectedState(
+      page,
+      'Source questions',
+      (selection) =>
         selection.storeId === originalStoreId &&
         selection.session.id === 's' &&
         !selection.permissionUnavailable &&
-        selection.runs.length === 1 &&
-        run?.originStoreId === originalStoreId &&
-        run.sessionId === 's' &&
-        !run.isActive &&
-        run.status === 'completed'
-      );
-    })
-  ).selection!;
-  const sourceRun = sourceView.runs[0]!;
+        selection.runs.length === runCount &&
+        selection.runs.every(
+          (run) =>
+            run.originStoreId === originalStoreId &&
+            run.sessionId === 's' &&
+            !run.isActive &&
+            run.status === 'completed' &&
+            run.finishedAt !== null,
+        ) &&
+        selection.interactions.filter((card) => card.state === 'pending').length === pendingCount,
+    );
+    return current.selection!;
+  };
+  const initial = await settled(1, 2, facts.awaiting);
+  const sourceRun = initial.runs[0]!;
   const sourceRunId = sourceRun.id;
-  assert.ok(sourceRun.finishedAt !== null);
+  const cards = initial.interactions.filter((card) => card.state === 'pending');
+  assert.equal(cards.length, 2);
+  assert.equal(await count(), 2);
+  for (const card of cards) {
+    assert.equal(card.definitionId, 'ask_user');
+    assert.equal(card.runId, sourceRunId);
+    assert.equal(card.executionId, cards[0]!.executionId);
+    assert.equal(card.originStoreId, originalStoreId);
+    assert.equal(card.answer, null);
+  }
+  await form.getByText(facts.questions[0]!.question, { exact: true }).waitFor();
+  await form.getByRole('radio', { name: `${facts.answers.q1}（推荐）`, exact: true }).click();
+  await form.getByText(facts.questions[1]!.question, { exact: true }).waitFor();
+  await progress.waitFor({ state: 'detached' });
+  await settled(2, 1, facts.firstSaved);
+  assert.equal(await count(), 3);
+  await form.getByRole('radio', { name: '自定义输入', exact: true }).check();
+  const editor = form.getByRole('textbox', { name: '自定义输入', exact: true });
+  await editor.fill(facts.answers.q2);
+  assert.equal(await editor.inputValue(), facts.answers.q2);
+  await form.getByRole('button', { name: '提交回答', exact: true }).click();
+  await form.waitFor({ state: 'detached' });
+  const sourceView = await settled(3, 0, facts.content);
   const source = await history(page, 's', originalStoreId, sourceView.session.nextSeq),
     original = source.find(
       (message) => message.role === 'tool' && message.toolCallId === 'original-ask-call',
@@ -352,21 +441,39 @@ try {
   assert.equal(original.runId, sourceRunId);
   const final = source.at(-1);
   assert.ok(final);
-  assert.equal(final.runId, sourceRunId);
+  assert.equal(
+    final.runId,
+    source.filter((message) => message.inputKind === 'interaction.answer').at(-1)!.runId,
+  );
   assert.equal(final.role, 'assistant');
   assert.equal(final.status, 'complete');
   assert.equal(final.content, facts.content);
-  await receipt(page, original);
+  const publication = await receipt(page, original, source);
+  assert.deepEqual(
+    publication.map(({ interactionId }) => interactionId).sort(),
+    cards.map(({ id }) => id).sort(),
+  );
+  assert.deepEqual(original.sourceIds, [cards[0]!.executionId]);
+  const answers = source.filter((message) => message.inputKind === 'interaction.answer');
+  const runs = new Map(sourceView.runs.map((run) => [run.id, run]));
+  assert.equal(runs.size, 3);
+  assert.equal(new Set([sourceRunId, ...answers.map((answer) => answer.runId)]).size, 3);
+  for (const answer of answers) {
+    assert.ok(answer.runId && runs.has(answer.runId));
+    assert.equal(answer.answerDeliveryKind, 'input.follow_up');
+  }
   const executionId = await originalExecution(original);
-  const originalCard = await records(page);
-  assert.ok(originalCard);
+  const originalCards = await records(page, publication);
+  assert.equal(originalCards.length, 2);
   const requests = await restoredRequests(app!);
-  assert.equal(
-    requests.filter(
-      ({ method, path }) =>
-        method === 'POST' && /^\/v1\/sessions\/s\/interactions\/[^/]+\/answer$/.test(path),
-    ).length,
-    1,
+  assert.deepEqual(
+    requests
+      .filter(
+        ({ method, path }) =>
+          method === 'POST' && /^\/v1\/sessions\/s\/interactions\/[^/]+\/answer$/.test(path),
+      )
+      .map(({ path }) => path),
+    publication.map(({ interactionId }) => `/v1/sessions/s/interactions/${interactionId}/answer`),
   );
   const panel = page.getByRole('region', { name: '会话管理', exact: true });
   await panel.getByRole('button', { name: '读取当前会话管理事实', exact: true }).click();
@@ -394,25 +501,30 @@ try {
   assert.equal(copies.length, source.length);
   for (const [index, copy] of copies.entries()) {
     const message = source[index]!;
+    const run = message.runId ? runs.get(message.runId) : undefined;
+    const completedReply = message.role === 'assistant' && !message.toolCalls?.length;
     assert.deepEqual(copy.originMessage, {
       storeId: originalStoreId,
       sessionId: 's',
       messageId: message.id,
       runId: message.runId,
-      ...(message.id === final.id && {
+      ...(completedReply && {
         completedReply: true,
-        turnTiming: { startedAtMs: sourceRun.createdAt, finishedAtMs: sourceRun.finishedAt },
+        turnTiming: { startedAtMs: run!.createdAt, finishedAtMs: run!.finishedAt },
       }),
     });
     assert.equal(copy.runId, null);
     assert.equal(copy.seq, message.seq);
     assert.equal(copy.content, message.content);
     assert.deepEqual(copy.toolCalls, message.toolCalls);
+    assert.deepEqual(copy.sourceIds, message.sourceIds);
+    assert.equal(copy.inputKind, message.inputKind);
+    assert.equal(copy.originCommandId, message.originCommandId);
   }
-  await receipt(page, original);
-  await records(page, undefined, true);
+  await receipt(page, original, copies);
+  await records(page, publication, undefined, true);
   await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-  await assertNoReplay(app!, forkId, sourceRunId);
+  await assertSealedReads(new Set(runs.keys()));
   await close();
   console.log('native_restored_questionnaire: original UI answer and sealed receipt complete');
   const restored = (await (
@@ -428,17 +540,19 @@ try {
     await select(page, 'Sealed questions');
     assert.equal((await state(page)).selection!.storeId, restored.storeId);
     assert.deepEqual(await history(page, forkId, restored.storeId), copies);
-    await receipt(page, original);
-    await records(page, undefined, true);
+    await receipt(page, original, copies);
+    await records(page, publication, undefined, true);
     await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-    await assertNoReplay(app!, forkId, sourceRunId);
+    await assertSealedReads(new Set(runs.keys()));
     await select(page, 'Other questions');
     assert.equal(await page.locator('.tool-ask-answers').count(), 0);
+    for (const question of facts.questions)
+      assert.equal(await page.getByText(question.question, { exact: true }).count(), 0);
     await app!.evaluate('globalThis.__restoredAudit.requests=[]');
     await select(page, 'Source questions');
     assert.deepEqual(await history(page, 's', restored.storeId), source);
-    await receipt(page, original);
-    await records(page, originalCard);
+    await receipt(page, original, source);
+    await records(page, publication, originalCards);
     await assertNoReplay(app!, forkId);
     await close();
     console.log(
@@ -456,7 +570,7 @@ try {
       explicitFork: true,
       coldRead: true,
       provider: await count(),
-      originalAnswerPosts: 1,
+      originalAnswerPosts: publication.length,
       restoredBusinessPosts: 0,
       sealedSourceRunGets: 0,
       ordinaryOwnedExit: true,

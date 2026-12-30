@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
 import type { Extension, RunBoundaryEvent } from '../../../src/extensions';
+import { lifecycleActionCommandId } from '../../../src/extensions/lifecycle';
 import { semanticDigest } from '../../../src/json';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -27,6 +28,7 @@ test.each([
   'no_model',
   'action_failure',
   'action_throw',
+  'conflicting_completion',
   'completion_retry',
 ] as const)('ordinary lifecycle Actions preserve scoped facts and original Run outcome: %s', async (mode) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-lifecycle-')));
@@ -71,6 +73,23 @@ test.each([
         },
         async execute(input, context) {
           const phase = (input as { phase: string }).phase;
+          if (mode === 'conflicting_completion' && phase === 'before_start') {
+            // A caller has claimed the completion key with a different payload.
+            await store.acceptCommand({
+              expectedStoreId: (await store.getMetadata()).storeId,
+              commandId: lifecycleActionCommandId('beforeRunComplete', 'work', extension.id),
+              sessionId: 's',
+              subjectId: 'owner',
+              request: {
+                kind: 'extension.invoke',
+                extensionId: extension.id,
+                actionId: 'record',
+                definitionVersion: '1',
+                input: { phase: 'unrelated' },
+              },
+            });
+            throw new Error('original action outcome unknown');
+          }
           if (mode === 'action_throw') throw new Error('fixture lifecycle action failed');
           if (mode === 'action_failure')
             return { outcome: 'failed', content: 'Finite lifecycle failure' };
@@ -141,6 +160,27 @@ test.each([
     };
     await runtime.submitCommand(submission);
     await runtime.waitForCommand('work');
+    if (mode === 'conflicting_completion') {
+      const conflicting = lifecycleActionCommandId('beforeRunComplete', 'work', extension.id);
+      const view = await runtime.getView('s');
+      expect(observed).toEqual(['before_start', 'before_complete']);
+      expect(view.runs.map((row) => row.status)).toEqual(['completed']);
+      expect(view.executions.filter((row) => row.kind === 'job').map((row) => row.status)).toEqual([
+        'outcome_unknown',
+      ]);
+      expect(await store.getCommand(conflicting)).toMatchObject({
+        status: 'accepted',
+        request: { input: { phase: 'unrelated' } },
+      });
+      expect(
+        await store.getExtensionRecord({
+          extensionId: extension.id,
+          sessionId: 's',
+          key: 'unrelated',
+        }),
+      ).toBeNull();
+      return;
+    }
     const expectedPhases =
       mode === 'no_hooks'
         ? []

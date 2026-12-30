@@ -8,7 +8,7 @@
 
 相关：[Agent Note 0127](../../.agents/notes/implemented/simplification/2026-08-23-remove-rav1-speculative-authority.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、`mcp-control-plane.md`、`mcp-authentication.md`、`mcp-project-approval.md`。
 
-委派调用分别核验父子 Run 的原目录和权限。异步任务按原会话、绑定及参数值一次性派发。根会话存在未知效果时，等待受阻且尚未启动的扩展命令会返回 `recovery_required`，原命令与未知结果均保留。见[任务票据](../../packages/agent/src/mcp/tasks.ts)、[重连故障注入](../../packages/agent/test/isolated/mcp/reconnection.test.ts)和[凭据隔离](../../apps/service/test/isolated/mcp-credentials.test.ts)。
+委派调用分别核验父子 Run 的原目录和权限。根会话存在未知效果时，等待受阻且尚未启动的扩展命令会返回 `recovery_required`，原命令与未知结果均保留。见[重连故障注入](../../packages/agent/test/isolated/mcp/reconnection.test.ts)和[凭据隔离](../../apps/service/test/isolated/mcp-credentials.test.ts)。
 
 2026-12-14 在 macOS arm64、Bun 1.4.4 上分组验证，Agent 219 项、Service 288 项、桌面与客户端 284 项、存储和输出收集 50 项、CLI 48 项通过。Linux 和 Windows 原生用例共跳过 4 项。Agent 串行复验，CLI 中依赖独立 SQLite 初始化的文件分进程执行。回环协议使用固定模型，未验证第三方线上账号或完整发布制品。
 
@@ -18,7 +18,7 @@
 
 ## 当前通用 Agent 边界
 
-Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。协议协商由[连接适配器](../../packages/agent/src/mcp/README.md)根据来源身份选择。用户设置和普通来源直接初始化，只有受管插件可以主动探测新协议。SDK 的协议兼容不扩大来源权限。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。[内置账号工具预览](mcp-authentication.md)使用单独的短时 HTTP 传输，只允许协议协商、初始化及取消通知和工具列表读取，不登记活动连接或工具执行。工具派发、远端 Task 取消和未知结果继续按原执行记录判定。
+Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。[连接适配器](../../packages/agent/src/mcp/README.md)统一使用 `server/discover`，只允许 `2026-07-28`。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。[内置账号工具预览](mcp-authentication.md)使用单独的短时 HTTP 传输，只允许服务发现、取消通知和工具列表读取，不登记活动连接或工具执行。工具派发、取消和未知结果继续按原执行记录判定。
 
 正式/default/CI已使用八workspace通用Agent与Service。当前MCP生命周期、原catalogue、Source、强制重连与最终wire准入由[Agent MCP owner](../../packages/agent/src/mcp/README.md)承担，可信来源/transport装配归[Service](../../apps/service/README.md)，共享TUI与薄Caller分别归[UI](../../packages/ui/src/tui/README.md)和[CLI](../../apps/cli/README.md)。原Query不恢复transport或许可，独立Action/Job沿同一Execution；恢复与发布不变量见[当前跨包合同](mcp-config-management.md#强制重连的来源发布与恢复边界)。
 

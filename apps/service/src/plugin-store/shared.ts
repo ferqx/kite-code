@@ -76,17 +76,16 @@ export type RecordEntry = Omit<
   AgentPluginInstallation,
   'enabled' | 'rollbackAvailable' | 'rollbackRevision'
 > & {
-  format?: 1 | 2;
+  format: 1 | 2;
   enabled?: false;
-  packageFormat?: StoredPackageFormat;
+  packageFormat: StoredPackageFormat;
   content: string;
-  repositoryDirectory?: string;
+  repositoryDirectory: string;
   metadataPaths?: readonly string[];
   previousObject?: string;
   credentialInstance?: string;
   skillDigests: Record<string, string>;
-  activation?: string;
-  activations?: Record<string, string>;
+  activation: string;
 };
 
 export type SnapshotProvenance = {
@@ -353,11 +352,8 @@ export function validRecord(value: unknown, id: string): value is RecordEntry {
   const v = value as RecordEntry;
   const marketplace = v.marketplaceEntryId !== undefined;
   return (
-    (v.format === 2
-      ? v.enabled === false
-      : (v.format === undefined || v.format === 1) && v.enabled === undefined) &&
-    (v.packageFormat === undefined ||
-      v.packageFormat === packageFormat ||
+    (v.format === 2 ? v.enabled === false : v.format === 1 && v.enabled === undefined) &&
+    (v.packageFormat === packageFormat ||
       (marketplace && (v.packageFormat === 'registry' || v.packageFormat === 'skill'))) &&
     v.id === id &&
     typeof v.source === 'string' &&
@@ -375,15 +371,15 @@ export function validRecord(value: unknown, id: string): value is RecordEntry {
         Array.isArray(v.metadataPaths) &&
         v.metadataPaths.every(validFilePath) &&
         (v.previousObject === undefined || objectPattern.test(v.previousObject))
-      : repositoryPattern.test(v.source) &&
+      : v.ref !== undefined &&
+        repositoryPattern.test(v.source) &&
         idFor(v.source) === id &&
         v.metadataPaths === undefined &&
         v.previousObject === undefined) &&
-    (v.repositoryDirectory === undefined ||
-      (typeof v.repositoryDirectory === 'string' &&
-        /^[a-z\d_.-]{1,100}$/i.test(v.repositoryDirectory) &&
-        (marketplace || v.repositoryDirectory.toLowerCase() === repoName(v.source).toLowerCase()) &&
-        !['.', '..', privateDirectory].includes(v.repositoryDirectory.toLowerCase()))) &&
+    typeof v.repositoryDirectory === 'string' &&
+    /^[a-z\d_.-]{1,100}$/i.test(v.repositoryDirectory) &&
+    (marketplace || v.repositoryDirectory.toLowerCase() === repoName(v.source).toLowerCase()) &&
+    !['.', '..', privateDirectory].includes(v.repositoryDirectory.toLowerCase()) &&
     typeof v.revision === 'string' &&
     revisionPattern.test(v.revision) &&
     (v.ref == null || (typeof v.ref === 'string' && v.ref.length > 0 && v.ref.length <= 256)) &&
@@ -419,36 +415,10 @@ export function validRecord(value: unknown, id: string): value is RecordEntry {
     !!v.skillDigests &&
     typeof v.skillDigests === 'object' &&
     v.skills.every((s) => digestPattern.test(v.skillDigests[s.name] ?? '')) &&
-    ((typeof v.activation === 'string' &&
-      activationPattern.test(v.activation) &&
-      v.activations === undefined) ||
-      (v.activation === undefined &&
-        !!v.activations &&
-        typeof v.activations === 'object' &&
-        !Array.isArray(v.activations) &&
-        Object.entries(v.activations).every(
-          ([key, activation]) =>
-            workspacePattern.test(key) &&
-            typeof activation === 'string' &&
-            activationPattern.test(activation),
-        )))
+    typeof v.activation === 'string' &&
+    activationPattern.test(v.activation) &&
+    !Object.hasOwn(v, 'activations')
   );
-}
-
-export function activationFor(entry: RecordEntry, workspaceId: string) {
-  if (entry.activation) return entry.activation;
-  // Preserve explicitly approved legacy bindings only in their original Workspace.
-  if (entry.activations && Object.hasOwn(entry.activations, workspaceId))
-    return entry.activations[workspaceId]!;
-  // Existing registrations are now global but must enter the normal MCP approval flow.
-  const fallback = sha256(JSON.stringify(['legacy-market-activation', entry.id, entry.content]));
-  return [
-    fallback.slice(0, 8),
-    fallback.slice(8, 12),
-    fallback.slice(12, 16),
-    fallback.slice(16, 20),
-    fallback.slice(20, 32),
-  ].join('-');
 }
 
 export function project(entry: RecordEntry): AgentPluginInstallation {

@@ -64,7 +64,6 @@ for (const identicalRequest of [false, true])
       },
       modelId: 'unused-model',
       modelConcurrency: 4,
-      authorizationCheck: { id: 'review', version: '1', modelId: 'review-model', model: reviewer },
       permissions: {
         async authorize(request) {
           return request.definitionId === 'fixture/effect'

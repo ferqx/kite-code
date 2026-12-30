@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative } from 'node:path';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
-const repositoryRoot = resolve(import.meta.dir, '../../..');
 async function execute(argv: string[], cwd: string, home: string) {
   const child = Bun.spawn(argv, {
     cwd,
@@ -42,7 +42,9 @@ test('actual candidate default paired and daemon children protect closure and re
     cli = '';
   const socket = join(root, 'owned.sock');
   try {
-    const { buildTerminalBundle } = await import('../../../scripts/release/terminal-bundle');
+    const { testTerminalBundle } = await import(
+      '../../fixtures/formal-optional-capabilities/candidate'
+    );
     const { verifyTerminalBundle } = await import('../../../apps/cli/host/terminal-artifact');
     // Only the production builder or an explicitly supplied, fully verified current candidate.
     const reuse = process.env.KITE_TERMINAL_REUSE_VERIFIED_BUNDLE;
@@ -56,11 +58,7 @@ test('actual candidate default paired and daemon children protect closure and re
     }
     const built = reuse
       ? verifyTerminalBundle(join(root, 'candidate'))
-      : await buildTerminalBundle({
-          destination: join(root, 'candidate'),
-          repositoryRoot,
-          bunExecutable: process.execPath,
-        });
+      : await testTerminalBundle(root, join(root, 'candidate'));
     const proof = built.artifact.runtimeProtection!;
     expect(Object.keys(proof).sort()).toEqual(['kind', 'manifestSha256', 'root']);
     expect(proof).toEqual({
@@ -138,7 +136,6 @@ test('actual candidate default paired and daemon children protect closure and re
         },
       },
       agent: {
-        model: 'fixed:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
     });
@@ -149,6 +146,7 @@ test('actual candidate default paired and daemon children protect closure and re
     writeFileSync(
       input,
       JSON.stringify({
+        modelId: routeId('fixed', 'fixed'),
         artifact: built.artifact,
         profile,
         workspace,
@@ -177,7 +175,7 @@ try {
  await c.setWorkspaceTrust('w',{expectedStoreId:s,commandId:'trust',canonicalIdentity:trust.canonicalIdentity,externalReadScopeDigest:trust.externalReadScopeDigest,trusted:true,ifRevision:trust.revision});
  const mode=await c.getPermissionMode('s',{storeId:s});
  await c.setPermissionMode('s',{expectedStoreId:s,commandId:'full',mode:'full',ifRevision:mode.revision,makeDefault:false,ifDefaultRevision:mode.defaultRevision});
- await c.startRun('s',{kind:'run.start',expectedStoreId:s,commandId:'work',content:'verify protected runtime assets'});
+ await c.startRun('s',{kind:'run.start',modelId:p.modelId,expectedStoreId:s,commandId:'work',content:'verify protected runtime assets'});
  const deadline=Date.now()+15000;let command,run;
  while(true){command=await c.getCommand('work');if(command.receipt?.runId){run=await c.getRun(command.receipt.runId);if(!run.isActive)break;}if(Date.now()>deadline)throw Error('runtime_run_deadline');await Bun.sleep(10);}
  assert.equal(run.status,'completed');assert.equal(run.originCommandId,'work');blocked();

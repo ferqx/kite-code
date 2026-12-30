@@ -18,6 +18,7 @@ import { launchPairedService } from '@kite-ai/service/paired';
 import { loopbackModelEnvironment } from '../../../../tests/fixtures/loopback-model-environment';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { routeId } from '../../../service/src/user-configuration';
+import { assignmentReply } from '../../../service/test/fixtures/history-review';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from './daemon-host-build';
@@ -38,6 +39,7 @@ export async function recoveryReportProfile() {
   let parentCalls = 0,
     childCalls = 0,
     reviewCalls = 0;
+  let assignments = 0;
   let warm: Awaited<ReturnType<typeof launchPairedService>> | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -51,15 +53,27 @@ export async function recoveryReportProfile() {
       const review = body.messages.some((message) =>
         String(message.content).includes('"instructions":"Review only this exact operation.'),
       );
+      const packet = body.messages.at(-1)?.content;
+      const assignment = typeof packet === 'string' && packet.startsWith('Recorded events\n');
+      if (assignment) {
+        const action = JSON.parse(packet.split('\n').at(-1)!);
+        if (
+          action.domain !== 'delegation' ||
+          action.operation !== 'task.spawn' ||
+          body.tools?.length
+        )
+          throw Error('unexpected_report_authorization');
+        assignments++;
+      }
       const child = body.model === 'child';
       if (review) {
         reviewCalls++;
         appendFileSync(ledger, 'review\n');
-      } else if (child) {
+      } else if (!assignment && child) {
         childCalls++;
         appendFileSync(ledger, 'child\n');
         await held;
-      } else {
+      } else if (!assignment) {
         parentCalls++;
         appendFileSync(
           ledger,
@@ -70,7 +84,7 @@ export async function recoveryReportProfile() {
               : 'report\n',
         );
       }
-      if (!review && !child && parentCalls === 1) {
+      if (!assignment && !review && !child && parentCalls === 1) {
         const spawn = body.tools?.find((tool) => tool.function.name === 'spawn_agent');
         if (
           !spawn?.function.parameters.required?.includes('message') ||
@@ -78,18 +92,20 @@ export async function recoveryReportProfile() {
         )
           throw Error('original_typed_task_model_surface_missing');
       }
-      const content = review
-        ? JSON.stringify({
-            decision: 'ask_user',
-            reason: 'Explicit original user approval required',
-          })
-        : child
-          ? 'EXACT_ORIGINAL_CHILD_DONE'
-          : parentCalls === 2
-            ? 'ORIGINAL_PARENT_DONE'
-            : 'REPORT_ORIGINAL_CHILD_DONE';
+      const content = assignment
+        ? assignmentReply()
+        : review
+          ? JSON.stringify({
+              decision: 'ask_user',
+              reason: 'Explicit original user approval required',
+            })
+          : child
+            ? 'EXACT_ORIGINAL_CHILD_DONE'
+            : parentCalls === 2
+              ? 'ORIGINAL_PARENT_DONE'
+              : 'REPORT_ORIGINAL_CHILD_DONE';
       const delta =
-        !review && !child && parentCalls === 1
+        !assignment && !review && !child && parentCalls === 1
           ? {
               tool_calls: [
                 {
@@ -111,7 +127,7 @@ export async function recoveryReportProfile() {
         `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
       return new Response(
         frame(delta, null) +
-          frame({}, !review && !child && parentCalls === 1 ? 'tool_calls' : 'stop') +
+          frame({}, !assignment && !review && !child && parentCalls === 1 ? 'tool_calls' : 'stop') +
           'data: [DONE]\n\n',
         { headers: { 'content-type': 'text/event-stream' } },
       );
@@ -142,7 +158,7 @@ export async function recoveryReportProfile() {
             models: { parent: {}, child: {} },
           },
         },
-        agent: { model: 'local:parent', tools: { mode: 'selected', include: ['task.spawn'] } },
+        agent: { tools: { mode: 'selected', include: ['task.spawn'] } },
       }),
       { mode: 0o600 },
     );
@@ -237,6 +253,7 @@ await runServiceProcess({configure(startup){
     );
     const originalView = await client.getView('s');
     if (
+      assignments !== 1 ||
       originalView.executions.filter(
         (execution) => execution.definitionId === 'task.spawn' && execution.status === 'succeeded',
       ).length !== 1 ||

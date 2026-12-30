@@ -34,7 +34,6 @@ import { submitOfficeRequest } from '../native-office-request-submit';
 import { useNativeOutputFiles } from '../native-output-files';
 import { readPlanMode } from '../native-plan-mode';
 import { useNativePlanProgress } from '../native-plan-progress';
-import { desktopConversationMessages } from '../native-presentation';
 import { afterNativePresentation } from '../native-presentation-frame';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { nativeBackgroundShellCommands } from '../native-shell-receipt';
@@ -1680,25 +1679,23 @@ export function useDesktopWorkspace(
   }, [childScope, childReadAvailable, childSessionId, childExecutionId]);
   const displayMessages = useMemo(
     () =>
-      desktopConversationMessages(
-        firstSubmission?.worktree &&
-          !firstSubmission.result?.worktree?.continuation &&
-          worktreeWithdrawsInput(firstWorktreeStatus, firstSubmission.result?.code)
-          ? messages.filter(
-              (message) =>
-                message.runId ||
-                !savedNativeInput(
-                  message,
-                  firstSubmission.commandId,
-                  {
-                    storeId: firstSubmission.creation.expectedStoreId,
-                    sessionId: firstSubmission.creation.sessionId,
-                  },
-                  selection,
-                ),
-            )
-          : messages,
-      ),
+      firstSubmission?.worktree &&
+      !firstSubmission.result?.worktree?.continuation &&
+      worktreeWithdrawsInput(firstWorktreeStatus, firstSubmission.result?.code)
+        ? messages.filter(
+            (message) =>
+              message.runId ||
+              !savedNativeInput(
+                message,
+                firstSubmission.commandId,
+                {
+                  storeId: firstSubmission.creation.expectedStoreId,
+                  sessionId: firstSubmission.creation.sessionId,
+                },
+                selection,
+              ),
+          )
+        : messages,
     [messages, firstSubmission, firstWorktreeStatus, selection],
   );
   const libraryPreview =
@@ -1729,7 +1726,6 @@ export function useDesktopWorkspace(
         message.sessionId !== selection?.session.id
       )
         continue;
-      if (message.humanInput?.publicCommandId) ids.add(message.humanInput.publicCommandId);
       if (message.originCommandId) ids.add(message.originCommandId);
     }
     return ids;

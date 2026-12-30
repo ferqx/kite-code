@@ -1,5 +1,7 @@
 # 模型工具名称与参数投影
 
+[当前工具绑定](model-tools.ts)先核对注册 owner、内部声明、参数结构和模型名称。前缀复用、预算及解码使用同一组可用工具。仅内置 Shell 的已核实映射允许当前说明文字变化，原快照中的声明与展示仍须一致。可见性不授予派发权限。
+
 模型提供业务输入，宿主以原回执引用保管准确基线、版本和执行身份。引用不授予权限，不选择最新对象或重放原操作；持久取舍见[准确引用决定](../../../.agents/notes/implemented/architecture/2026-11-08-model-tool-exact-references.md)。
 
 [model-tools.ts](model-tools.ts) 负责 Agent 内部工具名称、参数与模型公开工具表面的转换。[ToolDefinition.model](extensions/index.ts) 只保存纯数据：`name`、`snakeCase`、`parameterNames`、`hidden`、`omitParameters`、`requiredParameters`、可选公开 `inputSchema` 和结果呈现的 `resultVersion`，不接收执行函数、权限对象或第二套工具实现。可选公开 inputSchema 只控制模型表面，Core 仍校验原定义的完整内部输入；它不转换旧字段或新增执行前处理平台。各 leaf 拥有名称、说明与字段选择；实际定义 ID、version、input schema、execute/resume、effects、来源和权限继续由原 owner 负责。
@@ -16,8 +18,7 @@ Windows PowerShell 语法拒绝说明兼容写法，内置文件读取遇到 EAC
 
 [失败说明](tool-failure-presentation.ts)在原 Tool／call／Session／Run／Store 已核实后，为失败、取消及效果未知标注准确状态；工具拥有的解释使用简洁英文，[固定公开原因表](tool-failure-causes.ts)替代裸码，不用内部执行术语代替原因。未知的非空公开 `ToolResult.content` 作为低信任返回正文保留，不按单词、JSON 或错误码形状删除；没有正文时明确说明未返回错误描述。原业务正文和完整 Artifact 继续保留，不靠正文是散文还是 JSON 猜测是否已经表达失败，也不翻译或删除 stdout／stderr、MCP 业务数据及其他非英文原文。是否未派发只取 Core 的实际派发观察，不信任 leaf 自称未执行；确有未派发证明时明确本次未执行、本次 Tool 作用为零，不能误述为本次效果未知，也不否定此前操作的作用。人工拒绝另核原 human answer，不从裸码猜用户决定；Auto 拒绝核原成功审核的拒绝原因。确认未派发后，反馈保留原理由和建议，提示模型重新核对用户目标、尝试避开被拒效果的授权方案并继续独立工作。建议不授予权限，不能换工具或路径重做被拒操作。完成决策被新用户输入替代时，下一模型明确获知旧决策已过期，须按当前任务重新判断；不据此自动重放原请求。[真实交错回归](../test/isolated/context/store.test.ts)核原取消回执、同一调用与来源及零派发。取消不证明回滚或后台已停，unknown 明确可能已有作用、须核原操作且不得重投。不把任意 details、私有 Error 或 cause 自动加入模型。后台结果 Source 保原来源，已识别的 Shell 与 child 以公开结果呈现，未知结构继续保原完整 JSON；不主动创建新 Model。原存储回执、机器状态、工具／协议版本和准确封存的旧 ModelInput 不改写。[实际 Runtime 回归](../test/isolated/execution/tool-failure-presentation.test.ts)核下一模型、原回执不变、call/source、未派发与已尝试的区分、私有数据和完整错误 Artifact；[失败子结果回归](../test/isolated/business/task/partial-child-failure.test.ts)核此前真实写入、读取及 Shell 诊断仍交给父模型且无重放。
 
-已退役的内置 `read_execution_evidence` 历史模型结果按当前任务、原 Store／Session／Run、执行 ID、状态及完整原结果重新核对，再复用原结果呈现；同名外部 owner 不借用这条能力。识别成功的目录及公开结果呈现不重复内部执行 envelope，不改变原 evidence Tool 的持久结果或原操作；不匹配的投影形状保原结果，实际正文完整性错误继续失败。原 Shell 输出内合法业务 `job` 等字段保持字节，不能按关键词清理。[旧结果兼容回归](../test/isolated/execution/evidence-public-feedback.test.ts)覆盖准确原 Job／Tool、失败17、Unicode 两流、错误任务范围及同名外部 owner，以及压缩后完整、缺失、损坏和读取中取消的正文、未知子证据和外部业务字段保真，原操作只执行一次。
-
+已退役的工具不从历史记录重新装配。当前工具只采用所属扩展的已核实绑定。\n
 呈现在 [Runtime.modelMessages](runtime.ts) 中完成，早于输入封存、预算估算、续写／重试及压缩；只读 Inspector 读取当时封存的真实输入，不用今天的 formatter 改写旧快照。原 Message、ToolResult、Source、Artifact、邮件携带判断及结果接纳保持原内容和身份。没有生产配置开关或按搜索次数注入的提醒。回归见[真实 Runtime 呈现](../test/isolated/execution/model-result-presentation.test.ts)及[子取证](../test/isolated/business/task/child-tool-evidence.test.ts)。
 
 [原停止结果](model-result-presentation.ts)在后续主模型输入封存前复核近期准确内置发起、控制回执和子派发。只有原目标已核实取消，当前工具结果副本才补充 `observed_outcome: cancelled`。在途或无法确认时保留受理回执。原保存结果和旧 Model 输入保持原样，此次复核不等待后台结算或启动额外模型。[停止状态回归](../test/isolated/business/task/collaboration-surface.test.ts)
@@ -44,7 +45,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 
 可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。macOS 桌面执行器可用时，新会话从首轮就能直接调用 `browser_execute`。恢复曾按需加载浏览器的会话时，只有原选择、当前来源和定义仍一致才在原目录末尾补入该入口。原子依赖留在宿主，Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
 
-默认 Service 的主对话沿用首次派发的常驻工具列表和顺序。文件、命令和会话协作等常用工具直接公开。允许发现时，工作树、图片生成、可视化、插件和远端工具按需加载。[工具检索](runtime/tool-discovery.ts)先按来源与名称过滤，再用 BM25 对名称、说明与参数名排序，保留完整别名和部分关键词匹配。工具检索每页默认 5 项，最多 20 项。准确工具名优先，弱相关的单词重合不会挤入高相关的多词结果。翻页使用同一筛选条件和原 `next_cursor`，本页命中项优先保留。找不到服务和重名分别返回 `source_not_found` 和 `ambiguous_source`，两者均不派发。匹配回执提供名称、简短说明和下一步指引。成功命中的延迟工具在下一步按当前绑定、版本和参数结构追加，本地与远端两组各保留最多 20 个，预算核算使用同一目录。触发淘汰的搜索回执用 `no_longer_loaded` 列出退出的函数名、原用途和重查参数，提示按准确名称重新搜索，保存的原回执不变。模型按实际声明直接调用普通工具。连接、资源读取和提示词获取沿用各自的授权判定。旧会话的 `search_mcp`、`call_mcp` 历史仍按原绑定重建。已冻结的 MCP 入口允许跨轮更新来源，首轮不保存后续发现的上限。执行时按当前目录解码并核对首轮的公开定义、内部定义和所属扩展，失配时返回 `tool_not_available`。单独的摘要和审批请求保留各自的目录。工作区失效时，[会话前缀](runtime/session-prefix.ts)临时保留首份清单与本步实际绑定中名称、定义及归属均匹配的工具，保持原顺序。预算和模型请求使用同一筛选，目录恢复后沿用首份绑定。普通配置停用不会改写清单。子任务容量变化和已发送停止回执的后续确认均追加，保留原有消息。
+默认 Service 的主对话沿用首次派发的常驻工具列表和顺序。内置 `shell.execute` 的顶层说明文案不参与执行身份判断。公开名、内部名、归属、版本、参数结构和当前授权仍须核对。文件、命令和会话协作等常用工具直接公开。允许发现时，工作树、图片生成、可视化、插件和远端工具按需加载。[工具检索](runtime/tool-discovery.ts)先按来源与名称过滤，再用 BM25 对名称、说明与参数名排序，保留完整别名和部分关键词匹配。工具检索每页默认 5 项，最多 20 项。准确工具名优先，弱相关的单词重合不会挤入高相关的多词结果。翻页使用同一筛选条件和原 `next_cursor`，本页命中项优先保留。找不到服务和重名分别返回 `source_not_found` 和 `ambiguous_source`，两者均不派发。匹配回执提供名称、简短说明和下一步指引。成功命中的延迟工具在下一步按当前绑定、版本和参数结构追加，本地与远端两组各保留最多 20 个，预算核算使用同一目录。触发淘汰的搜索回执用 `no_longer_loaded` 列出退出的函数名、原用途和重查参数，提示按准确名称重新搜索，保存的原回执不变。模型按实际声明直接调用普通工具。连接、资源读取和提示词获取沿用各自的授权判定。旧调用名不再映射到当前工具。已冻结的 MCP 入口允许跨轮更新来源，首轮不保存后续发现的上限。执行时按当前目录解码并核对首轮的公开定义、内部定义和所属扩展，失配时返回 `tool_not_available`。单独的摘要和审批请求保留各自的目录。工作区失效时，[会话前缀](runtime/session-prefix.ts)临时保留首份清单与本步实际绑定中名称、定义及归属均匹配的工具，保持原顺序。预算和模型请求使用同一筛选，目录恢复后沿用首份绑定。普通配置停用不会改写清单。子任务容量变化和已发送停止回执的后续确认均追加，保留原有消息。
 
 当前 Task 冷恢复逐字核验原 Model 的完整工具目录、能力快照、指纹和 Source，不转换升级前的旧工具声明。说明、schema 或版本变化不能凭同名工具通过恢复；原输入和已完成历史继续按保存的 descriptor 读取，不改写为当前目录。[当前版本冷恢复回归](../test/isolated/recovery/child-message-resume.test.ts)核原审批和唯一效果，以及目录与快照漂移拒绝。
 

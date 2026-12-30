@@ -418,7 +418,8 @@ test('repository files use the repository name and same-name repositories cannot
   const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-plugin-dirs-')));
   try {
     const store = createAgentPluginStore(profilePath);
-    const first = store.install({ source: 'first/docs', revision, ref: null, files });
+    const first = store.install({ source: 'first/docs', revision, files });
+    expect(first.ref).toBeNull();
     expect(() => store.install({ source: 'second/Docs', revision, ref: null, files })).toThrow(
       'plugin_repository_conflict',
     );
@@ -459,6 +460,7 @@ test('unsupported or damaged current records are never treated as missing by mut
     const beforeVersions = readdirSync(market);
     for (const [bytes, code] of [
       [JSON.stringify({ ...original, format: 2 }), 'plugin_store_current_unsupported'],
+      [JSON.stringify({ ...original, ref: undefined }), 'plugin_store_current_unsupported'],
       [
         JSON.stringify({ ...original, packageFormat: 'agent-plugins@2' }),
         'plugin_store_current_unsupported',
@@ -483,7 +485,7 @@ test('unsupported or damaged current records are never treated as missing by mut
   }
 });
 
-test('an original-format record and pre-marker provenance remain readable without overwriting the fact', () => {
+test('an original-format record and pre-marker provenance are refused without overwriting the fact', () => {
   const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-plugin-marker-')));
   try {
     const store = createAgentPluginStore(profilePath);
@@ -528,25 +530,19 @@ test('an original-format record and pre-marker provenance remain readable withou
     const checks = join(market, 'connection-checks');
     mkdirSync(checks);
     writeFileSync(join(checks, `${slot}.json`), JSON.stringify({ binding, status: 'public' }));
-    expect(store.list('workspace-a')).toEqual([installed]);
-    expect(store.list('workspace-b')).toEqual([installed]);
-    expect(store.readConnectionCheck(installed.id, slot, binding)).toBe('public');
-    expect(store.readConnectionCheck(installed.id, slot, '3'.repeat(64))).toBeUndefined();
-    expect(store.mcpSources('workspace-a')[0]?.revision.endsWith(priorActivation)).toBe(true);
-    expect(store.mcpSources('workspace-b')[0]?.revision.endsWith(priorActivation)).toBe(false);
-    expect(store.mcpSources('workspace-b')).toEqual(
-      createAgentPluginStore(profilePath).mcpSources('workspace-b'),
-    );
-    const migrated = store.update({ ...pack, revision: '5'.repeat(40) }, installed.id, revision);
-    expect(migrated.revision).toBe('5'.repeat(40));
-    expect(existsSync(current)).toBe(false);
+    expect(store.registration(source)).toEqual({ state: 'unsupported' });
+    expect(store.list('workspace-a')).toEqual([]);
+    expect(store.readConnectionCheck(installed.id, slot, binding)).toBeUndefined();
+    expect(store.mcpSources('workspace-a')).toEqual([]);
+    for (const mutate of [
+      () => store.update({ ...pack, revision: '5'.repeat(40) }, installed.id, revision),
+      () => store.remove(installed.id),
+      () => store.install(pack, 'workspace-a'),
+    ])
+      expect(mutate).toThrow('plugin_store_current_unsupported');
+    expect(readFileSync(current, 'utf8')).toBe(JSON.stringify(currentOriginal));
     expect(readFileSync(fact, 'utf8')).toBe(factBytes);
-    expect(existsSync(repository)).toBe(true);
-    store.remove(installed.id);
-    const reinstallStartedAt = Date.now();
-    expectFreshInstallation(installed, store.install(pack, 'workspace-a'), reinstallStartedAt);
-    expect(existsSync(fact)).toBe(false);
-    expect(existsSync(repository)).toBe(true);
+    expect(existsSync(repository)).toBe(false);
   } finally {
     rmSync(profilePath, { recursive: true, force: true });
   }

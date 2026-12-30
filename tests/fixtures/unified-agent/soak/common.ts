@@ -7,6 +7,13 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import type { AssertionReceipt } from '../../../../scripts/runtime/unified-soak-cases';
+export async function fixtureModelId(client: ReturnType<typeof createClient>, storeId: string) {
+  const { models } = await client.getModelSettings('user', { storeId });
+  const model = models.find((item) => item.model === 'fixed' && item.enabled && item.configured);
+  if (!model) throw Error('soak_fixture_model_missing');
+  return model.id;
+}
+
 export function check(
   receipts: AssertionReceipt[],
   id: string,

@@ -45,7 +45,20 @@ const { seedAssets, nodeAssets, configBytes, tuiText } = (await import(
 };
 async function built(root: string) {
   const { buildTerminalBundle } = await import('../../../../scripts/release/terminal-bundle');
-  const built = await buildTerminalBundle({ destination: root, repositoryRoot: repository });
+  let sqliteLibrary: string | undefined;
+  if (process.platform === 'darwin') {
+    const { buildNodeSqliteEngine, nodeSqliteEngineDirectory } = await import(
+      '../../../../packages/agent/scripts/build-node-sqlite'
+    );
+    const sqliteRoot = join(dirname(root), 'sqlite');
+    await buildNodeSqliteEngine(sqliteRoot);
+    sqliteLibrary = join(sqliteRoot, nodeSqliteEngineDirectory, 'libsqlite3.dylib');
+  }
+  const built = await buildTerminalBundle({
+    destination: root,
+    repositoryRoot: repository,
+    ...(sqliteLibrary ? { sqliteLibrary } : {}),
+  });
   return join(built.root, built.manifest.entries.cli);
 }
 async function argv(entry: string, args: string[]) {
@@ -161,9 +174,9 @@ test('built offline maintenance argv create/inspect/restore is independent of Se
     });
     expect(result.coverage.desktopUi).toEqual({
       path: 'desktop-private/data.sqlite',
-      supportedUserVersions: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      supportedUserVersions: [15],
     });
-    expect(result.backup.manifest.version).toBe(16);
+    expect(result.backup.manifest.version).toBe(21);
     for (const [key, path, text] of mcpAssets) {
       const bytes = Buffer.from(text);
       expect(result.coverage[key]).toEqual({ path, rawBytes: true });
@@ -189,7 +202,10 @@ test('built offline maintenance argv create/inspect/restore is independent of Se
     });
     expect(result.coverage.excluded).toContain('credentials');
     expect(result.backup.manifest.source.storeId).toBe(f.storeId);
-    expect(result.backup.manifest.assets.desktopUi.present).toBe(true);
+    expect(result.backup.manifest.assets.desktopUi).toMatchObject({
+      present: true,
+      format: { userVersion: 15, applicationId: 1263888689 },
+    });
     expect(result.backup.manifest.assets.configuration.present).toBe(true);
     const tuiBytes = readFileSync(join(f.selected.profilePath, 'ui', 'tui.json'));
     expect(result.backup.manifest.assets.tuiUi).toMatchObject({

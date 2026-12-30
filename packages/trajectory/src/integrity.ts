@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { decimal64Schema } from './cursor';
 
 export const integrityReasonSchema = z.enum([
-  'legacy_format',
   'history_purged',
   'missing_fact',
   'corrupt_fact',
@@ -16,13 +15,13 @@ export const integrityReasonSchema = z.enum([
 ]);
 export const integritySchema = z.strictObject({
   facts: z.enum(['complete', 'partial', 'unknown']),
-  identityConfidence: z.enum(['verified_origin', 'legacy_local']),
+  identityConfidence: z.literal('verified_origin'),
   reasons: z.array(integrityReasonSchema),
 });
 export const historyCoverageSchema = z.strictObject({
   enabledAfterCursor: decimal64Schema,
   upperCursor: decimal64Schema,
-  status: z.enum(['retained', 'legacy', 'purged', 'unknown']),
+  status: z.enum(['retained', 'purged', 'unknown']),
   integrity: integritySchema,
 });
 export type TrajectoryIntegrity = z.infer<typeof integritySchema>;
@@ -35,12 +34,14 @@ export function mergeTrajectoryIntegrity(
   left: TrajectoryIntegrity,
   right: TrajectoryIntegrity,
 ): TrajectoryIntegrity {
+  if (
+    left.identityConfidence !== 'verified_origin' ||
+    right.identityConfidence !== 'verified_origin'
+  )
+    throw Error('trajectory_identity_unsupported');
   return {
     facts: completeness[left.facts] <= completeness[right.facts] ? left.facts : right.facts,
-    identityConfidence:
-      left.identityConfidence === 'legacy_local'
-        ? left.identityConfidence
-        : right.identityConfidence,
+    identityConfidence: left.identityConfidence,
     reasons: [...new Set([...left.reasons, ...right.reasons])],
   };
 }

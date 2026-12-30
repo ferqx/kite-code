@@ -327,7 +327,6 @@ test('Settings SDK freezes original read-set and operation; altered committed ma
           storeId: 'store',
           scope: 'user',
           readSet,
-          defaultModelId: 'a',
           models: [
             { id: 'a', enabled: true, configured: true, diagnostics: [] },
             { id: 'b', enabled: true, configured: true, diagnostics: [] },

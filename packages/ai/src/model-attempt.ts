@@ -9,6 +9,11 @@ const details = [
   'request_timeout',
   'service_unavailable',
   'empty_response',
+  'missing_terminal',
+  'output_identity_conflict',
+  'output_text_conflict',
+  'tool_input_incomplete',
+  'length_limit',
 ] as const;
 export type ModelAttemptDetail = (typeof details)[number];
 export class ModelAttemptError extends Error {

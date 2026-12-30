@@ -11,6 +11,7 @@ import type { Store } from '@kite-ai/agent/storage';
 import type { AgentClient, Message } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -190,6 +191,7 @@ test('restored Native Files read original write/edit previews and read/write/edi
       expectedStoreId: originalStoreId,
       commandId: 'original-files',
       kind: 'run.start',
+      modelId: routeId('fixed', 'fixed'),
       content: 'ORIGINAL_FILES_WORK: read, write, read, edit, read the original file once.',
     });
     const command = await until(

@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import {
   ConversationActivityContext,
+  ConversationTimerContext,
   type RetainedConversationResource,
 } from '../conversation-activity';
 import {
@@ -234,13 +235,12 @@ const CacheEntry = memo(function CacheEntry({
   const activity = useMemo(
     () => ({
       readActive: readsPermitted,
-      timerActive,
       retainGallery,
       localActive,
       resume: contextualResume,
       retention,
     }),
-    [readsPermitted, timerActive, retainGallery, localActive, contextualResume, retention],
+    [readsPermitted, retainGallery, localActive, contextualResume, retention],
   );
   const content = useMemo(
     () => (children && resumeContent ? resumeContent(children, resume, replaying) : children),
@@ -286,7 +286,9 @@ const CacheEntry = memo(function CacheEntry({
       }}
     >
       <Activity mode={active ? 'visible' : 'hidden'}>
-        <ConversationActivityContext value={activity}>{content}</ConversationActivityContext>
+        <ConversationActivityContext value={activity}>
+          <ConversationTimerContext value={timerActive}>{content}</ConversationTimerContext>
+        </ConversationActivityContext>
       </Activity>
     </fieldset>
   );

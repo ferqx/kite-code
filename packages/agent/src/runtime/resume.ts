@@ -16,9 +16,9 @@ import {
   type RunBinding,
   type RunConfiguration,
   type RunExecutionCheckpoint,
+  rejectRetiredChecker,
   sealExtension,
   sealSources,
-  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -30,7 +30,7 @@ export async function resumeRun(
   if (this.closing) throw new AgentError('runtime_draining');
   const state = await this.options.store.verifyRunResume(input);
   if (state.command) return state.command;
-  if (await this.isLegacyInputProcessing(state.originalCommand, state.run))
+  if (this.isRetiredInputProcessing(state.originalCommand, state.run))
     throw new AgentError('input_processing_removed');
   if (this.closing) throw new AgentError('runtime_draining');
   if (this.tasks.has(input.sessionId)) throw new AgentError('run_resume_busy');
@@ -136,7 +136,7 @@ export async function resumeRun(
         resolved?.modelHiddenToolIds,
         resolved?.toolBehaviors,
       );
-      validateLegacyChecker(resolved?.authorizationCheck);
+      rejectRetiredChecker(resolved);
       const snapshot = resolved?.snapshot ?? null;
       const configuration = this.configurationSnapshot(
         modelId,
@@ -883,7 +883,7 @@ export async function resumeJobReport(
           resolved.toolBehaviors,
         );
         snapshot = structuredClone(resolved.snapshot);
-        validateLegacyChecker(resolved.authorizationCheck);
+        rejectRetiredChecker(resolved);
         binding = {
           ...binding,
           modelHiddenToolIds:

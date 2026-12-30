@@ -11,7 +11,11 @@ import {
   spawnTuiPTY,
   terminateTuiTree,
 } from '../../../apps/cli/test/fixtures/tui-pty';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { routeId } from '../../../apps/service/src/user-configuration';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import {
   installNativeBundle,
   rollbackNativeBundle,
@@ -144,18 +148,7 @@ async function qualify(terminal: string, combined: string, desktop: string) {
   try {
     writeFileSync(
       configuration.path,
-      JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${server.url.href}v1`,
-          },
-        ],
-      }),
+      JSON.stringify(localModelConfiguration(`${server.url.href}v1`, { id: 'fixed', tools: [] })),
       { mode: 0o600 },
     );
     const store = await openSqliteStore({ dataRoot, profile: 'default' });
@@ -190,6 +183,7 @@ async function qualify(terminal: string, combined: string, desktop: string) {
         '--input',
         JSON.stringify({
           kind: 'run.start',
+          modelId: routeId('fixed', 'fixed'),
           expectedStoreId: storeId,
           commandId: `upgrade-cli-${index}`,
           content: prompts[index],

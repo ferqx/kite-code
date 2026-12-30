@@ -77,7 +77,9 @@ export async function pumpOwned(
         expectedStoreId: command.originStoreId,
         owner,
         sessionId: command.sessionId,
+        ...(command.kind === 'extension.invoke' && { actionCommandId: command.id }),
       });
+      if (dispatch.actionBlocked) continue;
       if (this.hasUnconfirmedCleanup()) throw new AgentError('shutdown_cleanup_unconfirmed');
       if (dispatch.hasUncommittedAction) throw new AgentError('session_recovery_required');
       if (command.kind === 'input.steer' || command.kind === 'result.include') {
@@ -99,7 +101,7 @@ export async function pumpOwned(
         });
         continue;
       }
-      if (command.kind === 'job.report' || command.kind === 'job.report.continue') {
+      if (command.kind === 'job.report') {
         await this.runJobReport(command, owner);
         continue;
       }
@@ -185,9 +187,7 @@ export async function authorizeAfterTurn(
     !execution ||
     !run ||
     !session ||
-    !['run.start', 'input.follow_up', 'child.start', 'job.report', 'job.report.continue'].includes(
-      scope.command.kind,
-    ) ||
+    !['run.start', 'input.follow_up', 'child.start', 'job.report'].includes(scope.command.kind) ||
     !policy ||
     execution.kind !== 'tool' ||
     execution.originCommandId !== scope.command.id ||
@@ -223,50 +223,12 @@ export async function onJobSettled(this: AgentRuntime, scope: StandaloneScope, i
     (command.request as { mailboxVersion?: number }).mailboxVersion !== 1
   )
     return;
-  const pending: CommandRecord[] = command.status === 'accepted' ? [command] : [];
-
-  let afterSeq = '0';
-  for (;;) {
-    const page = await this.options.store
-      .listAgentMessages({
-        expectedStoreId: execution.originStoreId,
-        sessionId: execution.sessionId,
-        subjectId: command!.subjectId,
-        pendingOnly: true,
-        afterSeq,
-        limit: 100,
-      })
-      .then(async (page) => ({
-        ...page,
-        commands: (
-          await Promise.all(
-            page.items
-              .filter((mail) => mail.kind === 'result')
-              .map((mail) => this.options.store.getCommand(mail.id)),
-          )
-        ).filter((item): item is CommandRecord => item !== null),
-      }));
-    for (const continued of page.commands) {
-      if (
-        continued.kind === 'job.report.continue' &&
-        (continued.request as { originalReportCommandId?: string }).originalReportCommandId ===
-          commandId
-      )
-        pending.push(continued);
-    }
-    if (page.nextAfterSeq === null) break;
-    afterSeq = page.nextAfterSeq;
-  }
+  if (command.status !== 'accepted') return;
   const retained = this.runBindingLeases.get(fact.parentRunId);
   if (!retained) return;
-  for (const report of pending) {
-    if (!this.reportBindings.has(report.id))
-      this.reportBindings.set(report.id, {
-        binding: retained.binding,
-        release: retained.retain(),
-      });
-  }
-  if (pending.length) this.schedule(scope.command.sessionId);
+  if (!this.reportBindings.has(command.id))
+    this.reportBindings.set(command.id, { binding: retained.binding, release: retained.retain() });
+  this.schedule(scope.command.sessionId);
 }
 
 export function watchDeferredReport(this: AgentRuntime, command: CommandRecord): void {
@@ -311,20 +273,6 @@ export function watchDeferredReport(this: AgentRuntime, command: CommandRecord):
         this.deferredReports.delete(command.id);
     });
   this.deferredReports.set(command.id, { controller, task });
-}
-
-export function transferContinuedReportBinding(this: AgentRuntime, command: CommandRecord) {
-  let retained = this.reportBindings.get(command.id);
-  const originalReportCommandId = (command.request as { originalReportCommandId?: string })
-    .originalReportCommandId;
-  if (!retained && command.kind === 'job.report.continue' && originalReportCommandId) {
-    retained = this.reportBindings.get(originalReportCommandId);
-    if (retained) {
-      this.reportBindings.delete(originalReportCommandId);
-      this.reportBindings.set(command.id, retained);
-    }
-  }
-  return retained;
 }
 
 export async function releaseReportBinding(this: AgentRuntime, commandId: string) {
@@ -488,55 +436,6 @@ export async function carriedAgentMessageIds(
   }
 }
 
-/** Compatibility for persisted reports created before the shared mailbox protocol. */
-export async function receiveLegacyReports(
-  this: AgentRuntime,
-  run: RunRecord,
-  owner: OwnerRef,
-  signal: AbortSignal,
-): Promise<number> {
-  let received = 0,
-    afterSeq = '0';
-  let upperSeq: string | undefined;
-  for (;;) {
-    signal.throwIfAborted();
-    const page = await this.options.store.listPendingJobReports({
-      expectedStoreId: run.originStoreId,
-      sessionId: run.sessionId,
-      afterSeq,
-      ...(upperSeq === undefined ? {} : { upperSeq }),
-      limit: 100,
-    });
-    upperSeq ??= page.upperSeq;
-    for (const command of page.commands) {
-      const carrier = await this.options.store.getExecution(
-        (command.request as { executionId: string }).executionId,
-      );
-      if (!carrier || (carrier.afterTurn as { kind?: string } | null)?.kind !== 'agent_completion')
-        continue;
-      const carriedMessageIds = await this.carriedAgentMessageIds(command, carrier, signal);
-      const applied = await this.receiveResultWithReceipt({
-        expectedStoreId: run.originStoreId,
-        owner,
-        commandId: command.id,
-        authorization: null,
-        activeOnly: true,
-        carriedMessageIds,
-      });
-      // Active consumption can precede the report pump. Move the same exact
-      // continuation lease before settling or deferring this subscription.
-      this.transferContinuedReportBinding(applied.command);
-      if (applied.command.status === 'applied') {
-        received++;
-        await this.releaseReportBinding(command.id);
-      } else if (applied.command.status === 'accepted') this.watchDeferredReport(applied.command);
-      else await this.releaseReportBinding(command.id);
-    }
-    if (page.nextAfterSeq === null) return received;
-    afterSeq = page.nextAfterSeq;
-  }
-}
-
 export async function authorizeJobReport(
   this: AgentRuntime,
   command: CommandRecord,
@@ -575,7 +474,7 @@ export async function authorizeJobReport(
 }
 
 export async function runJobReport(this: AgentRuntime, command: CommandRecord, owner: OwnerRef) {
-  let retained = this.transferContinuedReportBinding(command);
+  let retained = this.reportBindings.get(command.id);
   if (!retained) {
     const parentRunId = (command.request as { parentRunId?: string }).parentRunId;
     const parent = parentRunId && this.runBindingLeases.get(parentRunId);

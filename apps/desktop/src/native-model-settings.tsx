@@ -192,17 +192,13 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
           {unresolvedSubmissions.map((submission) => (
             <article key={submission.commandId}>
               <p role="status">
-                {submission.operation.kind === 'default'
-                  ? settingsCopy('defaultModel')
-                  : submission.operation.kind === 'contextWindow'
-                    ? settingsCopy('contextLength')
-                    : submission.operation.kind === 'providerEfforts'
-                      ? settingsCopy('providerReasoningEffort')
-                      : submission.operation.kind === 'modelRole'
-                        ? settingsCopy('modelRoles')
-                        : submission.operation.enabled
-                          ? settingsCopy('modelEnabled')
-                          : settingsCopy('modelDisabled')}
+                {submission.operation.kind === 'contextWindow'
+                  ? settingsCopy('contextLength')
+                  : submission.operation.kind === 'providerEfforts'
+                    ? settingsCopy('providerReasoningEffort')
+                    : submission.operation.enabled
+                      ? settingsCopy('modelEnabled')
+                      : settingsCopy('modelDisabled')}
                 {settingsCopy('changePendingConfirmation')}
               </p>
               <Button
@@ -239,7 +235,7 @@ export function NativeModelSwitch({
 
   const { generation, facts, canToggle, write } = state;
   // The Service cannot enable an unconfigured route. Existing enabled rows
-  // remain disableable so invalid legacy preferences can always be corrected.
+  // remain disableable to let the user correct an invalid preference.
   const enableBlocked = !model.enabled && !model.configured;
   return (
     <Switch

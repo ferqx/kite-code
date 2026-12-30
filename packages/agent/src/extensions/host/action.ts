@@ -282,8 +282,6 @@ export function actionContext(
     throw childPreparationFailure(error);
   };
   const hasPendingInput = async (run: RunRecord) => {
-    // The public human-input bridge registers raw intent and later creates
-    // its exact business input without emitting legacy command.accepted.
     // Snapshot after the change cursor so both existing and racing input
     // wake this accurate Run; ordinary terminal-only wait stays unchanged.
     const pending = await this.options.store.listPendingInputs({
@@ -292,35 +290,7 @@ export function actionContext(
       targetRunId: run.id,
       kind: 'input.steer',
     });
-    if (pending.commands.length) return true;
-    const session = await this.options.store.getSession(run.sessionId);
-    if (session?.parentSessionId === null) {
-      const human = await this.options.store.readHumanWorkState({
-        expectedStoreId: scope.command.originStoreId,
-        sessionId: run.sessionId,
-        subjectId: scope.command.subjectId,
-      });
-      for (const id of human.pendingInputIds) {
-        const raw = await this.options.store.getCommand(id);
-        const body = raw?.request as {
-          observedRunId?: string;
-          contextSelectionId?: string;
-        } | null;
-        const fact = raw?.receipt as { state?: string } | null;
-        if (
-          raw?.kind === 'human.input' &&
-          raw.originStoreId === scope.command.originStoreId &&
-          raw.sessionId === run.sessionId &&
-          raw.subjectId === scope.command.subjectId &&
-          raw.cancelRequestedAt === null &&
-          body?.observedRunId === run.id &&
-          body.contextSelectionId === run.contextSelectionId &&
-          (fact?.state === 'pending' || fact?.state === 'unresolved')
-        )
-          return true;
-      }
-    }
-    return false;
+    return pending.commands.length > 0;
   };
   const waitAny = async (
     refs: readonly OperationRef[],
@@ -1587,18 +1557,6 @@ export function actionContext(
             ? Number.MAX_SAFE_INTEGER
             : Date.now() + duration;
         const deadline = Math.min(observationEnd, run?.deadlineAt ?? Number.MAX_SAFE_INTEGER);
-        const callerSession = await this.options.store.getSession(scope.command.sessionId);
-        const humanScope =
-          !waitForAll && callerSession?.parentSessionId === null
-            ? {
-                expectedStoreId: scope.command.originStoreId,
-                sessionId: scope.command.sessionId,
-                subjectId: scope.command.subjectId,
-              }
-            : null;
-        const initialHuman = humanScope
-          ? await this.options.store.readHumanWorkState(humanScope)
-          : null;
         let afterSeq = options.afterSeq;
         let historyGap = false;
         let ready: 'completed' | 'events' | undefined;
@@ -1686,32 +1644,7 @@ export function actionContext(
             continue;
           }
           if (run) {
-            const [inputs, human] = await Promise.all([
-              this.options.store.listPendingInputs({
-                expectedStoreId: scope.command.originStoreId,
-                sessionId: scope.command.sessionId,
-                kind: 'input.steer',
-                targetRunId: run.id,
-                limit: 1,
-              }),
-              humanScope
-                ? this.options.store.readHumanWorkState(humanScope)
-                : Promise.resolve(null),
-            ]);
-            const latest = human?.latestInputCommandId
-              ? await this.options.store.getCommand(human.latestInputCommandId)
-              : null;
-            const receipt = latest?.receipt as Record<string, Json> | null;
-            if (
-              inputs.commands.length ||
-              human?.pendingInputIds.length ||
-              receipt?.applicationState === 'queued' ||
-              (human &&
-                initialHuman &&
-                (human.latestInputCommandId !== initialHuman.latestInputCommandId ||
-                  human.controlRevision !== initialHuman.controlRevision))
-            )
-              return finishObservation('input');
+            if (await hasPendingInput(run)) return finishObservation('input');
             if (waitForAll) {
               // Use the receiver's pending-mail scope. Completion mail belongs to the
               // original dispatch and must not wake the model on a partial success.
@@ -1761,8 +1694,6 @@ export function actionContext(
           } while (Date.now() < recheckAt);
           for (const event of updates) {
             if (event.sessionId !== scope.command.sessionId) continue;
-            if (!waitForAll && event.type === 'human.input_registered')
-              return finishObservation('input');
             if (event.type !== 'command.accepted') continue;
             const command = await this.options.store.getCommand(event.objectId);
             const body = command?.request as Record<string, Json> | undefined;

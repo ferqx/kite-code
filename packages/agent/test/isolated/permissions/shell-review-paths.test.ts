@@ -396,18 +396,6 @@ async function captureWorktreeReview(
         };
       },
     }),
-    authorizationCheck: {
-      id: 'reviewer',
-      version: '1',
-      modelId: 'reviewer',
-      timeoutMs: 5000,
-      model: {
-        async *stream(request) {
-          captured.push(request);
-          yield finish;
-        },
-      },
-    },
   });
   const scope = { sessionId: 's', expectedStoreId, subjectId: 'owner' };
   try {

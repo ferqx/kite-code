@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import type { DaemonBootstrap } from '../../../apps/service/src/daemon/bootstrap';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import type { AgentClient } from '../../../packages/client/src';
 
 // Late opening/unknown closing never loses its original Store owner on deadline rejection.
@@ -231,16 +232,13 @@ export async function qualifyInstalledWindowsDaemon(
       configPath,
       Buffer.from(
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
+          },
         }),
       ),
     );
@@ -339,6 +337,8 @@ export async function qualifyInstalledWindowsDaemon(
       sessionId,
       '--task',
       'windows daemon ordinary task',
+      '--model',
+      routeId('fixed', 'fixed'),
       '--full',
     ]);
     assert(task.stdout.includes(fixedBody));
@@ -425,6 +425,7 @@ export async function qualifyInstalledWindowsDaemon(
         expectedStoreId: storeId,
         commandId: randomUUID(),
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         content: 'windows daemon held task',
       },
       { signal: signal() },

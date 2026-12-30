@@ -230,11 +230,7 @@ test('Decimal64 remains precise and a malformed or future fact cannot leak raw f
       }),
     ]) {
       f.db.run("UPDATE change_event SET trajectory_fact_json=? WHERE object_id='large'", [value]);
-      const page = await f.store.readTrajectoryEvents(query);
-      expect(page.events[0]!.kind).toBe('unknown');
-      expect(page.events[0]!.evidenceRefs).toEqual([]);
-      expect(page.integrity.facts).toBe('partial');
-      expect(JSON.stringify(page)).not.toContain('PRIVATE_');
+      await rejection(f.store.readTrajectoryEvents(query), 'history_unavailable');
       expect(await f.store.getSessionLogs(logsInput)).toEqual(logs);
     }
     const future = JSON.parse(fact.trajectory_fact_json);
@@ -332,7 +328,7 @@ test('Evidence binding resolves the original sealed input, rejects future/cross-
   }
 });
 
-test('pre-enable readonly schema decodes only sealed old fields and keeps coverage legacy', () => {
+test('pre-enable schema cannot synthesize or read trajectory events', () => {
   const db = new Database(':memory:');
   db.exec(
     readFileSync(
@@ -369,14 +365,10 @@ test('pre-enable readonly schema decodes only sealed old fields and keeps covera
   const operations = new SqliteOperations(db, true),
     scope = { storeId: 'legacy', sessionId: 's', subjectId: 'actor' };
   try {
-    const snapshot = openTrajectory(operations, scope);
-    expect(snapshot.historyCoverage.status).toBe('legacy');
-    const page = readTrajectoryEvents(operations, { ...scope, afterCursor: '0', upperCursor: '7' });
-    expect(page.events[0]!.recordedStatus).toBe('accepted');
-    expect(page.events[0]!.occurredAt).toBe(123);
-    expect(page.events[0]!.identityConfidence).toBe('legacy_local');
-    expect(JSON.stringify(page)).not.toContain('PRIVATE_');
-    expect(openTrajectory(operations, scope)).toEqual(snapshot);
+    expect(() => openTrajectory(operations, scope)).toThrow('history_unavailable');
+    expect(() =>
+      readTrajectoryEvents(operations, { ...scope, afterCursor: '0', upperCursor: '7' }),
+    ).toThrow('history_unavailable');
   } finally {
     operations.releaseStatements();
     db.close(true);

@@ -12,6 +12,8 @@
 
 ## 当前统一 Agent 的轨迹材料
 
+只读取具有当前协议身份的轨迹和交付记录。原 Store、会话或定位符无法验证时拒绝读取。历史操作记录不再生成交付文件，维护清理只处理 Planning 登记的工作文件和可回收缓存。
+
 [Trajectory Evidence](../../packages/agent/src/trajectory/README.md)封存原 Model input／output head、Files 原变更 receipt、Tool result 和 Job 输出检查点，不新增 Blob ref 生命周期或“未采用 head”GC。已登记不可变引用按原 Session 保留；独立登记但没有成为业务 head 的合法 Artifact 不因本功能清理，未登记物理 orphan 沿原 GC。恢复保留原事实来源和材料身份，新提交使用新 Store 来源。
 
 第一方读取经过相应 typed owner，通用 Artifact 权限不能下载私有模型封装／opaque continuation。每份公开 view 有独立 SHA／总长／转换标记，分片重核原来源和主体；缺失／损坏／回收明确失败，不以当前行或当前磁盘补旧游标。轨迹导出只复制选择时获准的公开 view，离线打开不初始化 Runtime、不恢复旧执行。消费者已复制的自包含材料与原生命周期分离，未来外发仍受独立任务／Trace grant 约束。
@@ -36,7 +38,7 @@ Native父会话展示子 Agent 导出时，只从原授权后台目录的 carrie
 
 继续修改必须经合法 input import 与[工作副本端口](../../packages/agent/src/tools/input-working-files.ts)，持久映射绑定原 command/import，命令受理后不覆盖用户编辑；不能直接写历史Blob或把私有Blob目录加入普通Shell写范围。Preview只消费原不可变快照，外部HTML/脚本不进入主Renderer。桌面隔离、导航和缓存限制归[Desktop owner](../../apps/desktop/README.md)。这不改变既有私有模型正文的下载禁令或Artifact GC授权。
 
-## 当前存储模型
+## 历史存储模型
 
 `packages/builtin-runtime/src/model/private-immutable-artifacts.ts` 是共享的私有、不可变、内容寻址原语。每个实例必须在App注入的durable
 backend与filesystem root之间二选一；不能同时写两者或运行时fallback。当前default与daemon App Server production注入Session Store专用表且不fallback；

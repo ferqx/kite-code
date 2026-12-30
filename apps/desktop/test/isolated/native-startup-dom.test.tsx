@@ -58,7 +58,7 @@ function fixture(
           scope: 'user',
           storeId: 'store',
           canWrite: false,
-          defaultModelId: null,
+
           errors: ['model_not_configured'],
           models: [],
         };

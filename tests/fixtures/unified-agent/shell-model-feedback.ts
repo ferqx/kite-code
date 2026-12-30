@@ -1,33 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
 
 export interface ShellModelFeedback {
-  shellId: string;
-  status:
-    | 'accepted'
-    | 'planned'
-    | 'dispatching'
-    | 'running'
-    | 'succeeded'
-    | 'failed'
-    | 'cancelled'
-    | 'outcome_unknown';
-  exitCode?: number;
+  session_id: number;
+  execution_id?: string;
+  status: string;
+  terminal: boolean;
+  has_more: boolean;
+  output: string;
+  exit_code?: number;
+  error_code?: string;
+  guidance?: string;
 }
-const statuses: Readonly<Record<string, ShellModelFeedback['status']>> = {
-  'The command was accepted for background execution. Completion has not been confirmed.':
-    'accepted',
-  'Recorded command status: queued.': 'planned',
-  'Recorded command status: starting.': 'dispatching',
-  'Recorded command status: running.': 'running',
-  'The command finished.': 'succeeded',
-  'The command failed.': 'failed',
-  'The command was cancelled. Earlier changes are not rolled back by cancellation.': 'cancelled',
-  'The command result could not be confirmed. It may still be running or have produced effects. Do not restart it to recover its result.':
-    'outcome_unknown',
-  'The user denied this command. It was not executed. Do not resubmit it or bypass the refusal.':
-    'failed',
-  'Approval was denied for this command. It was not executed. Do not bypass the refusal.': 'failed',
-};
+
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -61,98 +45,45 @@ export function preDispatchRefreshFeedbackMatches(content: string, result: unkno
   );
 }
 
-/** Test Provider consumption of the public header, never control-looking stdout. */
+/** Only the public receipt supplies control fields. Output is opaque command data. */
 export function parseShellModelFeedback(content: string): ShellModelFeedback {
-  const lines = content.split('\n');
-  const status = statuses[lines[0]!];
-  if (!status) throw Error('fixture_shell_feedback_status_invalid');
-  const boundary = lines.findIndex((line) => !line || line === 'stdout:' || line === 'stderr:');
-  const header = boundary < 0 ? lines : lines.slice(0, boundary);
-  const handles = header.filter((line) => line.startsWith('shell_id: '));
-  if (handles.length !== 1) throw Error('fixture_shell_feedback_handle_invalid');
-  let shellId: unknown;
-  try {
-    shellId = JSON.parse(handles[0]!.slice('shell_id: '.length));
-  } catch {
-    throw Error('fixture_shell_feedback_handle_invalid');
-  }
-  if (typeof shellId !== 'string' || !shellId || /[\r\n]/u.test(shellId))
-    throw Error('fixture_shell_feedback_handle_invalid');
-  const exits = header.filter((line) => line.startsWith('Exit code: '));
-  if (exits.length > 1 || (exits.length && !/^Exit code: -?\d+\.$/u.test(exits[0]!)))
-    throw Error('fixture_shell_feedback_exit_invalid');
-  const exitCode = exits.length ? Number(exits[0]!.slice(11, -1)) : undefined;
-  if (exitCode !== undefined && !Number.isSafeInteger(exitCode))
-    throw Error('fixture_shell_feedback_exit_invalid');
-  return { shellId, status, ...(exitCode === undefined ? {} : { exitCode }) };
+  const value = object(JSON.parse(content));
+  const live = ['planned', 'dispatching', 'running'].includes(String(value.status));
+  const terminal = ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(
+    String(value.status),
+  );
+  if (
+    !Number.isSafeInteger(value.session_id) ||
+    Number(value.session_id) < 1 ||
+    (!live && !terminal) ||
+    value.terminal !== terminal ||
+    typeof value.has_more !== 'boolean' ||
+    typeof value.output !== 'string' ||
+    (value.execution_id !== undefined &&
+      (typeof value.execution_id !== 'string' || !value.execution_id)) ||
+    (value.exit_code !== undefined && (!terminal || !Number.isSafeInteger(value.exit_code))) ||
+    (value.error_code !== undefined && (!terminal || typeof value.error_code !== 'string')) ||
+    (value.guidance !== undefined && typeof value.guidance !== 'string')
+  )
+    throw Error('invalid_shell_feedback');
+  return value as unknown as ShellModelFeedback;
 }
 
-/** Compare parsed public facts with the original saved result; do not rewrite either. */
+/** Guidance can be added for the model. The public receipt itself must match exactly. */
 export function shellModelFeedbackMatchesResult(
   feedback: ShellModelFeedback,
   result: unknown,
 ): boolean {
-  const saved = object(result),
-    details = object(saved.details),
-    ref = object(details.ref);
-  if (
-    ref.key !== feedback.shellId ||
-    (details.shell_id !== undefined && details.shell_id !== feedback.shellId) ||
-    typeof saved.content !== 'string'
-  )
-    return false;
-  try {
-    if (!isDeepStrictEqual(JSON.parse(saved.content), details)) return false;
-  } catch {
-    return false;
-  }
+  const saved = object(result);
+  const details = object(saved.details);
   const execution = object(details.execution);
-  if (feedback.status === 'accepted')
-    return (
-      saved.outcome === 'succeeded' && details.accepted === true && details.execution === undefined
-    );
+  const { guidance: _guidance, ...receipt } = feedback;
   return (
-    execution.status === feedback.status &&
-    object(object(execution.result).details).exitCode === feedback.exitCode
+    typeof saved.content === 'string' &&
+    isDeepStrictEqual(JSON.parse(saved.content), receipt) &&
+    details.session_id === receipt.session_id &&
+    details.execution_id === receipt.execution_id &&
+    execution.status === receipt.status &&
+    object(object(execution.result).details).exitCode === receipt.exit_code
   );
-}
-
-/** Read a runtime-owned handle from the exact saved starter and its one original Job. */
-export function originalShellJobHandle(starter: unknown, operation: unknown): string | undefined {
-  const tool = object(starter),
-    job = object(operation),
-    result = object(tool.result),
-    details = object(result.details),
-    ref = object(details.ref);
-  if (
-    tool.kind !== 'tool' ||
-    tool.definitionId !== 'shell.execute' ||
-    tool.definitionVersion !== '1' ||
-    tool.status !== 'succeeded' ||
-    object(tool.input ?? tool.toolInput).background !== true ||
-    job.kind !== 'job' ||
-    job.definitionId !== 'shell.command' ||
-    job.definitionVersion !== '1' ||
-    job.parentExecutionId !== tool.id ||
-    job.sessionId !== tool.sessionId ||
-    job.originStoreId !== tool.originStoreId ||
-    ref.extensionId !== 'builtin.shell' ||
-    ref.executionId !== job.id ||
-    ref.sessionId !== tool.sessionId ||
-    ref.originStoreId !== tool.originStoreId ||
-    typeof ref.commandId !== 'string' ||
-    !ref.commandId ||
-    (job.originCommandId !== undefined && ref.commandId !== job.originCommandId) ||
-    typeof details.shell_id !== 'string' ||
-    !details.shell_id ||
-    details.shell_id !== ref.key ||
-    details.accepted !== true
-  )
-    return;
-  try {
-    if (!isDeepStrictEqual(JSON.parse(String(result.content)), details)) return;
-  } catch {
-    return;
-  }
-  return details.shell_id;
 }

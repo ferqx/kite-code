@@ -125,6 +125,18 @@ test('same model names, missing predecessors, forks and foreign identities never
   expect(result.byId.get('execution:missing')?.operation?.reconnectCount).toBe(2);
 });
 
+test('an impossible retry bound, a skipped attempt or a successful predecessor cannot join requests', () => {
+  const first = fact(1, { ...model('first'), phase: 'failed' });
+  const next = model('next', 'first', 2);
+  for (const pair of [
+    [first, fact(2, { ...next, attributes: { ...next.attributes, maxAttempts: 1 } })],
+    [first, fact(2, model('next', 'first', 3))],
+    [fact(1, { ...model('first'), phase: 'completed' }), fact(2, next)],
+  ]) {
+    expect(view(pair).rows.filter((row) => row.kind === 'model')).toHaveLength(2);
+  }
+});
+
 function shellEvents(): TrajectoryEvent[] {
   const target = {
     targetExecutionId: 'job',

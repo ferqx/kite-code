@@ -88,13 +88,6 @@ function fixture() {
     }) as Promise<Grant>;
   const inspect = (requestId: string) =>
     host.request({ op: 'inspectGrant', requestId }) as Promise<Grant>;
-  const commit = (requestId: string, interactionId = 'question', decisionRevision = '1') =>
-    host.request({
-      op: 'commitGrant',
-      requestId,
-      interactionId,
-      decisionRevision,
-    }) as Promise<Grant>;
   const commitAuthorized = (
     requestId: string,
     authorizationDigest = 'a'.repeat(64),
@@ -125,7 +118,6 @@ function fixture() {
     add,
     prepare,
     inspect,
-    commit,
     commitAuthorized,
     cancel,
     acquire,
@@ -384,7 +376,14 @@ test('original Tool dispatch receipt pins one exact page and cannot be replaced 
     await expect(f.commitAuthorized(grant.requestId, 'b'.repeat(64))).rejects.toThrow(
       'receipt_conflict',
     );
-    await expect(f.commit(grant.requestId)).rejects.toThrow('receipt_conflict');
+    await expect(
+      f.host.request({
+        op: 'commitGrant',
+        requestId: grant.requestId,
+        interactionId: 'question',
+        decisionRevision: '1',
+      }),
+    ).rejects.toThrow('page_request_invalid');
     await expect(f.acquire()).rejects.toThrow('explicit_grant_required');
     await expect(f.acquire(grant.requestId, 'foreign-browser')).rejects.toThrow('grant');
     const lease = await f.acquire(grant.requestId);
@@ -466,10 +465,12 @@ test('Question grant pins one exact page, commits one receipt once, and cannot b
     });
     expect(page.attached).toBe(0);
     expect(f.host.state('a')?.phase).toBe('human');
-    expect((await f.commit(grant.requestId)).state).toBe('committed');
-    expect(await f.commit(grant.requestId)).toEqual(await f.inspect(grant.requestId));
+    expect((await f.commitAuthorized(grant.requestId)).state).toBe('committed');
+    expect(await f.commitAuthorized(grant.requestId)).toEqual(await f.inspect(grant.requestId));
     expect(f.host.state('a')?.phase).toBe('armed');
-    await expect(f.commit(grant.requestId, 'another-question')).rejects.toThrow('receipt_conflict');
+    await expect(f.commitAuthorized(grant.requestId, 'b'.repeat(64))).rejects.toThrow(
+      'receipt_conflict',
+    );
     await expect(f.acquire()).rejects.toThrow('explicit_grant_required');
     await expect(
       f.host.request({
@@ -501,13 +502,13 @@ test('new-page approval allocates nothing before consent, survives lost commit a
     expect(grant.state).toBe('question');
     expect(grant.page.kind).toBe('new');
     expect(f.pages.size).toBe(0);
-    await f.commit(grant.requestId); // Deliberately discard this original response.
+    await f.commitAuthorized(grant.requestId); // Deliberately discard this original response.
     const recovered = await f.inspect(grant.requestId);
     expect(recovered.state).toBe('committed');
     expect(f.created).toHaveLength(1);
     expect(recovered.page.id).toBe(f.created[0]);
     expect(f.pages.get(recovered.page.id!)?.url).toBe('');
-    await f.commit(grant.requestId);
+    await f.commitAuthorized(grant.requestId);
     expect(f.created).toHaveLength(1);
     expect((await f.cancel(grant.requestId)).state).toBe('cancelled');
     expect(f.pages.size).toBe(0);
@@ -544,7 +545,7 @@ test('rejection/cancellation creates no page and repeated preparation cannot cha
     await expect(f.prepare(grant.requestId, 'different')).rejects.toThrow('intent_conflict');
     await expect(f.prepare()).rejects.toThrow('grant_pending');
     expect((await f.cancel(grant.requestId)).state).toBe('cancelled');
-    expect((await f.commit(grant.requestId)).state).toBe('cancelled');
+    expect((await f.commitAuthorized(grant.requestId)).state).toBe('cancelled');
     expect(f.created).toHaveLength(0);
     await expect(f.acquire(grant.requestId)).rejects.toThrow('grant');
   } finally {
@@ -561,7 +562,7 @@ for (const change of ['selection', 'navigation'] as const)
       if (change === 'selection')
         f.selected = { ...f.selected, viewSelection: 3 }; // A-B-A
       else f.host.navigate('a');
-      expect((await f.commit(grant.requestId)).state).toBe('expired');
+      expect((await f.commitAuthorized(grant.requestId)).state).toBe('expired');
       expect(f.host.state('a')?.phase).toBe('human');
       await expect(f.acquire(grant.requestId)).rejects.toThrow('grant');
     } finally {
@@ -576,7 +577,7 @@ test('withdrawal and a later manual grant cannot be adopted or undone by an olde
     f.add('b', scope, 'https://example.test/other');
     f.host.present('a', true);
     const grant = await f.prepare();
-    await f.commit(grant.requestId);
+    await f.commitAuthorized(grant.requestId);
     f.host.arm('a', scope); // Withdraw the proposal's armed grant.
     expect(f.host.state('a')?.phase).toBe('human');
     f.host.arm('b', scope);
@@ -593,12 +594,12 @@ test('expiry reclaims only the untouched unconsumed page; navigation and a newer
   const f = fixture();
   try {
     const first = await f.prepare();
-    const committed = await f.commit(first.requestId);
+    const committed = await f.commitAuthorized(first.requestId);
     setSystemTime(new Date(committed.expiresAt + 1));
     expect((await f.inspect(first.requestId)).state).toBe('expired');
     expect(f.pages.size).toBe(0);
     const next = await f.prepare();
-    const second = await f.commit(next.requestId);
+    const second = await f.commitAuthorized(next.requestId);
     const id = second.page.id!;
     f.host.arm(id, scope);
     f.host.arm(id, scope); // A new explicit manual authorization.
@@ -628,7 +629,7 @@ test('ambiguous matching pages fail, and pending new proposals do not block manu
     full.add('manual-eighth');
     expect(full.pages.size).toBe(8);
     expect(full.created).toEqual([]);
-    await full.commit(grant.requestId);
+    await full.commitAuthorized(grant.requestId);
     expect(full.pages.size).toBe(9);
   } finally {
     full.dispose();
@@ -643,7 +644,7 @@ test('a new manual grant during a Question expires it rather than creating two a
     f.host.present('a', true);
     const grant = await f.prepare();
     f.host.arm('b', scope);
-    expect((await f.commit(grant.requestId)).state).toBe('expired');
+    expect((await f.commitAuthorized(grant.requestId)).state).toBe('expired');
     expect(f.host.state('a')?.phase).toBe('human');
     expect(f.host.state('b')?.phase).toBe('armed');
   } finally {
@@ -658,7 +659,7 @@ test('prepared manual fast path and committed Question both reject later selecti
       f.add('a');
       if (mode === 'ready-selection') f.host.arm('a', scope);
       const grant = await f.prepare();
-      if (mode !== 'ready-selection') await f.commit(grant.requestId);
+      if (mode !== 'ready-selection') await f.commitAuthorized(grant.requestId);
       if (mode === 'committed-navigation') f.host.navigate('a');
       else f.selected = { ...f.selected, viewSelection: 3 };
       await expect(f.acquire(grant.requestId)).rejects.toThrow('grant_changed');
@@ -674,7 +675,7 @@ test('cancellation disarms an unused proposal but does not close a newly created
   const f = fixture();
   try {
     const grant = await f.prepare();
-    const committed = await f.commit(grant.requestId);
+    const committed = await f.commitAuthorized(grant.requestId);
     const id = committed.page.id!;
     f.host.navigate(id);
     f.pages.get(id)!.url = 'https://example.test/human-work';
@@ -692,7 +693,7 @@ test('cancelled or new proposals never wash an actual lease unknown into manual 
   try {
     f.add('a');
     const grant = await f.prepare();
-    await f.commit(grant.requestId);
+    await f.commitAuthorized(grant.requestId);
     await f.acquire(grant.requestId);
     f.host.fail('a');
     await f.cancel(grant.requestId);
@@ -938,7 +939,7 @@ for (const terminal of ['cancelled', 'expired', 'consumed'] as const)
       await expect(f.inspect(ids[0]!)).rejects.toThrow('grant_unavailable');
       await expect(f.prepare(ids[0]!)).rejects.toThrow('grant_expired');
       await expect(f.prepare(ids[0]!, 'changed')).rejects.toThrow('grant_expired');
-      await expect(f.commit(ids[0]!)).rejects.toThrow('grant_unavailable');
+      await expect(f.commitAuthorized(ids[0]!)).rejects.toThrow('grant_unavailable');
       // A backwards wall-clock jump must not reopen a reclaimed request's lifetime.
       setSystemTime(new Date(start));
       await expect(f.prepare(ids[0]!)).rejects.toThrow('grant_expired');

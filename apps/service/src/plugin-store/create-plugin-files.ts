@@ -41,7 +41,6 @@ import { registryEnvironmentHeadSchema } from '../registry-package-environment';
 import type { RegistryRuntime } from '../registry-python-runtime';
 import {
   type AgentPluginInstallation,
-  activationFor,
   activationPattern,
   assertWorkspace,
   type CurrentRecord,
@@ -82,56 +81,28 @@ export function createPluginFiles(
     if (!idPattern.test(id)) fail('plugin_id_invalid');
     return join(root, id);
   };
-  const currentPath = (id: string) => join(marketPath(id), 'current.json');
   const versionsPath = (id: string) => join(marketPath(id), 'versions');
   const statePath = (id: string) => {
     if (!idPattern.test(id)) fail('plugin_id_invalid');
     return join(root, privateDirectory, id);
   };
   const discardIntentPath = (id: string) => join(statePath(id), 'discard-data.json');
-  const dataPath = (id: string) => {
-    const legacy = join(marketPath(id), 'data');
-    if (checkDirectory(marketPath(id)) && checkDirectory(legacy)) return legacy;
-    return join(statePath(id), 'data');
-  };
+  const dataPath = (id: string) => join(statePath(id), 'data');
   const pathFor = (
     entry: Pick<
       RecordEntry,
       'id' | 'revision' | 'content' | 'repositoryDirectory' | 'marketplaceEntryId'
     >,
   ) =>
-    entry.repositoryDirectory && !entry.marketplaceEntryId
-      ? join(root, entry.repositoryDirectory)
-      : join(versionsPath(entry.id), `${entry.revision}-${entry.content}`);
-  const provenancePath = (
-    entry: Pick<
-      RecordEntry,
-      | 'id'
-      | 'source'
-      | 'ref'
-      | 'revision'
-      | 'content'
-      | 'repositoryDirectory'
-      | 'marketplaceEntryId'
-    >,
-  ) => {
-    if (entry.repositoryDirectory) return join(pathFor(entry), repositoryMetadata, 'files.json');
-    const key = sha256(
-      JSON.stringify([
-        entry.source,
-        entry.ref,
-        entry.ref !== undefined,
-        entry.revision,
-        entry.content,
-      ]),
-    );
-    return join(marketPath(entry.id), 'provenance', `${key}.json`);
-  };
+    entry.marketplaceEntryId
+      ? join(versionsPath(entry.id), `${entry.revision}-${entry.content}`)
+      : join(root, entry.repositoryDirectory);
+  const provenancePath = (entry: RecordEntry) =>
+    join(pathFor(entry), repositoryMetadata, 'files.json');
   const hasSnapshot = (entry: RecordEntry, snapshot = pathFor(entry)) => {
     if (
       !checkDirectory(snapshot) ||
-      ((!entry.repositoryDirectory || entry.marketplaceEntryId) &&
-        !checkDirectory(versionsPath(entry.id)))
+      (entry.marketplaceEntryId && !checkDirectory(versionsPath(entry.id)))
     )
       return false;
     const metadata = entry.metadataPaths
@@ -153,8 +124,7 @@ export function createPluginFiles(
     ) as Partial<SnapshotProvenance> | null;
     if (
       fact?.format !== 1 ||
-      (fact.packageFormat !== undefined &&
-        fact.packageFormat !== (entry.packageFormat ?? packageFormat)) ||
+      fact.packageFormat !== entry.packageFormat ||
       fact.source !== entry.source ||
       fact.revision !== entry.revision ||
       fact.ref !== entry.ref ||
@@ -330,7 +300,7 @@ export function createPluginFiles(
     }
   }
 
-  function sourceRevision(entry: RecordEntry, workspaceId?: string) {
+  function sourceRevision(entry: RecordEntry, _workspaceId?: string) {
     let identity =
       entry.credentialInstance && entry.mcp.some(({ registryCredential }) => registryCredential)
         ? sha256(JSON.stringify([entry.content, entry.credentialInstance]))
@@ -388,10 +358,7 @@ export function createPluginFiles(
         identity = sha256(JSON.stringify([identity, 'invalid-registry-mirror']));
       }
     }
-    const activation =
-      workspaceId === undefined ? entry.activation : activationFor(entry, workspaceId);
-    if (!activation) return fail('plugin_mcp_source_unavailable');
-    return `${entry.revision}:${identity}:${activation}`;
+    return `${entry.revision}:${identity}:${entry.activation}`;
   }
 
   function packageConfigurationTarget(workspaceId: string, pluginId: string, serverId: string) {
@@ -513,9 +480,7 @@ export function createPluginFiles(
       const folder = join(snapshot, path);
       if (!checkDirectory(folder)) fail('plugin_mcp_snapshot_unavailable');
       observe?.(folder);
-      const actual = readdirSync(folder).filter(
-        (name) => path || !entry.repositoryDirectory || name !== repositoryMetadata,
-      );
+      const actual = readdirSync(folder).filter((name) => path || name !== repositoryMetadata);
       if (actual.length !== children.size || actual.some((name) => !children.has(name)))
         fail('plugin_mcp_snapshot_unavailable');
       yield;
@@ -542,10 +507,19 @@ export function createPluginFiles(
     if (!checkDirectory(profilePath)) fail('plugin_store_unavailable');
     directory(root);
   };
-  function readCurrent(folder: string, id?: string, retired?: string): CurrentRecord {
+  function readCurrent(folder: string, retired?: string): CurrentRecord {
     try {
       const packageFolder = retired ?? join(root, folder);
-      const location = id ? packageFolder : join(packageFolder, repositoryMetadata);
+      const location = join(packageFolder, repositoryMetadata);
+      if (
+        !retired &&
+        idPattern.test(folder) &&
+        checkDirectory(packageFolder) &&
+        ['current.json', 'provenance', 'data', 'connection-checks'].some((name) =>
+          lstatSync(join(packageFolder, name), { throwIfNoEntry: false }),
+        )
+      )
+        return { kind: 'unsupported' };
       for (const path of [root, packageFolder, location]) {
         if (!lstatSync(path, { throwIfNoEntry: false })) return { kind: 'absent' };
         if (!checkDirectory(path)) return { kind: 'damaged' };
@@ -559,24 +533,30 @@ export function createPluginFiles(
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         const header = value as { format?: unknown; packageFormat?: unknown; enabled?: unknown };
         if (
-          (Number.isSafeInteger(header.format) && Number(header.format) > 2) ||
+          (header.format !== 1 && header.format !== 2) ||
+          !Object.hasOwn(value, 'activation') ||
+          Object.hasOwn(value, 'activations') ||
+          !Object.hasOwn(value, 'repositoryDirectory') ||
+          !Object.hasOwn(value, 'packageFormat') ||
+          (!Object.hasOwn(value, 'marketplaceEntryId') && !Object.hasOwn(value, 'ref')) ||
+          (!retired &&
+            (!Object.hasOwn(value, 'installedAt') || !Object.hasOwn(value, 'updatedAt'))) ||
           (header.format === 2 && header.enabled !== false) ||
           (typeof header.packageFormat === 'string' &&
             ![packageFormat, 'registry', 'skill'].includes(header.packageFormat))
         )
           return { kind: 'unsupported' };
       }
-      const recordId = id ?? (value as Partial<RecordEntry> | null)?.id;
+      const recordId = (value as Partial<RecordEntry> | null)?.id;
       if (
         typeof recordId !== 'string' ||
         !idPattern.test(recordId) ||
         !validRecord(value, recordId) ||
-        value.repositoryDirectory !== (id ? undefined : folder) ||
-        (!id &&
-          repositoryClaim(folder, packageFolder) !==
-            (value.marketplaceEntryId && !retired
-              ? `${value.id}:marketplace`
-              : `${value.id}:${value.revision}:${value.content}`)) ||
+        value.repositoryDirectory !== folder ||
+        repositoryClaim(folder, packageFolder) !==
+          (value.marketplaceEntryId && !retired
+            ? `${value.id}:marketplace`
+            : `${value.id}:${value.revision}:${value.content}`) ||
         !hasSnapshot(value, retired)
       )
         return { kind: 'damaged' };
@@ -614,11 +594,9 @@ export function createPluginFiles(
     }
     // A damaged owner file must not hide an exact Marketplace pointer from ID-based mutations.
     const marketplace = readCurrent(id);
-    if (marketplace.kind !== 'absent')
-      return marketplace.kind === 'ready' && marketplace.entry.id !== id
-        ? { kind: 'damaged' }
-        : marketplace;
-    return readCurrent(id, id);
+    return marketplace.kind === 'ready' && marketplace.entry.id !== id
+      ? { kind: 'damaged' }
+      : marketplace;
   }
   const readWritable = (id: string) => {
     const record = read(id);
@@ -661,10 +639,6 @@ export function createPluginFiles(
       if (name === privateDirectory) continue;
       const current = readCurrent(name);
       if (current.kind === 'ready') entries.set(current.entry.id, current.entry);
-      else if (idPattern.test(name) && !entries.has(name)) {
-        const legacy = readCurrent(name, name);
-        if (legacy.kind === 'ready') entries.set(name, legacy.entry);
-      }
     }
     return [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
@@ -709,22 +683,8 @@ export function createPluginFiles(
       .map((name) => join(location, name));
   }
 
-  function legacyFolders(id: string) {
-    if (!checkDirectory(marketPath(id))) return [];
-    return [versionsPath(id), join(marketPath(id), 'provenance')].filter((path) =>
-      lstatSync(path, { throwIfNoEntry: false }),
-    );
-  }
-
-  function removeFiles(id: string, additional: readonly string[] = []) {
+  function removeFiles(id: string) {
     let clean = true;
-    for (const path of additional) {
-      try {
-        park(path, id);
-      } catch {
-        clean = false;
-      }
-    }
     for (const path of parkedFolders(id)) {
       try {
         if (!checkDirectory(path)) fail('plugin_store_unavailable');
@@ -742,10 +702,7 @@ export function createPluginFiles(
     return true;
   }
   function discardDataPaths(id: string) {
-    return [
-      [root, marketPath(id)],
-      [root, join(root, privateDirectory), statePath(id)],
-    ]
+    return [[root, join(root, privateDirectory), statePath(id)]]
       .filter((ancestors) => ancestors.every(discardDirectory))
       .map((ancestors) => join(ancestors.at(-1)!, 'data'));
   }
@@ -818,23 +775,6 @@ export function createPluginFiles(
     }
     clearDiscardIntent(id, owner);
   }
-  function preserveLegacyData(id: string) {
-    const legacy = join(marketPath(id), 'data');
-    if (!lstatSync(legacy, { throwIfNoEntry: false })) return;
-    if (!checkDirectory(legacy)) fail('plugin_store_write_denied');
-    privateRoot();
-    const parent = directory(statePath(id));
-    const target = join(parent, 'data');
-    if (lstatSync(target, { throwIfNoEntry: false })) fail('plugin_data_location_conflict');
-    try {
-      renameSync(legacy, target);
-      fsyncDirectory(parent);
-      fsyncDirectory(dirname(legacy));
-    } catch (cause) {
-      throw Error('plugin_store_write_denied', { cause });
-    }
-    // If retiring the package fails, dataPath will use the same bytes in the private directory.
-  }
   return {
     read,
     sourceRegistration,
@@ -844,14 +784,12 @@ export function createPluginFiles(
     records,
     readDiscardIntent,
     removeFiles,
-    legacyFolders,
     discardPluginData,
     privateRoot,
     pathFor,
     verifySnapshotForLaunch,
     versionsPath,
     park,
-    currentPath,
     marketPath,
     readCurrent,
     sourceRevision,
@@ -862,7 +800,6 @@ export function createPluginFiles(
     readWritable,
     parkedPath,
     prepareDataDiscard,
-    preserveLegacyData,
     parkedFolders,
     provenancePath,
     installedStdio,

@@ -5,11 +5,9 @@ import {
   type TrajectoryEvidenceRef,
   trajectoryEventSchema,
 } from '@kite-ai/trajectory';
-import { initialTrajectoryViewState, type TrajectoryViewState } from '@kite-ai/ui/desktop';
 import { createRoot } from 'react-dom/client';
 import { NativeDesktop } from '../src/native';
 import type { NativeBridge, NativeEvent, NativeRequest, NativeResult } from '../src/native-bridge';
-import { NativeTrajectory } from '../src/native-trajectory';
 import { sessionSwitchBridge } from './session-switch-bridge.fixture';
 import { outputStateCases, seedOutputState } from './trajectory-output-state.fixture';
 import { seedSemanticTrajectory } from './trajectory-semantic.fixture';
@@ -131,8 +129,7 @@ function observation(
       phase,
       recordedStatus,
       occurredAt: new URL(location.href).searchParams.has('workbench') ? sequence * 1000 : null,
-      identityConfidence:
-        context.identityConfidence ?? (kind === 'unknown' ? 'legacy_local' : 'verified_origin'),
+      identityConfidence: context.identityConfidence ?? 'verified_origin',
       attributes,
       evidenceRefs: context.evidenceRefs ?? [],
     }),
@@ -287,10 +284,10 @@ function seedMessages() {
     'running',
     { runId: 'messages-next-run' },
   );
-  observation('unknown', { reason: 'legacy_fields_missing' }, 'observed', undefined, null, {
+  observation('unknown', { reason: 'unrecognized_source_type' }, 'observed', undefined, null, {
     runId: null,
     sourceEventType: 'message.updated',
-    identityConfidence: 'legacy_local',
+    identityConfidence: 'verified_origin',
   });
 }
 function seedStructure() {
@@ -392,7 +389,7 @@ function seedStructure() {
     },
     'observed',
   );
-  observation('unknown', { reason: 'legacy_fields_missing' }, 'observed');
+  observation('unknown', { reason: 'unrecognized_source_type' }, 'observed');
   observation(
     'verification',
     { verificationId: 'structure-check', outcome: 'passed', method: 'test_evidence' },
@@ -452,27 +449,6 @@ function seedWorkbench() {
     null,
     { sourceEventType: 'context.compressed', evidenceRefs: [ref] },
   );
-}
-function seedLegacy() {
-  const sources = [
-    'execution.planned',
-    'run.started',
-    'execution.state_changed',
-    'interaction.requested',
-    'message.updated',
-    'run.completed',
-  ];
-  for (let index = 0; index < 42; index++)
-    observation('unknown', { reason: 'legacy_fields_missing' }, 'observed', undefined, null, {
-      runId: null,
-      sourceEventType: sources[index % sources.length],
-      identityConfidence: 'legacy_local',
-    });
-  observation('unknown', { reason: 'unrecognized_source_type' }, 'observed', undefined, null, {
-    runId: null,
-    sourceEventType: 'future.operation',
-    identityConfidence: 'verified_origin',
-  });
 }
 function seedFilter() {
   const ref = (evidenceId: string, kind: TrajectoryEvidenceRef['kind']): TrajectoryEvidenceRef => ({
@@ -680,9 +656,9 @@ function seedFilter() {
     sourceEventType: 'future.operation',
     identityConfidence: 'verified_origin',
   });
-  observation('unknown', { reason: 'legacy_fields_missing' }, 'observed', undefined, null, {
+  observation('unknown', { reason: 'unrecognized_source_type' }, 'observed', undefined, null, {
     sourceEventType: 'execution.planned',
-    identityConfidence: 'legacy_local',
+    identityConfidence: 'verified_origin',
     runId: null,
   });
 }
@@ -712,12 +688,9 @@ if (!new URL(location.href).searchParams.has('empty')) {
   else if (new URL(location.href).searchParams.get('filter') === '1') seedFilter();
   else {
     seedStructure();
-    if (new URL(location.href).searchParams.has('legacy')) seedLegacy();
-    else {
-      // Keep the original default 425-record long-history case beside the explicit tree relationships.
-      for (let index = 0; index < 425; index++)
-        append('a', index % 3 === 2 ? 'completed' : 'running', `model-${Math.floor(index / 3)}`);
-    }
+    // Keep the original default 425-record long-history case beside the explicit tree relationships.
+    for (let index = 0; index < 425; index++)
+      append('a', index % 3 === 2 ? 'completed' : 'running', `model-${Math.floor(index / 3)}`);
   }
   append('b', 'completed', 'model-b');
 }
@@ -917,52 +890,8 @@ isolatedStyle.textContent = '.kite-client.shell{height:100%;min-height:0}';
 document.head.append(isolatedStyle);
 document.body.append(host);
 let root = createRoot(host);
-const restoredRawKind = new URL(location.href).searchParams.get('legacyRaw');
-const restoredRawNodes: Record<string, string> = {
-  tool: 'execution:semantic-read',
-  system: 'execution:semantic-model:part:system',
-  thinking: 'execution:semantic-model:part:thinking',
-  message: 'message:semantic-user',
-};
-const restoredRawKey = JSON.stringify(['store', 'a']);
-const restoredRawReadings = new Map<string, TrajectoryViewState>();
-const restoredRawReading =
-  restoredRawKind && restoredRawNodes[restoredRawKind]
-    ? {
-        ...initialTrajectoryViewState(),
-        mode: 'history' as const,
-        selectedNodeId: restoredRawNodes[restoredRawKind],
-        detailOpen: true,
-        workbenchTab: 'raw' as const,
-        selectedObservationId:
-          restoredRawKind === 'system' || restoredRawKind === 'thinking'
-            ? facts.find(
-                (event) => event.executionId === 'semantic-retry-1' && event.phase === 'failed',
-              )?.eventId
-            : null,
-      }
-    : null;
-if (restoredRawReading) restoredRawReadings.set(restoredRawKey, restoredRawReading);
 function render() {
-  root.render(
-    restoredRawReading ? (
-      <div
-        className="kite-client"
-        style={{ height: '100%', width: 'min(100%, 960px)', marginLeft: 'auto' }}
-      >
-        <NativeTrajectory
-          key={epoch}
-          bridge={bridge}
-          generation={1}
-          storeId="store"
-          sessionId="a"
-          stateCache={restoredRawReadings}
-        />
-      </div>
-    ) : (
-      <NativeDesktop key={epoch} />
-    ),
-  );
+  root.render(<NativeDesktop key={epoch} />);
 }
 const toolbar = document.createElement('div');
 toolbar.style.cssText =
@@ -1020,7 +949,7 @@ button('Fixture: 派发工具', () =>
   observation('tool', {}, 'dispatching', 'approved-tool', 'dispatching'),
 );
 button('Fixture: 未知记录', () =>
-  observation('unknown', { reason: 'legacy_fields_missing' }, 'observed'),
+  observation('unknown', { reason: 'unrecognized_source_type' }, 'observed'),
 );
 button('Fixture: 并行子任务', () => {
   observation('job', { childSessionId: 'child-a' }, 'running', 'carrier-a', 'running');
@@ -1141,8 +1070,6 @@ Object.assign(window, {
       sequence = Number(facts.at(-1)!.sequence);
       for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
     },
-    restoredRawReading,
-    restoredRawReadings,
     disconnect,
     reconnect,
     holdMaterials: () => {

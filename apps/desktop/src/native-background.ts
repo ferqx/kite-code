@@ -12,6 +12,7 @@ import { nativeHistoryStart } from './native-history-pages';
 import { NativeAgentReadWorkers, type NativeReadWorkerScope } from './native-read-worker';
 import {
   childShellJobMatches,
+  isRunModel,
   nativeToolMessagePageBytes,
   presentableRun,
 } from './tool-messages-bridge';
@@ -534,11 +535,12 @@ export async function readNativeBackgroundChild(
     if (body.presentation) {
       const { runs, tools, executions } = body.presentation;
       const byId = new Map(Array.isArray(executions) ? executions.map((e) => [e.id, e]) : []);
+      const runsById = new Map(Array.isArray(runs) ? runs.map((run) => [run.id, run]) : []);
       if (
         !Array.isArray(runs) ||
         !Array.isArray(tools) ||
         !Array.isArray(executions) ||
-        new Set(runs.map((run) => run.id)).size !== runs.length ||
+        runsById.size !== runs.length ||
         new Set(tools.map((tool) => tool.messageId)).size !== tools.length ||
         byId.size !== executions.length ||
         runs.some((run) => !presentableRun(run, input.storeId, childId!)) ||
@@ -551,15 +553,24 @@ export async function readNativeBackgroundChild(
             message.sourceIds[0] !== tool.executionId
           );
         }) ||
-        executions.some((execution) =>
-          execution.kind === 'job'
-            ? !childShellJobMatches(execution, byId.get(execution.parentExecutionId ?? ''))
-            : (execution.kind !== 'tool' &&
-                (execution.kind !== 'model' || execution.parentExecutionId !== null)) ||
-              execution.sessionId !== childId ||
-              execution.originStoreId !== input.storeId ||
-              !runs.some((run) => run.id === execution.runId),
-        )
+        executions.some((execution) => {
+          const parent = execution.parentExecutionId;
+          if (execution.kind === 'job')
+            return !childShellJobMatches(execution, byId.get(parent ?? ''));
+          const run = runsById.get(execution.runId ?? '');
+          if (!run || execution.sessionId !== childId || execution.originStoreId !== input.storeId)
+            return true;
+          if (execution.kind === 'tool') return false;
+          if (parent === undefined || !isRunModel(execution, run)) return true;
+          // Only a Model tied to this dispatch needs the carrier's work identity.
+          return (
+            parent !== null &&
+            run.id === item.childRun?.id &&
+            (parent !== executionId ||
+              execution.rootWorkCommandId !== item.execution.rootWorkCommandId ||
+              execution.rootWorkSeq !== item.execution.rootWorkSeq)
+          );
+        })
       )
         throw new ClientError('background_child_history_mismatch');
       const opening = body.presentation.openingOutputs;

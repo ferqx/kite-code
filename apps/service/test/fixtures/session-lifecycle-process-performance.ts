@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 
 // Explicit isolated process measurement. Timing, local Provider and fixed
 // credentials are test composition only; no ordinary client gets a debug entry.
@@ -110,17 +111,14 @@ const configurationPath = join(root, 'user.jsonc');
 writeFileSync(
   configurationPath,
   JSON.stringify({
-    modelId: 'fixture',
-    tools: [],
-    models: [
-      {
-        id: 'fixture',
-        provider: 'compatible',
-        model: 'local-fixture',
+    agent: { tools: { mode: 'selected', include: [] } },
+    providers: {
+      fixture: {
+        type: 'openai-compatible',
         baseURL: `${provider.url.href}v1`,
-        options: { maxOutputTokens: 64, temperature: 0 },
+        models: { 'local-fixture': { options: { maxOutputTokens: 64, temperature: 0 } } },
       },
-    ],
+    },
   }),
 );
 const serviceEntrypoint = join(root, 'service.js');
@@ -181,6 +179,8 @@ async function run(scenario: string, profileName: string, titleDelay = 100) {
       'run',
       '--task',
       `probe:process-${scenario}`,
+      '--model',
+      routeId('fixture', 'local-fixture'),
       '--thread',
       'original',
       '--auto',

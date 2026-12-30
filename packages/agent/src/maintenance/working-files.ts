@@ -5,7 +5,7 @@ import { canonicalJson } from '../json';
 import { assertNoSymlinkPath } from '../platform/profile';
 import type { Database } from '../storage/sqlite/driver';
 import { createWorkspaceFiles } from '../tools/files';
-import { isManagedWorkingFilePath } from '../tools/session-output-path';
+import { isPlanWorkingFilePath } from '../tools/session-output-path';
 import {
   checkpoint,
   closePrivate,
@@ -44,25 +44,11 @@ function paths(db: Database) {
     const path = value.file?.path;
     if (
       typeof path !== 'string' ||
-      !isManagedWorkingFilePath(path) ||
+      !isPlanWorkingFilePath(path) ||
       path.split('/')[2] !== hash(row.scope_id)
     )
       fail();
     values.add(path);
-  }
-  for (const row of db
-    .query<{ scope_id: string; json: string }, []>(
-      "SELECT scope_id,json FROM extension_record WHERE extension_id='builtin.files' AND scope_kind='session' AND content_type='builtin.files.output' AND content_version=1",
-    )
-    .all()) {
-    const value = JSON.parse(row.json);
-    if (
-      typeof value.path !== 'string' ||
-      !isManagedWorkingFilePath(value.path) ||
-      value.path.split('/')[2] !== hash(row.scope_id)
-    )
-      fail();
-    values.add(value.path);
   }
   return [...values].sort();
 }
@@ -91,7 +77,7 @@ function* entries(directory: string): Generator<Entry> {
           if (
             !value ||
             Object.keys(value).sort().join(',') !== 'path,proof' ||
-            !isManagedWorkingFilePath(value.path)
+            !isPlanWorkingFilePath(value.path)
           )
             fail();
           if (
@@ -253,12 +239,14 @@ export async function collectWorkingFiles(
       for (let item = iterator.readSync(); item; item = iterator.readSync()) {
         const path = `${relative}/${item.name}`;
         if (item.isDirectory()) {
+          // Only Planning owns a working directory beneath a session.
+          if (relative.startsWith('files/') && depth === 2 && item.name !== 'plans') continue;
           await walk(path, depth + 1);
           continue;
         }
         const cache =
           /^cache\/documents\/[a-f0-9]{64}\/[a-f0-9]{64}\/[a-f0-9]{64}\/result\.json$/.test(path);
-        if (!item.isFile() || (!cache && !isManagedWorkingFilePath(path)))
+        if (!item.isFile() || (!cache && !isPlanWorkingFilePath(path)))
           throw new MaintenanceError('gc_unexpected_asset');
         if (!cache && registered.has(path)) continue;
         const target = join(profile, ...path.split('/'));

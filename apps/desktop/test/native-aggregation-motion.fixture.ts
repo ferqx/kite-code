@@ -723,8 +723,11 @@ export async function verifyMotion(sample: {
   await checkSolidStars();
   await page.emulateMedia({ forcedColors: 'none' });
   await thought.click();
-  const firstParagraph = page.getByText('原思考正文。', { exact: true });
+  const firstParagraph = page
+    .locator('.conversation-reasoning-body')
+    .getByText('原思考正文。', { exact: true });
   await firstParagraph.waitFor({ state: 'visible' });
+  assert.equal(await firstParagraph.count(), 1);
   await continuity.evaluate(
     (state, original) => {
       state.thought = original;
@@ -914,8 +917,11 @@ export async function verifyMotion(sample: {
   await cause.waitFor({ state: 'hidden' });
   const resumedThought = page.locator('.conversation-trace-trigger').last();
   await resumedThought.press('Enter');
-  const resumedBody = page.getByText('原思考正文。', { exact: true });
+  const resumedBody = page
+    .locator('.conversation-reasoning-body')
+    .getByText('原思考正文。', { exact: true });
   await resumedBody.waitFor();
+  assert.equal(await resumedBody.count(), 1);
   const reading = await resumedBody.evaluateHandle((body) => {
     const focus = document.activeElement;
     const row = document.querySelector('.model-connection')!;

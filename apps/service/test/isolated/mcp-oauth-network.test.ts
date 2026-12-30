@@ -581,7 +581,7 @@ if(q.url==='/metadata'){emit({request:'metadata'});r.writeHead(200,{'content-typ
 if(q.url!=='/mcp'||q.method!=='POST'){r.writeHead(405).end();return}
 const parts=[];for await(const part of q)parts.push(part);const rpc=JSON.parse(Buffer.concat(parts).toString());emit({request:rpc.method});
 if(rpc.id===undefined){r.writeHead(202).end();return}
-const result=rpc.method==='initialize'?{protocolVersion:rpc.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'owned-tls',version:'1'}}:{tools:[{name:'owned_tls_tool',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]};
+const result=rpc.method==='server/discover'?{resultType:'complete',ttlMs:0,cacheScope:'private',supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'owned-tls',version:'1'}}:{resultType:'complete',ttlMs:0,cacheScope:'private',tools:[{name:'owned_tls_tool',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]};
 r.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result}))});
 let stopped=false,reported=false;const finish=()=>{if(stopped&&!sockets.size&&!reported){reported=true;emit({closed:{sockets:sockets.size}})}};
 server.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>{sockets.delete(socket);finish()})});server.on('tlsClientError',()=>{});
@@ -697,7 +697,10 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
       { signal: new AbortController().signal },
     );
     expect(requests).toEqual(['metadata', 'metadata']);
-    const client = new Client({ name: 'owned', version: '1' });
+    const client = new Client(
+      { name: 'owned', version: '1' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
     await client.connect(owned.transport);
     expect((await client.listTools()).tools[0]?.inputSchema.required).toEqual(['value']);
     expect(await owned.stop()).toEqual({ status: 'stopped' });
@@ -707,15 +710,10 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
     await until(() => closed !== undefined && child!.exitCode !== null);
     await reader;
     await processOutput;
-    expect(requests).toEqual([
-      'metadata',
-      'metadata',
-      'initialize',
-      'notifications/initialized',
-      'tools/list',
-    ]);
+    expect(requests).toEqual(['metadata', 'metadata', 'server/discover', 'tools/list']);
     expect(closed!.sockets).toBe(0);
-    if (proxied) expect(proxySeen.length).toBeGreaterThanOrEqual(6);
+    // Three OAuth proxy attempts and one tunnel per MCP request.
+    if (proxied) expect(proxySeen).toHaveLength(5);
     else expect(proxySeen).toHaveLength(0);
     for (const observed of proxySeen)
       expect(observed).toEqual({ authority: `127.0.0.1:${port}`, authorization: undefined });

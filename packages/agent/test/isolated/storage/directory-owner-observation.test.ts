@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { lifecycleActionCommandId } from '../../../src/extensions/lifecycle';
 import { selectProfile } from '../../../src/profile';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
+import { currentSchema } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
 /** Store.close releases the actual owner flock without settling the durable Run. */
@@ -128,13 +129,7 @@ test('readonly directory observes original owner lock loss without settling or a
 
 test('a first-input session enters both directories only after its bound input is applied', () => {
   const db = new Database(':memory:');
-  for (const migration of ['0001-baseline.sql', '0002-trajectory-facts.sql'])
-    db.exec(
-      readFileSync(
-        new URL(`../../../src/storage/migrations/${migration}`, import.meta.url),
-        'utf8',
-      ),
-    );
+  for (const migration of currentSchema().migrations) db.exec(migration.sql);
   db.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'store',1)");
   db.run("INSERT INTO workspace(id,root_uri,name) VALUES('w','file:///owned','owned')");
   const operations = new SqliteOperations(db, false);

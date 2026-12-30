@@ -329,7 +329,6 @@ export interface Message {
   readonly toolImageCount?: number;
   /** Renderer-local monotonic time of the first observed image dispatch, for display only. */
   readonly imageGenerationObservedAt?: number;
-  readonly imageSourcesListed?: true;
   /** Host-confirmed display classification; tool aggregation does not require it. */
   readonly presentation?: 'exploration' | 'standalone' | 'hidden';
   /** Exact owner of a tool displayed in a child task or host tool group. */

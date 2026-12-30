@@ -42,11 +42,7 @@ export function shellOutputPreview(
 ) {
   const sections: string[] = [];
   let gaps: ShellOutputGap[] = [];
-  // Legacy results have two aggregate fields with no cross-stream order.
-  for (const stream of ['stdout', 'stderr']) {
-    const content = details[stream];
-    if (typeof content === 'string' && content.length) sections.push(content);
-  }
+  if (details.stdout !== undefined || details.stderr !== undefined) return;
   if (details.output !== undefined) {
     const output = object(details.output);
     if (!Array.isArray(output?.items)) return;

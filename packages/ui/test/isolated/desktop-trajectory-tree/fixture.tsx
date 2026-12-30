@@ -240,7 +240,7 @@ export function facts() {
     carrierExecutionId: 'carrier',
     delivery: 'pending',
   });
-  const unknown = add('unknown', 'observed', { reason: 'legacy_fields_missing' });
+  const unknown = add('unknown', 'observed', { reason: 'unrecognized_source_type' });
   add('artifact', 'observed', { artifactId: 'artifact', mediaType: 'text/plain' });
   add('verification', 'completed', {
     verificationId: 'verification',

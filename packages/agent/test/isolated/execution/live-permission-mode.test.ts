@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { semanticDigest } from '../../../src/json';
@@ -45,7 +45,6 @@ async function fixture(
     holdDispatch?: boolean;
     holdResource?: boolean;
     childDepth?: 0 | 1;
-    reviewer?: ModelAdapter;
     readOnly?: boolean;
     holdEffect?: boolean;
     sameRunNextTool?: boolean;
@@ -226,16 +225,6 @@ async function fixture(
         },
       },
     })),
-    ...(options.reviewer
-      ? {
-          authorizationCheck: {
-            id: 'reviewer',
-            version: '1',
-            modelId: 'reviewer',
-            model: options.reviewer,
-          },
-        }
-      : {}),
     extensions: [
       {
         id: 'fixture',
@@ -497,19 +486,7 @@ test('explicit refusal is not revived by later mode relaxation', async () => {
 });
 
 test('Auto waits for a human and a root relaxation never invokes the retired reviewer', async () => {
-  const held = barrier();
-  let reviewCalls = 0;
-  const f = await fixture({
-    reviewer: {
-      async *stream() {
-        reviewCalls++;
-        held.arrive();
-        await held.waiting;
-        yield { type: 'text_delta', text: '{"decision":"reject","reason":"old mode review"}' };
-        yield finish;
-      },
-    },
-  });
+  const f = await fixture();
   try {
     await f.setMode('auto');
     await f.submit();
@@ -517,10 +494,11 @@ test('Auto waits for a human and a root relaxation never invokes the retired rev
     expect(f.effects()).toBe(0);
     await f.setMode('full');
     await until(async () => (f.effects() === 1 ? true : null));
-    held.release();
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(f.effects()).toBe(1);
-    expect(reviewCalls).toBe(0);
+    expect(
+      (await f.store.listExecutions('s')).filter((e) => e.kind === 'model' && e.runId === null),
+    ).toHaveLength(0);
     expect(
       (
         await f.store.listInteractions({
@@ -531,7 +509,6 @@ test('Auto waits for a human and a root relaxation never invokes the retired rev
       ).interactions,
     ).toHaveLength(0);
   } finally {
-    held.release();
     await f.close();
   }
 });
@@ -716,33 +693,16 @@ test('direct child releases its stale resource wait and invalidates the fresh ca
 });
 
 test('direct child discards a stale Auto card after tightening to a fresh manual request', async () => {
-  const held = barrier();
-  const reviewReturned = barrier();
-  let reviewCalls = 0;
-  const f = await fixture({
-    childDepth: 1,
-    reviewer: {
-      async *stream() {
-        reviewCalls++;
-        held.arrive();
-        try {
-          await held.waiting;
-          yield {
-            type: 'text_delta',
-            text: '{"decision":"approve_once","reason":"stale reviewer approval"}',
-          };
-          yield finish;
-        } finally {
-          reviewReturned.arrive();
-        }
-      },
-    },
-  });
+  const f = await fixture({ childDepth: 1 });
   try {
     await f.setMode('auto');
     await f.submit();
     const old = await f.pending();
-    expect(reviewCalls).toBe(0);
+    expect(
+      (await f.store.listExecutions(old.sessionId)).filter(
+        (e) => e.kind === 'model' && e.runId === null,
+      ),
+    ).toHaveLength(0);
     expect(f.effects()).toBe(0);
     await f.setMode('accept_edits');
     const fresh = await until(async () => {
@@ -774,10 +734,13 @@ test('direct child discards a stale Auto card after tightening to a fresh manual
     await f.approve(fresh, 'approve-after-stale-auto');
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(f.effects()).toBe(1);
-    expect(reviewCalls).toBe(0);
+    expect(
+      (await f.store.listExecutions(old.sessionId)).filter(
+        (e) => e.kind === 'model' && e.runId === null,
+      ),
+    ).toHaveLength(0);
     expect(f.effectStarts.map((start) => start.executionId)).toEqual([fresh.executionId]);
   } finally {
-    held.release();
     await f.close();
   }
 });

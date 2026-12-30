@@ -72,7 +72,6 @@ export function fixture(
     messages?: Message[];
     workspaceIds?: readonly ('w' | 'empty')[];
     holdDirectory?: boolean;
-    firstHumanInput?: boolean;
     deferFirstRun?: boolean;
     provisionalFirst?: boolean;
     runs?: Run[];
@@ -515,7 +514,7 @@ export function fixture(
           storeId: fixtureStoreId,
           canWrite: false,
           errors: [],
-          defaultModelId: 'model',
+
           ...(input.method === 'input.models.read' && !options.unselectedModel
             ? { selectedModelId: 'model' }
             : {}),
@@ -833,14 +832,12 @@ export function fixture(
       )
         sessions.push(session(send.creation.sessionId));
       if (phase === 'accepted' && applied && !options.deferFirstRun) {
-        const runId = `${options.firstHumanInput ? 'processing-run' : 'first-run'}-${send.intent.commandId}`;
+        const runId = `first-run-${send.intent.commandId}`;
         runs.push({
           id: runId,
           sessionId: send.creation.sessionId,
           originStoreId: fixtureStoreId,
-          originCommandId: options.firstHumanInput
-            ? `processing-${send.intent.commandId}`
-            : send.intent.commandId,
+          originCommandId: send.intent.commandId,
           isActive: false,
           status: 'completed',
           configuration: chatRunConfiguration(),
@@ -867,17 +864,8 @@ export function fixture(
               return { name: prepared.name, uri: `file:///synthetic/${prepared.name}` };
             }),
           ],
-          sourceIds: [
-            options.firstHumanInput ? `processing-${send.intent.commandId}` : send.intent.commandId,
-          ],
-          ...(options.firstHumanInput
-            ? {
-                humanInput: {
-                  inputCommandId: `raw-${send.intent.commandId}`,
-                  publicCommandId: send.intent.commandId,
-                },
-              }
-            : {}),
+          sourceIds: [send.intent.commandId],
+          originCommandId: send.intent.commandId,
         };
         const staged = messages.findIndex(
           (message) =>
@@ -1010,7 +998,7 @@ export function worktreeNavigationFixture(unavailableSession?: string, unselecte
     if (input.method === 'submit')
       return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
     if (unselectedModel && value && 'kind' in value && value.kind === 'settings.models')
-      return { ...value, defaultModelId: null, selectedModelId: undefined, models: [] };
+      return { ...value, selectedModelId: undefined, models: [] };
     if (input.method === 'directory') {
       const result = patchDirectory(value as NativeDirectory);
       if (holdDirectory) {

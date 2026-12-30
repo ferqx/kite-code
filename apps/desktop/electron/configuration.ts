@@ -147,12 +147,9 @@ export class NativeConfiguration {
         scope: 'user',
         canWrite: configuration.readSet !== null && configuration.errors.length === 0,
         errors: [...configuration.errors],
-        defaultModelId: null,
+
         ...(configuration.providerEfforts
           ? { providerEfforts: structuredClone(configuration.providerEfforts) }
-          : {}),
-        ...(configuration.modelRoles
-          ? { modelRoles: structuredClone(configuration.modelRoles) }
           : {}),
         models: configuration.models.map((model) => ({
           id: model.id,
@@ -201,39 +198,18 @@ export class NativeConfiguration {
       throw new ClientError('configuration_observation_changed');
     if (!observed.facts.canWrite || !observed.configuration.readSet)
       throw new ClientError('configuration_unavailable');
+    validateRequest('ModelSettingsOperation', operation);
     if (operation.kind === 'providerEfforts') {
-      validateRequest('ModelSettingsOperation', operation);
       if (
         !observed.facts.providerEfforts?.some(
           (entry) => entry.connectionId === operation.connectionId,
         )
       )
         throw new ClientError('provider_settings_override');
-    } else if (operation.kind === 'modelRole') {
-      validateRequest('ModelSettingsOperation', operation);
-      if (operation.value) {
-        const targets = [
-          operation.value,
-          ...(operation.value.purposes?.sessionTitle
-            ? [operation.value.purposes.sessionTitle]
-            : []),
-          ...(operation.value.purposes?.autoApproval
-            ? [operation.value.purposes.autoApproval]
-            : []),
-        ];
-        for (const target of targets) {
-          const model = observed.facts.models.find((model) => model.id === target.model);
-          if (!model) throw new ClientError('model_settings_model_missing');
-          if (!model.enabled) throw new ClientError('model_settings_model_disabled');
-          if (!model.configured) throw new ClientError('model_settings_model_unconfigured');
-        }
-      }
     } else {
       const model = observed.facts.models.find((model) => model.id === operation.modelId);
       if (!model) throw new ClientError('model_settings_model_missing');
-      if (operation.kind === 'default') throw new ClientError('model_settings_default_removed');
       if (operation.kind === 'contextWindow') {
-        validateRequest('ModelSettingsOperation', operation);
         if (!model.configured || !model.contextWindowEditable)
           throw new ClientError('model_settings_override');
       }

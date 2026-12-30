@@ -325,13 +325,12 @@ test('the Service sends the test probe only to an explicitly selected DeepSeek a
       models: { 'deepseek-flash': {} },
     };
   }
-  const configure = (selected?: Account) =>
+  const configure = () =>
     writeFileSync(
       file,
       JSON.stringify({
         providers,
         agent: {
-          ...(selected ? { model: `${selected}:deepseek-flash` } : {}),
           skills: { mode: 'none' },
         },
       }),
@@ -493,8 +492,6 @@ test('the Service sends the test probe only to an explicitly selected DeepSeek a
       receipt: { reason: 'model_selection_required' },
     });
     await unavailable('implicit-probe');
-    configure('secondary');
-    await unavailable('ignored-legacy-default');
     expect(await run('explicit', modelId('primary'))).toMatchObject({
       modelId: modelId('primary'),
     });

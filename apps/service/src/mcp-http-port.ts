@@ -37,7 +37,6 @@ import {
   McpHttpPortError,
   sendWithRegistryCredential,
 } from './mcp-registry-headers';
-import { serviceCertificate } from './mcp-service-certificate';
 import { mcpTestCertificate } from './mcp-test-certificate';
 import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
 
@@ -95,24 +94,17 @@ function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue
     owner === ('owner' in binding ? binding.owner : 'session') && validMcpTransportOwner(binding)
   );
 }
-const credentialControlMethods = new Set(['server/discover', 'initialize', 'tools/list']);
-const catalogueMethods = new Set([
-  'server/discover',
-  'initialize',
-  'notifications/initialized',
-  'notifications/cancelled',
-  'tools/list',
-]);
+const credentialControlMethods = new Set(['server/discover', 'tools/list']);
+const catalogueMethods = new Set(['server/discover', 'notifications/cancelled', 'tools/list']);
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
   trustProfile?: string;
-  /** Profile discovery only. The SDK can wrap errors or retry using a different protocol. */
+  /** Profile discovery only. The SDK can wrap transport errors. */
   onPostResult?: (failure?: string) => void;
   /** Receipt for a matched read-only MCP RPC response on this exact transport. */
   onMetadataResult?: (rpcMethod: string) => void;
   servers: readonly {
     id: string;
     url: string;
-    certificate?: string;
     headers?: Readonly<Record<string, string>>;
     /** Explicit source environment names, resolved only after this original connection is admitted. */
     resolveHeaders?: (
@@ -393,8 +385,6 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           [...headers].length > 0)
       )
         throw new McpHttpPortError('mcp_http_configuration_invalid');
-      // Validate legacy input without using it as a TLS trust anchor.
-      serviceCertificate(server.certificate, url);
       return [
         server.id,
         {
@@ -1123,6 +1113,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             return response;
           } catch (error) {
             if (error instanceof McpHttpPortError || error instanceof McpAdapterError)
+              options.onPostResult(error.code);
+            else if (
+              error instanceof Error &&
+              'code' in error &&
+              error.code === 'mcp_environment_variable_missing'
+            )
               options.onPostResult(error.code);
             throw error;
           }

@@ -4,7 +4,6 @@ const format = 'deepseek-chat-reasoning-v1';
 const encoder = new TextEncoder();
 // Only complete, bounded provider history can be returned to a later request.
 const maxBytes = 4 * 1024 * 1024;
-const maxEncoded = 4 * Math.ceil((maxBytes + 16) / 3);
 
 function encode64(bytes: Uint8Array) {
   let binary = '';
@@ -22,7 +21,7 @@ function anchor(
   execution: string,
   content: string,
   calls: readonly ModelToolCall[],
-  reasoning?: string,
+  reasoning: string,
 ) {
   // Recorded tool projections can reserialize or reorder object properties. Array order is significant.
   const projection = calls.map(({ id, name, arguments: args }) => {
@@ -41,21 +40,11 @@ function anchor(
       return [id, name, 'invalid', args];
     }
   });
-  return encoder.encode(
-    JSON.stringify([
-      format,
-      route,
-      execution,
-      content,
-      projection,
-      ...(reasoning === undefined ? [] : [reasoning]),
-    ]),
-  );
+  return encoder.encode(JSON.stringify([format, route, execution, content, projection, reasoning]));
 }
 
 export class DeepSeekHistory {
   private readonly material: Promise<{
-    legacyKey: CryptoKey;
     macKey: CryptoKey;
     binding: string;
   }>;
@@ -80,9 +69,6 @@ export class DeepSeekHistory {
         ),
       );
       return {
-        legacyKey: await crypto.subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, [
-          'decrypt',
-        ]),
         macKey: await crypto.subtle.importKey(
           'raw',
           bits.subarray(64),
@@ -121,7 +107,7 @@ export class DeepSeekHistory {
     const result = new Map<ModelMessage, string>();
     if (!request.tools.length || !request.messages.some((m) => m.continuation !== undefined))
       return result;
-    const { legacyKey, macKey, binding } = await this.material;
+    const { macKey, binding } = await this.material;
     const sources = new Set<string>(),
       callIds = new Set<string>(),
       resultIds = new Set<string>();
@@ -171,44 +157,22 @@ export class DeepSeekHistory {
       }
       if (expected.size) continue;
       try {
-        if (Object.hasOwn(value, 'reasoning') || Object.hasOwn(value, 'mac')) {
-          const { reasoning, mac } = value;
-          if (
-            typeof reasoning === 'string' &&
-            reasoning.length > 0 &&
-            reasoning.length <= maxBytes &&
-            encoder.encode(JSON.stringify(reasoning)).length <= maxBytes &&
-            typeof mac === 'string' &&
-            mac.length === 44 &&
-            (await crypto.subtle.verify(
-              'HMAC',
-              macKey,
-              decode64(mac),
-              anchor(request.modelId, source, msg.content, calls, reasoning),
-            ))
-          )
-            result.set(msg, reasoning);
-          continue;
-        }
+        const { reasoning, mac } = value;
         if (
-          typeof value.iv !== 'string' ||
-          value.iv.length !== 16 ||
-          typeof value.sealed !== 'string' ||
-          value.sealed.length > maxEncoded
+          typeof reasoning === 'string' &&
+          reasoning.length > 0 &&
+          reasoning.length <= maxBytes &&
+          encoder.encode(JSON.stringify(reasoning)).length <= maxBytes &&
+          typeof mac === 'string' &&
+          mac.length === 44 &&
+          (await crypto.subtle.verify(
+            'HMAC',
+            macKey,
+            decode64(mac),
+            anchor(request.modelId, source, msg.content, calls, reasoning),
+          ))
         )
-          continue;
-        // Previously recorded history can still be used with its original binding.
-        const bytes = await crypto.subtle.decrypt(
-          {
-            name: 'AES-GCM',
-            iv: decode64(value.iv),
-            additionalData: anchor(request.modelId, source, msg.content, calls),
-          },
-          legacyKey,
-          decode64(value.sealed),
-        );
-        const text: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-        if (typeof text === 'string' && text.length) result.set(msg, text);
+          result.set(msg, reasoning);
       } catch {
         // Corrupt or reattributed evidence cannot supply wire history.
       }

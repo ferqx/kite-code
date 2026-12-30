@@ -4,19 +4,19 @@
 
 读取时机：修改当前会话日志的 metadata、读取与隐私边界，或核对历史 SessionLogCollector、日志目录和 `sessionLoggingPolicy` 的设计时。
 
-验证：当前会话日志运行 `bun test ./packages/agent/test/isolated/storage/session-logs.test.ts ./apps/service/test/isolated/session-logs.test.ts`；轨迹参数／独立授权／离线兼容运行 `bun test ./apps/service/test/isolated/trajectory-workbench-compat.test.ts`；私有存储权限使用 `bun run scripts/runtime/unified-session-log-acl.ts`，另运行 `bun run typecheck`。本页下述旧 Session Logger 的验证记录仅供历史追溯。
+验证：当前会话日志运行 `bun test ./packages/agent/test/isolated/storage/session-logs.test.ts ./apps/service/test/isolated/session-logs.test.ts`；轨迹参数／独立授权／离线检查运行 `bun test ./apps/service/test/isolated/trajectory-workbench-compat.test.ts`；私有存储权限使用 `bun run scripts/runtime/unified-session-log-acl.ts`，另运行 `bun run typecheck`。本页下述旧 Session Logger 的验证记录仅供历史追溯。
 
 相关：`model-provider-boundary.md`、`feature-flags.md`、`release/oss-first-release/evidence/2026-07-29-agent-production-local-data-privacy.md`、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)、[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md)。
 
 ## 当前实现与历史记录范围
 
-正式桌面默认走[精简写入](../../packages/agent/src/storage/README.md#生产精简模式)。保留业务记录和可补读的通知游标，跳过逐事件轨迹及私有材料。查询未封存的范围时按现有 missing_fact 语义报告缺失，不从当前状态补造历史。完整记录适用于开发客户端和[隔离评测](../development/agent-release-evaluations/README.md)。下述轨迹布局适用于历史数据和仍启用详细采集的写入方。
+正式桌面默认使用[精简写入](../../packages/agent/src/storage/README.md#生产精简模式)。保留业务记录与通知游标。未封存的轨迹范围返回 `history_unavailable`。开发环境和[隔离评测](../development/agent-release-evaluations/README.md)可以启用详细采集。
 
-旧版正式桌面的[轨迹证据](../../packages/agent/src/storage/README.md)复用同一事件已记录的标识和输出水位。[模型正文与决策来源](../../packages/agent/src/model-body/README.md)可按分片无损压缩。已有历史按原版本读取。升级不扫描重写历史正文，也不自动清除既有日志。评估占用需分别计算数据库页（包含索引和可复用页）与去重后的外部文件，不累加逻辑引用大小。
+[轨迹证据](../../packages/agent/src/trajectory/README.md)复用同一事件已记录的身份和输出水位。[模型正文和决策来源](../../packages/agent/src/model-body/README.md)可按分片无损压缩。评估占用时分别计算数据库页和去重后的外部文件。
 
-[Store 迁移 0014](../../packages/agent/src/storage/migrations/0014-trajectory-evidence.sql)将适合压缩的新轨迹证据与常读事件摘要分开存储。历史事件、原审批证明和回放范围保持不变。统计占用时需将事件与内联证据、压缩材料、执行状态、索引及数据库空页分别核算，不能将消息表之外的全部空间视为可删除日志。见[离线空间统计](../../packages/agent/src/maintenance/README.md#离线空间统计)。
+[轨迹证据存储](../../packages/agent/src/storage/migrations/0014-trajectory-evidence.sql)分开保存压缩材料和常读事件摘要。离线统计分别核算事件、证据、执行状态、索引及数据库空页。见[离线空间统计](../../packages/agent/src/maintenance/README.md#离线空间统计)。
 
-当前会话日志由 [Agent Store](../../packages/agent/src/storage/sqlite/session-logs.README.md)记录有限私有 metadata，先前正式桌面的 [0018](../../packages/agent/src/storage/migrations/0018-event-history.sql) 新记录由游标关联不可变历史，旧行保留内联格式，经 [Service](../../apps/service/README.md)提供读取。本页下文描述的 SessionLogCollector、JSONL writer、lease、retention 和旧 Runtime 事件投影属于已删除的旧 Session Logger；不能将这些机制视作当前实现或继续运行旧 smoke 脚本。隐私、授权与恢复边界仍按当前 owner 和适用跨包合同核对。
+[会话日志](../../packages/agent/src/storage/sqlite/session-logs.README.md)按游标读取已保存的私有元数据和不可变历史。日志页和轨迹页分别执行原授权校验。
 
 [Trajectory Reader](../../packages/agent/src/trajectory/README.md)是独立历史接口，按原事件游标封存准确历史，保留原 Session Log 五字段 envelope、payload 与通知 floor 合同；不将 SessionLogPage 改名冒充完整轨迹。事件页无跨请求 lease，逐页核主体／范围，Evidence 才持分块资源。独立 Trace 消费及外发需要自己的 grant，按[观测隐私边界](observability-privacy-operations.md#用户授权的-trace-产品通道)核对，普通历史读取不隐式授权外发。
 
@@ -24,11 +24,13 @@
 
 [0016 共享历史正文](../../packages/agent/src/storage/README.md#正式桌面的共享历史正文)保留已封存事件、版本和逐次取证能力。正文仅在原作用域授权后按事件读取。相同摘要不授予跨会话访问。离线回收按最后一个引用释放。评测使用[独立账户与评测工作区](../development/agent-release-evaluations/README.md)，不从日用库识别并删除疑似评测数据。
 
-[0017 请求引用](../../packages/agent/src/storage/migrations/0017-request-bodies.sql)允许命令、执行及历史取证共用不可变输入。事件读取按封存版本展开引用，不从最新会话或当前工具定义补齐。回收同时核对事件和请求两类归属。正常升级只改变后续写入。
+[请求引用](../../packages/agent/src/storage/migrations/0017-request-bodies.sql)允许命令、执行及历史取证共用不可变输入。事件读取按封存版本展开引用，回收同时核对事件和请求两类归属。
 
-正式桌面 [0019](../../packages/agent/src/storage/migrations/0019-indexed-facts.sql) 复用同一游标的封存字段。历史身份不依赖当前会话状态。升级不批量转换已有正文，备份与读取兼容旧行和新行。
+[索引事实](../../packages/agent/src/storage/migrations/0019-indexed-facts.sql)复用同一游标的封存字段。轨迹身份以原 Store 和游标为准，无法验证来源时拒绝读取。
 
 ## 旧 Session Logger 实现背景
+
+以下是旧架构的历史说明。当前 Profile 只接受当前 Store 和事件格式。旧库和旧备份明确拒绝读取或继续执行，保留原文件。
 
 Session Logger的process-start identity读取已下沉为`@kite-ai/kite-local-runtime/config`共享primitive，原有Linux boot-id/start-ticks、macOS
 current-process fallback与`ps`比较、Windows native creation-time字符串保持不变。此重用只移除重复实现，不让config lock读取Session日志，也不改变
@@ -54,10 +56,7 @@ executor/env、binding digest、receipt identity、parent/child identity 或 gra
 
 `approval.batch_released`、`session_grants_cleared` 及迟到/过期事件按当前 epoch 的 strict decoder 与
 session/revision/generation 规则投影；当前格式中的未知 key 或 identity 不完整仍使该会话恢复 fail closed。
-[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md) 的已知历史 profile 会在 logger 之前把旧 approval/review/未知 event 转为 inert fact，未知 profile 静默
-忽略；logger 不补默认值、不参与迁移，也不复活旧 grant。Auto review 只记录 `approve_once`、`reject` 或 `ask_user` 的
-低基数结果；`same_command` 与 Full 不作为 reviewer grant 写入。Live/replay 必须消费同一 canonical event，
-logger 不能制造 UI-only approval 事实。
+[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md)记录了旧版本的处理方式。当前 Store 在日志读取前校验数据库结构和源事件格式。
 
 ## 模式与组合
 
@@ -111,9 +110,8 @@ revision、未知字段名/值和 classifier/provider 正文永不进入 Session
 UI wall clock；成功 terminal 同样保留 approval wait 与 `totalActiveMs`。reducer、模型恢复 guidance、
 Session metadata、`tool_duration_ms` metric 与 TUI 都从同一 outcome status/recovery/timing 投影。持久
 event 必须通过当前 epoch 的 strict payload decoder 与 SQLite Store checksum/metadata 校验；当前 session 中未知或身份不完整
-的事件直接把该会话恢复标记为 corrupted，不进入 reducer、TUI replay 或 logger。历史 profile 的兼容转换发生在独立
-readonly import 边界，在线 writer/reducer 不存在旧 decoder，也不能用旧字段覆盖 canonical outcome；TUI 不得把所有 approval/auto-review/cancel
-terminal 硬编码为 `cancelled`。
+的事件直接把该会话恢复标记为 corrupted，终止 replay 和日志写入。旧格式来源在读取前拒绝。
+
 `approval.rejected` 与没有 `escalatedToUser` 标记的历史拒绝型 `auto_review.completed` 是 canonical tool
 terminal observation；当前自动审批风险判定携带 `escalatedToUser`，属于人工审批前的非终态，不生成
 ToolOutcome 或 tool terminal metric。terminal metrics 各自恰好生成一组
@@ -164,7 +162,7 @@ workspace path、Plan/Skill/Capability description、base URL、header、credent
 Secret fixture 必须同时注入唯一 secret、绝对路径、命令和源码 marker，并断言 metadata 输出
 全文不包含任一 marker。
 
-## Content 兼容边界
+## Content 范围
 
 `content` 仅保留经过脱敏的用户消息、模型可见回答和最终回答。即使显式 opt-in，仍禁止：
 

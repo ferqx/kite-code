@@ -23,12 +23,7 @@ import { createUserMcpManagement } from '../user-mcp-management';
 import { inheritedSearchRoute, savedServiceSnapshot } from '../web-search-route';
 import type { createBindings } from './create-bindings';
 import type { createRunBinding } from './create-run-binding';
-import {
-  explicitConfiguration,
-  type ResolveInput,
-  readServiceRecoverySnapshot,
-  savedBatchFetch,
-} from './shared';
+import { explicitConfiguration, type ResolveInput, readServiceRecoverySnapshot } from './shared';
 
 export function createConfiguration(
   processBindings: ReturnType<typeof createBindings>,
@@ -64,28 +59,6 @@ export function createConfiguration(
       manifest && typeof manifest === 'object' && !Array.isArray(manifest)
         ? manifest.snapshot
         : undefined;
-    let sourceSnapshot = outerSnapshot;
-    if (
-      outerSnapshot &&
-      typeof outerSnapshot === 'object' &&
-      !Array.isArray(outerSnapshot) &&
-      outerSnapshot.kind === 'human_input_processing'
-    ) {
-      const raw =
-        typeof outerSnapshot.inputCommandId === 'string'
-          ? await processBindings.policyRuntime?.getCommand(outerSnapshot.inputCommandId)
-          : null;
-      if (
-        raw?.kind !== 'human.input' ||
-        raw.originStoreId !== input.run.originStoreId ||
-        raw.sessionId !== input.run.sessionId ||
-        raw.subjectId !== input.command.subjectId ||
-        raw.requestDigest !== outerSnapshot.inputDigest ||
-        (raw.receipt as { processingCommandId?: string }).processingCommandId !== input.command.id
-      )
-        throw new AgentError('recovery_configuration_unavailable');
-      sourceSnapshot = outerSnapshot.originalConfiguration;
-    }
     if (
       !manifest ||
       typeof manifest !== 'object' ||
@@ -93,7 +66,18 @@ export function createConfiguration(
       typeof manifest.modelId !== 'string'
     )
       throw new AgentError('recovery_configuration_unavailable');
-    const { snapshot, recovery } = readServiceRecoverySnapshot(sourceSnapshot);
+    if (
+      Array.isArray(manifest.tools) &&
+      manifest.tools.some(
+        (tool) =>
+          tool &&
+          typeof tool === 'object' &&
+          !Array.isArray(tool) &&
+          tool.id === 'mcp.source.register',
+      )
+    )
+      throw new AgentError('recovery_configuration_unavailable');
+    const { snapshot, recovery } = readServiceRecoverySnapshot(outerSnapshot);
     let pendingWebApprovalTools: readonly string[] | undefined;
     if (
       !recovery.workspaceUnavailable &&
@@ -138,7 +122,6 @@ export function createConfiguration(
         ...recovery,
         signal: input.signal,
         runIdentity: { runId: input.run.id, sessionId: input.run.sessionId },
-        manifestTools: manifest.tools,
         allowProjectSkillContentChange: input.allowProjectSkillContentChange,
         sealedSkillSources: input.sealedSkillSources,
         pendingWebApprovalTools,
@@ -183,7 +166,6 @@ export function createConfiguration(
             inheritedModelPreset: inherited,
             toolIds: selection.role.toolIds,
             parentSearch: inheritedSearchRoute(input.parentRun?.configuration),
-            parentBatchFetch: savedBatchFetch(parentSnapshot?.web),
             allowChildNative: childRoles.some(
               (role) =>
                 role.id === selection.role.id &&

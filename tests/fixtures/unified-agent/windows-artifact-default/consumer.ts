@@ -62,7 +62,6 @@ writeFileSync(
         models: { fixed: {} },
       },
     },
-    agent: { model: 'fixed:fixed' },
   }),
   { mode: 0o600 },
 );
@@ -164,6 +163,7 @@ try {
     expectedStoreId: storeId,
     commandId: 'work',
     kind: 'run.start',
+    modelId: (await client.getModelSettings('user', { storeId })).models[0]!.id,
     content: original,
   });
   const deadline = Date.now() + 10000;

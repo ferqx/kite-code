@@ -67,9 +67,9 @@ Workflow 的 replan/waive 问题使用普通 stdin JSON 答案，例如 `{"decis
 
 安装 Native 的 `kite run/work --server <原socket>` 也按上述状态处理实际 stdin：无效纯空白和 EOF 保留原问题；重开 CLI 后使用完整原 Work 申请回答，选项按原 ID、自由输入按闭合 `{text}` 原对象提交。重复输入与查询已完成 Work 不自动开始新任务。当前真实安装范围见 [CLI owner](../../../apps/cli/README.md#cli-普通问题-stdin)。
 
-默认 `ask_user` 的纯文本题也沿原题号和 `{text}` 对象作答，例如一行 `{"q1":{"text":"发错了"}}`。
+普通 `ask_user` 每题单独回答。按当前提示提交一行 JSON，例如 `{"q1":{"text":"发错了"}}`。选项使用原 ID。输入 `null` 跳过这道题，其他问题仍可回答。空白行、无效答案和 EOF 保留原问题，Ctrl+C 仍取消原工作。
 
-默认 ask_user 的原问题提供 `null` 取消选项时，一行 JSON `null` 只取消这份问卷，原任务继续；空白行和 EOF 仍保持等待，Ctrl+C 仍取消原工作。其他问题以实际 schema 为准，不能用 null 绕过未提供的选项。
+原任务可以先完成。用同一份原 Work 申请重新连接共享服务时，CLI 继续读取这次任务的待答问题。保存回复后，正在执行的会话接收引导，空闲会话创建续答。原任务的完成状态与后续回复的执行状态分别记录。
 
 普通 CLI 邻接实测为 30 项、589 条断言；独立实际 main argv 正例为 3 项、83 条断言，使用一次原 Tool 审批、一次真实文件效果和三次本机 Provider 请求核原 Run completed 后才关闭配对服务。完整 Workflow queued/accepted 强杀例只证明原完整申请与冷查回，尚未证明 queued follow-up 全等待至终态，不称 Workflow 业务执行成功。对应源码、测试与 source-free shared 范围见 [CLI owner](../../../apps/cli/README.md#普通-cli-caller-的持久原申请)。这些资格不切换正式旧入口，也不代表三平台或完整 §35。
 
@@ -97,7 +97,7 @@ GC 默认宽限7天，可显式设为1–365天。先普通退出使用该Profil
 
 恢复表示明确回退到选定备份内容；必须提供当前原 StoreId，错误身份拒绝，成功后产生新 Store，旧写身份继续拒绝。原历史 ID 与来源身份保留，旧目录单独保存，路径在结果中输出。恢复不会自动重做旧工作或模型请求。
 
-`coverage.desktopUi.supportedUserVersions` 当前仍列 DB1–9。实际 Desktop DB11–13 使用 manifest v21，选定备份的 manifest 记录实际采集的私有库版本和完整摘要。`coverage` 还列出 MCP 选择意图 `ui/mcp-selection-intents.json@1`，冷读该记录只核对原申请。 [实际备份格式](../../../packages/agent/src/maintenance/README.md#desktop-db1113-与-manifest-v21)
+`coverage.desktopUi.supportedUserVersions` 为 `[15]`。备份、检查与恢复只接受 v21 清单及当前数据库格式。旧库或旧清单明确拒绝，原文件保留。实际备份清单记录各项资产的存在状态和摘要。
 
 用户主文件和全局 MCP 文件不随 Profile 备份或还原。Profile 中遗留的 `mcp.json` 只作为私有历史文件保留。它和 `mcp-approvals.json`、`mcp-auth-bindings.json` 也按完整原字节备份；存在或缺失如实记录，损坏内容不会被修复。恢复后无认证用户来源继续按原规则可用；项目批准和凭据绑定需重新回答当前问题，旧决定保留原出处。项目文件仍由原工作区提供，凭据正文不在备份内，目标 Vault缺少原凭据时仍不可用。查看来源不会自动连接或读取凭据。
 

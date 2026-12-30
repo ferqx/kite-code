@@ -80,7 +80,7 @@ export async function runUnifiedMcpSmoke(): Promise<Record<string, unknown>> {
         const tools = await connection.scope.snapshotTools();
         assert.deepEqual(
           peer.requests[connection.id].map(({ method }) => method),
-          ['initialize', 'notifications/initialized', 'tools/list'],
+          ['server/discover', 'tools/list'],
         );
         const expected =
           connection.id === 'alpha' ? ['echo', 'reject', 'rpc_error'] : ['echo', 'reject'];

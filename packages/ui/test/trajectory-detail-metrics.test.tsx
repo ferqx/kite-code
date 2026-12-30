@@ -141,10 +141,6 @@ test('missing boundaries, source-clock resets and incomplete provenance never yi
       fact(1, { occurredAt: 300 }),
       fact(2, { occurredAt: 200, phase: 'completed', recordedStatus: 'succeeded' }),
     ],
-    [
-      fact(1, { identityConfidence: 'legacy_local' }),
-      fact(2, { phase: 'completed', recordedStatus: 'succeeded' }),
-    ],
   ];
   for (const events of cases) {
     const row = index(events).rows.find((value) => value.kind === 'model')!;

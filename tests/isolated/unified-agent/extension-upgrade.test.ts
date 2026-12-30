@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 const repository = resolve(import.meta.dir, '../../..');
@@ -74,10 +74,7 @@ type Evidence = {
 test('E13 two standalone artifacts replace at a new Run while original active Job drains in the same public Host', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-extension-upgrade-')));
   try {
-    const candidate = await buildTerminalBundle({
-      destination: join(root, 'candidate'),
-      repositoryRoot: repository,
-    });
+    const candidate = await testTerminalBundle(root, join(root, 'candidate'));
     const app = join(root, 'app');
     privateDirectory(app);
     privateDirectory(join(app, 'home'));

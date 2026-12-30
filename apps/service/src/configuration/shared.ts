@@ -37,42 +37,12 @@ export function reviewBindings(
   };
 }
 
-export function reviewCapabilities(
-  original: boolean,
-  snapshot: Record<string, Json> | null,
-  recovery:
-    | {
-        mcpConnectionReviewHandoff: boolean;
-        mcpHumanConnectionReviewHandoff: boolean;
-        shellReviewEquivalence: boolean;
-        shellReviewWorktree: boolean;
-      }
-    | undefined,
-) {
-  return {
-    mcpConnectionReviewHandoff: recovery
-      ? recovery.mcpConnectionReviewHandoff
-      : !original || snapshot?.mcpConnectionReviewHandoff === true,
-    mcpHumanConnectionReviewHandoff: selectMcpHumanConnectionHandoff(
-      original,
-      snapshot?.mcpHumanConnectionReviewHandoff,
-      recovery?.mcpHumanConnectionReviewHandoff,
-    ),
-    shellReviewEquivalence: recovery
-      ? recovery.shellReviewEquivalence
-      : !original || snapshot?.shellReviewEquivalence === 1,
-    shellReviewWorktree: recovery
-      ? recovery.shellReviewWorktree
-      : !original || snapshot?.shellReviewWorktree === 1,
-  };
-}
-
-export function savedBatchFetch(web: Json | undefined) {
+function verifyBatchFetch(web: Json | undefined) {
+  if (web === null) return;
   if (!web || typeof web !== 'object' || Array.isArray(web) || !Object.hasOwn(web, 'batch'))
-    return false;
+    throw new AgentError('recovery_configuration_unavailable');
   if (planningSnapshotDigest(web.batch!) !== planningSnapshotDigest(webFetchBatchLimits))
     throw new AgentError('recovery_configuration_changed');
-  return true;
 }
 
 /** New admissions retain the two checks until the installed-client stdio and drift matrix qualifies. */
@@ -96,78 +66,73 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     !snapshot.configuration ||
     typeof snapshot.configuration !== 'object' ||
     Array.isArray(snapshot.configuration) ||
-    createConfigurationSnapshot(snapshot.configuration).digest !== snapshot.digest ||
     !snapshot.authorizationCheckPreset ||
     typeof snapshot.authorizationCheckPreset !== 'object' ||
     Array.isArray(snapshot.authorizationCheckPreset)
   )
     throw new AgentError('recovery_configuration_unavailable');
-  const defaultAutoReview = defaultAutoReviewContract(snapshot);
+  const { configuration } = snapshot;
   if (
-    (defaultAutoReview === 'deterministic' || defaultAutoReview === 'dangerous_shell') &&
-    (snapshot.authorizationCheckPreset.kind !== 'disabled' ||
-      Object.keys(snapshot.authorizationCheckPreset).length !== 1)
+    Object.hasOwn(configuration, 'modelRoles') ||
+    Object.hasOwn(configuration, 'autoApproval') ||
+    (Array.isArray(configuration.tools) &&
+      configuration.tools.some(
+        (tool) =>
+          tool &&
+          typeof tool === 'object' &&
+          !Array.isArray(tool) &&
+          tool.id === 'files.reinspect_images',
+      )) ||
+    !Object.hasOwn(snapshot, 'browser') ||
+    !Object.hasOwn(snapshot, 'webSearch') ||
+    !Object.hasOwn(snapshot, 'projectSkillBindings') ||
+    !Object.hasOwn(snapshot, 'contextTokenModelBindingDigest') ||
+    !snapshot.modelTransport ||
+    snapshot.mcpConnectionReviewHandoff !== true ||
+    snapshot.shellReviewEquivalence !== 1 ||
+    snapshot.shellReviewWorktree !== 1 ||
+    (snapshot.mcpHumanConnectionReviewHandoff !== undefined &&
+      snapshot.mcpHumanConnectionReviewHandoff !== 1) ||
+    snapshot.authorizationCheckPreset.kind !== 'disabled' ||
+    Object.keys(snapshot.authorizationCheckPreset).length !== 1 ||
+    snapshot.agentCompletionWake === 'per_result' ||
+    (snapshot.agentCompletionWake === 'after_parent_turn' &&
+      snapshot.agentCompletionBatchStatus !== true)
   )
-    throw new AgentError('recovery_configuration_changed');
+    throw new AgentError('recovery_configuration_unavailable');
+  if (createConfigurationSnapshot(configuration).digest !== snapshot.digest)
+    throw new AgentError('recovery_configuration_unavailable');
+  verifyBatchFetch(snapshot.web);
+  const defaultAutoReview = defaultAutoReviewContract(snapshot);
   return {
     snapshot,
     recovery: {
       digest: snapshot.digest,
-      mcpConnectionReviewHandoff: snapshot.mcpConnectionReviewHandoff === true,
       mcpHumanConnectionReviewHandoff: snapshot.mcpHumanConnectionReviewHandoff === 1,
-      shellReviewEquivalence: snapshot.shellReviewEquivalence === 1,
-      shellReviewWorktree: snapshot.shellReviewWorktree === 1,
-      // Keep configured shape separate from actually exposed capability. An old
-      // read-only child may have retained the default row without exposing it.
-      legacyReinspectionConfigured:
-        Array.isArray(snapshot.configuration.tools) &&
-        snapshot.configuration.tools.some(
-          (tool) =>
-            tool &&
-            typeof tool === 'object' &&
-            !Array.isArray(tool) &&
-            tool.id === 'files.reinspect_images',
-        ),
       workspaceUnavailable: snapshot.workspaceUnavailable === true,
       contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,
       authorizationCheckPreset: snapshot.authorizationCheckPreset,
-      legacyModelRoles: snapshot.configuration.modelRoles,
       planningSnapshot: snapshot.planning ?? null,
       mcpSourceSnapshot:
         snapshot.mcp && typeof snapshot.mcp === 'object' && !Array.isArray(snapshot.mcp)
           ? (snapshot.mcp.sources ?? null)
           : null,
       searchRoute: savedSearchRoute(snapshot.webSearch) ?? null,
-      searchPresent: Object.hasOwn(snapshot, 'webSearch'),
       webSnapshot: snapshot.web ?? null,
       browserSnapshot: snapshot.browser ?? null,
-      browserSnapshotPresent: Object.hasOwn(snapshot, 'browser'),
       browserCodeVisible:
         snapshot.modelHiddenToolIds === undefined ||
         (Array.isArray(snapshot.modelHiddenToolIds) &&
           !snapshot.modelHiddenToolIds.includes('browser.execute')),
-      agentWaitHidden:
-        Array.isArray(snapshot.modelHiddenToolIds) &&
-        snapshot.modelHiddenToolIds.includes('task.events'),
-      agentCompletionWake:
-        snapshot.agentCompletionWake === 'after_parent_turn' ||
-        snapshot.agentCompletionWake === 'per_result'
-          ? snapshot.agentCompletionWake
-          : undefined,
-      agentCompletionBatchStatus:
-        snapshot.agentCompletionWake === 'after_parent_turn' &&
-        snapshot.agentCompletionBatchStatus === true,
       shellSnapshot: snapshot.shell,
       executionRoot: snapshot.executionRoot,
       actualCapabilities: snapshot.actualCapabilities,
       projectSkillBindings: snapshot.projectSkillBindings,
-      modelTransportSnapshot: snapshot.modelTransport ?? null,
+      modelTransportSnapshot: snapshot.modelTransport,
       ...(Object.hasOwn(snapshot, 'readOnlyTaskSource')
         ? { readOnlyTaskSource: snapshot.readOnlyTaskSource }
         : {}),
-      ...(defaultAutoReview
-        ? { defaultAutoReview, defaultAutoReviewDigest: snapshot.defaultAutoReviewDigest as string }
-        : {}),
+      defaultAutoReview,
     },
   };
 }

@@ -19,7 +19,7 @@ if (mode === 'late') {
   console.log('late_rejected');
 } else if (mode === 'selected') {
   const selected = initializeSqliteEngine({ root, manifestSha256 });
-  assert.equal(selected.version, '3.51.3');
+  assert.equal(selected.version, '3.53.4');
   assert.equal(initializeSqliteEngine({ root, manifestSha256 }), selected);
   const worker = new Worker(new URL('./worker.js', import.meta.url).href);
   const timer = setTimeout(() => {

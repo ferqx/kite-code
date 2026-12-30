@@ -16,6 +16,7 @@ import type { FileCheckpoint, FileCheckpointPreview } from '@kite-ai/agent/files
 import { selectProfile } from '@kite-ai/agent/profile';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
@@ -103,7 +104,6 @@ test.each([
     configuration.path,
     JSON.stringify({
       agent: {
-        model: 'local:fixed',
         tools: { mode: 'selected', include: ['task.spawn', 'files.read', 'files.write'] },
       },
       providers: {
@@ -193,6 +193,7 @@ test.each([
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: prompt,
         ...(files ? { files: [attachment] } : {}),
       });

@@ -92,7 +92,7 @@ test('public offline backup and new-Store restore preserve all three raw MCP fil
     });
     const before = databaseFiles(f.selected.databasePath);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(16);
+    expect(backup.manifest.version).toBe(21);
     expect(databaseFiles(f.selected.databasePath)).toEqual(before);
     expect(backup.manifest.assets.desktopUi.present).toBe(false);
     expect(backup.manifest.assets.vaultExcluded).toBe(true);
@@ -133,16 +133,17 @@ test('public offline backup and new-Store restore preserve all three raw MCP fil
   }
 });
 
-test('only actual MCP presence selects v16; each absent sibling stays absent through a new-Store restore', async () => {
+test('only actual MCP presence is preserved by v21; each absent sibling stays absent through a new-Store restore', async () => {
   for (const [presentKey, presentPath] of files) {
     const f = await fixture();
     try {
       const legacy = await createProfileBackup(f);
-      expect(legacy.manifest.version).toBe(5);
-      for (const [key] of files) expect(legacy.manifest.assets[key]).toBeUndefined();
+      expect(legacy.manifest.version).toBe(21);
+      for (const [key] of files)
+        expect(legacy.manifest.assets[key]).toMatchObject({ present: false });
       writeFileSync(join(f.selected.profilePath, presentPath), '', { mode: 0o600 });
       const backup = await createProfileBackup(f);
-      expect(backup.manifest.version).toBe(16);
+      expect(backup.manifest.version).toBe(21);
       for (const [key, path] of files) {
         expect(backup.manifest.assets[key]).toMatchObject({
           path,
@@ -151,10 +152,10 @@ test('only actual MCP presence selects v16; each absent sibling stays absent thr
         });
         expect(existsSync(join(backup.directory, path))).toBe(key === presentKey);
       }
-      const absent = structuredClone(backup.manifest);
+      const absent = JSON.parse(JSON.stringify(backup.manifest));
       absent.assets[presentKey]!.present = false;
       absent.assets[presentKey]!.proof = null;
-      expect(() => parseManifest(absent)).toThrow('backup_invalid_manifest');
+      expect(parseManifest(absent)).toEqual(absent);
       await restoreProfileBackup({
         profile: f.profile,
         expectedStoreId: f.storeId,
@@ -182,7 +183,7 @@ test('closed manifests and physical trees reject new MCP fields in old versions,
       );
     for (const [key, path] of files) {
       for (const change of ['missing', 'extra', 'path', 'proof', 'format'] as const) {
-        const bad = structuredClone(backup.manifest);
+        const bad = JSON.parse(JSON.stringify(backup.manifest));
         const asset = bad.assets[key]!;
         if (change === 'missing') delete bad.assets[key];
         else if (change === 'extra') Object.assign(asset, { unexpected: true });
@@ -203,7 +204,7 @@ test('closed manifests and physical trees reject new MCP fields in old versions,
       writeFileSync(join(backup.directory, path), bytes, { mode: 0o600 });
       writeFileSync(join(legacy.directory, path), bytes, { mode: 0o600 });
       await expect(inspectProfileBackup(legacy)).rejects.toMatchObject({
-        code: 'backup_unexpected_asset',
+        code: 'backup_asset_missing',
       });
       rmSync(join(legacy.directory, path));
     }

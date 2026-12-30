@@ -5,8 +5,8 @@ import { contextCalibration, localContextTokens } from '../context-estimate';
 import type { ScopedBindings } from '../execution';
 import type { Permissions } from '../extensions';
 import { canonicalJson, semanticDigest } from '../json';
-import { recordToolOutcome, type ToolFailureStreak } from '../loop';
-import { type ModelRetrySource, modelRetryLimit } from '../model-attempt';
+import type { ToolFailureStreak } from '../loop';
+import { matchesRetryPredecessor, readModelRetry, retryFromModelRecord } from '../model-attempt';
 import { bodyReference, jsonBody } from '../model-body';
 import {
   contextRefreshCancellation,
@@ -323,12 +323,11 @@ export async function recoveryParentBindings(
     }));
   if (
     canonicalJson(current.snapshot) !== canonicalJson(source.capabilitySnapshot ?? null) ||
-    (source.toolBehaviorBindings !== undefined &&
-      canonicalJson(
-        current.selected.toolBehaviors.map((behavior) =>
-          this.reviewBinding(behavior),
-        ) as unknown as Json,
-      ) !== canonicalJson(source.toolBehaviorBindings)) ||
+    canonicalJson(
+      current.selected.toolBehaviors.map((behavior) =>
+        this.reviewBinding(behavior),
+      ) as unknown as Json,
+    ) !== canonicalJson(source.toolBehaviorBindings ?? null) ||
     canonicalJson(tools as unknown as Json) !==
       canonicalJson(original.request.tools as unknown as Json)
   )
@@ -436,11 +435,11 @@ export async function prepareRunCheckpoint(
   const requests = new Map<string, SourceRequest>();
   const streak: ToolFailureStreak = { signature: null, count: 0 };
   const continuation = source.continuation as Record<string, Json> | undefined;
-  const currentContinuation = continuation?.version === 2 || continuation?.version === 3;
-  if (continuation) {
+  if (!continuation) throw new AgentError('run_continuation_invalid');
+  {
     const saved = continuation.toolFailureStreak as Record<string, Json> | null;
     if (
-      (continuation.version !== 1 && continuation.version !== 2 && continuation.version !== 3) ||
+      (continuation.version !== 2 && continuation.version !== 3) ||
       continuation.runId !== state.run.id ||
       continuation.contextSelectionId !== state.run.contextSelectionId ||
       (continuation.sourceHistoryUpperSeq !== undefined &&
@@ -456,10 +455,8 @@ export async function prepareRunCheckpoint(
     )
       throw new AgentError('run_continuation_invalid');
     result.sourceHistoryUpperSeq = continuation.sourceHistoryUpperSeq as string | undefined;
-    if (currentContinuation) {
-      streak.count = Number(saved.count);
-      streak.signature = saved.signature as string | null;
-    }
+    streak.count = Number(saved.count);
+    streak.signature = saved.signature as string | null;
     if (continuation.completionGuidance !== undefined) {
       const guidance = continuation.completionGuidance as Record<string, Json>;
       const validEntry = (
@@ -579,107 +576,6 @@ export async function prepareRunCheckpoint(
       requests.set(`${request.definitionId}:${await semanticDigest(request.input)}`, request);
     }
   }
-  let afterRowid = '0';
-  // v1 summaries used the old failure classification. Rebuild from trusted
-  // dispatch facts rather than either importing that count or clearing it.
-  for (; !currentContinuation; ) {
-    signal.throwIfAborted();
-    const page = await this.options.store.readRunResumeExecutionPage({
-      ...scope,
-      runId: state.run.id,
-      modelExecutionId: last.id,
-      kind: 'prior_models',
-      afterRowid,
-    });
-    for (const item of page.items) {
-      if (BigInt(item.cursor) <= BigInt(afterRowid))
-        throw new AgentError('resume_checkpoint_unavailable');
-      afterRowid = item.cursor;
-      const priorExecution = await executionForResume(item.executionId);
-      if (
-        (priorExecution?.decisionSource as Record<string, Json> | null)?.compressionId ||
-        (
-          (priorExecution?.decisionSource as Record<string, Json> | null)?.imageWindow as
-            | Record<string, Json>
-            | undefined
-        )?.kind === 'observation' ||
-        (priorExecution?.status === 'failed' &&
-          (priorExecution.result as Record<string, Json> | null)?.incomplete === true)
-      )
-        continue;
-      const prior = await this.readModelOutput({
-        ...scope,
-        executionId: item.executionId,
-        signal,
-      });
-      if (!prior.output.complete || prior.runId !== state.run.id)
-        throw new AgentError('resume_checkpoint_unavailable');
-      if (
-        (priorExecution?.result as Record<string, Json> | null)?.finishReason === 'length' &&
-        (prior.output.toolCalls.length || !prior.output.content.trim())
-      )
-        throw new AgentError('resume_checkpoint_unavailable');
-      const priorTools = new Map<string, ExecutionRecord>();
-      if (prior.output.toolCalls.length) {
-        let cursor = '0';
-        for (;;) {
-          const tools = await this.options.store.readRunResumeExecutionPage({
-            ...scope,
-            runId: state.run.id,
-            modelExecutionId: item.executionId,
-            kind: 'model_tools',
-            afterRowid: cursor,
-          });
-          for (const tool of tools.items) {
-            const execution = await executionForResume(tool.executionId);
-            if (execution?.kind !== 'tool' || execution.runId !== state.run.id)
-              throw new AgentError('resume_checkpoint_unavailable');
-            priorTools.set(execution.callId, execution);
-            cursor = tool.cursor;
-          }
-          if (tools.nextCursor === null) break;
-          if (!tools.items.length || tools.nextCursor !== cursor)
-            throw new AgentError('resume_checkpoint_unavailable');
-        }
-      }
-      for (const call of prior.output.toolCalls) {
-        const tool = priorTools.get(call.id);
-        if (!tool || !['succeeded', 'failed', 'cancelled'].includes(tool.status))
-          throw new AgentError('resume_checkpoint_unavailable');
-        let input: Json = null;
-        try {
-          input = JSON.parse(call.arguments) as Json;
-        } catch {
-          /* Original invalid call remains a known result. */
-        }
-        const decision = tool.decisionSource as Record<string, Json>;
-        if (
-          tool.definitionId !== call.name ||
-          decision.modelExecutionId !== item.executionId ||
-          canonicalJson(tool.input) !== canonicalJson(input) ||
-          !tool.result ||
-          typeof tool.result !== 'object' ||
-          Array.isArray(tool.result)
-        )
-          throw new AgentError('resume_checkpoint_unavailable');
-        recordToolOutcome(
-          streak,
-          call,
-          tool.result as unknown as import('../extensions').ToolResult,
-          tool.authorization?.dispatched,
-        );
-        requests.set(`${call.name}:${await semanticDigest(input)}`, {
-          sessionId: state.run.sessionId,
-          workspaceId: state.session.workspaceId,
-          definitionId: call.name,
-          input,
-        });
-      }
-    }
-    if (page.nextCursor === null) break;
-    if (!page.items.length || page.nextCursor !== afterRowid)
-      throw new AgentError('resume_checkpoint_unavailable');
-  }
   result.sourceRequests = [...requests.values()];
   result.toolFailureStreak = streak;
   let publishedCompression = false;
@@ -738,20 +634,23 @@ export async function prepareRunCheckpoint(
       },
     };
   }
-  const previousRetry = source.retry as unknown as ModelRetrySource | undefined;
-  if (
-    previousRetry &&
-    (typeof previousRetry !== 'object' ||
-      Array.isArray(previousRetry) ||
-      !Number.isSafeInteger(previousRetry.attempt) ||
-      previousRetry.attempt < 2 ||
-      typeof previousRetry.previousExecutionId !== 'string' ||
-      !previousRetry.previousExecutionId ||
-      (previousRetry.maxAttempts !== null &&
-        (!Number.isSafeInteger(previousRetry.maxAttempts) ||
-          previousRetry.maxAttempts < previousRetry.attempt)))
-  )
+  const previousRetry = readModelRetry(source.retry, last.id);
+  if (source.retry !== undefined && !previousRetry)
     throw new AgentError('run_continuation_invalid');
+  if (previousRetry) {
+    const predecessor = await executionForResume(previousRetry.previousExecutionId);
+    if (
+      predecessor?.kind !== 'model' ||
+      predecessor.originStoreId !== state.run.originStoreId ||
+      predecessor.sessionId !== state.run.sessionId ||
+      predecessor.runId !== state.run.id ||
+      predecessor.originCommandId !== state.run.originCommandId ||
+      predecessor.rootWorkCommandId !== state.run.rootWorkCommandId ||
+      predecessor.rootWorkSeq !== state.run.rootWorkSeq ||
+      !matchesRetryPredecessor(previousRetry, predecessor)
+    )
+      throw new AgentError('run_continuation_invalid');
+  }
   if (freshModel) {
     if (cancellation === contextRefreshCancellation) result.contextRefreshOf = last.id;
     if (
@@ -760,18 +659,7 @@ export async function prepareRunCheckpoint(
       !source.imageWindow &&
       last.status !== 'cancelled'
     ) {
-      const detail = (last.result as { modelFailure?: { detail?: unknown } } | null)?.modelFailure
-        ?.detail;
-      const maxAttempts = modelRetryLimit(detail);
-      const attempt = (previousRetry?.attempt ?? 1) + 1;
-      if (maxAttempts !== null && attempt > maxAttempts)
-        throw new AgentError('model_reconnect_exhausted');
-      result.modelRetry = {
-        previousExecutionId: last.id,
-        attempt,
-        maxAttempts,
-        reason: 'stream_incomplete',
-      };
+      result.modelRetry = retryFromModelRecord(last, previousRetry?.attempt ?? 1);
     }
     return result;
   }
@@ -790,7 +678,7 @@ export async function prepareRunCheckpoint(
   )
     throw new AgentError('resume_checkpoint_unavailable');
   const candidates = new Map<string, ExecutionRecord[]>();
-  afterRowid = '0';
+  let afterRowid = '0';
   for (;;) {
     signal.throwIfAborted();
     const page = await this.options.store.readRunResumeExecutionPage({

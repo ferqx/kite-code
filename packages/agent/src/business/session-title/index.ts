@@ -11,7 +11,7 @@ import {
 import { canonicalJson } from '../../json';
 import type { AgentRuntime, RunConfiguration } from '../../runtime';
 import { AgentError, type CommandRecord, type RunRecord } from '../../storage/types';
-import { originalTitleSource } from './source';
+import { isTitleSource } from './source';
 import { automaticTitleIdentity, automaticTitleRecord, readAutomaticTitleAttempt } from './state';
 import { readableSessionTitle, sessionTitleInput, sessionTitleInstructions } from './title';
 
@@ -59,23 +59,18 @@ export function createSessionTitleExtension(options: {
     if (
       !command ||
       command.sessionId !== sessionId ||
-      !['run.start', 'input.follow_up'].includes(command.kind) ||
+      !isTitleSource(command) ||
       !session ||
       session.parentSessionId !== null ||
-      session.deletedAt !== null ||
-      typeof fields(command.request).content !== 'string'
+      session.deletedAt !== null
     )
       return null;
-    const lookup = originalTitleSource(command);
-    let step = lookup.next();
-    while (!step.done) step = lookup.next(await runtime.getCommand(step.value));
-    if (!step.value) return null;
-    return { command, originalCommand: step.value, session };
+    return { command, session };
   };
   const claim = async (sessionId: string, input: Json) => {
     const selected = await origin(sessionId, input);
     if (!selected) return null;
-    const saved = await options.runtime().claimAutomaticSessionTitle(selected.originalCommand);
+    const saved = await options.runtime().claimAutomaticSessionTitle(selected.command);
     const attempt = saved && readAutomaticTitleAttempt(saved.record.value);
     return saved && attempt?.publication === 'pending' ? { ...selected, saved, attempt } : null;
   };
@@ -106,7 +101,7 @@ export function createSessionTitleExtension(options: {
     const runtime = options.runtime();
     const operation = await runtime.openAutomaticSessionTitle({
       jobExecutionId: context.executionId,
-      sourceCommandId: selected.originalCommand.id,
+      sourceCommandId: selected.command.id,
       signal,
     });
     const retained = async (reason: string, unknown = false) => {
@@ -127,7 +122,7 @@ export function createSessionTitleExtension(options: {
       throw error;
     }
     if (!activated) return retained('source_not_activated');
-    const content = sessionTitleInput(fields(selected.originalCommand.request).content as string);
+    const content = sessionTitleInput(fields(selected.command.request).content as string);
     if (!content) return retained('empty_title_input');
     const modelId = fields(activated.run.configuration).modelId;
     if (typeof modelId !== 'string') return retained('source_model_unavailable');
@@ -305,22 +300,7 @@ export function createSessionTitleExtension(options: {
           : null;
       },
     },
-    // Existing legacy records remain readable; the new producer never adopts their marker.
     records: [
-      {
-        contentType: 'automatic-session-title',
-        contentVersion: 1,
-        schema: {
-          type: 'object',
-          required: ['commandId', 'revision', 'attempted'],
-          additionalProperties: false,
-          properties: {
-            commandId: { type: 'string' },
-            revision: { type: 'string' },
-            attempted: { type: 'boolean' },
-          },
-        },
-      },
       {
         contentType: automaticTitleRecord.contentType,
         contentVersion: automaticTitleRecord.contentVersion,
@@ -367,9 +347,9 @@ export function createSessionTitleExtension(options: {
           if (!selected) return { outcome: 'succeeded', content: 'skipped' };
           await context.operations.ensure({
             key: automaticTitleIdentity(
-              selected.originalCommand.originStoreId,
+              selected.command.originStoreId,
               context.sessionId,
-              selected.originalCommand.id,
+              selected.command.id,
             ).operationKey,
             cancellation: 'detached',
             request: {
@@ -429,7 +409,7 @@ export function createSessionTitleExtension(options: {
         selected.command.subjectId !== input.subjectId
       )
         return;
-      await options.runtime().claimAutomaticSessionTitle(selected.originalCommand);
+      await options.runtime().claimAutomaticSessionTitle(selected.command);
     },
     async authorize(request: AuthorizationRequest) {
       if (request.definitionVersion !== '1') return null;

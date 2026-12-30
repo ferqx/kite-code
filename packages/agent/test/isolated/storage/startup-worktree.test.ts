@@ -1,14 +1,15 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { canonicalJson, semanticDigest } from '../../../src/json';
 import { openSqliteStore, preflightSqliteStore } from '../../../src/sqlite';
 import type { Json, StartupRunRequest } from '../../../src/storage';
-import { matchingSchema, supportedSchemas } from '../../../src/storage/sqlite/migrations';
+import { matchingSchema } from '../../../src/storage/sqlite/migrations';
+import { supportedSchemas } from './schema-fixture';
 
 const request: StartupRunRequest = {
   kind: 'run.start',
@@ -411,27 +412,25 @@ test('a failed worktree keeps its authored message and cleanup while the same se
 test.each([
   { migrationId: '0005-startup-worktrees', outcome: 'failure' },
   { migrationId: '0006-startup-worktree-failure-retry', outcome: 'cancellation' },
-])('upgrading $migrationId preserves $outcome cleanup and unlocks a same-session retry', async ({
+])('$migrationId with $outcome cleanup cannot resume on the current Store', async ({
   migrationId,
   outcome,
 }) => {
   const f = await fixture();
-  const { store, scope, attempt } = f;
+  const { store, attempt } = f;
   try {
     await store.reserveStartupWorktree({ ...attempt, content: request.content });
     const ready = await f.ready(attempt.commandId);
-    const cleaning =
-      outcome === 'failure'
-        ? await store.advanceStartupWorktree({
-            ...attempt,
-            expectedRevision: ready.revision,
-            change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
-          })
-        : await store.cancelStartupWorktree({
-            ...attempt,
-            cancellationCommandId: 'cancel-first',
-          });
-    const published = await store.listMessages(scope.sessionId);
+    await (outcome === 'failure'
+      ? await store.advanceStartupWorktree({
+          ...attempt,
+          expectedRevision: ready.revision,
+          change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
+        })
+      : await store.cancelStartupWorktree({
+          ...attempt,
+          cancellationCommandId: 'cancel-first',
+        }));
     await store.close();
 
     const schemas = supportedSchemas();
@@ -459,34 +458,18 @@ test.each([
       for (const { id } of latest.migrations.slice(previous.migrations.length)) {
         database.run('DELETE FROM schema_migration WHERE id=?', [id]);
       }
-      expect(matchingSchema(database)?.checksum).toBe(previous.checksum);
+      expect(matchingSchema(database)).toBeUndefined();
     }
     writeFileSync(
       join(f.options.dataRoot, f.options.profile, 'profile.json'),
       JSON.stringify({ formatMajor: 1, schemaChecksum: previous.checksum }),
     );
-    expect(await preflightSqliteStore(f.options)).toEqual({
-      status: 'compatible',
-      storeId: scope.expectedStoreId,
-      formatMajor: 1,
+    const original = readFileSync(f.databasePath);
+    await expect(preflightSqliteStore(f.options)).rejects.toMatchObject({
+      code: 'store_incompatible',
     });
-
-    const upgraded = await openSqliteStore(f.options);
-    try {
-      expect(await upgraded.getStartupWorktree(attempt)).toEqual(cleaning);
-      expect(await upgraded.listMessages(scope.sessionId)).toEqual(published);
-      const retry = { ...attempt, commandId: 'retry', content: 'new input after upgrade' };
-      expect(await upgraded.reserveStartupWorktree(retry)).toMatchObject({
-        state: 'reserved',
-        sessionId: scope.sessionId,
-        commandId: retry.commandId,
-      });
-      expect(await upgraded.getStartupWorktree(attempt)).toEqual(cleaning);
-    } finally {
-      await upgraded.close();
-    }
-    using database = new Database(f.databasePath, { readonly: true });
-    expect(matchingSchema(database)?.checksum).toBe(latest.checksum);
+    await expect(openSqliteStore(f.options)).rejects.toMatchObject({ code: 'store_incompatible' });
+    expect(readFileSync(f.databasePath)).toEqual(original);
   } finally {
     await f.close();
   }

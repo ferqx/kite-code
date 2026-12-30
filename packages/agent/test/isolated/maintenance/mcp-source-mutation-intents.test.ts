@@ -128,7 +128,7 @@ function write(path: string, records: unknown[], padding = 0) {
 }
 const proof = (bytes: Uint8Array) => ({ sha256: hash(bytes), byteLength: String(bytes.length) });
 
-test('public v12 create/inspect/restore preserves whole original A intent bytes, hashes and identities without rewriting to Store B', async () => {
+test('public v21 create/inspect/restore preserves whole original A intent bytes, hashes and identities without rewriting to Store B', async () => {
   const f = await fixture();
   try {
     const removal = structuredClone(row(f.storeId, 3));
@@ -150,7 +150,7 @@ test('public v12 create/inspect/restore preserves whole original A intent bytes,
     ];
     const bytes = write(f.path, original);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(12);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.mcpSourceMutationIntents).toMatchObject({
       path: 'ui/mcp-source-mutation-intents.json',
       present: true,
@@ -353,7 +353,7 @@ test('128 records and 16MiB bytes are preserved; excess and unsafe private files
     verifyMcpSourceMutationIntentsDocument(f.path);
     expect(readFileSync(f.path)).toEqual(bytes);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(12);
+    expect(backup.manifest.version).toBe(21);
     expect(
       (await inspectProfileBackup(backup)).manifest.assets.mcpSourceMutationIntents?.proof,
     ).toEqual(proof(bytes));
@@ -385,8 +385,8 @@ test('absence preserves old version; all old versions and recomputed outer proof
   const f = await fixture();
   try {
     const old = await createProfileBackup(f);
-    expect(old.manifest.version).toBe(5);
-    expect(old.manifest.assets.mcpSourceMutationIntents).toBeUndefined();
+    expect(old.manifest.version).toBe(21);
+    expect(old.manifest.assets.mcpSourceMutationIntents).toMatchObject({ present: false });
     write(f.path, [row(f.storeId)]);
     const backup = await createProfileBackup(f);
     const ready = join(backup.directory, 'ready.json');
@@ -402,7 +402,7 @@ test('absence preserves old version; all old versions and recomputed outer proof
       if (version < 6) delete bad.assets.fileRecoveryIntents;
       if (version < 4) delete bad.assets.callerIntents;
       if (version < 3) delete bad.assets.tuiRecovery;
-      expect(parseManifest(bad).version).toBe(version);
+      expect(() => parseManifest(bad)).toThrow('backup_invalid_manifest');
       writeFileSync(ready, JSON.stringify(bad));
       let error: unknown;
       try {
@@ -410,12 +410,12 @@ test('absence preserves old version; all old versions and recomputed outer proof
       } catch (caught) {
         error = caught;
       }
-      expect(error).toMatchObject({ code: 'backup_unexpected_asset' });
+      expect(error).toMatchObject({ code: 'backup_invalid_manifest' });
       bad.assets.mcpSourceMutationIntents = manifest.assets.mcpSourceMutationIntents;
       expect(() => parseManifest(bad)).toThrow();
     }
-    const current = parseManifest({ ...manifest, version: 13 });
-    expect(current.version).toBe(13);
+    const current = parseManifest(manifest);
+    expect(current.version).toBe(21);
     expect(current.assets.mcpSourceMutationIntents).toEqual(
       manifest.assets.mcpSourceMutationIntents,
     );

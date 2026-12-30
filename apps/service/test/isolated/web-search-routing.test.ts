@@ -112,11 +112,12 @@ test('native eligibility and parent reconstruction keep official account binding
   expect(
     inheritedSearchRoute({ snapshot: { roleId: 'child', configuration: { webSearch: provider } } }),
   ).toEqual(provider);
+  expect(inheritedSearchRoute({ snapshot: { webSearch: native } })).toEqual(native);
   expect(
     inheritedSearchRoute({
       snapshot: { kind: 'human_input_processing', originalConfiguration: { webSearch: native } },
     }),
-  ).toEqual(native);
+  ).toBeNull();
   expect(
     inheritedSearchRoute({ snapshot: { webSearch: { ...provider, bindingDigest: 'invalid' } } }),
   ).toBeNull();
@@ -177,7 +178,6 @@ async function runSearchWithWorkspace(
   writeFileSync(
     path,
     JSON.stringify({
-      agent: { model: 'local:local' },
       providers: {
         local: {
           type: 'openai-compatible',
@@ -681,13 +681,6 @@ for (const order of [
         }
       }
       expect(await resolve('implicit').catch((e: Error) => e.message)).toBe(
-        'model_selection_required',
-      );
-      writeFileSync(
-        file,
-        JSON.stringify({ ...config, agent: { model: 'primary:deepseek-flash' } }),
-      );
-      expect(await resolve('declared-default').catch((e: Error) => e.message)).toBe(
         'model_selection_required',
       );
       const primaryRun = await resolve('explicit-primary', ids.get('primary')!);

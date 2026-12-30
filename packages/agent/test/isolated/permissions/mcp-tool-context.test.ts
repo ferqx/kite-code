@@ -58,12 +58,6 @@ function policy(value: unknown = metadata(), mode: 'auto' | 'full' = 'auto') {
         safeRead: false,
         untrustedMcpTool: value,
       }) as CapabilityDescription,
-    readCheckContext: () => ({
-      reviewInput: 'task_authorization',
-      task: { availability: 'available' },
-      plan: null,
-      rejectionReasons: [],
-    }),
   });
 }
 test('selected semantics are bounded untrusted data, never full schema or a secret sanitizer', () => {

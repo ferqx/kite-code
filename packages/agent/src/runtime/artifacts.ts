@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { ArtifactReadInput } from '../artifact-port';
 import { artifactRelativePath } from '../artifact-port';
-import { CONTEXT_ESTIMATE_VERSION } from '../context-estimate';
 import { inputFileContent, inputFileReferences } from '../input-files';
 import { decodeInputImage, inputImages } from '../input-images';
 import type { PrepareWorkingInputsRequest, WorkingInputAttachment } from '../input-working-files';
@@ -510,15 +509,12 @@ export function readSelectedImageMembers(
 export async function readArtifact(this: AgentRuntime, input: ArtifactReadInput) {
   const { signal, ...referenceInput } = input;
   signal?.throwIfAborted();
-  if (input.refId.startsWith('model-output-')) throw new AgentError('artifact_scope_denied');
+  if (input.refId.startsWith('model-output-') || input.refId.startsWith('model-body-'))
+    throw new AgentError('artifact_scope_denied');
   if (!this.options.artifacts) throw new AgentError('artifact_content_unavailable');
-  const legacyBody = input.refId.startsWith('model-body-');
-  const reference = legacyBody
-    ? await this.options.store.getLegacyReviewArtifactReference(referenceInput)
-    : await this.options.store.getArtifactReference(referenceInput);
+  const reference = await this.options.store.getArtifactReference(referenceInput);
   signal?.throwIfAborted();
-  if (!reference)
-    throw new AgentError(legacyBody ? 'artifact_scope_denied' : 'artifact_reference_not_found');
+  if (!reference) throw new AgentError('artifact_reference_not_found');
   // Model transport bodies are private even when their immutable IDs can be inferred.
   // Internal replay uses readBody, never this public download entry point.
   if (reference.mediaType === 'application/vnd.kite.model-output+json')
@@ -530,16 +526,13 @@ export async function readArtifactStream(this: AgentRuntime, input: ArtifactRead
   if (this.resourceAdmissionClosed) throw new AgentError('runtime_draining');
   input = { ...input, scope: { ...input.scope } };
   input.signal?.throwIfAborted();
-  if (input.refId.startsWith('model-output-')) throw new AgentError('artifact_scope_denied');
+  if (input.refId.startsWith('model-output-') || input.refId.startsWith('model-body-'))
+    throw new AgentError('artifact_scope_denied');
   const artifacts = this.options.artifacts;
   if (!artifacts?.readStream) throw new AgentError('artifact_stream_unavailable');
   const { signal, ...referenceInput } = input;
-  const legacyBody = input.refId.startsWith('model-body-');
-  const reference = legacyBody
-    ? await this.options.store.getLegacyReviewArtifactReference(referenceInput)
-    : await this.options.store.getArtifactReference(referenceInput);
-  if (!reference)
-    throw new AgentError(legacyBody ? 'artifact_scope_denied' : 'artifact_reference_not_found');
+  const reference = await this.options.store.getArtifactReference(referenceInput);
+  if (!reference) throw new AgentError('artifact_reference_not_found');
   if (reference.mediaType === 'application/vnd.kite.model-output+json')
     throw new AgentError('artifact_scope_denied');
   const runtime = this;
@@ -696,84 +689,20 @@ export async function readContextEstimate(
     includeBreakdown && breakdown ? { ...estimate, breakdown } : estimate;
   signal?.throwIfAborted();
   const store = (await this.options.conversationReads?.estimates()) ?? this.options.store;
+  // Publication atomically replaces the pending seed with the saved estimate.
+  // Read the saved value last so a concurrent publication cannot fall between reads.
+  if (this.options.deferTurnContext) {
+    const pending = await store.readPendingTurnContext(scope);
+    signal?.throwIfAborted();
+    if (pending) await observeTurnContext(this.materializeTurnContext(pending), signal);
+    signal?.throwIfAborted();
+  }
   const saved = await store.readSavedTurnContext({ ...scope, atTurnEnd });
   signal?.throwIfAborted();
-  const stale =
-    saved && !saved.origin && saved.accountingVersion !== CONTEXT_ESTIMATE_VERSION
-      ? saved
-      : undefined;
-  if (saved && !stale) return present(saved);
-  if (stale) {
-    // Legacy numbers are only lazily replaced while the original selection
-    // remains validated as current by the Store. Historical immutable receipts
-    // with later edits/selections cannot be recomputed from today's history.
-    const current = atTurnEnd
-      ? await store.readSavedTurnContext({ ...scope, atTurnEnd: false })
-      : stale;
-    if (!current || current.contextSelectionId !== stale.contextSelectionId) return present(stale);
-    try {
-      const key = canonicalJson([
-        CONTEXT_ESTIMATE_VERSION,
-        scope.expectedStoreId,
-        scope.sessionId,
-        scope.subjectId,
-        scope.executionId,
-      ]);
-      const refreshed = await observeTurnContext(
-        this.contextWork.run(`estimate-upgrade:${key}`, async (workSignal) => {
-          const before = await store.getContextObservationRevision(scope);
-          const cached = this.contextForecasts.get(key);
-          if (cached?.revision === before.revision) return cached.estimate;
-          const projected = await this.forecastContextEstimate(scope, true, workSignal);
-          const after = await store.getContextObservationRevision(scope);
-          const stillCurrent = await store.readSavedTurnContext({ ...scope, atTurnEnd: false });
-          if (
-            before.revision !== after.revision ||
-            !stillCurrent ||
-            projected.contextSelectionId !== stale.contextSelectionId ||
-            projected.runId !== stale.runId ||
-            projected.modelInputExecutionId !== stale.modelInputExecutionId ||
-            projected.modelId !== stale.modelId ||
-            projected.origin
-          )
-            throw new AgentError('context_estimate_changed');
-          this.contextForecasts.set(key, { revision: after.revision, estimate: projected });
-          if (this.contextForecasts.size > 64)
-            this.contextForecasts.delete(this.contextForecasts.keys().next().value!);
-          return projected;
-        }),
-        signal,
-      );
-      return present(
-        atTurnEnd
-          ? {
-              ...refreshed,
-              highWaterSeq: stale.highWaterSeq,
-              snapshotCursor: stale.snapshotCursor,
-              cumulativeUsage: stale.cumulativeUsage,
-            }
-          : refreshed,
-      );
-    } catch (error) {
-      signal?.throwIfAborted();
-      // A transient missing artifact/old formatter is not grounds to invent a number.
-      if (!(error instanceof AgentError)) throw error;
-      return present(stale);
-    }
-  }
-  if (!this.options.deferTurnContext) {
-    if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
-    return present(await this.forecastContextEstimate(scope, includeBreakdown, signal));
-  }
-  const pending = await store.readPendingTurnContext(scope);
-  signal?.throwIfAborted();
-  if (pending) {
-    await observeTurnContext(this.materializeTurnContext(pending), signal);
-    signal?.throwIfAborted();
-    const estimate = await store.readSavedTurnContext({ ...scope, atTurnEnd });
-    if (estimate) return present(estimate);
-  }
+  if (saved) return present(saved);
   if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
+  if (!this.options.deferTurnContext)
+    return present(await this.forecastContextEstimate(scope, includeBreakdown, signal));
   const key = canonicalJson([
     scope.expectedStoreId,
     scope.sessionId,

@@ -47,7 +47,6 @@ async function startHot(root: string, baseURL: string, cut: string) {
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
       agent: {
-        model: 'local:fixed',
         compression: { thresholdTokens: 54000 },
         tools: { mode: 'selected', include: ['files.read'] },
       },

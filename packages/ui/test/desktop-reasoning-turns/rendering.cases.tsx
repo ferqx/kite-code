@@ -499,7 +499,7 @@ export function registerRenderingTests() {
     });
   });
 
-  test('reports for earlier work continue after the newest user reply in recorded order', async () => {
+  test('summary ownership never follows the newest user by adjacency, before or after Run metadata arrives', async () => {
     await withConversationRoot(async (host, root) => {
       const reply = (id: string, turnId: string): Message => ({
         id,
@@ -521,12 +521,12 @@ export function registerRenderingTests() {
         },
       };
       const original = [
-        { ...user('first-question'), turnId: 'run' },
+        { ...user('first-question'), turnId: 'run', conversationTurnId: 'run' },
         reply('原任务进展', 'run'),
         terminal('run', 'completed'),
       ];
       const latest = [
-        { ...user('latest-question'), turnId: 'latest-work' },
+        { ...user('latest-question'), turnId: 'latest-work', conversationTurnId: 'latest-work' },
         reply('新任务进展', 'latest-work'),
         terminal('latest-work', 'completed'),
       ];
@@ -560,25 +560,35 @@ export function registerRenderingTests() {
         const turns = host.querySelectorAll('.agent-turn');
         expect(turns).toHaveLength(2);
         expect(turns[0]!.querySelectorAll('.agent-result-opening')).toHaveLength(0);
-        expect(turns[1]!.hasAttribute('data-conversation-entry-key')).toBe(false);
-        expect(turns[1]!.querySelectorAll('[data-conversation-entry-key]')).toHaveLength(3);
+        expect(turns[1]!.querySelectorAll('.agent-result-opening')).toHaveLength(0);
         expect(
-          [...turns[1]!.querySelectorAll('[data-final-reply="true"]')].map((node) =>
+          [...host.querySelectorAll('[data-final-reply="true"]')].map((node) =>
             node.getAttribute('data-message-id'),
           ),
-        ).toEqual(['新任务进展', '原任务汇总', '独立任务汇总']);
+        ).toEqual(['原任务进展', '新任务进展', '原任务汇总', '独立任务汇总']);
         expect(
-          [...turns[1]!.querySelectorAll('.agent-result-opening')].map((node) =>
+          [...host.querySelectorAll('.agent-result-opening')].map((node) =>
             node.getAttribute('data-agent-result-source'),
           ),
         ).toEqual(['accepted-result', 'independent-source']);
+        expect(host.querySelectorAll('.conversation-trace-turn')).toHaveLength(4);
         expect(host.querySelector('.conversation-turn-chain-link')).toBeNull();
       };
       check();
       expect(host.querySelector('[data-message-id="原任务进展"]')).toBe(originalReply);
       expect(host.querySelector('[data-message-id="新任务进展"]')).toBe(latestReply);
       expect(latestReply.querySelector('.message-copy')).not.toBeNull();
-      await act(async () => draw([...original, ...latest, ...reports], 'cold'));
+      const verified = reports.map((message) =>
+        message.agentResultOpening
+          ? { ...message, conversationTurnId: message.turnId === 'summary' ? 'run' : 'latest-work' }
+          : message,
+      );
+      await act(async () => draw([...original, ...latest, ...verified]));
+      check();
+      expect(host.querySelector('[data-message-id="原任务进展"]')).toBe(originalReply);
+      expect(host.querySelector('[data-message-id="新任务进展"]')).toBe(latestReply);
+      expect(latestReply.querySelector('.message-copy')).toBeNull();
+      await act(async () => draw([...original, ...latest, ...verified], 'cold'));
       check();
     });
   });

@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { supportedSchemas } from '../../../src/storage/sqlite/migrations';
+import { supportedSchemas } from './schema-fixture';
 
 /** Restore actual historical DDL, including its runless-Model prohibition.
  * Removing a migration ledger row alone would leave a false legacy fixture. */

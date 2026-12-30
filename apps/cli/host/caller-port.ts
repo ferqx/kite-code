@@ -93,8 +93,6 @@ async function checked(
     if (!applied) throw Error('caller_receipt_unavailable');
     if (
       intent.request.kind === 'input.steer' &&
-      receipt.outcome !== 'human_input_applied' &&
-      receipt.outcome !== 'human_input_observed' &&
       receipt.contextSelectionId !== intent.request.contextSelectionId
     )
       throw Error('caller_receipt_identity_mismatch');

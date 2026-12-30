@@ -74,7 +74,19 @@ async function fixture() {
       },
     ],
   };
-  const modelSource = { kind: 'model_request', requestId: 'model' };
+  const modelSource = {
+    toolBehaviorBindings: [],
+    kind: 'model_request',
+    requestId: 'model',
+    continuation: {
+      version: 2,
+      runId: run.id,
+      contextSelectionId: run.contextSelectionId,
+      sourceHistoryUpperSeq: (await store.getView('root')).session.nextSeq,
+      sourceRequests: [],
+      toolFailureStreak: { count: 0, signature: null },
+    },
+  };
   await store.planExecution({
     expectedStoreId,
     owner,

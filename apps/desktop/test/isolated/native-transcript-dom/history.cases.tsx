@@ -8,7 +8,10 @@ import {
   ToolActivity,
 } from '@kite-ai/ui/desktop';
 import { act } from 'react';
-import { readNativeModelRetryHistory } from '../../../electron/model-retry-history';
+import {
+  modelRetryHistoryFloor,
+  readNativeModelRetryHistory,
+} from '../../../electron/model-retry-history';
 import { NativeCaller } from '../../../electron/native-caller';
 import type { NativeSelection } from '../../../src/native-bridge';
 import { nativeHistoryUserInput } from '../../../src/native-history-pages';
@@ -23,6 +26,86 @@ import type {
 import { agentResultMessage, fixture, message, run, tool } from './fixture';
 
 export function registerHistoryTests() {
+  test('cold retry history is requested only when a partial reply or later retry needs the missing edge', () => {
+    const original: Execution = {
+      id: 'first',
+      originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
+      sessionId: 's',
+      runId: 'r',
+      kind: 'model',
+      definitionId: 'model',
+      definitionVersion: '1',
+      status: 'failed',
+      resultRevision: '1',
+      cancelRequestedAt: null,
+      result: { code: 'model_attempt_interrupted', incomplete: true },
+    };
+    const silent = { ...original, id: 'silent' };
+    const resumed: Execution = { ...original, id: 'resumed', status: 'running', result: null };
+    const messages = new Map<string, Message>();
+    const executions = [original, silent, resumed];
+    expect(modelRetryHistoryFloor(executions, messages)).toBeUndefined();
+    const partial: Message = {
+      ...message('partial_first', 'assistant', '1', ''),
+      status: 'incomplete',
+      sourceIds: ['first'],
+      outputBody: {
+        kind: 'model_output',
+        executionId: 'first',
+        complete: false,
+        contentBytes: '0',
+        reasoningBytes: '12',
+        toolCallCount: 0,
+      },
+    };
+    messages.set(partial.id, partial);
+    expect(modelRetryHistoryFloor(executions, messages)).toBeUndefined();
+    messages.set(partial.id, {
+      ...partial,
+      outputBody: { ...partial.outputBody!, contentBytes: '42' },
+    });
+    expect(modelRetryHistoryFloor([original], messages)).toBeUndefined();
+    expect(modelRetryHistoryFloor(executions, messages)).toBe(
+      JSON.stringify(['silent', 'resumed']),
+    );
+    const fullWindow = Array.from(
+      { length: 197 },
+      (_, i): Execution => ({
+        ...original,
+        kind: 'tool',
+        id: `tool-${i}`,
+      }),
+    ).concat(executions);
+    expect(modelRetryHistoryFloor(fullWindow, messages)).not.toBe(
+      modelRetryHistoryFloor([...fullWindow.slice(1), fullWindow[0]!], messages),
+    );
+    messages.set(partial.id, {
+      ...partial,
+      runId: 'other',
+      content: 'Unrelated',
+      outputBody: undefined,
+    });
+    expect(modelRetryHistoryFloor(executions, messages)).toBeUndefined();
+    const retry: Execution = {
+      ...resumed,
+      modelRetry: {
+        previousExecutionId: 'silent',
+        attempt: 3,
+        reason: 'stream_incomplete',
+        maxAttempts: null,
+      },
+    };
+    const failure = {
+      ...silent,
+      result: { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete', incomplete: true },
+    };
+    expect(modelRetryHistoryFloor([original, failure, retry], messages)).toBe(
+      JSON.stringify(['silent', 'resumed']),
+    );
+  });
+
   test('async replies retain their questions while only an actual steer joins the receiving process', async () => {
     const f = fixture();
     const bridge = {};
@@ -592,6 +675,8 @@ export function registerHistoryTests() {
     const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
       id: `model-${index}`,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',

@@ -97,14 +97,13 @@ test('sealed tool-only output is hidden without reading a body, while identity/m
   expect(JSON.stringify(events)).toBe(original);
 });
 
-test('text, whitespace, empty-without-tools, legacy and mismatched proof never remove normal output', () => {
+test('text, whitespace, empty-without-tools and mismatched proof never remove normal output', () => {
   for (const event of [
     model(1, {}, { hasText: true }),
     model(1, {}, { toolCallCount: 0 }),
     model(1, {}, null),
     model(1, {}, { contentVersion: 'other' }),
     model(1, {}, { evidenceId: 'other' }),
-    model(1, { identityConfidence: 'legacy_local' }),
     model(1, { phase: 'outcome_unknown', recordedStatus: 'outcome_unknown' }),
     model(1, { phase: 'failed', recordedStatus: 'failed' }),
     model(1, { phase: 'cancelled', recordedStatus: 'cancelled' }),
@@ -145,7 +144,10 @@ test('active no-text prefixes stay in thought, positive prefixes remain, and old
   expect(
     trajectoryOutputState({
       ...current,
-      step: { ...current.step!, identityConfidence: 'legacy_local' },
+      step: {
+        ...current.step!,
+        identityConfidence: 'legacy_local',
+      } as unknown as typeof current.step,
     }),
   ).toBe('unknown');
   expect(

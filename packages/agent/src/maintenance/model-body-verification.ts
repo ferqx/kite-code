@@ -1,13 +1,12 @@
 import { streamModelBody } from '../model-body/archive-storage';
 import type { Database } from '../storage/sqlite/driver';
-import { hasModelBodyParts, modelBodyParts } from '../storage/sqlite/model-body-parts';
+import { modelBodyParts } from '../storage/sqlite/model-body-parts';
 
 export async function verifyModelBodyArchives(
   db: Database,
   profile: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!hasModelBodyParts(db)) return;
   const rows = db
     .query<{ hash: string; size: string }, []>(
       `SELECT b.hash,CAST(b.size AS TEXT) AS size FROM blob b

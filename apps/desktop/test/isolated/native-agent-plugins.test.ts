@@ -754,7 +754,7 @@ test('Main checks the recorded ref and only updates the originally inspected mar
   expect(changes).toHaveLength(1);
 });
 
-test('a missing historical selector does not silently track HEAD; a blank new selector does', async () => {
+test('a missing historical selector rejects before fetching while a blank new selector tracks HEAD', async () => {
   const revision = 'a'.repeat(40);
   const files = new Map([['plugin.json', new Uint8Array([1])]]);
   const description = { manifest: { name: 'market' }, skills: [], mcp: [], diagnostics: [] };
@@ -789,16 +789,8 @@ test('a missing historical selector does not silently track HEAD; a blank new se
     method: 'settings.plugins.checkUpdate' as const,
     pluginId: 'market-a',
   };
-  const latest = await owner.invoke(request);
-  if (latest?.kind !== 'settings.plugins.inspection') throw Error('expected_inspection');
-  expect(latest.inspection.revision).toBe(revision);
-  await expect(
-    owner.invoke({
-      ...identity,
-      method: 'settings.plugins.update',
-      inspectionId: latest.inspection.inspectionId,
-    }),
-  ).rejects.toThrow('plugin_inspection_expired');
+  await expect(owner.invoke(request)).rejects.toThrow('plugin_store_current_unsupported');
+  expect(refs).toEqual([]);
   const added = await owner.invoke({
     ...identity,
     method: 'settings.plugins.inspect',
@@ -812,7 +804,7 @@ test('a missing historical selector does not silently track HEAD; a blank new se
   });
   expect(installed.ref).toBeNull();
   await owner.invoke(request);
-  expect(refs).toEqual([revision, undefined, undefined]);
+  expect(refs).toEqual([undefined, undefined]);
 });
 
 test('plugin toggle returns the affected installation without replacing the catalogue', async () => {

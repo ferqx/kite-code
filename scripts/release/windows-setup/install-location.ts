@@ -91,13 +91,14 @@ export function prepareSetupLocation(
     if (existing.toLowerCase() !== prefix.toLowerCase()) throw Error('native_setup_location_alias');
     return readdirSync(existing).length ? readWindowsNativeInstallation(existing) : undefined;
   };
-  const legacy = win32.join(directory, 'client');
+  if (lstatSync(win32.join(directory, 'client'), { throwIfNoEntry: false }))
+    throw Error('native_setup_unsupported_layout');
   const resources = win32.join(directory, 'resources');
   const primary = win32.join(resources, 'app');
   const alternate = win32.join(resources, 'app-update');
   if (direct) return { prefix: primary, layout: 'desktop', replacing: directory };
   privateDirectory(resources, security);
-  const installed = [legacy, primary, alternate].flatMap((prefix) => {
+  const installed = [primary, alternate].flatMap((prefix) => {
     const candidate = inspect(prefix);
     return candidate ? [{ prefix, candidate }] : [];
   });
@@ -105,10 +106,7 @@ export function prepareSetupLocation(
     installed.find(({ prefix }) => prefix.toLowerCase() === desktop.registered?.toLowerCase()) ??
     (installed.length === 1 ? installed[0] : undefined);
   if (!current && installed.length > 1) throw Error('native_setup_installation_ambiguous');
-  const same =
-    current &&
-    current.prefix !== legacy &&
-    current.candidate.bootstrap.candidateId === desktop.candidate;
+  const same = current && current.candidate.bootstrap.candidateId === desktop.candidate;
   const prefix = same ? current.prefix : current?.prefix === primary ? alternate : primary;
   const staged = installed.find((item) => item.prefix === prefix);
   if (staged && staged.candidate.bootstrap.candidateId !== desktop.candidate)

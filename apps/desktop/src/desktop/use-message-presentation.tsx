@@ -233,8 +233,7 @@ export function useMessagePresentation(
           (row) =>
             row.referenceSpan &&
             row.scope.sessionId === message?.sessionId &&
-            row.request.commandId ===
-              (message?.humanInput?.publicCommandId ?? message?.originCommandId),
+            row.request.commandId === message?.originCommandId,
         )?.referenceSpan;
       parsed.set(model, readReferenceHistory(model.text, span));
     }
@@ -305,11 +304,7 @@ export function useMessagePresentation(
     return (
       <NativeUserImages
         submissionId={
-          message.originMessage
-            ? undefined
-            : (model.presentationKey ??
-              message.humanInput?.publicCommandId ??
-              message.originCommandId)
+          message.originMessage ? undefined : (model.presentationKey ?? message.originCommandId)
         }
         references={references}
         bridge={bridge}

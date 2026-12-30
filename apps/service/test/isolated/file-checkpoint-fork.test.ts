@@ -87,7 +87,6 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
       userConfiguration.path,
       JSON.stringify({
         agent: {
-          model: 'local:fixed',
           tools: { mode: 'selected', include: ['files.read', 'files.write'] },
         },
         providers: {
@@ -199,7 +198,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
           () => client.getCommand(commandId),
           (value) => value.status === 'applied',
         );
-        const application = command.receipt as { runId: string; businessCommandId?: string };
+        const application = command.receipt as { runId: string };
         const runId = application.runId;
         const run = await until(
           () => client.getRun(runId),
@@ -210,7 +209,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
             'actual_default_files_run_failure',
             JSON.stringify({ command, run, view: await client.getView('s') }),
           );
-        expect(run.originCommandId).toBe(application.businessCommandId ?? commandId);
+        expect(run.originCommandId).toBe(commandId);
         expect(run.rootWorkCommandId).toBe(commandId);
         expect(run.status).toBe('completed');
       }

@@ -6,7 +6,11 @@
 
 验证：`bun test packages/agent-kernel/test packages/runtime-host/test packages/runtime-storage-sqlite/test packages/builtin-runtime/test tests/runtime tests/tui-system`、`bun run typecheck`。
 
+[当前运行恢复](../../packages/agent/src/storage/sqlite/run-resume.README.md)仅接受原 Store 的当前执行快照。内联版本 2 和增量归档版本 3 保留原失败计数和来源约束。旧版快照明确拒绝接续，原文件保留。
+
 当前统一 Runtime 的人工拒绝与停止入口分别见[授权](authorization.md)和[取消与恢复](../handbook/features/recovery.md)。异步 ToolContext 在最终持久派发前准备，适配器入口再核对本地取消。SQLite 在同一 Store 的命令 ID 准入后才通知 Runtime 停止本机目标，持久事务记录原 Command 和实际受影响的 Run。正常结算和冷恢复从已提交的完整模型回复补齐确认未执行的调用。已停批次按模型输出和调用身份验证，普通恢复继续核原参数。先保存的审批拒绝优先结算，已有回执和未知效果按原证据处理。[写锁回归](../../packages/agent/test/isolated/execution/cancel-writer-wait.test.ts)核同 ID 冲突及重复请求，[Responses 回归](../../apps/service/test/isolated/responses-loop.test.ts)核停止后立即提交和回执顺序，[强杀回归](../../packages/agent/test/isolated/recovery/history-followup-runtime.test.ts)核首个 SDK 请求中的原 ID、坏参数工具和两种审批先后顺序。下文的 Kernel、Runtime Host 与 SAQ 段落保留旧架构证据。
+
+以下保留旧架构的设计背景。当前接续由上方 Runtime、Store 和产品手册约束。
 
 App `RuntimeSessionCoordinator`、Kernel Runtime State 与同一 Host SQLite Store adapter 共享唯一 persistence/abort seam；
 Session、effect coordinator 与 turn coordinator 不按路径自行创建第二 Store。取消顺序、cleanup barrier、effect lease、
@@ -177,7 +181,7 @@ Runtime recovery journal identity 由 Host 的同一 SQLite Store owner 按 sess
 `ask_user`、工具审批与 Plan review 的 approve/answer、reject/cancel、revise 三类终态必须在 live action batch、
 同一事件序列 replay 和 snapshot+tail restart 后得到相同的 interaction、Tool status、turn、Plan lifecycle 与
 next Effect 投影。Scheduler 与 CompletionGuard 共用当前工作作用域：带 `taskId` 的调用只属于同一
-`activeTaskId`，缺 `taskId` 的 legacy 调用只属于创建它的 turn。旧 Task/turn 的队列残留既不能被重新 dispatch，
+`activeTaskId`。旧 Task/turn 的队列残留既不能被重新 dispatch，
 也不能阻塞当前 completion。若当前作用域内 Tool 仍声明 `awaiting_user_input/review/approval/auto_review`，但
 canonical interaction 已为 idle，说明持久化终态不完整；Scheduler 必须立即返回结构化
 `recovery_blocked(persistence_unavailable)`，不得继续调用模型并在 CompletionGuard 中循环成通用 `tool_pending`。

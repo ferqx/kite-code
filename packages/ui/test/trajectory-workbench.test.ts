@@ -377,11 +377,10 @@ test('active filtering expands actual ancestors without changing saved collapse 
   );
 });
 
-test('only proved execution identities qualify as main or child calls; legacy, messages and absent-prefix roots do not', () => {
+test('only proved execution identities qualify as main or child calls; messages and absent-prefix roots do not', () => {
   const events = [
     fact(1, { executionId: 'root' }),
     fact(2, { executionId: 'child', parentExecutionId: 'outside' }),
-    fact(3, { executionId: 'legacy', identityConfidence: 'legacy_local' }),
     fact(4, {
       kind: 'message',
       executionId: 'root',
@@ -432,7 +431,7 @@ test('a clock reset in another entity invalidates later alignment, while earlier
   ).toEqual(['execution:spanning', 'execution:reset', 'execution:after']);
 });
 
-test('legacy labels stay explicit and auxiliary title subtrees participate only in the all-category administrative view', () => {
+test('unknown event labels stay explicit and auxiliary title subtrees participate only in the all-category administrative view', () => {
   const events = [
     fact(1, {
       executionId: 'title',
@@ -443,14 +442,15 @@ test('legacy labels stay explicit and auxiliary title subtrees participate only 
       kind: 'unknown',
       runId: undefined,
       sourceEventType: 'message.updated',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      attributes: { reason: 'unrecognized_source_type' },
     }),
   ];
   expect(workbench(events).counts.matched).toBe(0);
   const full = workbench(events, { includeAdministrative: true });
   expect(full.counts.matched).toBe(3);
-  expect(full.rows.find((row) => row.kind === 'unknown')!.label).toBe('旧记录 · message.updated');
+  expect(full.rows.find((row) => row.kind === 'unknown')!.label).toBe(
+    '未识别事件 · message.updated',
+  );
   expect(workbench(events, { includeAdministrative: true, types: ['model'] }).counts.matched).toBe(
     0,
   );

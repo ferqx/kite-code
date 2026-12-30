@@ -3,6 +3,7 @@ import { linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
 import { callerTarget, type TuiCallerRequest } from '@kite-ai/ui/tui';
+import { routeId } from '../../../service/src/user-configuration';
 import { callerDigest, callerRequestDigest } from '../../host/caller-intents';
 import { openCallerJournal } from '../../host/caller-journal';
 import { createTuiCallerPort } from '../../host/caller-port';
@@ -66,6 +67,7 @@ test('actual owned caller port freezes large UTF8 Plan, steer, followup and orig
       kind: 'run.start',
       expectedStoreId: f.storeId,
       commandId: 'large-plan',
+      modelId: routeId('local', 'fixed'),
       content: body,
       extensionInputs: [
         { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },

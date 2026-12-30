@@ -272,7 +272,7 @@ try {
       db.close();
     }
   }, home);
-  assert.equal(persisted.version, 7);
+  assert.equal(persisted.version, 15);
   for (const row of persisted.rows) assert.equal(JSON.parse(String(row.state)).version, 2);
   await close('browser-absence-trace.zip');
   writeFileSync(

@@ -34,11 +34,10 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     errors.push('platform_report_digest_mismatch');
   if (value.status !== 'passed' || value.cleanup !== 'confirmed')
     return [...errors, 'platform_diagnostic_not_passed'];
-  const legacy = !Object.hasOwn(value, 'native');
   if (
     !closed(value, [
       'version',
-      ...(legacy ? ['effectfulQualified', 'productionQualified', 'missing'] : ['native']),
+      'native',
       'platform',
       'arch',
       'sourceScriptSha256',
@@ -54,24 +53,13 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     ])
   )
     errors.push('platform_report_fields_invalid');
-  // Older packets contain diagnostic metadata only. Self-declarations
-  // never supply evidence for a native case.
-  if (
-    legacy &&
-    (typeof value.effectfulQualified !== 'boolean' ||
-      typeof value.productionQualified !== 'boolean' ||
-      !Array.isArray(value.missing) ||
-      !value.missing.every(text))
-  )
-    errors.push('platform_report_structure_invalid');
   const native = value.native;
   if (
-    !legacy &&
-    (!closed(native, ['commit', 'dirty', 'exitCode', 'passed']) ||
-      typeof native.dirty !== 'boolean' ||
-      !Array.isArray(native.passed) ||
-      !native.passed.every(text) ||
-      !(native.exitCode === null || Number.isInteger(native.exitCode)))
+    !closed(native, ['commit', 'dirty', 'exitCode', 'passed']) ||
+    typeof native.dirty !== 'boolean' ||
+    !Array.isArray(native.passed) ||
+    !native.passed.every(text) ||
+    !(native.exitCode === null || Number.isInteger(native.exitCode))
   )
     errors.push('platform_native_evidence_invalid');
   if (mode === 'formal') {

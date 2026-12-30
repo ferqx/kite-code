@@ -786,10 +786,15 @@ test('Native child reads need an observed exact carrier and freeze its parent bo
 });
 
 test('Native child proof rejects legacy or mismatched carrier fields and child Run original namespace', async () => {
+  const old = await childReaderFixture();
+  Object.defineProperty(old.carrier, 'identityConfidence', { value: 'legacy_local' });
+  await expect(old.parentRead()).rejects.toThrow('identityConfidence');
+  await expect(old.source.open(old.target)).rejects.toMatchObject({
+    code: 'native_selection_changed',
+  });
+  expect(old.opens).toEqual([]);
+  await old.source.close();
   for (const mutate of [
-    (f: Awaited<ReturnType<typeof childReaderFixture>>) => {
-      f.carrier.identityConfidence = 'legacy_local';
-    },
     (f: Awaited<ReturnType<typeof childReaderFixture>>) => {
       if (f.carrier.kind === 'job') f.carrier.attributes.display!.targetSessionId = 'foreign';
     },

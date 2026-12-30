@@ -133,10 +133,12 @@ function readResponsesMessage(value: unknown): ResponsesMessage | undefined {
 class ResponsesText {
   private readonly messages = new Map<number, ResponsesMessage>();
   private terminalOutput?: unknown[];
-  private conflict = false;
+  private terminal = false;
   emitted = '';
 
   observe(frame: Record<string, unknown> | undefined) {
+    if (frame?.type === 'response.completed' || frame?.type === 'response.incomplete')
+      this.terminal = true;
     if (frame?.type === 'response.completed') {
       const output = wireObject(frame.response)?.output;
       if (Array.isArray(output)) this.terminalOutput = output;
@@ -144,36 +146,33 @@ class ResponsesText {
     if (frame?.type !== 'response.output_item.added' && frame?.type !== 'response.output_item.done')
       return;
     const index = frame.output_index;
-    let message = readResponsesMessage(frame.item);
+    const message = readResponsesMessage(frame.item);
     if (!message || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return;
-    // Codex can mark the empty opening item completed before any text arrives.
-    // Keep its identity and let the done item or terminal response supply the text.
-    if (frame.type === 'response.output_item.added' && message.text === '')
-      message = { id: message.id };
+    // Codex can announce an empty message as completed before sending deltas.
+    // Only done and terminal items attest to the final text. Still bind the ID here.
+    if (frame.type === 'response.output_item.added') delete message.text;
     const known = this.messages.get(index);
-    if (
-      known &&
-      (known.id !== message.id ||
-        (known.text !== undefined && message.text !== undefined && known.text !== message.text))
-    )
-      this.conflict = true;
+    if (known) this.compare(known, message);
     if (!known || message.text !== undefined) this.messages.set(index, message);
   }
 
+  private compare(message: ResponsesMessage, finished: ResponsesMessage | undefined) {
+    if (finished?.id !== message.id)
+      throw new ModelAttemptError('stream_incomplete', 'output_identity_conflict');
+    if (finished.text !== undefined && message.text !== undefined && finished.text !== message.text)
+      throw new ModelAttemptError('stream_incomplete', 'output_text_conflict');
+  }
+
+  requireTerminal() {
+    if (!this.terminal) throw new ModelAttemptError('stream_incomplete', 'missing_terminal');
+  }
+
   suffix(): string {
-    if (this.conflict) throw new ModelAttemptError('stream_incomplete');
     const terminal = this.terminalOutput?.map(readResponsesMessage);
     const messages = new Map(this.messages);
     if (terminal) {
       for (const [index, message] of messages) {
-        const finished = terminal[index];
-        if (
-          finished?.id !== message.id ||
-          (finished.text !== undefined &&
-            message.text !== undefined &&
-            finished.text !== message.text)
-        )
-          throw new ModelAttemptError('stream_incomplete');
+        this.compare(message, terminal[index]);
       }
       terminal.forEach((message, index) => {
         if (message && (!messages.has(index) || message.text !== undefined))
@@ -185,8 +184,10 @@ class ResponsesText {
     if (!ordered.length || ordered.some(([, message]) => message.text === undefined)) return '';
     const ids = new Set(ordered.map(([, message]) => message.id));
     const text = ordered.map(([, message]) => message.text).join('');
-    if (ids.size !== ordered.length || !text.startsWith(this.emitted))
-      throw new ModelAttemptError('stream_incomplete');
+    if (ids.size !== ordered.length)
+      throw new ModelAttemptError('stream_incomplete', 'output_identity_conflict');
+    if (!text.startsWith(this.emitted))
+      throw new ModelAttemptError('stream_incomplete', 'output_text_conflict');
     return text.slice(this.emitted.length);
   }
 }
@@ -700,7 +701,7 @@ export function createSdkModelAdapter(options: {
           (positions.has(id) && positions.get(id) !== index) ||
           (idsByPosition.has(index) && idsByPosition.get(index) !== id)
         )
-          throw new ModelAttemptError('stream_incomplete');
+          throw new ModelAttemptError('stream_incomplete', 'output_identity_conflict');
         positions.set(id, index);
         idsByPosition.set(index, id);
       };
@@ -886,7 +887,7 @@ export function createSdkModelAdapter(options: {
                 part.toolName === 'tool_search' &&
                 discovered?.call_id !== part.toolCallId
               )
-                throw new ModelAttemptError('stream_incomplete');
+                throw new ModelAttemptError('stream_incomplete', 'output_identity_conflict');
               const argumentsText = discovered
                 ? JSON.stringify(discovered.arguments)
                 : (argumentsById.get(part.toolCallId) ?? JSON.stringify(part.input));
@@ -923,6 +924,7 @@ export function createSdkModelAdapter(options: {
                     yield { type: 'web_search', observation };
                 }
               }
+              responsesText?.requireTerminal();
               if (!reason) throw new ModelAttemptError('stream_incomplete');
               const callIds = [...startedCalls];
               if (
@@ -930,7 +932,7 @@ export function createSdkModelAdapter(options: {
                 (provider &&
                   (positions.size !== callIds.length || callIds.some((id) => !positions.has(id))))
               )
-                throw new ModelAttemptError('stream_incomplete');
+                throw new ModelAttemptError('stream_incomplete', 'tool_input_incomplete');
               if (finished) throw new Error('model_finish_unavailable');
               const suffix = reason === 'length' ? '' : responsesText?.suffix();
               if (suffix) {
@@ -1004,7 +1006,7 @@ export function createSdkModelAdapter(options: {
               throw new Error('unsupported_model_event');
           }
         }
-        if (!finished) throw new ModelAttemptError('stream_incomplete');
+        if (!finished) throw new ModelAttemptError('stream_incomplete', 'missing_terminal');
       } catch (error) {
         signal.throwIfAborted();
         if (ModelContextOverflowError.isInstance(error)) throw error;

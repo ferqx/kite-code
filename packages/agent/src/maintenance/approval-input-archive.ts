@@ -15,7 +15,7 @@ import {
   withMaintenanceResources,
   withPrivateDatabaseSnapshot,
 } from './files';
-import { capture, openMaintenanceDatabase } from './sqlite';
+import { capture, openMaintenanceDatabase, validateMaintenanceProfile } from './sqlite';
 import { MaintenanceError } from './types';
 
 interface ApprovalArchiveOptions {
@@ -36,6 +36,7 @@ async function owned({ profile, expectedStoreId, mode, signal }: ApprovalArchive
   const access = acquireProfileAccess(profile, 'exclusive');
   retainMaintenanceLease(access.lock);
   try {
+    validateMaintenanceProfile(access.profilePath);
     if (existsSync(`${access.databasePath}-journal`))
       throw new MaintenanceError('backup_source_journal_present');
     const run = (path: string) => {

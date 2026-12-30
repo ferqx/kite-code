@@ -8,7 +8,6 @@ import { directoryLink, temporaryDirectory } from '../../../../../tests/fixtures
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension, ToolResult } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
-import { createPermissionCheckContextReader } from '../../../src/permissions/check-context';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
@@ -136,11 +135,6 @@ async function fixture(
         ? { executionScope: { filesystem: 'workspace_write' as const, network: 'none' as const } }
         : {}),
     }),
-    readCheckContext: createPermissionCheckContextReader({
-      readRuntime: () => runtime,
-      subjectId: 'owner',
-      originStoreId: expectedStoreId,
-    }),
   });
   runtime = createRuntime({
     store,
@@ -148,23 +142,6 @@ async function fixture(
     model: ordinary,
     modelId: 'fixed',
     permissions: policy,
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'reviewer',
-      timeoutMs: 10000,
-      model: {
-        async *stream(input) {
-          reviews++;
-          reviewInputs.push(structuredClone(input));
-          yield {
-            type: 'text_delta',
-            text: '{"decision":"approve_once","reason":"Exact registered operation under the fixture task."}',
-          };
-          yield finish;
-        },
-      },
-    },
     extensions: [
       fileExtension,
       {

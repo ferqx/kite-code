@@ -30,7 +30,7 @@
 
 仅原轮次 Run 已 completed／failed／cancelled 且不再 active 时，列表在分页前按原 Store／Session／Run 与完整相对路径投影当前产物，不按 basename、发布时间或 UUID 推断版本。只有两份产物均来自成功 producer、collection 完整 ready、producer result revision 匹配，且后续根 Tool 的 `execution.planned` cursor 晚于旧 producer 的 `completed_cursor`，才用后续产物替代旧卡。同一 Tool 内并发子任务、重叠执行、缺少原始顺序证明、不同 Run／目录以及 legacy／Fork 不据名称猜测替代。轮次运行中、等待、取消中或 interrupted 尚可恢复时保留全部产物；单次模型调用结束不等于轮次结束。失败、unknown 和未完整收集不能替代既有成功交付；旧 collector 迟到或重试不改变 producer 因果顺序。三产物偏序中只隐藏有明确成功后继的记录，仍保留互相并发的后继。
 
-历史 Files 会话输出目录已登记的交付也使用原成功工具的 planned／completed cursor 判断串行后继；须匹配原 Store／Session／Run、saved output-operation 与快照引用，普通工作区写入不参与。Files 与 Shell 两种入口之间，除完整相对交付路径相同及可证串行外，还须权威快照 hash 相同才折叠；跨入口同名不同内容不自动推断为修订。原 Shell 串行同路径修订规则不变。
+最终回复链接、模型生成图像和 Shell 交付使用 `delivery/` 记录。普通工作区写入不自动登记为交付。
 
 列表可见集合现由 Store 在原 delivery／collection 变化及 Run 终态的同一写事务内持久维护，使用原 extension_record 的私有 output-index 逐项记录；不在每次打开会话时重新计算串行替代关系，不删除 delivery 或 Artifact。已有精确 `OutputFileTarget` 继续解析原字节，不暗中重定向到另一个版本；重新读取历史列表取得当前投影。客户端须按同一 revision 原子刷新已加载分页，不能把新的去重结果追加到旧列表而复活旧卡。
 
@@ -64,9 +64,9 @@ Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间
 
 可见集合的 output-index 只保存原 delivery locator，不复制文件正文、不改变 OutputFileTarget、公开分页／revision 或工具版本。delivery、collection 和 Run 状态事实的事务提交前按受影响原 Run 更新索引；collection 晚于 Run 结束、部分交付及明确重试仍更新原轮，不把“轮次结束”当成永久冻结。原文件名、媒体类型、大小及 scope 继续从准确 delivery 读取，权限门禁在索引读取之前执行。派生索引不产生新的业务事件，原事件与索引同时可见。读取原交付和收集变更时，Store 核对原 Session、触发产物的 Execution 和 Run 的本地起始命令序号。三者相符时，公开通知可带原 Run ID 供列表定向校准，文件读取资格仍以原范围核验为准。
 
-读写 Store 启动仅从已保存元数据补建缺失或过时索引，不取得 Session 执行 owner，也不运行 collector、模型或 Shell。每个 Session 的索引与完成标记在同一事务提交；补建中断不留下半成品有效标记，后继写实例可继续。旧二进制写入的原 source event 会使水位不匹配，读取退回原只读投影而不使用陈旧结果；下一读写启动按当前事实修复。当前 writer 只有在原索引水位等于本事务前 source 水位时才增量更新，否则重建整个 Session，避免旧 writer 改 Run A 后新 writer 只改 Run B 而认证陈旧 A。未补建的 readonly 历史同样可读，但不在 GET 内写入或恢复。正常已建索引读取只核事实水位并分页读取持久集合；环境参考区的最近列表与单轮附件共用同一集合，child 仍在自己的原 Session scope 读取；早期未登记 delivery 的 Files legacy 路径仍沿原只读查询。索引记录在 Fork 中 omit，由目标已重建的 delivery 重新建立；Profile 恢复按新 Store 身份重建，删除／GC 沿原 Session 记录生命周期。
+读写 Store 启动时，从当前交付记录补建缺失或过期的派生索引。每个 Session 的索引与水位在同一事务提交。只有源事件水位与事务前的索引水位一致时才增量更新，否则重建该 Session 的完整索引。只读查询在索引缺失或过期时按当前交付记录投影。索引记录类型或版本未知时，Store 打开返回 `store_incompatible`。已打开的 Store 在读到或刷新此类记录时返回 `output_index_unsupported`，保留原记录。Fork 和恢复从目标交付记录建立索引，删除和 GC 沿原 Session 记录生命周期。
 
-最近交付按来源轮次倒序，单轮按原 command seq限定范围。旧文本操作在成功 Tool终态投影为 delivery；旧数据按准确 operation核成功状态、snapshot及artifactRefs，最近旧 heads使用独立 `legacy/` keyset继续，单页最多50项。collectionBeforeKey/nextCollectionCursor为可见收集状态提供独立范围续页，空记录在SQL限额前排除。历史旧时间未知时 publishedAt为空，不编造生成时间。旧 `files.outputs` 工具保持原合同；context capture不再列出整个会话文件路径。
+最近交付按来源轮次倒序，单轮按原命令序号限定范围。分页和解析只接受当前 delivery 键及定位符，旧游标和定位符明确拒绝。
 
 Fork只 rebuild已交付记录，保原 readonlySources，省略allocation/collection。Shell的session ref仅在可验证原delivery、producer、allocation一致时准入既有只读Fork证明；不是任意session ref读取豁免。继承文件返回原ref，调用方在验证target后按原reference.sessionId读取。
 
@@ -98,6 +98,6 @@ ready后立即清理原身份目录；可重试 I/O 失败保留7天并显示ret
 
 2026-11-11，Linux x64／Bun 1.4.4 以 `bun packages/agent/test/isolated/execution/output-collection.measure.ts /tmp/kite-output-measurement` 实测同一真实 subprocess fixture，逐例保存原始请求、单调时钟和RSS采样JSON。空命令 `true` 开关收集交替顺序各5次、每次新进程：宿主准备配对增量中位4.696ms；原Run完成配对增量中位3.641ms，范围−120.570至138.268ms，调度噪声较大，不据此承诺稳定总开销。producer终态事务返回至collection ready事务返回中位为空99.387ms、32MiB 978.450ms、64MiB 1952.935ms，后两者各3次。32／64MiB收集区间宿主RSS采样峰值中位161.168／163.766MiB，较终态时分别增加38.582／42.578MiB；2ms采样包括SQLite Worker和native，排除生产者子进程，不能视为内存硬上限。计时排除Runtime启动和事后完整Artifact流式回读核验。全部16例均为2次固定模型请求，空输出的请求正文仅归一化不稳定身份和夹具路径后完全相同，均无交付fileId或collector回执注入；用量计数是夹具常量，不是实测Provider token。该测量不取得受管平台或Desktop体验资格。
 
-默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。普通 Shell 和 Files 写入都不会自动发布附件，仅按[最终回复收集条件](#shell-文件交付)归档。生图沿原工具登记。旧交付记录与不可变引用仍可查询。
+默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。普通 Shell 和 Files 写入都不会自动发布附件，仅按[最终回复收集条件](#shell-文件交付)归档。生图沿原工具登记。当前交付记录与不可变引用仍可查询。
 
 2026-11-15 macOS／Bun 1.4.4，新增默认 Service 持久权限、受控 Provider 与真实受监督 Shell 回归核主／子 Full 无审批交付、子任务结束后归档、两个子任务同名隔离、普通 Workspace 文件不采集、unsafe link 失败后仅重试原 staging、根／子高局部序号 Stop 后明确重试，以及短 Action 权限拒绝的真实 Store 冷收口保真。Core 已有 output collector／native identity／物理 owner 恢复回归保持。此证据不等于另一台电脑现场复现、Windows/Linux执行或完整 Native UI 验收。真实 Store 冷 owner 回归另核：readonly 查询零恢复／零写，合法根派发取得物理 owner 后自动处理 child pending collector，已取消者不重启，不重跑模型／Shell，结束后根物理 owner 可交给另一实例。归档不会仅因打开只读列表而开始。

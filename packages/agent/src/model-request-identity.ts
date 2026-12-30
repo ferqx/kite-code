@@ -3,6 +3,7 @@
 export function matchesModelRequestIdentity(source: Record<string, unknown>, executionId: unknown) {
   if (typeof executionId !== 'string' || !executionId || source.kind !== 'model_request')
     return false;
+  if (Object.hasOwn(source, 'humanInputInterpretation')) return false;
   if (!Object.hasOwn(source, 'nativeWebSearch')) return source.requestId === executionId;
   const search = source.nativeWebSearch;
   if (
@@ -30,7 +31,6 @@ export function isOrdinaryContextRefreshRequest(
     matchesModelRequestIdentity(source, executionId) &&
     ![
       'nativeWebSearch',
-      'humanInputInterpretation',
       'compressionId',
       'imageWindow',
       'imageAvailabilityProjection',

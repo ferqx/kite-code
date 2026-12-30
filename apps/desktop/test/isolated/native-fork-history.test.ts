@@ -343,7 +343,7 @@ test('Native Fork reopens with exact inherited settings, turn context and readon
         scope: 'workspace',
         canWrite: false,
         errors: [],
-        defaultModelId: null,
+
         models: [
           {
             id: modelId,

@@ -161,24 +161,16 @@ export async function ordinaryJournal(
     status: 'applied',
     cancelRequestedAt: null,
     receipt: {
-      outcome: 'human_input_applied',
-      businessCommandId: 'business',
-      sourceCommandId: 'business',
-      runId: 'business-run',
+      runId: kind === 'input.steer' ? 'original-run' : 'new-run',
+      ...(kind === 'input.steer' ? { contextSelectionId: 'selection' } : {}),
     },
   } as Command;
-  const business = {
-    ...command,
-    id: 'business',
-    kind: 'input.follow_up',
-    receipt: { runId: 'business-run' },
-  } as Command;
   const run = {
-    id: 'business-run',
+    id: kind === 'input.steer' ? 'original-run' : 'new-run',
     sessionId: 's',
     originStoreId: 'store',
-    originCommandId: 'business',
-    rootWorkCommandId: 'business',
+    originCommandId: kind === 'input.steer' ? 'earlier-command' : request.commandId,
+    rootWorkCommandId: kind === 'input.steer' ? 'earlier-command' : request.commandId,
     status: 'completed',
     isActive: false,
   } as Run;
@@ -186,26 +178,14 @@ export async function ordinaryJournal(
   port.getCommand = async (id) => {
     reads.push(`command:${id}`);
     if (id === request.commandId) return structuredClone(command);
-    if (id === business.id) return structuredClone(business);
     throw Error('unexpected_command_read');
   };
   port.getRun = async (id) => {
     reads.push(`run:${id}`);
-    if (id === 'original-run') return { ...run, id, originCommandId: 'earlier-business' };
     if (id === run.id) return structuredClone(run);
+    if (id === 'original-run' && kind === 'input.follow_up')
+      return { ...run, id, originCommandId: 'earlier-command' };
     throw Error('unexpected_run_read');
-  };
-  port.getExecution = async (id) => {
-    reads.push(`execution:${id}`);
-    if (id !== 'processing-model') throw Error('unexpected_execution_read');
-    return {
-      id,
-      kind: 'model',
-      status: 'succeeded',
-      sessionId: 's',
-      originStoreId: 'store',
-      runId: run.id,
-    } as Awaited<ReturnType<AgentClient['getExecution']>>;
   };
   let writes = 0;
   for (const method of ['startRun', 'steer', 'followUp', 'cancelCommand', 'cancelExecution'])
@@ -222,7 +202,6 @@ export async function ordinaryJournal(
     port,
     request,
     command,
-    business,
     run,
     reads,
     data,

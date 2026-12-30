@@ -840,10 +840,26 @@ test('paired desktop commits terminal state while estimation is unavailable and 
     const interrupted = reopened
       .readContextEstimate({ ...original, signal: observer.signal })
       .catch((error: Error) => error.message);
+    // Commit between the reader's two observations. The old saved-first order
+    // saw neither the new estimate nor its now-deleted pending record.
+    const published = Promise.withResolvers<void>();
+    const settle = restoredStore.settlePendingTurnContext.bind(restoredStore);
+    restoredStore.settlePendingTurnContext = async (input) => {
+      await settle(input);
+      published.resolve();
+    };
+    const publishAfterRead = async <T>(observed: T) => {
+      calculate.resolve();
+      await published.promise;
+      return observed;
+    };
+    const pending = restoredStore.readPendingTurnContext.bind(restoredStore);
+    const saved = restoredStore.readSavedTurnContext.bind(restoredStore);
+    restoredStore.readPendingTurnContext = async (input) => publishAfterRead(await pending(input));
+    restoredStore.readSavedTurnContext = async (input) => publishAfterRead(await saved(input));
     const joined = reopened.readContextEstimate(original);
     observer.abort(new Error('view switched'));
     expect(await interrupted).toBe('view switched');
-    calculate.resolve();
     const result = await joined;
     expect(result).toMatchObject({
       snapshotCursor: seed!.snapshotCursor,

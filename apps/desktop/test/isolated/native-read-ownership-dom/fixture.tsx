@@ -168,7 +168,7 @@ export function fixture(
             observationId: 1,
             canWrite: false,
             errors: [],
-            defaultModelId: 'model',
+
             models: [
               {
                 id: 'model',

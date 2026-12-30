@@ -400,6 +400,57 @@ test('strict scope and unavailable read preserve last same-scope facts but deny 
   noWork(f);
   f.controller.dispose();
 });
+test('a cold /mcp waits for the in-flight session proof without replaying reads or writes', async () => {
+  const f = fixture();
+  await f.controller.select('a');
+  const admission = deferred<void>();
+  const domains: string[] = [];
+  f.port.readSessionDomain = async (domain, snapshot) => {
+    domains.push(domain);
+    if (domain === 'execution')
+      return { domain, facts: { view: { ...snapshot.view, snapshotCursor: '1' } } };
+    if (domain !== 'admission') throw Error('unexpected domain');
+    await admission.promise;
+    return { domain, source: snapshot.view, facts: { interactions: [] } };
+  };
+  f.controller.observationReady('store');
+  const refresh = f.controller.refresh(['execution', 'admission']);
+  const opening = f.controller.routeCommand('/mcp');
+  expect(f.controller.state.mcp?.read).toBe('reading');
+  expect(f.counts().reads).toBe(0);
+  admission.resolve();
+  await Promise.all([opening, refresh]);
+  expect(domains).toEqual(['execution', 'admission']);
+  expect(f.controller.state.panel).toBe('mcp');
+  expect(f.controller.state.mcp?.read).toBe('ready');
+  expect(f.counts().reads).toBe(1);
+  expect(f.sent).toHaveLength(0);
+  noWork(f);
+  f.controller.dispose();
+});
+test('a failed admission or lost observation during /mcp cannot start a directory read', async () => {
+  for (const failure of ['permission_denied', 'disconnected']) {
+    const f = fixture();
+    await f.controller.select('a');
+    const admission = deferred<void>();
+    f.port.readSessionDomain = async () => {
+      await admission.promise;
+      throw Error('permission_denied');
+    };
+    const refresh = f.controller.refresh(['admission']);
+    const opening = f.controller.routeCommand('/mcp');
+    expect(f.controller.state.mcp?.read).toBe('reading');
+    if (failure === 'disconnected') f.controller.observationUnavailable('lost');
+    admission.resolve();
+    await Promise.all([opening, refresh]);
+    expect(f.controller.state.stale).toBe(true);
+    expect(f.controller.state.mcp?.read).toBe('failed');
+    expect(f.counts().reads).toBe(0);
+    expect(f.sent).toHaveLength(0);
+    noWork(f);
+    f.controller.dispose();
+  }
+});
 test('stale observation, refreshed proof, unadmitted Server and absent workspace file grant zero writes', async () => {
   const f = fixture();
   await f.controller.select('a');

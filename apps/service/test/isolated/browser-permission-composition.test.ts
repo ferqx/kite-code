@@ -110,7 +110,6 @@ async function scenario(kind: string) {
           models: { fixture: {} },
         },
       },
-      agent: { model: 'local:fixture' },
     }),
   );
   const finish = {
@@ -151,12 +150,6 @@ async function scenario(kind: string) {
     ordinaryHostTools: true,
     child: [],
     credentialBackend: createTemporaryCredentialBackend(),
-    authorizationCheck: {
-      id: 'controlled-review',
-      version: '1',
-      modelId: 'fixture',
-      model: checker,
-    },
     desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) },
     browser: {
       executable,

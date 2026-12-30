@@ -394,9 +394,12 @@ export function useConversationState({
   // its scroll event. Let the event capture the new position and follow state.
   const manualScrollPending = useCallback((element: HTMLElement) => {
     const { top, follow, anchor } = reading.current;
-    if (restore.current || follow || anchor?.keepTailSpace) return false;
+    if (restore.current || anchor?.keepTailSpace) return false;
     const actual = element.scrollTop;
     if (Math.abs(actual - top) < 1) return false;
+    // Focusing an older row can pin it before the browser delivers its upward
+    // scroll event. Do not snap back to the tail between pointerdown and click.
+    if (follow && actual > top) return false;
     // Shrinking content can clamp the viewport before an anchor is restored.
     return actual > top || actual < element.scrollHeight - element.clientHeight - 1;
   }, []);

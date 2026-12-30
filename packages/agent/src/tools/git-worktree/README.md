@@ -1,10 +1,10 @@
 # Git Worktree 工具
 
-`builtin.shell` 注册 `git.worktree@1`，模型名为 `git_worktree`，公开 `create/exit`，保留内部兼容动作。外层工具不持有进程槽或串行资源；Git 调用由现有 `shell.command@1` 的受管 worker 以独立 argv 执行。Electron Node 宿主使用当前 Electron 的 Node 模式运行 worker。公开 create 确认进入后切换当前会话执行根，exit 返回原根。普通 Shell 创建只产生 Git 工作树，不维护第二份 Git 工作树库存。
+`builtin.shell` 注册 `git.worktree@1`，模型名为 `git_worktree`，公开 `create/exit`，桌面启动和清理沿当前内部合同调用。外层工具不持有进程槽或串行资源；Git 调用由现有 `shell.command@1` 的受管 worker 以独立 argv 执行。Electron Node 宿主使用当前 Electron 的 Node 模式运行 worker。公开 create 确认进入后切换当前会话执行根，exit 返回原根。普通 Shell 创建只产生 Git 工作树，不维护第二份 Git 工作树库存。
 
 ## 输入与产品边界
 
-[输入及编排](../git-worktree.ts)使用封闭对象和 action 校验。模型 list 只接收 action，create 使用 `path?、base_ref?、new_branch?、execution_timeout_ms?、filesystem?`，remove 使用原生绝对 path 及可选期限／filesystem；不接收 key、嵌套 permissions 或 network。宿主从已持久 Tool execution 稳定派生意图，返回准确 `operation_ref`。成功时直接使用业务回执，模型正文不重复附上内部操作身份或回读引用；持久回执仍保留原详情。observe 只用于原操作结果不明或中断恢复，接收原 operation_ref，精确定位列表查询记录或创建／删除意图记录，并读取原 Job 状态。不调用 ensure、prepare、mutation，也不重放 unknown。
+[输入及编排](../git-worktree.ts)使用封闭对象和 action 校验。内部 list 只接收 action，create 使用 `path?、base_ref?、new_branch?、execution_timeout_ms?、filesystem?`，remove 使用原生绝对 path 及可选期限／filesystem；不接收 key、嵌套 permissions 或 network。宿主从已持久 Tool execution 稳定派生意图，返回准确 `operation_ref`。成功时直接使用业务回执，模型正文不重复附上内部操作身份或回读引用；持久回执仍保留原详情。observe 只用于原操作结果不明或中断恢复，接收原 operation_ref，精确定位列表查询记录或创建／删除意图记录，并读取原 Job 状态。不调用 ensure、prepare、mutation，也不重放 unknown。
 
 operation_ref 只无损编码原 Tool ID，当前 UUID 为26字符。观察从该原 ID 派生同一个宿主意图键，核原 Store／Session、准确 builtin.shell／git.worktree 定义、真实派发和记录 owner；不重复编码或信任模型填写的内部 key。原结果正文缺失或 outcome_unknown 仍可只读观察原记录和 Job。返回引用不再额外读取、重验记录，避免已知损坏记录失败被第二次异常覆盖；实际受理与失败分类由原执行路径决定。
 

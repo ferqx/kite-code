@@ -44,26 +44,13 @@ export async function resolveInputImages(
   return result;
 }
 
-/** Historical processing records stay readable but never start another interpreter. */
-export async function isLegacyInputProcessing(
-  this: AgentRuntime,
-  command: CommandRecord,
-  run?: RunRecord,
-): Promise<boolean> {
-  if (
-    (run?.configuration as { snapshot?: { kind?: string } } | undefined)?.snapshot?.kind ===
-    'human_input_processing'
-  )
-    return true;
-  const inputId = (command.receipt as { inputCommandId?: string } | null)?.inputCommandId;
-  if (!inputId) return false;
-  const raw = await this.options.store.getCommand(inputId);
+export function isRetiredInputProcessing(command: CommandRecord, run?: RunRecord): boolean {
+  const receipt = command.receipt as { inputCommandId?: string; decisionCommandId?: string } | null;
   return (
-    raw?.kind === 'human.input' &&
-    raw.originStoreId === command.originStoreId &&
-    raw.sessionId === command.sessionId &&
-    raw.subjectId === command.subjectId &&
-    (raw.receipt as { processingCommandId?: string }).processingCommandId === command.id
+    (run?.configuration as { snapshot?: { kind?: string } } | undefined)?.snapshot?.kind ===
+      'human_input_processing' ||
+    receipt?.inputCommandId !== undefined ||
+    receipt?.decisionCommandId !== undefined
   );
 }
 
@@ -301,8 +288,9 @@ export async function dispatchLiveControl(
       !work.controller.signal.aborted,
   );
   if (!live) return undefined;
+  const revocation = isBrowserRevocation(definition, request.input as Json);
   if (this.liveControlCommands.size >= 32) {
-    if (!isBrowserRevocation(definition, request.input as Json)) return undefined;
+    if (!revocation) return undefined;
     // One reserved slot lets a trusted stop break a saturated continuation
     // queue, including when other Sessions occupy all ordinary slots. Never
     // queue another stop behind an occupied reserve without a visible result.
@@ -312,6 +300,7 @@ export async function dispatchLiveControl(
         owner: live.owner,
         commandId: command.id,
         reason: 'runtime_queue_full',
+        hostRevocation: true,
       });
     }
   }
@@ -321,7 +310,7 @@ export async function dispatchLiveControl(
     (value) => value.ownerKey === key,
   );
   const controller = new AbortController();
-  this.liveControlCommands.set(command.id, { command, ownerKey: key, controller });
+  this.liveControlCommands.set(command.id, { command, ownerKey: key, controller, revocation });
   const release = this.trackLive(command, live.owner, controller);
   const task = (async () => {
     for (const previous of predecessors) {
@@ -363,7 +352,9 @@ export async function dispatchLiveControl(
       expectedStoreId: command.originStoreId,
       owner: live.owner,
       sessionId: command.sessionId,
+      ...(!revocation && { actionCommandId: command.id }),
     });
+    if (state.actionBlocked) return;
     if (this.hasUnconfirmedCleanup() || state.hasUncommittedAction)
       throw new AgentError('session_recovery_required');
     const source = await browserContinuationSource(definition, command);
@@ -517,6 +508,7 @@ export async function dispatchLiveControl(
           expectedStoreId: command.originStoreId,
           owner: live.owner,
           commandId: command.id,
+          ...(revocation && { hostRevocation: true as const }),
           reason: error instanceof AgentError ? error.code : 'action_preparation_failed',
         });
     })

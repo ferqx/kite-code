@@ -195,7 +195,7 @@ test('Native opens a single text editor and retains drafts while the original an
           storeId: 'store',
           canWrite: false,
           errors: [],
-          defaultModelId: 'model',
+
           models: [
             {
               id: 'model',

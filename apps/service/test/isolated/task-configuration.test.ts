@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -177,7 +177,7 @@ async function fixture(
     rejectFirstChild?: boolean;
   } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-default-task-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-default-task-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   writeFileSync(join(workspace, 'input.txt'), 'actual complete private input');
@@ -196,7 +196,6 @@ async function fixture(
     b = endpoint();
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    agent: { model: 'test:parent' },
     providers: {
       test: { type: 'openai-compatible', models: { parent: {} }, baseURL: a.baseURL },
       child: { type: 'openai-compatible', models: { 'child-v1': {} }, baseURL: a.baseURL },
@@ -296,7 +295,7 @@ async function fixture(
     ...base,
     commandId: 'fixture-live-mode',
     mode: options.mode ?? 'full',
-    makeDefault: false,
+    makeDefault: true,
     ifRevision: activeMode.revision,
     ifDefaultRevision: activeMode.defaultRevision,
   });
@@ -490,44 +489,13 @@ test('default Task uses one global factory and the shared Loop/model slot; readi
       }
     ).snapshot;
     delete legacySnapshot.agentCompletionBatchStatus;
-    const batch = await f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: legacyRun });
-    try {
-      expect(batch.snapshot).toHaveProperty('agentCompletionWake', 'after_parent_turn');
-      expect(batch.snapshot).not.toHaveProperty('agentCompletionBatchStatus');
-    } finally {
-      await batch.dispose?.();
-    }
+    await expect(
+      f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: legacyRun }),
+    ).rejects.toThrow('recovery_configuration_unavailable');
     legacySnapshot.agentCompletionWake = 'per_result';
-    const individual = await f.host.resolveRecoveryRunConfiguration!({
-      ...recovery,
-      run: legacyRun,
-    });
-    try {
-      expect(individual.snapshot).toHaveProperty('agentCompletionWake', 'per_result');
-      expect(individual.snapshot).not.toHaveProperty('agentCompletionBatchStatus');
-    } finally {
-      await individual.dispose?.();
-    }
-    delete legacySnapshot.agentCompletionWake;
-    const previouslyHidden = await f.host.resolveRecoveryRunConfiguration!({
-      ...recovery,
-      run: legacyRun,
-    });
-    try {
-      expect(previouslyHidden.modelHiddenToolIds).toContain('task.events');
-      expect(previouslyHidden.snapshot).not.toHaveProperty('agentCompletionWake');
-    } finally {
-      await previouslyHidden.dispose?.();
-    }
-    delete legacySnapshot.modelHiddenToolIds;
-    const legacy = await f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: legacyRun });
-    try {
-      expect(legacy.toolIds).toContain('task.events');
-      expect(legacy.modelHiddenToolIds).not.toContain('task.events');
-      expect(legacy.snapshot).not.toHaveProperty('modelHiddenToolIds');
-    } finally {
-      await legacy.dispose?.();
-    }
+    await expect(
+      f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: legacyRun }),
+    ).rejects.toThrow('recovery_configuration_unavailable');
   } finally {
     await f.close();
   }
@@ -636,7 +604,7 @@ test('sessions have independent child slots and active Runs retain their origina
   changeLimit = (maxSubagents) =>
     writeFileSync(
       f.configurationPath,
-      JSON.stringify({ ...f.configuration, agent: { ...f.configuration.agent, maxSubagents } }),
+      JSON.stringify({ ...f.configuration, agent: { maxSubagents } }),
     );
   try {
     changeLimit(2);
@@ -790,7 +758,7 @@ test.each([
   try {
     writeFileSync(
       f.configurationPath,
-      JSON.stringify({ ...f.configuration, agent: { ...f.configuration.agent, maxSubagents: 1 } }),
+      JSON.stringify({ ...f.configuration, agent: { maxSubagents: 1 } }),
     );
     await f.submit('first', 'first assignment');
     await f.done('first');
@@ -840,7 +808,7 @@ test('a parent without the selected creation tool receives no child naming guida
       f.configurationPath,
       JSON.stringify({
         ...f.configuration,
-        agent: { ...f.configuration.agent, tools: { mode: 'all', exclude: ['task.spawn'] } },
+        agent: { tools: { mode: 'all', exclude: ['task.spawn'] } },
       }),
     );
     await f.submit();
@@ -1031,7 +999,7 @@ test('a new trusted role version and SDK route bind only new Run work; original 
     await f.submit('second', 'New task: second');
     const command = await f.done('second');
     await f.childReport('second');
-    const receipt = command.receipt as { businessCommandId: string; runId: string };
+    const receipt = command.receipt as { runId: string };
     expect(command.status).toBe('applied');
     const run = (await f.store.getRun(receipt.runId))!;
     expect(run).toMatchObject({

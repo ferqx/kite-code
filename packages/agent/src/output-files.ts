@@ -29,10 +29,7 @@ export interface OutputFileTarget {
   storeId: string;
   sessionId: string;
   fileId: string;
-  locator:
-    | { kind: 'delivery'; key: string }
-    | { kind: 'legacy-operation'; executionId: string }
-    | { kind: 'legacy-inherited'; key: string };
+  locator: { kind: 'delivery'; key: string };
 }
 export interface OutputFileSummary extends OutputFileTarget {
   ownerRunId: string;

@@ -221,7 +221,6 @@ export function NativeMcpSettings({
   );
   const isListFailure = (row: NativeUserMcpSubmission) =>
     row.phase === 'failed' &&
-    !row.legacy &&
     row.association === 'current' &&
     listSwitches.current.has(row.commandId);
   const inlineNotices = feedback.handled
@@ -253,14 +252,10 @@ export function NativeMcpSettings({
   // biome-ignore lint/correctness/useExhaustiveDependencies: observe local and authoritative changes with current notices.
   useEffect(() => announceConfigurationResults(), [local, submissions]);
   const pendingOperation = [...records.values()].some(
-    (row) => row.storeId === storeId && pending(row) && (!row.legacy || row.legacyUser),
+    (row) => row.storeId === storeId && pending(row),
   );
   const livePendingId = [...records.values()].find(
-    (row) =>
-      row.storeId === storeId &&
-      row.phase === 'pending' &&
-      row.association === 'current' &&
-      !row.legacy,
+    (row) => row.storeId === storeId && row.phase === 'pending' && row.association === 'current',
   )?.commandId;
   const writable = !!facts?.canWrite && observationValid && !busy && !pendingOperation && !reading;
   const source =
@@ -282,7 +277,6 @@ export function NativeMcpSettings({
       (row) =>
         row.storeId === storeId &&
         row.association === 'current' &&
-        !row.legacy &&
         row.phase === 'pending' &&
         'serverId' in row.operation &&
         row.operation.serverId === source.id,
@@ -309,7 +303,6 @@ export function NativeMcpSettings({
       (row) =>
         row.storeId === storeId &&
         pending(row) &&
-        !row.legacy &&
         row.operation.kind === 'disconnect' &&
         row.operation.serverId === operation.serverId,
     );
@@ -540,7 +533,6 @@ export function NativeMcpSettings({
       result.phase === 'completed' &&
       result.storeId === storeId &&
       result.association === 'current' &&
-      !result.legacy &&
       result.operation.kind === 'login' &&
       result.operation.serverId === original.serverId
     )
@@ -801,9 +793,7 @@ export function NativeMcpSettings({
       row.operation.serverId === source?.id,
   );
   const cancellableSourceOperation =
-    sourceOperation?.phase === 'pending' &&
-    sourceOperation.association === 'current' &&
-    !sourceOperation.legacy
+    sourceOperation?.phase === 'pending' && sourceOperation.association === 'current'
       ? sourceOperation
       : undefined;
   const cancelPrimary =
@@ -814,7 +804,6 @@ export function NativeMcpSettings({
       row.storeId === storeId &&
       row.phase === 'pending' &&
       row.association === 'current' &&
-      !row.legacy &&
       row.operation.kind === 'add' &&
       panel?.kind === 'add' &&
       row.operation.name === name.trim(),
@@ -870,30 +859,25 @@ export function NativeMcpSettings({
       className="mcp-inline-notice"
       role={row.phase === 'failed' ? 'alert' : 'status'}
       key={key}
-      aria-label={row.legacy ? settingsCopy('previousMCPOperation') : settingsCopy('mcpResult')}
+      aria-label={settingsCopy('mcpResult')}
     >
       <p>
-        {row.legacy
-          ? settingsCopy('previousMCPOperation')
-          : row.operation.kind === 'add'
-            ? row.operation.name
-            : sourceName(row.operation.serverId)}{' '}
-        · {pending(row) ? settingsCopy('resultPendingConfirmation') : failureMessage(row)}
+        {row.operation.kind === 'add' ? row.operation.name : sourceName(row.operation.serverId)} ·{' '}
+        {pending(row) ? settingsCopy('resultPendingConfirmation') : failureMessage(row)}
       </p>
       {row.association !== 'current' && <p>{settingsCopy('reconnectToTheOriginalServiceTo')}</p>}
       <div className="catalogue-actions">
-        {pending(row) &&
-          (row.phase !== 'pending' || row.legacy || row.association !== 'current') && (
-            <Button
-              type="button"
-              className="provider-button"
-              disabled={busy || row.association !== 'current'}
-              onClick={() => void recover(row)}
-            >
-              {settingsCopy('viewResult')}
-            </Button>
-          )}
-        {pending(row) && !row.legacy && (
+        {pending(row) && (row.phase !== 'pending' || row.association !== 'current') && (
+          <Button
+            type="button"
+            className="provider-button"
+            disabled={busy || row.association !== 'current'}
+            onClick={() => void recover(row)}
+          >
+            {settingsCopy('viewResult')}
+          </Button>
+        )}
+        {pending(row) && (
           <Button
             type="button"
             className="provider-button"
@@ -1157,18 +1141,14 @@ export function NativeMcpSettings({
           </section>
         )}
         {switchesOnly &&
-          [...records.values()].some(
-            (row) => row.storeId === storeId && !row.legacy && pending(row),
-          ) && (
+          [...records.values()].some((row) => row.storeId === storeId && pending(row)) && (
             <p role="status" className="plugin-settings-detail-note">
               {settingsCopy('checkPendingConnectionsOnThePlugins')}
             </p>
           )}
         {!switchesOnly &&
           notices
-            .filter(
-              (notice) => !notice.row.legacy && pending(notice.row) && !belongsToPanel(notice),
-            )
+            .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
             .map(operationNotice)}
       </div>
       {marketRow &&

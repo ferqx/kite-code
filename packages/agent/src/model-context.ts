@@ -254,18 +254,17 @@ export function modelHistory(
     sources.filter(({ kind }) => kind === 'skill_resource').map(({ id }) => id),
   );
   const prefix = modelContextPrefix(sources, new Set());
-  const runtime = sources.find((source) => source.placement === 'runtime');
-  const legacyRuntime = runtime && runtimeStateMessage(runtime);
   let start = 0;
   for (const expected of prefix) {
-    // Old sealed requests carry the original status text in this same source slot.
-    if (
-      isDeepStrictEqual(messages[start], expected) ||
-      (legacyRuntime &&
-        expected === prefix.at(-1) &&
-        isDeepStrictEqual(messages[start], legacyRuntime))
+    if (isDeepStrictEqual(messages[start], expected)) start++;
+    else if (
+      expected.sourceIds?.[0] &&
+      messages[start]?.sourceIds?.[0] === expected.sourceIds[0] &&
+      sources.some(
+        (source) => source.placement === 'runtime' && source.id === expected.sourceIds?.[0],
+      )
     )
-      start++;
+      throw new AgentError('model_context_mismatch');
     else if (!resources.has(expected.sourceIds?.[0] ?? '')) break;
   }
   return messages.slice(start);

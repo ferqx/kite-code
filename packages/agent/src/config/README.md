@@ -22,7 +22,7 @@ An external editor need not respect the lock. A second byte-digest check immedia
 
 `createConfigurationSnapshot` produces a deeply frozen, independently cloned `{version:1,digest,configuration}`. It projects the supported assembly contract, including model/provider identity, endpoint and complete non-secret options; tool definition versions/options; Skill path/digest/options; MCP transport/command/args/endpoint/options; enabled/disabled state; and credential references. The digest covers this full canonical projection, not just selected IDs. Unsupported fields stay in the original/effective configuration but are not invented execution inputs. A host must use this same supported projection for assembly and save it with the Run, rather than copying arbitrary raw config into history. Changing later configuration cannot mutate an old snapshot. There is no Agent category field or extra execution Loop.
 
-顶层可选 `modelRoles` 是闭合的快速模型角色对象，仅接受 `fast` 及其 `model`、`reasoningEffort`、`purposes.sessionTitle`、`purposes.autoApproval`；快照投影只保留归一化模型 ID、合法思考档位与已知用途键并冻结，字段缺省或为空时不在快照写入该键以保持既有 digest。未知角色、未知用途、无效模型 ID 或档位在封存前拒绝。Service 仅为已有 Run 重建这个历史绑定；新的 Run 快照不包含旧角色，标题与内置审核沿用来源任务的模型连接。所有实际调用继续记录具体模型 ID 与档位。验证见[配置测试](../../test/isolated/config/config.test.ts)。
+拒绝旧的 `modelRoles` 和 `autoApproval` 配置，不自动改写用户文件。
 
 模型可选 `models[].protocol` 为 `chat-completions` 或 `responses`，OpenAI、兼容连接、DeepSeek 和 Ollama 均可封存 Responses；错误值和不支持的组合在快照封存前拒绝。显式协议完整冻结并参与 digest；普通 family 缺省仍使用 Chat Completions，本机只读来源固定为 Responses，不能封存其它协议。快照不补字段以保持既有 hash。协议独立于模型名称和 endpoint，不自动探测或回退。验证见[配置测试](../../test/isolated/config/config.test.ts)。每个模型的用户上下文偏好进入 `modelCapabilities.contextWindowTokens`。桌面对话可选强度按连接统一保存，由设置投影单独读取。`providerEfforts` 不进入运行快照。
 
@@ -68,7 +68,7 @@ Windows 的[原生适配](os-credentials.ts)对 owned 记录使用[有界分段]
 
 ## Private MCP sources and approval metadata
 
-HTTP Add 允许 auth 仅含 type（none 或 oauth），不得与环境认证字段混用。省略 auth 时沿用自动发现或环境引用。用户级 certificate 只接受 HTTPS 地址和单张公开 X.509 DER 证书的规范 Base64，参与来源与传输摘要。
+HTTP Add 允许 auth 仅含 type（none 或 oauth），不得与环境认证字段混用。省略 auth 时沿用自动发现或环境引用。旧 certificate 字段不再接受。
 
 用户级自定义 Add 的[有限声明语法](mcp-entry.ts)支持 STDIO command／args／非秘密 env／envPassthrough／cwd，以及 HTTP url／非秘密 headers／bearerTokenEnv／headersFromEnv；基本新请求总预算60000字节以内，原高级源文件的8192字符 command／cwd 能力保持。纯校验通过独立公共入口 `@kite-ai/agent/mcp-entry` 供 Electron Main 使用，避免导入整个配置模块及其 JSONC／凭据 I/O 依赖；Agent 构建同时交付该入口。Source 只保存和摘要化引用名字，不读取宿主环境。新标头和环境引用仅限用户来源，项目声明在发布与读取前均拒绝，不能借普通来源批准取得环境权限。原 Session Source Add 工具仍收 basic 字段；桌面命令名解析、环境值 materialization、跨层持久校验和证据归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
@@ -96,6 +96,6 @@ Focused [raw-source tests](../../test/isolated/config/mcp-sources.test.ts) 使�
 
 [资源选择](resource-selection.ts)统一校验选择器结构、生成开关编辑，并对各层精确 ID 规则取交集。MCP 先按可见来源解析裸名，再按同一来源身份逐层筛选。选择结果本身不授予连接或执行权限。宿主负责文件位置、分层顺序和可注册资源范围。
 
-默认 Service 的产品模型来源是 `~/.kite-code/kite-code.jsonc`，由其[私有用户源](../../../../apps/service/src/user-configuration.ts)把 providers 与 agent.model 适配为中立装配值，拒绝项目模型覆盖。本模块继续接受可信宿主明确指定的文件与合并层，不承担用户目录发现或 Profile 路径回退；通用合并能力不授予客户端项目模型配置入口。可信宿主可提供同步 `adaptEdits`，在同一目标短锁内把已校验的操作转成文件格式，转换结果再次核路径、预算和凭据限制；即使转换后无字段变化，也在原锁内核候选和发布条件。该回调不经 JSONC、HTTP 或客户端开放。
+默认 Service 的产品模型来源是 `~/.kite-code/kite-code.jsonc`，由其[私有用户源](../../../../apps/service/src/user-configuration.ts)把 providers 适配为中立装配值，拒绝项目模型覆盖。本模块继续接受可信宿主明确指定的文件与合并层，不承担用户目录发现或 Profile 路径回退；通用合并能力不授予客户端项目模型配置入口。可信宿主可提供同步 `adaptEdits`，在同一目标短锁内把已校验的操作转成文件格式，转换结果再次核路径、预算和凭据限制；即使转换后无字段变化，也在原锁内核候选和发布条件。该回调不经 JSONC、HTTP 或客户端开放。
 
-Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。 本次新增模型的可选初始设置由[模型设置校验](model-settings.ts)核对准确、去重的模型名称、布尔启用状态和可选正整数上下文长度；持久化日志、桌面备份和服务共用该语法，服务另拒绝指向连接已有模型的名称。删除模型的可选 `removeModelNames` 也由同一校验核对：只用于已有连接 upsert 的非空、去重、首尾无空白且不超过 256 字符的精确名称列表，拒绝换行或 NUL、与 `modelNames` 重叠以及删除连接、新建连接、本机登录通道和发现请求；服务另拒绝未知名称、当前默认模型及 `modelRoles.fast` 引用，并清理被删路由的禁用、上下文和用户配置引用。
+Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。 本次新增模型的可选初始设置由[模型设置校验](model-settings.ts)核对准确、去重的模型名称、布尔启用状态和可选正整数上下文长度；持久化日志、桌面备份和服务共用该语法，服务另拒绝指向连接已有模型的名称。删除模型的可选 `removeModelNames` 也由同一校验核对：只用于已有连接 upsert 的非空、去重、首尾无空白且不超过 256 字符的精确名称列表，拒绝换行或 NUL、与 `modelNames` 重叠以及删除连接、新建连接、本机登录通道和发现请求；服务另拒绝未知名称，并清理被删路由的禁用、上下文和用户配置引用。

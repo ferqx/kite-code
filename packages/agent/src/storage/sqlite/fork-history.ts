@@ -1,9 +1,6 @@
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
-import { historyOnlyCompression } from './compression-operations';
-import { readInitialForkLink } from './context-lineage';
-import { filter } from './context-ranges';
 import type { SqliteOperations } from './operations';
 
 export type ForkRunSource = {
@@ -15,10 +12,9 @@ export type ForkRunSource = {
 };
 export type ForkHistorySnapshot = {
   selectionId: string;
-  /** The selected branch cut. v0 records recover it from the initial selection. */
   cutSeq?: string;
   sources: ForkRunSource[];
-  version: 0 | 1;
+  version: 1;
   /** The record exists but cannot be interpreted; inherited evidence stays unknown. */
   invalid?: boolean;
   /** At least one of the recorded sources can no longer be verified. */
@@ -71,7 +67,6 @@ function source(value: unknown): ForkRunSource | undefined {
   };
 }
 
-/** Parse both the v1 self-describing record and the legacy `{sources,...}` shape. */
 function parseHistory(
   raw: string,
   selectionId: string,
@@ -90,26 +85,9 @@ function parseHistory(
   } catch {
     return invalid();
   }
-  // Old non-desktop forks stored an empty array. An old desktop fork stored only
-  // `{sources,estimateExecutionId}`; both shapes remain readable.
-  if (Array.isArray(value)) {
-    if (value.length !== 0) return invalid();
-    return {
-      selectionId,
-      sources: [],
-      version: 0,
-      ...(selectionCut ? { cutSeq: selectionCut } : {}),
-    };
-  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
   const record = value as Record<string, unknown>;
-  let version: 0 | 1;
-  if (record.format !== undefined || record.version !== undefined) {
-    if (record.format !== format || record.version !== 1) return invalid();
-    version = 1;
-  } else {
-    version = 0;
-  }
+  if (record.format !== format || record.version !== 1) return invalid();
   if (!Array.isArray(record.sources) || record.sources.length > maxSources) return invalid();
   const sources = record.sources.map(source);
   if (
@@ -118,23 +96,19 @@ function parseHistory(
   )
     return invalid();
   const cut = record.cutSeq;
-  if (version === 1 && !sequence(cut)) return invalid();
-  if (cut !== undefined && !sequence(cut)) return invalid();
-  if (cut !== undefined && selectionCut !== undefined && cut !== selectionCut) return invalid();
+  if (!sequence(cut) || cut !== selectionCut) return invalid();
   if (record.estimateExecutionId !== undefined && !id(record.estimateExecutionId)) return invalid();
   if (record.sourceUnavailable !== undefined && typeof record.sourceUnavailable !== 'boolean')
     return invalid();
-  const cutSeq = version === 1 ? (cut as string) : selectionCut;
   return {
     selectionId,
-    ...(cutSeq ? { cutSeq } : {}),
+    cutSeq: cut,
     sources: sources as ForkRunSource[],
     ...(record.sourceUnavailable ? { sourceUnavailable: true } : {}),
-    version,
+    version: 1,
   };
 }
 
-/** Older desktop forks saved the terminal cursor but no timing pair. Read the same settlement. */
 export function forkReplyTiming(
   db: SqliteOperations,
   sessionId: string,
@@ -147,21 +121,7 @@ export function forkReplyTiming(
       run.sessionId === original.sessionId &&
       run.storeId === original.storeId,
   );
-  if (!source || source.timing) return source?.timing;
-  const run = db.row(
-    `SELECT started_at,finished_at FROM run
-     WHERE id=? AND session_id=? AND origin_store_id=? AND is_active=0
-       AND EXISTS (SELECT 1 FROM change_event WHERE scope_session_id=run.session_id
-         AND object_id=run.id AND type='run.finished' AND cursor=?)
-       AND NOT EXISTS (SELECT 1 FROM change_event WHERE scope_session_id=run.session_id
-         AND object_id=run.id AND type='run.finished' AND cursor>?)`,
-    source.runId,
-    source.sessionId,
-    source.storeId,
-    BigInt(source.upperCursor),
-    BigInt(source.upperCursor),
-  );
-  return timing(run?.started_at, run?.finished_at);
+  return source?.timing;
 }
 
 /** The list belongs to the original Fork selection, even after a later Rewind. */
@@ -169,15 +129,6 @@ export function forkHistory(
   db: SqliteOperations,
   sessionId: string,
   subjectId: string,
-): ForkHistorySnapshot | undefined {
-  return readHistory(db, sessionId, subjectId, 0);
-}
-
-function readHistory(
-  db: SqliteOperations,
-  sessionId: string,
-  subjectId: string,
-  legacyDepth: number,
 ): ForkHistorySnapshot | undefined {
   const row = db.row(
     `SELECT s.id AS selection_id,s.sources_json,
@@ -201,18 +152,6 @@ function readHistory(
   if (history.invalid || selectionCut === undefined || selectionCut !== row.receipt_cut)
     return { ...history, invalid: true, sources: [] };
   if (row.fork_cursor == null) return { ...history, sourceUnavailable: true, sources: [] };
-  if (history.version === 0) {
-    const sources = recoverLegacySources(
-      db,
-      sessionId,
-      subjectId,
-      history.selectionId,
-      selectionCut,
-      String(row.fork_cursor),
-      legacyDepth,
-    );
-    return sources ? { ...history, sources } : { ...history, invalid: true, sources: [] };
-  }
   if (!history.sources.length) return history;
   const available = new Set(
     db
@@ -239,78 +178,6 @@ function readHistory(
   return sources.length === history.sources.length
     ? history
     : { ...history, sources, sourceUnavailable: true };
-}
-
-/** Old snapshots can be recovered only from the original source selection and creation cursor. */
-function recoverLegacySources(
-  db: SqliteOperations,
-  sessionId: string,
-  subjectId: string,
-  selectionId: string,
-  cutSeq: string,
-  forkCursor: string,
-  depth: number,
-): ForkRunSource[] | undefined {
-  if (depth >= 64) return undefined;
-  const deny = () => {
-    throw new AgentError('fork_history_unverifiable');
-  };
-  try {
-    const source = readInitialForkLink(db, sessionId, subjectId, selectionId, cutSeq, deny);
-    const selection = source.selection;
-    if (
-      !sequence(selection.boundarySeq) ||
-      !sequence(selection.tailFromSeq) ||
-      selection.ranges.length > 256 ||
-      selection.ranges.some(
-        (range) =>
-          !range ||
-          !sequence(range.afterSeq) ||
-          !sequence(range.throughSeq) ||
-          BigInt(range.afterSeq) >= BigInt(range.throughSeq),
-      )
-    )
-      return undefined;
-    const range = filter(selection, 'm.seq');
-    const inconsistent = db.row(
-      `WITH expected AS (
-         SELECT m.seq,COALESCE(m.fork_source_message_id,m.id) AS original_id,
-           m.role,m.status,m.source_json
-         FROM message m WHERE m.session_id=? AND m.seq<=? AND ${range.sql}
-           AND ${historyOnlyCompression('m')}
-       ), copied AS (
-         SELECT seq,fork_source_message_id,role,status,source_json,run_id
-         FROM message WHERE session_id=? AND seq<=?
-       ) SELECT 1 WHERE EXISTS (
-         SELECT 1 FROM expected m LEFT JOIN copied c ON c.seq=m.seq
-         WHERE c.fork_source_message_id IS NOT m.original_id OR c.run_id IS NOT NULL
-           OR c.role IS NOT m.role OR c.status IS NOT m.status OR c.source_json IS NOT m.source_json
-       ) OR EXISTS (
-         SELECT 1 FROM copied c WHERE NOT EXISTS (SELECT 1 FROM expected m WHERE m.seq=c.seq)
-       ) OR EXISTS (
-         SELECT 1 FROM copied c LEFT JOIN message original ON original.id=c.fork_source_message_id
-         WHERE c.seq IS NOT original.seq OR c.role IS NOT original.role
-           OR c.status IS NOT original.status OR c.source_json IS NOT original.source_json
-       )`,
-      source.sessionId,
-      BigInt(cutSeq),
-      ...range.args,
-      sessionId,
-      BigInt(cutSeq),
-    );
-    if (inconsistent) return undefined;
-    const parent = readHistory(db, source.sessionId, subjectId, depth + 1);
-    const candidates = completeRuns(db, sessionId, source.sessionId, cutSeq, subjectId, parent);
-    if (
-      candidates.sourceUnavailable ||
-      candidates.sources.some((run) => BigInt(run.upperCursor) >= BigInt(forkCursor))
-    )
-      return undefined;
-    return encodeHistory(cutSeq, candidates.sources) === undefined ? undefined : candidates.sources;
-  } catch (error) {
-    if (error instanceof AgentError && error.code === 'fork_history_unverifiable') return undefined;
-    throw error;
-  }
 }
 
 function completeRuns(

@@ -90,7 +90,7 @@ async function fixture(body: string) {
           models: { fixture: { contextWindowTokens: 16000000 } },
         },
       },
-      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: [] } },
+      agent: { tools: { mode: 'selected', include: [] } },
     }),
     { mode: 0o600 },
   );

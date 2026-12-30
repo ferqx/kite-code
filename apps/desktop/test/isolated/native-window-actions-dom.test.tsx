@@ -95,7 +95,7 @@ test('actual Native page retains window actions and connects Windows menus to th
           scope: 'user',
           storeId: 'store',
           canWrite: false,
-          defaultModelId: null,
+
           errors: ['model_not_configured'],
           models: [],
         };
@@ -108,7 +108,6 @@ test('actual Native page retains window actions and connects Windows menus to th
           gitBashAvailable: false,
           powerShellAvailable: true,
           powerShellVersion: null,
-          powerShell7Version: null,
         };
       if (request.method === 'workspace.pick') return null;
       return state;

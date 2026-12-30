@@ -17,13 +17,13 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
-import { browserControlIcon } from './browser-control-icon';
 import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { displayText, useTranslation } from './i18n';
 import { RightSidebarCloseButton } from './RightSidebar';
 import { SiteMark } from './SiteMark';
+import { ToolGlyphIcon } from './ToolMessageIcon';
 import { trajectoryIcon } from './trajectory-icon';
 import { Button } from './ui';
 import { type AddressPopup, useBrowserAddressPopup } from './use-browser-address-popup';
@@ -110,10 +110,7 @@ export interface SessionOutputFileTarget {
   readonly storeId: string;
   readonly sessionId: string;
   readonly fileId: string;
-  readonly locator:
-    | { kind: 'delivery'; key: string }
-    | { kind: 'legacy-operation'; executionId: string }
-    | { kind: 'legacy-inherited'; key: string };
+  readonly locator: { kind: 'delivery'; key: string };
 }
 export type LocalPreviewSource = {
   readonly identity: string;
@@ -1173,10 +1170,10 @@ function SessionTabsHeader({
                 <ChildAgentIcon identity={tab.childAgentIdentity} />
               ) : tab.kind === 'browser' ? (
                 tab.browser?.controlled ? (
-                  <HugeiconsIcon
-                    icon={browserControlIcon}
+                  <ToolGlyphIcon
+                    kind="browser"
                     className="session-tab-control-icon"
-                    aria-hidden="true"
+                    moving={false}
                   />
                 ) : (
                   <SiteMark

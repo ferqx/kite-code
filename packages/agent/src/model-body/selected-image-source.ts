@@ -117,7 +117,7 @@ async function selectedCarrier(
     v = rec(e?.result);
   requireSource(
     e?.kind === 'tool' &&
-      ['files.view_images', 'files.reinspect_images'].includes(e.definitionId) &&
+      e.definitionId === 'files.view_images' &&
       (!requiredDefinition || e.definitionId === requiredDefinition) &&
       e.definitionVersion === '1' &&
       e.originStoreId === origin.originStoreId &&
@@ -236,55 +236,11 @@ export async function resolveSelectedImageCarrier(
 ) {
   const carrier = await selectedCarrier(store, scope, locator, requiredDefinition);
   const { definition, refs } = carrier;
-  let root: SourceRoot = { locator, ordinals: refs.map((_, i) => i + 1), sourceCount: refs.length };
-  if (definition === 'files.reinspect_images') {
-    // Input is sealed to the original successful model's call digest above. A result string alone is not a source.
-    const args = rec(carrier.execution.input),
-      original = args.locator as unknown as ImageSourceLocator,
-      ordinals = args.ordinals as number[];
-    requireSource(
-      Object.keys(args).sort().join(',') === 'locator,ordinals' &&
-        validImageSelection(original, ordinals) &&
-        ordinals.length === refs.length &&
-        BigInt(original.seq) < BigInt(locator.seq),
-    );
-    const result = rec(JSON.parse(String(rec(carrier.execution.result).content)));
-    requireSource(
-      result.kind === 'selected_original_images' &&
-        canonicalJson(result.source!) === canonicalJson(args.locator!) &&
-        canonicalJson(result.ordinals!) === canonicalJson(args.ordinals!),
-    );
-    const sourceOrigin = await store.getMessageOrigin({
-      ...scope,
-      sessionId: carrier.execution.sessionId,
-      messageId: original.messageId,
-    });
-    const [local] = await store.readSelectedToolLocators({
-      ...scope,
-      lo: original.seq,
-      hi: original.seq,
-    });
-    requireSource(local?.seq === original.seq);
-    // Fork rows have fork-local message IDs. Re-resolve the same original Execution in this selected branch.
-    const rootLoc = { messageId: local.id, seq: local.seq, executionId: original.executionId };
-    const parent = await selectedCarrier(store, scope, rootLoc, 'files.view_images');
-    requireSource(
-      sourceOrigin.originStoreId === parent.execution.originStoreId &&
-        sourceOrigin.subjectId === scope.subjectId &&
-        sourceOrigin.message.id === parent.originMessageId &&
-        result.sourceCount === parent.count,
-    );
-    for (const [i, n] of ordinals.entries()) {
-      const r = parent.refs[n - 1];
-      requireSource(
-        r &&
-          r.hash === refs[i]!.hash &&
-          r.size === refs[i]!.size &&
-          r.mediaType === refs[i]!.mediaType,
-      );
-    }
-    root = { locator: rootLoc, ordinals, sourceCount: parent.count };
-  }
+  const root: SourceRoot = {
+    locator,
+    ordinals: refs.map((_, i) => i + 1),
+    sourceCount: refs.length,
+  };
   return { definition, locator, refs, root };
 }
 export async function readSelectedImageMembers(

@@ -61,9 +61,7 @@ function sessionProtocol(selection?: Pick<NativeSelection, 'session' | 'runs'>):
   if (!first) return { unavailable: false };
   if (first.sessionId !== selection?.session.id) return { unavailable: true };
   const manifest = object(first.configuration);
-  let snapshot = object(manifest?.snapshot);
-  if (snapshot?.kind === 'human_input_processing')
-    snapshot = object(snapshot.originalConfiguration);
+  const snapshot = object(manifest?.snapshot);
   const models = object(snapshot?.configuration)?.models;
   if (
     typeof manifest?.modelId !== 'string' ||

@@ -15,7 +15,7 @@ import {
   ReadResourceResultSchema,
 } from '@modelcontextprotocol/core';
 import { Semaphore } from '../execution/resources';
-import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
+import type { Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
@@ -24,7 +24,6 @@ import { deliverMcpToolResult } from './result-delivery';
 import { mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { captureSkillReader } from './skill-reader';
-import { createTaskBinding } from './tasks';
 import { mcpToolTitle } from './tool-title';
 import { BoundedStdioTransport, boundedFetch } from './transport';
 
@@ -36,6 +35,13 @@ export type {
 } from './plugin-catalogue';
 export { describePluginTool } from './plugin-catalogue';
 export type { RemoteSkill, RemoteSkillFile, SkillRead } from './skill-reader';
+
+export function mcpVersionNegotiation(timeoutMs?: number) {
+  return {
+    mode: { pin: '2026-07-28' as const },
+    probe: { maxRetries: 0, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
+  };
+}
 
 export type McpTransportConfiguration =
   | {
@@ -68,8 +74,6 @@ export interface McpAdapterOptions {
     rejection?: McpHttpAuthRejection['rejection'],
   ) => Promise<ToolResult>;
   id: string;
-  /** Lifecycle-only ordinary Job registration; direct adapters remain synchronous by default. */
-  tasks?: boolean;
   transport: McpTransportConfiguration;
   /** Trusted host gate; does not qualify the built-in process/network transports. */
   admitToolCall?: (binding: McpCallBinding, options: { signal: AbortSignal }) => Promise<void>;
@@ -163,7 +167,7 @@ function managedStdioChannel(transport: Transport) {
 }
 
 function supportsToolDiscovery(client: Client) {
-  return !(client.getProtocolEra() === 'modern' && !client.getServerCapabilities()?.tools);
+  return !!client.getServerCapabilities()?.tools;
 }
 
 /** Explicit optional adapter. Import/factory does not spawn or connect. */
@@ -239,22 +243,15 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     catalogueGeneration: number;
     digest: string;
   };
-  function definitionVersion(captured: Cache, descriptor: Tool) {
-    return descriptor.execution?.taskSupport === 'required' && options.tasks
-      ? digest({
-          identity,
-          descriptor,
-          taskAdapterVersion: 1,
-          capabilities: captured.client.getServerCapabilities()?.tasks ?? null,
-        })
-      : digest({ identity, descriptor });
+  function definitionVersion(descriptor: Tool) {
+    return digest({ identity, descriptor });
   }
   let cache: Cache | undefined;
   function metadataFor(captured: Cache) {
     return freeze(
       captured.tools.map((descriptor) => ({
         definitionId: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
-        definitionVersion: definitionVersion(captured, descriptor),
+        definitionVersion: definitionVersion(descriptor),
         descriptor,
       })),
     );
@@ -393,19 +390,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       const client = new Client(info, {
         capabilities: {},
         listMaxPages: pages,
-        versionNegotiation:
-          options.pluginDiscovery || options.skillDiscovery
-            ? {
-                mode: 'auto',
-                probe: {
-                  maxRetries: 0,
-                  timeoutMs: Math.min(
-                    initializeTimeout,
-                    configuration.type === 'stdio' ? 1500 : 10000,
-                  ),
-                },
-              }
-            : { mode: 'legacy' },
+        versionNegotiation: mcpVersionNegotiation(),
       });
       current = client;
       client.onclose = () => {
@@ -433,10 +418,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   reconnectionDelayGrowFactor: 1,
                 },
               });
-        const channel =
-          (options.pluginDiscovery || options.skillDiscovery) && configuration.type === 'stdio'
-            ? managedStdioChannel(transport)
-            : transport;
+        const channel = configuration.type === 'stdio' ? managedStdioChannel(transport) : transport;
         await client.connect(channel, { timeout: initializeTimeout });
         if (closed || !leases.size || generation !== ticket)
           throw new McpAdapterError('mcp_scope_released');
@@ -637,7 +619,6 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         if (released || closed) throw new McpAdapterError('mcp_scope_released');
         assertFresh?.();
       }
-      let boundJobs: readonly JobDefinition[] = Object.freeze([]);
       let boundCache: Cache | undefined;
       let boundTools: readonly ToolDefinition[] = Object.freeze([]);
       function modelToolName(remoteName: string): string {
@@ -669,7 +650,6 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       }
       function bindTools(captured: Cache) {
         const names = new Set<string>();
-        const jobs: JobDefinition[] = [];
         const tools = Object.freeze(
           captured.tools.map((raw, schemaIndex) => {
             if (names.has(raw.name) || raw.name.length > 256)
@@ -677,10 +657,10 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             names.add(raw.name);
             const descriptor = freeze(structuredClone(raw));
             bounded(descriptor);
-            if (descriptor.execution?.taskSupport === 'required' && !options.tasks)
+            if (descriptor.execution?.taskSupport === 'required')
               throw new McpAdapterError('mcp_task_unsupported');
             const validation = schemas(captured);
-            const version = definitionVersion(captured, descriptor);
+            const version = definitionVersion(descriptor);
             const title = mcpToolTitle(descriptor);
             const label = {
               configDigest: identity,
@@ -718,88 +698,6 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   : 'unavailable';
               }
             };
-            if (descriptor.execution?.taskSupport === 'required' && options.tasks) {
-              const capabilities = captured.client.getServerCapabilities();
-              if (!capabilities?.tasks?.requests?.tools?.call)
-                throw new McpAdapterError('mcp_task_capability_missing');
-              const task = createTaskBinding({
-                descriptor,
-                tool: {
-                  id: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
-                  version,
-                  description: `External MCP Task: ${[...descriptor.name].map((char) => (char.charCodeAt(0) < 32 ? ' ' : char)).join('')}`,
-                  inputSchema: freeze(
-                    structuredClone(descriptor.inputSchema),
-                  ) as ToolDefinition['inputSchema'],
-                },
-                identity: {
-                  serverId,
-                  scopeId,
-                  configDigest: identity,
-                  catalogueGeneration: captured.catalogueGeneration,
-                  definitionVersion: version,
-                  taskAdapterVersion: 1,
-                  capabilities: JSON.parse(JSON.stringify(capabilities.tasks)) as Json,
-                },
-                client: captured.client,
-                timeout,
-                request,
-                validateInput: async (input, signal) => {
-                  bounded(input);
-                  return validateArguments(input, signal);
-                },
-                validateOutput: async (input, signal) =>
-                  !descriptor.outputSchema ||
-                  (input !== undefined &&
-                    (await validation.validate('output', schemaIndex, input, signal))),
-                async beforeStart(signal) {
-                  const assert = () => {
-                    check();
-                    if (
-                      dead ||
-                      cache !== captured ||
-                      current !== captured.client ||
-                      generation !== captured.connectionGeneration
-                    )
-                      throw new McpAdapterError('mcp_catalogue_stale');
-                    signal.throwIfAborted();
-                  };
-                  assert();
-                  if (admitToolCall)
-                    await admitToolCall(
-                      freeze({
-                        serverId,
-                        scopeId,
-                        configDigest: identity,
-                        catalogueGeneration: captured.catalogueGeneration,
-                        definitionId: task.tool.id,
-                        definitionVersion: version,
-                      }),
-                      { signal },
-                    );
-                  assert();
-                },
-                retain() {
-                  const taskLease = {};
-                  leases.add(taskLease);
-                  let done = false;
-                  return async () => {
-                    if (done) return;
-                    done = true;
-                    leases.delete(taskLease);
-                    if (!leases.size && !inflight) await disconnect();
-                  };
-                },
-              });
-              jobs.push(task.job);
-              return bindToolInputValidator(
-                bindMcpLabel(
-                  freeze({ ...task.tool, model: { name: modelToolName(descriptor.name) } }),
-                  label,
-                ),
-                validateBeforePlanning,
-              );
-            }
             const definition: ToolDefinition = {
               model: { name: modelToolName(descriptor.name) },
               id: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
@@ -977,25 +875,20 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             );
           }),
         );
-        return Object.freeze({ tools, jobs: Object.freeze(jobs) });
+        return tools;
       }
       function getCachedTools(): readonly ToolDefinition[] {
         check();
         if (!cache) return Object.freeze([]);
         if (boundCache !== cache) {
           const definitions = bindTools(cache);
-          boundTools = definitions.tools;
-          boundJobs = definitions.jobs;
+          boundTools = definitions;
           boundCache = cache;
         }
         return boundTools;
       }
       return {
         getCachedTools,
-        getCachedJobs() {
-          getCachedTools();
-          return boundJobs;
-        },
         async snapshotTools(): Promise<readonly ToolDefinition[]> {
           check();
           const client = await connection();
@@ -1062,8 +955,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 discovery.clear();
                 cache = candidate;
                 boundCache = candidate;
-                boundTools = definitions.tools;
-                boundJobs = definitions.jobs;
+                boundTools = definitions;
               },
             );
           }
@@ -1154,8 +1046,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                       discovery.clear();
                       cache = candidate;
                       boundCache = candidate;
-                      boundTools = definitions.tools;
-                      boundJobs = definitions.jobs;
+                      boundTools = definitions;
                       return refreshed();
                     },
                   );

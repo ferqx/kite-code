@@ -6,11 +6,7 @@ import {
   readContentReferences,
   referenceImageCount,
 } from './content-references';
-import {
-  isOfficeEditContext,
-  type OutputDraftFile,
-  readOutputDraftFiles,
-} from './output-files-bridge';
+import { type OutputDraftFile, readOutputDraftFiles } from './output-files-bridge';
 import { promptTextForSend } from './prompt-text';
 
 export const browserNoteLimit = 4;
@@ -212,7 +208,7 @@ export function composeBrowserDraft(document: BrowserDraftDocument): string {
   return content;
 }
 export function browserDraftProofText(document: BrowserDraftDocument): string {
-  const files = readOutputDraftFiles(document.outputFiles, { allowLegacyExcelRanges: true });
+  const files = readOutputDraftFiles(document.outputFiles);
   if (document.references?.length)
     return JSON.stringify({
       base: browserDraftProofText({ ...document, references: undefined }),
@@ -228,13 +224,6 @@ export function browserDraftProofText(document: BrowserDraftDocument): string {
     : document.content;
 }
 export function browserDraftMatches(document: BrowserDraftDocument, content: string) {
-  // Old sparse scopes are recoverable editor data, not a new valid send or receipt match.
-  if (
-    readOutputDraftFiles(document.outputFiles, { allowLegacyExcelRanges: true }).some(
-      (file) => file.context && !isOfficeEditContext(file.context),
-    )
-  )
-    return false;
   return document.references?.length ||
     readBrowserAnnotations(document.browserAnnotations).length ||
     document.outputFiles?.some((file) => file.context)

@@ -104,7 +104,7 @@ for (const classic of [false, true])
       expect(zip.file('ppt/comments/comment1.xml')).toBeNull();
     }),
   );
-test('export migrates an unvisited Kite pin without duplicating it', () =>
+test('old Kite pin extensions reject both editing and export without rewriting the source', () =>
   withXml(async () => {
     const zip = deck(false);
     zip.file(
@@ -115,11 +115,10 @@ test('export migrates an unvisited Kite pin without duplicating it', () =>
     );
     const input = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
     const editor = await openDeck(input);
-    const bytes = await editor.save(new Map(), [part, second], [part, second]);
-    const out = await JSZip.loadAsync(bytes);
-    expect(await string(out, second)).not.toContain('urn:kite:slide-comments');
-    expect(await string(out, second)).toContain('commentRel');
-    const loaded = await (await openDeck(bytes)).load(second);
-    expect(loaded.pins).toHaveLength(1);
-    expect(loaded.pins?.[0]).toMatchObject({ author: 'Kite', text: '旧评论', x: 0.5, y: 0.5 });
+    const before = input.slice(0);
+    await expect(editor.save(new Map(), [part, second], [second, part])).rejects.toThrow(
+      'pptx_comments',
+    );
+    await expect(editor.load(second)).rejects.toThrow('pptx_comments');
+    expect(input).toEqual(before);
   }));

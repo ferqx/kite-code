@@ -649,12 +649,24 @@ for (const stage of [
       await Promise.all(observers);
       // Ending every current Provider attempt allows required-result parent continuations too.
       let settled = false;
+      const terminalStart = performance.now();
+      const terminalTrace: { elapsedMs: number; active: string[]; carriers: number }[] = [];
       for (let round = 0; round < 100; round++) {
         source.finish();
         const roots = await Promise.all(
           Array.from({ length: stage.roots }, (_, index) => client.getView(`root-${index}`)),
         );
         const carriers = await client.listAllBackgroundExecutions();
+        if (round % 10 === 0 || round === 99)
+          terminalTrace.push({
+            elapsedMs: performance.now() - terminalStart,
+            active: roots.flatMap((view) =>
+              view.runs.filter((run) => run.isActive).map((run) => run.sessionId),
+            ),
+            carriers: carriers.filter(({ execution }) =>
+              ['planned', 'running', 'dispatching'].includes(execution.status),
+            ).length,
+          });
         if (
           !source.active.size &&
           roots.every((view) => view.runs.every((run) => !run.isActive)) &&
@@ -667,7 +679,7 @@ for (const stage of [
         }
         await Bun.sleep(30);
       }
-      expect(settled).toBe(true);
+      expect(settled, JSON.stringify(terminalTrace)).toBe(true);
       const terminal = await client.listAllBackgroundExecutions();
       expect(
         terminal.every(

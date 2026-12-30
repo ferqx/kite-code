@@ -12,7 +12,7 @@ import { createSummaryCompressor } from '../../src/compression-configuration';
 
 for (const providerOverflow of [false, true])
   test(`verified ${providerOverflow ? 'provider overflow' : 'final wire local refusal'} triggers standard compression without replay`, async () => {
-    const goal = 'Check results then summarize. ' + 'word '.repeat(providerOverflow ? 3100 : 2450);
+    const goal = 'Check results then summarize. ' + 'word '.repeat(providerOverflow ? 3100 : 3530);
     const id = 'fixture.capture';
     const root = mkdtempSync(join(tmpdir(), 'kite-visual-compression-'));
     const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
@@ -50,7 +50,10 @@ for (const providerOverflow of [false, true])
             type: 'tool_call',
             id: 'visual-' + business,
             name: 'capture_fixture',
-            arguments: '{}',
+            arguments:
+              !providerOverflow && business === 2
+                ? JSON.stringify({ topic: 'word '.repeat(190) })
+                : '{}',
           };
           yield {
             type: 'finish',
@@ -103,9 +106,12 @@ for (const providerOverflow of [false, true])
                 inputSchema: { type: 'object' },
                 async execute(_input, _context) {
                   calls++;
+                  // Keep the first result below the excerpt limit so that preflight still
+                  // matches the measured prefix until the private binding is removed.
+                  const words = providerOverflow ? 600 : calls === 1 ? 440 : 680;
                   return {
                     outcome: 'succeeded',
-                    content: ('word' + calls + ' ').repeat(providerOverflow ? 600 : 850),
+                    content: ('word' + calls + ' ').repeat(words),
                   };
                 },
               },

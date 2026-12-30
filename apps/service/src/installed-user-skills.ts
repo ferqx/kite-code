@@ -123,11 +123,7 @@ export function inheritEnabledPluginSkills(
   return available.flatMap((skill) => {
     const record = captured.get(skill.id);
     if (!record || record.digest !== skill.digest) return [];
-    if (record.path === skill.pluginSnapshotPath) return [skill];
-    if (!isAbsolute(record.path) || record.path !== skill.path) return [];
-    // A same-profile legacy child retains the original path-derived knowledge identity.
-    const { pluginSnapshotPath: _, pluginResourceSnapshot: _resources, ...legacy } = skill;
-    return [legacy];
+    return record.path === skill.pluginSnapshotPath ? [skill] : [];
   });
 }
 

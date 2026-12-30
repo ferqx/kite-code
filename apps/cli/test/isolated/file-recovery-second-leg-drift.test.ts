@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../service/src/user-configuration';
 import { createFileRecoveryPort } from '../../host/file-recovery';
 import { openFileRecoveryJournal } from '../../host/file-recovery-intents';
 import { fileRecoveryProfile } from '../fixtures/file-recovery-profile';
@@ -77,6 +78,7 @@ for (const drift of ['external_edit', 'later_run'] as const)
       if (drift === 'external_edit') writeFileSync(f.file, 'external editor bytes\r\n');
       else {
         await client.startRun('s', {
+          modelId: routeId('fixed', 'fixed'),
           expectedStoreId: storeId,
           commandId: 'later-work',
           kind: 'run.start',

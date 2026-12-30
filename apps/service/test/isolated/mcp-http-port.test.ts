@@ -52,10 +52,12 @@ async function network(challenge = 'Bearer') {
       return;
     }
     let result: unknown;
-    if (rpc.method === 'initialize')
+    if (rpc.method === 'server/discover')
       result = {
-        protocolVersion: '2024-11-05',
-        serverInfo: { name: 'local', version: '1' },
+        resultType: 'complete',
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2026-07-28'],
         capabilities: { tools: {} },
       };
     else if (rpc.method === 'tools/list')
@@ -73,9 +75,18 @@ async function network(challenge = 'Bearer') {
       result = { content: [{ type: 'text', text: 'actual protocol result' }] };
     }
     if (!res.destroyed) {
-      res
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...(result as object),
+          },
+        }),
+      );
     }
   });
   server.on('connection', (socket) => {
@@ -202,7 +213,10 @@ test('v2 extracts only Bearer challenge metadata and scopes without replaying a 
     });
     const owned = await port.open(binding(n.url), { signal: new AbortController().signal });
     try {
-      const client = new Client({ name: 'test', version: '1' });
+      const client = new Client(
+        { name: 'test', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
       await client.connect(owned.transport);
       await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
       expect(n.calls).toBe(1);
@@ -282,7 +296,10 @@ test('a new owned OAuth revision binds before the next admitted call without rep
     resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
   });
   const owned = await port.open(original, { signal: new AbortController().signal });
-  const client = new Client({ name: 'test', version: '1' });
+  const client = new Client(
+    { name: 'test', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+  );
   try {
     await client.connect(owned.transport);
     await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
@@ -353,7 +370,10 @@ test('real HTTP sockets stay pinned across hostile resolver change, retain origi
     },
   });
   const owned = await port.open(binding(n.url), { signal: new AbortController().signal }),
-    client = new Client({ name: 'test', version: '1' });
+    client = new Client(
+      { name: 'test', version: '1' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
   try {
     expect(n.rpcCount).toBe(0);
     expect(headerReads).toBe(0);
@@ -476,7 +496,10 @@ test('whole DNS candidate set, mapped IPv6/literal metadata and exact configurat
     n.mode = 'redirect';
     const owned = await port.open(binding(n.url), { signal: new AbortController().signal });
     try {
-      const client = new Client({ name: 'test', version: '1' });
+      const client = new Client(
+        { name: 'test', version: '1' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+      );
       await expect(client.connect(owned.transport)).rejects.toThrow();
       expect(n.rpcCount).toBe(1);
     } finally {
@@ -499,7 +522,10 @@ test('bounded request/response and abort destroy actual owned sockets; error tex
   });
   const controller = new AbortController();
   const owned = await port.open(binding(n.url), { signal: controller.signal }),
-    client = new Client({ name: 'test', version: '1' });
+    client = new Client(
+      { name: 'test', version: '1' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
   try {
     await client.connect(owned.transport);
     let text = '';
@@ -728,12 +754,10 @@ test('catalogue requests never grant local network access from a bundled address
   ).rejects.toThrow('mcp_http_destination_denied');
   expect(reads).toBe(0);
 });
-test('legacy certificate imports cannot bypass TLS verification with the skip setting off', async () => {
+test('HTTPS verification requires an explicit Store setting to accept an untrusted endpoint', async () => {
   const { managedPluginCertificate } = await import('./mcp-source-configuration.fixture');
-  const { X509Certificate } = await import('node:crypto');
   const root = mkdtempSync(join(tmpdir(), 'kite-service-public-cert-'));
   const tls = managedPluginCertificate(root);
-  const certificate = new X509Certificate(tls.cert).raw.toString('base64');
   let received = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -748,27 +772,32 @@ test('legacy certificate imports cannot bypass TLS verification with the skip se
         jsonrpc: '2.0',
         id: message.id,
         result:
-          message.method === 'initialize'
+          message.method === 'server/discover'
             ? {
-                protocolVersion: '2024-11-05',
-                serverInfo: { name: 'local', version: '1' },
+                resultType: 'complete',
+                ttlMs: 0,
+                cacheScope: 'private',
+                supportedVersions: ['2026-07-28'],
                 capabilities: { tools: {} },
               }
-            : { tools: [] },
+            : { resultType: 'complete', ttlMs: 0, cacheScope: 'private', tools: [] },
       });
     },
   });
-  async function handshake(host: string, trust?: string) {
+  async function handshake(host: string) {
     const url = `https://${host}:${server.port}/mcp`;
     const port = createMcpHttpTransportPort({
       trustProfile: root,
-      servers: [{ id: 'local', url, certificate: trust }],
+      servers: [{ id: 'local', url }],
       admit: async () => {},
       allowLoopbackForTests: true,
       resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
     });
     const owned = await port.open(binding(url), { signal: AbortSignal.timeout(4000) });
-    const client = new Client({ name: 'test', version: '1' });
+    const client = new Client(
+      { name: 'test', version: '1' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
     try {
       await client.connect(owned.transport);
       await client.listTools();
@@ -777,11 +806,10 @@ test('legacy certificate imports cannot bypass TLS verification with the skip se
     }
   }
   try {
-    await expect(handshake('owned.fixture.invalid', certificate)).rejects.toThrow();
+    await expect(handshake('owned.fixture.invalid')).rejects.toThrow();
     const count = received;
     expect(count).toBe(0);
-    await expect(handshake('different.fixture.invalid', certificate)).rejects.toThrow();
-    await expect(handshake('owned.fixture.invalid')).rejects.toThrow();
+    await expect(handshake('different.fixture.invalid')).rejects.toThrow();
     expect(received).toBe(count);
     const { skipMcpCertificateVerification: setting } = await import(
       '../../src/mcp-certificate-trust'
@@ -794,7 +822,6 @@ test('legacy certificate imports cannot bypass TLS verification with the skip se
     expect(received).toBeGreaterThan(count);
     expect(setting(root, id, false)).toBeFalse();
     await expect(handshake('owned.fixture.invalid')).rejects.toThrow();
-    await expect(handshake('owned.fixture.invalid', certificate)).rejects.toThrow();
   } finally {
     server.stop(true);
     rmSync(root, { recursive: true, force: true });

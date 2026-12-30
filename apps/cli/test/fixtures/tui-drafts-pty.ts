@@ -98,6 +98,7 @@ async function main() {
   try {
     const startupDeadline = Date.now() + 12000;
     let trustConfirmed = false;
+    let modelConfirmed = false;
     for (;;) {
       const rendered = buffer.replace(ansi, '').replace(/\s+/g, ' ');
       if (rendered.includes('New Run')) break;
@@ -110,6 +111,14 @@ async function main() {
         await wait('› Trust this workspace and continue', startupDeadline);
         key('\r');
         trustConfirmed = true;
+      }
+      if (
+        !modelConfirmed &&
+        rendered.includes('Choose an existing model or configure a provider')
+      ) {
+        await wait('› fixture', startupDeadline);
+        key('\r');
+        modelConfirmed = true;
       }
       if (Date.now() > startupDeadline)
         throw Error(`expected original draft main input tail=${buffer.slice(-2500)}`);

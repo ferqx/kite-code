@@ -348,7 +348,6 @@ export async function fixture(
       | 'ask_user'
       | ((messages: readonly { role: string; content: string }[]) => Promise<string>);
     reviewDelayMs?: number;
-    reviewTimeoutMs?: number;
     deny?: 'tool' | 'job';
     missing?: boolean;
     badAsset?: boolean;
@@ -357,6 +356,7 @@ export async function fixture(
     commands?: ShellStep[];
     fileReads?: boolean;
     fileWrites?: boolean;
+    filesOnly?: boolean;
     packagePath?: string;
     packageEnv?: Record<string, string>;
     office?: { bin: string };
@@ -412,7 +412,6 @@ export async function fixture(
     ),
     b = endpoint('printf next >> effect');
   const configuration = {
-    ...(options.reviewTimeoutMs ? { autoApproval: { timeoutMs: options.reviewTimeoutMs } } : {}),
     modelId: 'model',
     models: [{ id: 'model', provider: 'compatible', model: 'local-A', baseURL: a.baseURL }],
     tools: [
@@ -428,7 +427,7 @@ export async function fixture(
     })),
   };
   // File delivery can be exercised without a platform-specific Shell host.
-  const filesOnly = options.fileReads && (options.fileWrites || options.commands?.length === 0);
+  const filesOnly = options.filesOnly;
   const document = localModelConfiguration(a.baseURL, {
     id: 'model',
     tools: [
@@ -669,24 +668,6 @@ export async function fixture(
     a,
     b,
     configuration: document,
-    writeRetiredReviewer() {
-      // A legacy approval override must not select a second provider.
-      const retired = { model: 'retired:other' };
-      writeFileSync(
-        configPath,
-        JSON.stringify({
-          ...document,
-          providers: {
-            ...document.providers,
-            retired: { type: 'openai-compatible', baseURL: b.baseURL, models: { other: {} } },
-          },
-          agent: {
-            ...document.agent,
-            modelRoles: { fast: { ...retired, purposes: { autoApproval: retired } } },
-          },
-        }),
-      );
-    },
     configPath,
     runtime,
     artifacts,

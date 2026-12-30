@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -45,6 +45,7 @@ import {
   verifyBlockedWorkloadCollection,
   verifyUnifiedSoakReport,
 } from '../../../scripts/runtime/unified-soak-report';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 function packet(): UnifiedSoakReport {
@@ -311,6 +312,19 @@ const requiredDesktopScope =
   process.env.KITE_TEST_EXECUTION_SCOPE === 'required-agent' ||
   process.env.KITE_TEST_SCOPE === 'required-agent';
 
+// Both workload profiles verify the same immutable candidate. Keep the
+// separately measured build outside the bounded workload clock.
+let candidateRoot: string | undefined;
+let candidate: string;
+beforeAll(async () => {
+  if (process.platform === 'win32') return;
+  candidateRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-soak-candidate-')));
+  candidate = (await testTerminalBundle(candidateRoot, join(candidateRoot, 'bundle'))).root;
+}, 120_000);
+afterAll(() => {
+  if (candidateRoot) rmSync(candidateRoot, { recursive: true, force: true });
+});
+
 test.skipIf(process.platform === 'win32')(
   'source-free candidate runs actual Service/Client completion cancellation reconnect and SIGKILL original recovery',
   async () => {
@@ -318,7 +332,11 @@ test.skipIf(process.platform === 'win32')(
     try {
       const output = join(root, 'report.json');
       const profile = requiredDesktopScope ? 'desktop-ci' : 'ci';
-      const report = await runUnifiedSoak([`--profile=${profile}`, `--output=${output}`]);
+      const report = await runUnifiedSoak([
+        `--profile=${profile}`,
+        `--output=${output}`,
+        `--candidate=${candidate}`,
+      ]);
       if (report.status !== 'passed')
         console.error(JSON.stringify({ diagnostic: 'ci_failed_report', report }));
       expect(report.status).toBe('passed');
@@ -507,7 +525,11 @@ test.skipIf(process.platform === 'win32' || requiredDesktopScope)(
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-soak-preflight-')));
     try {
       const output = join(root, 'dist/unified-evidence/qualification.json');
-      const report = await runUnifiedSoak(['--profile=qualification', `--output=${output}`]);
+      const report = await runUnifiedSoak([
+        '--profile=qualification',
+        `--output=${output}`,
+        `--candidate=${candidate}`,
+      ]);
       if (report.status !== 'inconclusive')
         console.error(JSON.stringify({ diagnostic: 'qualification_failed_report', report }));
       expect(report.status).toBe('inconclusive');

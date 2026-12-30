@@ -258,8 +258,6 @@ export function composeTrajectoryScopes(
   };
   for (const projection of accepted) {
     if (projection.integrity.facts !== 'complete') integrity.facts = projection.integrity.facts;
-    if (projection.integrity.identityConfidence === 'legacy_local')
-      integrity.identityConfidence = 'legacy_local';
     for (const reason of projection.integrity.reasons)
       if (!integrity.reasons.includes(reason)) integrity.reasons.push(reason);
   }

@@ -7,6 +7,7 @@ import {
   trajectoryIdentityPayload,
 } from '@kite-ai/trajectory';
 import { canonicalJson } from '../../json';
+import { matchesRetryPredecessor, readModelRetry } from '../../model-attempt';
 import { messageTrajectoryDisplay, modelTrajectoryDisplay } from '../../trajectory/display';
 import { fileChangeEvidence } from '../../trajectory/evidence-projection';
 import { toolResultPresentation } from '../../trajectory/tool-result-presentation';
@@ -281,37 +282,35 @@ export function recordTrajectoryFact(
           attributes.compression = compression.compression as unknown as Json;
         }
       }
-      const retry = object(source?.retry);
-      if (retry && typeof retry.previousExecutionId === 'string') {
+      const retry = readModelRetry(source?.retry, String(row.id));
+      if (retry) {
         const previous = db.row(
-          "SELECT id,origin_store_id FROM execution WHERE id=? AND session_id=? AND origin_command_id=? AND root_work_command_id=? AND kind='model'",
+          `SELECT id,state,decision_source_json -> '$.retry' AS retry,
+                  result_json -> '$.code' AS code,result_json -> '$.incomplete' AS incomplete
+           FROM execution WHERE id=? AND session_id=? AND origin_command_id=? AND root_work_command_id=?
+             AND root_work_seq=? AND origin_store_id=? AND run_id=? AND kind='model'`,
           retry.previousExecutionId,
           sessionId,
           row.origin_command_id!,
           row.root_work_command_id!,
+          row.root_work_seq!,
+          row.origin_store_id!,
+          row.run_id!,
         );
-        if (previous) {
+        if (
+          previous &&
+          matchesRetryPredecessor(retry, {
+            id: String(previous.id),
+            status: String(previous.state),
+            result: { code: parsed(previous.code), incomplete: parsed(previous.incomplete) },
+            decisionSource: previous.retry == null ? null : { retry: parsed(previous.retry) },
+          })
+        ) {
           attributes.previousExecutionId = retry.previousExecutionId;
-          attributes.previousExecutionOriginStoreId = String(previous.origin_store_id);
-          if (
-            ['provider_unavailable', 'connection_failed', 'stream_incomplete'].includes(
-              String(retry.reason),
-            )
-          )
-            attributes.retryReason = retry.reason!;
-          if (
-            typeof retry.attempt === 'number' &&
-            Number.isSafeInteger(retry.attempt) &&
-            retry.attempt >= 2
-          )
-            attributes.retryAttempt = retry.attempt;
-          if (
-            retry.maxAttempts === null ||
-            (typeof retry.maxAttempts === 'number' &&
-              Number.isSafeInteger(retry.maxAttempts) &&
-              retry.maxAttempts >= 1)
-          )
-            attributes.maxAttempts = retry.maxAttempts;
+          attributes.previousExecutionOriginStoreId = String(row.origin_store_id);
+          if (retry.reason) attributes.retryReason = retry.reason;
+          attributes.retryAttempt = retry.attempt;
+          attributes.maxAttempts = retry.maxAttempts;
         }
       }
       attributes.resultRevision = String(row.result_revision);

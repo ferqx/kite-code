@@ -1160,13 +1160,28 @@ test('model applied postReadSet is a closed durable successor proof and cannot d
       },
     };
     const workspace = begin('workspace-proof', workspaceRequest, 'config.workspace.write');
-    await f.store.beginHostMutation(workspace);
-    await rejected(finish(workspace, value), 'invalid_host_mutation');
-    const workspaceProof = { ...postReadSet, workspaceEtag: 'f'.repeat(64) };
-    expect((await finish(workspace, { ...value, postReadSet: workspaceProof })).receipt).toEqual({
-      ...value,
-      postReadSet: workspaceProof,
-    });
+    await rejected(f.store.beginHostMutation(workspace), 'invalid_host_mutation');
+    for (const kind of ['default', 'role']) {
+      const oldRequest = {
+        ...safeRequest,
+        modelSettings: { expectedReadSet, operation: { kind, modelId: 'model-b' } },
+      };
+      await rejected(
+        f.store.beginHostMutation(begin('bad-' + kind, oldRequest)),
+        'invalid_host_mutation',
+      );
+      const saved = begin('stored-' + kind);
+      await f.store.beginHostMutation(saved);
+      const raw = canonicalJson(oldRequest);
+      f.db.run('UPDATE host_mutation SET safe_request_json=? WHERE id=?', [raw, saved.commandId]);
+      await rejected(f.store.getHostMutation(saved), 'invalid_host_mutation');
+      await rejected(finish(saved, value), 'invalid_host_mutation');
+      expect(
+        f.db
+          .query('SELECT safe_request_json,state FROM host_mutation WHERE id=?')
+          .get(saved.commandId),
+      ).toEqual({ safe_request_json: raw, state: 'pending' });
+    }
   } finally {
     await f.close();
   }

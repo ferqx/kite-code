@@ -82,14 +82,36 @@ test('the same Run keeps new streaming prose outside the old interrupted activit
     await f.release('tools');
     const old = () => f.host.querySelector('[data-message-id="partial_interrupted-model"]');
     const current = () => f.host.querySelector('[data-message-id="partial_replacement-model"]');
-    await f.until(() => !!old()?.closest('.agent-turn-content') && !!current());
-    expect(old()?.textContent).toContain(final);
+    await f.until(() => !!current() && !old());
+    expect(f.host.textContent).not.toContain(final);
     expect(current()?.textContent).toContain('确认后的新回复。');
     expect(current()?.closest('.agent-turn-content')).toBeNull();
   } finally {
     await f.close();
   }
 });
+
+for (const scenario of ['retrying', 'cancelled-retries'] as const)
+  test(`only the newest of six interrupted responses is visible during ${scenario} and after reopening`, async () => {
+    const f = fixture(false, false, false, { interruptedReply: scenario });
+    const verify = async () => {
+      expect(f.host.textContent).not.toMatch(/第[1-5]份回答/);
+      await f.release('runs');
+      await f.release('tools');
+      await f.until(() => !!f.host.textContent?.includes('第6份回答'));
+      expect(f.host.textContent?.match(/第[1-6]份回答/g)).toEqual(['第6份回答']);
+    };
+    try {
+      await f.render();
+      await verify();
+      await f.select('Other session');
+      await f.until(() => !!f.host.textContent?.includes('Other ready'));
+      await f.select('Original');
+      await verify();
+    } finally {
+      await f.close();
+    }
+  });
 
 test('message file failures use the current conversation Toast and retire old file feedback after revisiting', async () => {
   const finish: ((error: Error) => void)[] = [];

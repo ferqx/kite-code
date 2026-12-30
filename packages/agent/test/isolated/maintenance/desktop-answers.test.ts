@@ -78,7 +78,7 @@ function proofs(row: Awaited<ReturnType<typeof nodeAnswerAssets>>['records'][num
   return row;
 }
 
-test('actual private Node DB5 answers preserve original IDs, subject, digest and full Unicode CRLF bytes across v7 snapshot and restored cold metadata with zero HTTP', async () => {
+test('actual private Node DB15 answers preserve original IDs, subject, digest and full Unicode CRLF bytes across v7 snapshot and restored cold metadata with zero HTTP', async () => {
   const f = await fixture();
   try {
     const original = await nodeAnswerAssets(f.root, f.profile, f.storeId),
@@ -103,10 +103,10 @@ test('actual private Node DB5 answers preserve original IDs, subject, digest and
       asUserMessage: true,
     });
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(7);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 5,
+      userVersion: 15,
     });
     expect(readFileSync(f.path)).toEqual(before);
     const copy = join(backup.directory, 'desktop-private/data.sqlite');
@@ -151,7 +151,7 @@ test('actual private Node DB5 answers preserve original IDs, subject, digest and
   }
 }, 30000);
 
-test('DB5 answer rows fail closed for forged PK, digests, phase, authority, duplicate target, invalid UTF8, capacity and unsafe source without pruning or ready', async () => {
+test('DB15 answer rows fail closed for forged PK, digests, phase, authority, duplicate target, invalid UTF8, capacity and unsafe source without pruning or ready', async () => {
   const f = await fixture();
   try {
     const original = (await nodeAnswerAssets(f.root, f.profile, f.storeId)).records;
@@ -270,13 +270,13 @@ test('DB5 answer rows fail closed for forged PK, digests, phase, authority, dupl
   }
 }, 30000);
 
-test('future DB/manifest fields and old version aliases reject DB5, including rehashed internally damaged restore assets', async () => {
+test('future DB/manifest fields and old version aliases reject DB15, including rehashed internally damaged restore assets', async () => {
   const f = await fixture();
   try {
     const original = (await nodeAnswerAssets(f.root, f.profile, f.storeId)).records,
       backup = await createProfileBackup(f);
     for (const version of [2, 3, 4, 5, 6, 8]) {
-      const manifest = structuredClone(backup.manifest);
+      const manifest = JSON.parse(JSON.stringify(backup.manifest));
       manifest.version = version as typeof manifest.version;
       if (version < 6) delete manifest.assets.fileRecoveryIntents;
       if (version < 4) delete manifest.assets.callerIntents;
@@ -338,7 +338,7 @@ test('future DB/manifest fields and old version aliases reject DB5, including re
   }
 }, 30000);
 
-test('more than 128 identities and 16MiB of original answers fit without clipping, and v7 format extras never grant DB5 authority', async () => {
+test('more than 128 identities and 16MiB of original answers fit without clipping, and v7 format extras never grant DB15 authority', async () => {
   const f = await fixture();
   try {
     const original = (await nodeAnswerAssets(f.root, f.profile, f.storeId)).records;
@@ -365,7 +365,7 @@ test('more than 128 identities and 16MiB of original answers fit without clippin
     expect(rows).toHaveLength(145);
     expect(states(join(backup.directory, 'desktop-private/data.sqlite'))).toEqual(rows);
     expect(readFileSync(f.path)).toEqual(before);
-    expect((await inspectProfileBackup(backup)).manifest.version).toBe(7);
+    expect((await inspectProfileBackup(backup)).manifest.version).toBe(21);
     for (const work of [
       (value: Record<string, unknown>) => {
         value.future = true;
@@ -376,7 +376,7 @@ test('more than 128 identities and 16MiB of original answers fit without clippin
         value['userVersion,future'] = userVersion;
       },
     ]) {
-      const manifest = structuredClone(backup.manifest);
+      const manifest = JSON.parse(JSON.stringify(backup.manifest));
       work(manifest.assets.desktopUi.format!);
       writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(manifest), {
         mode: 0o600,

@@ -737,7 +737,7 @@ test('whole root observes actual runless child carrier and activated child Run p
       definitionVersion: '1',
       preparedDigest: await semanticDigest({}),
     };
-    await f.store.planAction({
+    const childPlan = {
       expectedStoreId: f.expectedStoreId,
       owner: f.owner,
       commandId: childCommand,
@@ -747,7 +747,8 @@ test('whole root observes actual runless child carrier and activated child Run p
       definitionVersion: '1',
       input: {},
       decisionSource: childSource,
-    });
+    };
+    await f.store.planAction(childPlan);
     const facts = await f.store.readExecutionGroupSafety({ ...f.base, sessionId: 's' });
     expect(facts.quiescent).toBe(false);
     expect(facts.activeRunIds).toContain(active.run.id);
@@ -762,6 +763,102 @@ test('whole root observes actual runless child carrier and activated child Run p
     });
     expect(nestedFacts.rootSessionId).toBe('s');
     expect(nestedFacts.activeRunIds).toContain(active.run.id);
+
+    // An ordinary Action in the root loses its receipt while the child is active.
+    const original = await f.plan('lost-result', false);
+    await f.store.markDispatching(original.dispatch);
+    const pending = await f.store.acceptCommand({
+      ...f.base,
+      sessionId: child.childSessionId!,
+      commandId: 'pending-child-control',
+      request: {
+        kind: 'extension.invoke',
+        extensionId: 'fixture',
+        actionId: 'effect',
+        definitionVersion: '1',
+        input: {},
+      },
+    });
+    const observe = () =>
+      f.store.inspectOwnerDispatch({
+        expectedStoreId: f.expectedStoreId,
+        owner: f.owner,
+        sessionId: child.childSessionId!,
+        actionCommandId: pending.id,
+      });
+    expect((await observe()).actionBlocked).toBe(false);
+    await f.store.finishExecution({
+      expectedStoreId: f.expectedStoreId,
+      owner: f.owner,
+      executionId: 'lost-result',
+      status: 'outcome_unknown',
+      result: { outcome: 'unknown', content: 'receipt lost' },
+    });
+    expect((await observe()).actionBlocked).toBe(true);
+    expect(await errorCode(f.store.getCommand(pending.id, 'wait'))).toBe('recovery_required');
+    expect(
+      await f.store.rejectCommand({
+        expectedStoreId: f.expectedStoreId,
+        owner: f.owner,
+        commandId: pending.id,
+        reason: 'action_preparation_failed',
+      }),
+    ).toEqual(pending);
+    const blocked = {
+      ...childPlan,
+      commandId: pending.id,
+      executionId: 'blocked-child-control',
+      decisionSource: { ...childSource, commandId: pending.id },
+    };
+    expect(await errorCode(f.store.planAction(blocked))).toBe('recovery_required');
+    expect(await f.store.getCommand(pending.id)).toEqual(pending);
+    expect(await f.store.getExecution(blocked.executionId)).toBeNull();
+    const dispatch = {
+      ...original.dispatch,
+      executionId: childPlan.executionId,
+      freshness: { checked: true, source: childSource },
+    };
+    expect(await errorCode(f.store.markDispatching(dispatch))).toBe('recovery_required');
+    expect(await f.store.getExecution(childPlan.executionId)).toMatchObject({
+      parentExecutionId: child.executionId,
+      status: 'planned',
+      authorization: { dispatched: false },
+    });
+
+    // A genuine nested Action has an active Tool as its direct parent.
+    const nested = await f.store.acceptNestedAction({
+      ...f.base,
+      owner: f.owner,
+      sessionId: child.childSessionId!,
+      commandId: 'nested-child-action',
+      parentExecutionId: 'child-tool',
+      request: {
+        kind: 'extension.invoke',
+        extensionId: 'fixture',
+        actionId: 'effect',
+        definitionVersion: '1',
+        input: {},
+      },
+    });
+    const nestedSource = {
+      ...childSource,
+      commandId: nested.id,
+      nestedAction: { parentExecutionId: 'child-tool', requestDigest: nested.requestDigest },
+    };
+    await f.store.planAction({
+      ...childPlan,
+      commandId: nested.id,
+      executionId: 'nested-action',
+      parentExecutionId: 'child-tool',
+      decisionSource: nestedSource,
+    });
+    expect(
+      await f.store.markDispatching({
+        ...dispatch,
+        executionId: 'nested-action',
+        freshness: { checked: true, source: nestedSource },
+      }),
+    ).toMatchObject({ parentExecutionId: 'child-tool', status: 'dispatching' });
   } finally {
     await f.close();
   }
@@ -803,6 +900,51 @@ test('final guard sees a different Run and planned Model admitted while the orig
     );
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     expect((await f.store.getExecution('before-model'))!.status).toBe('planned');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an ordinary action cannot dispatch after another effect becomes unknown during authorization', async () => {
+  const f = await fixture();
+  try {
+    const first = await f.plan('original', false);
+    await f.store.markDispatching(first.dispatch);
+    const second = await f.plan('waiting', false);
+    await f.store.finishExecution({
+      expectedStoreId: f.expectedStoreId,
+      owner: f.owner,
+      executionId: 'original',
+      status: 'outcome_unknown',
+      result: { outcome: 'unknown', content: 'receipt lost' },
+    });
+    expect(await errorCode(f.store.markDispatching(second.dispatch))).toBe('recovery_required');
+    expect(await f.store.getExecution('waiting')).toMatchObject({
+      status: 'planned',
+      authorization: { dispatched: false },
+    });
+    expect(await f.store.getExecution('original')).toMatchObject({ status: 'outcome_unknown' });
+    expect(await errorCode(f.plan('blocked', false))).toBe('recovery_required');
+    expect(await f.store.getCommand('command-blocked')).toMatchObject({ status: 'accepted' });
+    expect(await f.store.getExecution('blocked')).toBeNull();
+    await f.store.cancelCommand({
+      ...f.base,
+      sessionId: 's',
+      commandId: 'cancel-blocked',
+      targetCommandId: 'command-blocked',
+    });
+    const cursor = (await f.store.getMetadata()).lastChangeCursor;
+    const cancelled = await f.store.rejectCommand({
+      expectedStoreId: f.expectedStoreId,
+      owner: f.owner,
+      commandId: 'command-blocked',
+      reason: 'action_preparation_failed',
+    });
+    expect(cancelled).toMatchObject({
+      status: 'rejected',
+      receipt: { outcome: 'cancelled_before_apply' },
+    });
+    expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
   } finally {
     await f.close();
   }

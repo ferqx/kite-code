@@ -1,6 +1,5 @@
-import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -31,12 +30,13 @@ async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   }
 }
 async function fixture(mode: 'spawn' | 'followup') {
-  const root = mkdtempSync(join(tmpdir(), 'kite-after-turn-sdk-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-after-turn-sdk-')));
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
   privateDirectory(profile.profilePath);
   const waiting = gate();
+  const initialChild = gate();
   const calls: { model: string; messages: { role: string; content: string | null }[] }[] = [];
   const approvals: { phase: string; definitionId: string; commandId: string; runId: string }[] = [];
   let followupSent = false;
@@ -79,6 +79,7 @@ async function fixture(mode: 'spawn' | 'followup') {
         name = 'follow_up_agent';
         input = { target: childId, message: 'new explicitly requested work' };
       }
+      if (mode === 'followup' && body.model === 'child' && count === 1) await initialChild.promise;
       if (
         (mode === 'spawn' && body.model === 'child' && count === 1) ||
         (mode === 'followup' && body.model === 'child' && count === 2)
@@ -106,7 +107,6 @@ async function fixture(mode: 'spawn' | 'followup') {
   });
   const configPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    agent: { model: 'local:parent' },
     providers: {
       local: {
         type: 'openai-compatible',
@@ -205,6 +205,7 @@ async function fixture(mode: 'spawn' | 'followup') {
     store,
     runtime,
     identity,
+    initialChild,
     waiting,
     calls,
     approvals,
@@ -227,6 +228,7 @@ async function fixture(mode: 'spawn' | 'followup') {
       };
     },
     async close() {
+      initialChild.release();
       waiting.release();
       await runtime.close();
       provider.stop(true);
@@ -254,9 +256,11 @@ for (const mode of ['spawn', 'followup'] as const) {
       const first = await until(async () =>
         (await f.store.getView('root')).executions.find((e) => e.childSessionId),
       );
-      if (mode === 'followup')
+      if (mode === 'followup') {
+        // Keep the first child result out of the active parent turn so it cannot add a model call.
+        f.initialChild.release();
         await f.runtime.waitForCommand(first.originCommandId, { timeoutMs: 7000 });
-      else await until(async () => f.calls.find((call) => call.model === 'child'));
+      } else await until(async () => f.calls.find((call) => call.model === 'child'));
       const before = await f.store.getView(first.childSessionId!);
       expect(before.runs[0]!.status).toBe(mode === 'spawn' ? 'running' : 'completed');
       const emptyMcp = (
@@ -296,7 +300,7 @@ for (const mode of ['spawn', 'followup'] as const) {
           },
         });
         const command = await f.runtime.waitForCommand('followup-work', { timeoutMs: 7000 });
-        const receipt = command.receipt as { businessCommandId: string; runId: string };
+        const receipt = command.receipt as { runId: string };
         followupRunId = receipt.runId;
         expect(command.status).toBe('applied');
         expect(await f.store.getRun(receipt.runId)).toMatchObject({
@@ -401,106 +405,13 @@ for (const mode of ['spawn', 'followup'] as const) {
       expect(originalDirectory.items).toHaveLength(1);
       expect(originalDirectory.items[0]!.agentId).toBe(first.childSessionId!);
       expect(originalDirectory.items[0]!.assignmentSource.content).toBe('initial');
-      expect(f.calls.filter((c) => c.model === 'parent')).toHaveLength(mode === 'spawn' ? 3 : 6);
+      expect(f.calls.filter((c) => c.model === 'parent')).toHaveLength(mode === 'spawn' ? 3 : 5);
       expect(f.calls.filter((c) => c.model === 'child')).toHaveLength(mode === 'spawn' ? 1 : 2);
       expect((await f.store.getExecution(carrier!.id))!.delivery).toBe('consumed');
       for (const run of [
         ...(await f.store.getView('root')).runs,
         ...(await f.store.getView(first.childSessionId!)).runs,
       ]) {
-        const snapshot = (
-          run.configuration as {
-            snapshot?: { kind?: string; inputCommandId?: string; inputDigest?: string };
-          }
-        ).snapshot;
-        if (snapshot?.kind === 'human_input_processing') {
-          expect(mode).toBe('followup');
-          expect(run).toMatchObject({ status: 'completed', reason: null, isActive: false });
-          const raw = (await f.store.getCommand(snapshot.inputCommandId!))!;
-          expect(raw).toMatchObject({
-            kind: 'human.input',
-            requestDigest: snapshot.inputDigest,
-            request: { publicCommandId: 'followup-work' },
-            receipt: { state: 'decided', processingCommandId: run.originCommandId },
-          });
-          const sealedReceipt = raw.receipt as {
-            decisionCommandId: string;
-            businessCommandId: string;
-          };
-          const decision = (await f.store.getCommand(sealedReceipt.decisionCommandId))!;
-          expect(decision).toMatchObject({
-            kind: 'human.input.decision',
-            status: 'applied',
-            sessionId: raw.sessionId,
-            originStoreId: raw.originStoreId,
-            subjectId: raw.subjectId,
-            request: { inputCommandId: raw.id, inputDigest: raw.requestDigest },
-            receipt: { businessCommandId: sealedReceipt.businessCommandId },
-          });
-          const publicCommand = (await f.store.getCommand('followup-work'))!;
-          expect(publicCommand).toMatchObject({
-            status: 'applied',
-            receipt: {
-              humanInputCommandId: raw.id,
-              decisionCommandId: decision.id,
-              businessCommandId: sealedReceipt.businessCommandId,
-              runId: followupRunId,
-            },
-          });
-          expect(await f.store.getCommand(sealedReceipt.businessCommandId)).toMatchObject({
-            status: 'applied',
-            sessionId: raw.sessionId,
-            originStoreId: raw.originStoreId,
-            subjectId: raw.subjectId,
-            rootWorkCommandId: publicCommand.id,
-            receipt: { runId: followupRunId },
-          });
-          const processingExecutions = (await f.store.listExecutions(run.sessionId)).filter(
-            (execution) => execution.runId === run.id,
-          );
-          expect(processingExecutions).toHaveLength(1);
-          const database = new Database(f.profile.databasePath, { readonly: true });
-          try {
-            for (const execution of processingExecutions) {
-              expect(execution).toMatchObject({
-                kind: 'model',
-                status: 'failed',
-                originCommandId: run.originCommandId,
-                originStoreId: run.originStoreId,
-                rootWorkCommandId: run.rootWorkCommandId,
-                result: {
-                  code: 'input_processing_decided',
-                  dispatchCommitted: false,
-                  incomplete: true,
-                },
-                input: { tools: [] },
-                decisionSource: {
-                  humanInputInterpretation: {
-                    inputCommandId: raw.id,
-                    inputDigest: raw.requestDigest,
-                  },
-                  continuation: {
-                    runId: run.id,
-                    humanInputProcessingContext: {
-                      inputCommandId: raw.id,
-                      inputDigest: raw.requestDigest,
-                      content: (raw.request as { content: string }).content,
-                    },
-                  },
-                  toolBindings: [],
-                },
-              });
-              expect(
-                database
-                  .query('SELECT dispatched,dispatch_authorization_json FROM execution WHERE id=?')
-                  .get(execution.id),
-              ).toEqual({ dispatched: 0, dispatch_authorization_json: null });
-            }
-          } finally {
-            database.close();
-          }
-          continue;
-        }
         expect(readSkillSelection(run.configuration)).toEqual({
           requested: ['AlphaGuide'],
           resolvedIds: ['alpha'],

@@ -64,7 +64,7 @@ test('an existing connection save applies draft preferences only to newly added 
       enabled: prior.enabled,
       contextWindowTokens: prior.contextWindowTokens,
     });
-    expect(after.defaultModelId).toBeNull();
+    expect(after).not.toHaveProperty('defaultModelId');
     expect(f.puts).toBe(0);
   } finally {
     await f.close();
@@ -196,7 +196,7 @@ test('public discovery reads the actual provider once, writes no credential/conf
     });
     expect(after.models.find((row) => row.id === beta.id)?.enabled).toBe(false);
     expect(after.models.find((row) => row.model === 'gamma')?.enabled).toBe(true);
-    expect(after.defaultModelId).toBe(initial.defaultModelId);
+    expect(after).not.toHaveProperty('defaultModelId');
     const enable = await f.client.updateModelSettings('user', {
       commandId: 'enable-beta',
       expectedStoreId: f.storeId,

@@ -337,7 +337,7 @@ function fixture(
       workspaceId: options.workspaceId,
       readSet: null,
       errors: [],
-      defaultModelId: 'model',
+
       ...(options.checkModelCredential
         ? {
             credentialReadiness: {

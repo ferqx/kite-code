@@ -39,7 +39,6 @@ function testDocument(input: {
 }) {
   return JSON.stringify({
     agent: {
-      model: input.modelId + ':remote-' + input.modelId,
       ...(input.tools && {
         tools: {
           mode: 'all',
@@ -759,7 +758,7 @@ async function launch(
           typeof (command.receipt as { runId?: string } | null)?.runId === 'string',
         deadline,
       );
-      const receipt = command.receipt as { runId: string; businessCommandId?: string };
+      const receipt = command.receipt as { runId: string };
       await until(
         () => handle.client.getRun(receipt.runId),
         (run) => !run.isActive,
@@ -769,7 +768,7 @@ async function launch(
       // observer load in the very lifecycle this fixture is trying to verify.
       const view = await handle.client.getView('session');
       const commandRun = view.runs.find((run) => run.id === receipt.runId)!;
-      expect(commandRun.originCommandId).toBe(receipt.businessCommandId ?? commandId);
+      expect(commandRun.originCommandId).toBe(commandId);
       return { ...view, commandRun };
     },
   };
@@ -1519,7 +1518,6 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
             models: { 'same-name': {} },
           },
         },
-        agent: { model: 'local:same-name' },
       }),
     );
     child = await launch(f);
@@ -1654,6 +1652,19 @@ test('ordinary paired host reads an external user-file reference through the uni
       trusted: true,
       ifRevision: trust.revision,
     });
+    const mode = await client.getPermissionMode('session', { storeId });
+    expect(
+      (
+        await client.setPermissionMode('session', {
+          expectedStoreId: storeId,
+          commandId: 'require-external-read-approval',
+          mode: 'accept_edits',
+          makeDefault: false,
+          ifRevision: mode.revision,
+          ifDefaultRevision: mode.defaultRevision,
+        })
+      ).state,
+    ).toBe('applied');
     await child.run('read-external', routeId('local', 'remote-local'));
     await approveFileRead(client, storeId);
     const view = await child.finished('read-external');
@@ -1681,6 +1692,7 @@ test('ordinary paired host reads an external user-file reference through the uni
     const executions = await reader.listExecutions('session');
     const read = executions.find((row) => row.definitionId === 'files.read')!;
     expect(read.status).toBe('succeeded');
+    expect(read.authorization?.human?.interactionId).toBeTruthy();
     expect(read.input).toEqual({ path });
     expect(read.result).toMatchObject({ outcome: 'succeeded' });
     expect(JSON.parse(String((read.result as { content: string }).content))).toMatchObject({

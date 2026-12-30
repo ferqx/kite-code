@@ -146,7 +146,6 @@ export function NativeWebSearchSettings({
         next === 'auto'
           ? { mode: 'auto', providers: [] }
           : { mode: 'provider', providerId: next, providers: [] },
-        [],
       );
       if (token !== epoch.current) return;
       setFacts(updated);

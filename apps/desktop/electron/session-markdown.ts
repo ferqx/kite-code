@@ -29,7 +29,6 @@ function isDialogue(message: Message) {
     !message.compression &&
     !message.agentMessage &&
     !message.agentResult &&
-    !message.humanInput?.duplicateOfMessageId &&
     message.inputKind !== 'interaction.answer' &&
     message.inputKind !== 'result.include'
   );

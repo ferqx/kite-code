@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
-import { recordHumanCommandRejection } from './human-work-control';
 import type { SqliteOperations } from './operations';
 
 // Command.seq remains immutable provenance. Only pending prompt slots may be permuted.
 export const pendingInputPredicate =
-  "kind IN ('input.steer','input.follow_up','result.include') AND status='accepted' AND cancelled=0 AND COALESCE(json_extract(receipt_json,'$.outcome'),'') NOT IN('human_input_pending','human_input_queued','human_input_unresolved')";
+  "kind IN ('input.steer','input.follow_up','result.include') AND status='accepted' AND cancelled=0";
 export const pendingOrder = 'COALESCE(pending_order,seq)';
 /** Shared by the live stream observer and the final publication transaction. */
 export const steeredRunPredicate = `r.is_active=1 AND r.cancel_requested=0
@@ -197,7 +196,6 @@ export function mutatePendingInputQueue(
         canonicalJson({ outcome: 'withdrawn_before_apply', withdrawCommandId: input.commandId }),
         input.targetCommandId,
       );
-      recordHumanCommandRejection(db, target, 'withdrawn_before_apply', false);
       db.insertCommand(input, request, digest, 'applied', {
         outcome: 'input_withdrawn',
         targetCommandId: input.targetCommandId,

@@ -203,7 +203,7 @@ const provider = Bun.serve({
 realFs.writeFileSync(
   join(profile.profilePath, 'config.jsonc'),
   JSON.stringify({
-    agent: { model: 'local:local', tools: { mode: 'selected', include: ['skills.load'] } },
+    agent: { tools: { mode: 'selected', include: ['skills.load'] } },
     providers: {
       local: {
         type: 'openai-compatible',
@@ -224,6 +224,9 @@ if (mode === 'manual' || mode === 'ordinary' || mode === 'late')
     }),
     { mode: 0o600 },
   );
+const { routeId } = (await load(
+  'apps/service/src/user-configuration.ts',
+)) as typeof import('../../src/user-configuration');
 const { createDefaultProcessConfiguration } = (await load(
   'apps/service/src/configuration.ts',
 )) as typeof import('../../src/configuration');
@@ -352,6 +355,7 @@ try {
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('local', 'local'),
       content: input,
       ...(mode === 'prep' ? { selectedSkills: ['original'] } : {}),
     });

@@ -354,13 +354,12 @@ export function createPlanTools(
           });
           if (recovering) {
             const saved = object(pending.file) as unknown as PlanFile;
-            const legacyPath = `${described.path.slice(0, described.path.lastIndexOf('/') + 1)}plan.md`;
             if (
               pending.digest !== hash ||
               pending.key !== key ||
               saved.hash !== described.hash ||
               saved.size !== described.size ||
-              (saved.path !== described.path && saved.path !== legacyPath)
+              saved.path !== described.path
             )
               throw new Error('plan_file_recovery_required');
             file = saved;

@@ -68,13 +68,13 @@ function desktopManifest(
   };
 }
 
-test('Windows embedded runtime retains verification of the previous desktop layout', () => {
+test('Windows embedded runtime rejects the previous desktop layout', () => {
   const manifest = desktopManifest(
     { platform: 'win32', arch: 'x64' },
     windowsDesktopRuntimeEntries,
   );
   const previousService = 'node_modules/@kite-ai/service/main.js';
-  expect(
+  expect(() =>
     parseTerminalBundleManifest(
       {
         ...manifest,
@@ -85,8 +85,8 @@ test('Windows embedded runtime retains verification of the previous desktop layo
         })),
       },
       true,
-    ).entries.service,
-  ).toBe(previousService);
+    ),
+  ).toThrow('terminal_manifest_invalid');
 });
 
 test.each([

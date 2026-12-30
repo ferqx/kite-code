@@ -12,9 +12,10 @@ import {
 export const trajectoryRequestTabs = ['overview', 'options', 'usage', 'timing'] as const;
 export type TrajectoryRequestTab = (typeof trajectoryRequestTabs)[number];
 export function normalizeTrajectoryRequestTab(value?: string | null): TrajectoryRequestTab {
-  return trajectoryRequestTabs.includes(value as TrajectoryRequestTab)
-    ? (value as TrajectoryRequestTab)
-    : 'overview';
+  if (value == null) return 'overview';
+  if (!trajectoryRequestTabs.includes(value as TrajectoryRequestTab))
+    throw Error('trajectory_tab_unsupported');
+  return value as TrajectoryRequestTab;
 }
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)

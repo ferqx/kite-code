@@ -5,8 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   AgentError,
   type AgentRuntime,
+  coveredToolProgress,
   type ModelInputSnapshot,
-  renderedToolProgress,
   type TrustedToolBehavior,
   withOutputCollection,
 } from '@kite-ai/agent';
@@ -22,7 +22,6 @@ import {
   createFileCheckpointing,
   createFileToolBehaviors,
   createImageFileReads,
-  createReinspectImagesTool,
   createScopedFileCheckpointing,
   createWorkspaceFiles,
   type EditablePlanFile,
@@ -36,7 +35,6 @@ import {
   withFullAccessFiles,
   withInputFileReads,
   withPlanFileTools,
-  withSessionOutputHistory,
 } from '@kite-ai/agent/files';
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import { currentPlanReference } from '@kite-ai/agent/planning';
@@ -69,7 +67,7 @@ function reportBoundaryConflict(): never {
   );
 }
 function isReport(command: Readonly<CommandRecord>): boolean {
-  return command.kind === 'job.report' || command.kind === 'job.report.continue';
+  return command.kind === 'job.report';
 }
 function object(value: Json): Record<string, Json> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -409,11 +407,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
             if (
               !output.output.complete ||
               entry.content !==
-                summaryPrefix +
-                  output.output.content +
-                  (await renderedToolProgress(origin, summary, output.output.content, (id) =>
-                    bound.runtime.getExecution(id),
-                  ))
+                summaryPrefix + output.output.content + coveredToolProgress(origin, summary)
             )
               fail('checkpoint_compression_unverifiable');
             summaryRemoved = true;
@@ -1044,10 +1038,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       return (views[0]?.payload as unknown as EditablePlanFile) ?? null;
     },
   });
-  const outputs = withSessionOutputHistory({
-    profilePath: options.profile.profilePath,
-    extension: { ...extension, tools: planFiles.tools },
-  });
+  const outputs = { ...extension, tools: planFiles.tools };
   const images = createImageFileReads({
     profilePath: options.profile.profilePath,
     scratchRoot: options.scratchRoot,
@@ -1111,72 +1102,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
   });
   const fileScopeDescription =
     'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto allows verified ordinary workspace reads, writes and edits directly. External writes and edits require user authorization. Ordinary external text reads are privately captured first; known missing files can return directly, and existing bytes are released only with user authorization. Request Approval allows workspace operations and requests user approval for ordinary external paths. Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal, protected resource or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
-  const reinspectionScope = async (ctx: ToolContext) => {
-    const runtime = options.runtime(),
-      e = await runtime.getExecution(ctx.executionId);
-    const metadata = await runtime.getMetadata(),
-      cmd = e && (await runtime.getCommand(e.originCommandId));
-    if (
-      !e ||
-      !cmd ||
-      !ctx.runId ||
-      e.runId !== ctx.runId ||
-      e.sessionId !== ctx.sessionId ||
-      cmd.sessionId !== ctx.sessionId ||
-      e.originStoreId !== metadata.storeId ||
-      cmd.originStoreId !== metadata.storeId ||
-      e.kind !== 'tool' ||
-      e.definitionId !== 'files.reinspect_images' ||
-      e.definitionVersion !== '1'
-    )
-      fail('image_source_unverified');
-    // Archive lookup is a companion, not an independently privileged path around tool selection.
-    const decision = object(e.decisionSource);
-    const model =
-      decision?.kind === 'model_decision' && typeof decision.modelExecutionId === 'string'
-        ? await runtime.getExecution(decision.modelExecutionId)
-        : null;
-    const binding = model && object(model.decisionSource);
-    if (
-      model?.kind !== 'model' ||
-      model.status !== 'succeeded' ||
-      model.runId !== ctx.runId ||
-      model.sessionId !== ctx.sessionId ||
-      model.originStoreId !== metadata.storeId ||
-      binding?.kind !== 'model_request' ||
-      binding.requestId !== model.id ||
-      !Array.isArray(binding.toolBindings) ||
-      !['files.view_images', 'files.reinspect_images'].every((id) =>
-        (binding.toolBindings as Json[]).some((t) => {
-          const v = object(t);
-          return v?.id === id && v.version === '1' && v.extensionId === 'builtin.files';
-        }),
-      )
-    )
-      fail('image_source_unverified');
-    return {
-      expectedStoreId: metadata.storeId,
-      subjectId: cmd.subjectId,
-      sessionId: ctx.sessionId,
-      runId: ctx.runId,
-    };
-  };
-  const reinspect = createReinspectImagesTool(
-    async (ctx, locator, ordinals) =>
-      options
-        .runtime()
-        .readSelectedImageMembers(
-          { ...(await reinspectionScope(ctx)), locator, ordinals },
-          ctx.signal,
-        ),
-    async (ctx, beforeSeq) =>
-      options
-        .runtime()
-        .listSelectedImageSources(
-          { ...(await reinspectionScope(ctx)), ...(beforeSeq ? { beforeSeq } : {}) },
-          ctx.signal,
-        ),
-  );
   const fileDescriptions = new Map(extension.tools?.map((tool) => [tool.id, tool.description]));
   const skillFiles =
     options.readSkillFile &&
@@ -1199,7 +1124,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       },
     };
   }
-  const tools = [...(skillFiles?.tools ?? planFiles.tools!), images.tool, reinspect].map((tool) => {
+  const tools = [...(skillFiles?.tools ?? planFiles.tools!), images.tool].map((tool) => {
     const operation = fileDescriptions.get(tool.id);
     if (operation === undefined) return tool;
     return {

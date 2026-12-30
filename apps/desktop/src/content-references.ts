@@ -221,9 +221,9 @@ export function projectReferences(
     used.add(file.id);
     return officeBlock(file.name, s.selection, comment);
   });
-  const legacy = files.filter((f) => f.context && !used.has(f.id));
-  if (!blocks.length && !legacy.length) return content;
+  const direct = files.filter((f) => f.context && !used.has(f.id));
+  if (!blocks.length && !direct.length) return content;
 
-  for (const f of legacy) blocks.push(officeBlock(f.name, f.context?.selection, ''));
+  for (const f of direct) blocks.push(officeBlock(f.name, f.context?.selection, ''));
   return [...(content ? [content] : []), blocks.join('\n')].join('\n\n');
 }

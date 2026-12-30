@@ -86,7 +86,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 技能搜索与加载使用只读能力。旧版对话安装工具及其专用任务授权分支已经移除。技能安装程序通过普通 Shell 和文件权限执行。旧授权标记不能用于新操作。
 
-`createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`；旧单参描述器兼容。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
+`createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
 
 MCP 资源读取和提示词获取的自动审批可携带 [原目录回执](../mcp/model-reference.ts) 中的受限元数据。仅同会话、原已派发且成功的对应目录执行、版本、修订和引用精确匹配时，传递服务器 ID、目录执行 ID、原引用及格式受限的资源 URI 或提示词名。目录数据不可信，不授予权限，实际调用仍核验完整绑定。
 
@@ -146,7 +146,7 @@ Windows Auto 按实际执行器绑定权限。[单进程派发](direct-process.t
 
 AND 合成后若领域解释器未被共同选择，沿独立 generic checker 的合同检查；注册工具原有领域材料限制仍保留，不能因此取得跨调用 `reused_approval` 资格。准确 Auto 父链与历史超时继续按各自原证明核验；新审批模型检查技术失败一律停止，不用风险解释器替代独立 checker。
 
-会话文件不放开整个 Profile。[输入文件适配器](../tools/input-files.ts)仅允许所选消息引用的准确原件读取；[输出适配器](../tools/session-outputs.ts)仅允许当前会话的登记文件或准确输出目录中的 create-only 新文件；[方案适配器](../tools/plan-files.ts)只接受 Planning 当前登记的准确目标。各适配器在原授权与派发链核全部父子 policy leaves、能力定义／版本、原输入及目标 revision，仍保真实工作区信任、取消和 native 身份核验。Plan 模式的草稿写例外仅限可信宿主识别的当前方案目的；普通项目／输出写入不享受例外，文件存在和 Markdown 中的“已批准”也不授执行权。
+[输入文件适配器](../tools/input-files.ts)只允许读取选中消息引用的准确原件。[交付读取](../storage/sqlite/output-collection.ts)按当前会话、主体、交付记录和原引用核验权限。[方案适配器](../tools/plan-files.ts)只接受 Planning 登记的准确目标。各入口仍须核对原权限、能力定义、派发身份、目标版本和取消状态。
 
 [Files 的默认装配](../../../../apps/service/src/file-checkpoint-configuration.ts)只为原生核实的普通工作区 write/edit 在默认 Auto 下返回 `autoReview: 'none'`。通用策略先核准确能力、硬拒绝与信任，Planning 及真实父子或独立策略各自继续核验。Shell 的效果和执行范围不参与这项 Files 免审。原 `write_file`／`edit_file` 对普通外部绝对目标按当前模式授权：请求批准先人批，Auto 先自动审核，有效 Full 直接执行。[外部文件适配器](../tools/full-access-files.ts)将其描述为 external 效果，并在执行时核最终接纳证明的全部权限叶：有效模式授权、Workspace 信任、准确 Tool 能力和本次目标 revision 缺一不可。父子权限／Planning 业务门禁、实际工具集合、Profile／运行资产保护及原生 no-follow、owner、CAS 检查保持；准备后目标绑定变化拒绝，发布后无法确认仍为 unknown，不重放。按当前模式获准且可安全编辑的外部读取返回完整 baseline，其他可读目标继续只读；baseline 不签发写权限，外部文件不纳入 Workspace checkpoint。适配与故障回归见[外部 Files 测试](../../test/isolated/files/full-access-files.test.ts)。
 
@@ -192,6 +192,8 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 自动审核的明确拒绝只拒绝准确目标，不取消原 Command。默认 MCP 直接任务审核在[创建检查前](../storage/sqlite/authorization-check.ts)可阻止原样重复送审。仅匹配同一 Run 最近的已验证拒绝，复核工具和参数、审核器与行为、策略快照与读集、原任务及对话、关联证据。新执行 ID 与原拒绝提示不影响比较。若有中间派发、独立人工要求、材料变化或无法验证，沿用普通审核。拒绝记录不能产生许可，也不伪造第二次模型决定。技术失败不触发此逻辑。[InteractionGate](../execution/interactions.ts)以内部 `AuthorizationCheckRejectedError` 复用 `permission_denied`；[Tool 执行](../execution/index.ts)只有确认 adapter 未调用、派发未提交时才保存可读拒绝原因及未执行事实。人工明确 deny 保存 `approval_denied`，原 call ID 的配对回执交给下一模型。同批其他调用按各自授权继续，仍遵守原有准入顺序。后续调用仍逐项核权限，不得绕过拒绝；同参连续失败不再触发五次硬退出，也不引入自动重试。明确用户取消仍停止，未知效果、原保存失败及恢复禁止重放保持。Action／Job 沿原闭合结果，不改变 MCP 未启动证明。自动拒绝的历史理由见[原分流决定](../../../../.agents/notes/implemented/bug-fix/2026-10-25-automatic-rejection-preserves-authorized-work.md)，当前人工拒绝与停止范围见[单项拒绝与整轮停止](../../../../.agents/notes/implemented/architecture/2026-11-15-tool-denial-and-run-stop-receipts.md)，其他工具结果规则见[工具结果与 Loop](../../../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
 
+原 Auto 审核失效时，若新策略要求人工审批，原自动操作终止，不另发审批卡。新策略允许直接执行时，先按[原目标及控制修订](../storage/sqlite/authorization-check.ts)保存旧审核失效事实，再对同一执行复核。
+
 普通策略硬拒绝与等待人工期间的策略撤销在原回执中保留公开 `reason`。已核实未派发的 Tool 沿原 call ID／Execution Source 向下一模型说明未执行事实和[已知拒因](../tool-failure-causes.ts)，未知原因仅给通用提示，不透传任意原因文本。未启动 Job 与 Action 同样保留原始原因。这里只投影真实 InteractionGate 决定产生的公开拒因，构造同类错误不取得公开资格；adapter 异常仍保留失败／未知边界，不把私有异常 message 当作策略原因或未执行证明。[拒因反馈回归](../../test/isolated/execution/authorization-denial-feedback.test.ts)核真实 Runtime／SQLite 的 Tool、嵌套 Job、Action 和下一原模型请求，以及已派发 adapter 的普通／同类异常不泄露私有正文；[来源回归](../../test/isolated/execution/authorization-denial-origin.test.ts)另核授权前 mutation descriptor 抛出的同类错误不能发布私有 reason。
 
 2026-10-29，macOS／Bun1.4.2 当前工作树，逐文件隔离 runner 验证 [Loop 原结果](../../test/isolated/execution/loop-tool-results.test.ts)、[长任务](../../test/isolated/execution/long-running.test.ts)、[自动审核](../../test/isolated/execution/authorization-check.test.ts)、[并行清理](../../test/isolated/execution/parallel-tools.test.ts)与[顺序准入](../../test/isolated/execution/tool-dispatch-admission.test.ts)：50 项／862 断言通过。真实 Runtime、SQLite 和固定模型核异常／未知／人工拒绝后完整配对与最终解释、明确取消、未开始兄弟零效果及原终态保存失败。该证据不运行付费模型，不替代实际客户端、仍活未知 Job 或跨平台恢复资格。
@@ -200,7 +202,7 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 本模块拥有 Kite 的三策略规则与 Shell 命令分析，公开入口为 `@kite-ai/agent/permissions` 和 `@kite-ai/agent/permissions/shell`。Service 读取可信宿主事实并装配这些工厂；HTTP、客户端和配置正文不产生权限。用户合同归[工具和授权](../../../../docs/handbook/features/tools-and-approvals.md)，本次边界及证据归[实施进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。
 
-[index.ts](index.ts) 的 `createPermissionPolicy` 接收 `readPolicy/describeCapability/readCheckContext?`，按请求批准、自动审核、完全访问返回通用 `PermissionDecision`。当前模式、工作区信任、真实能力、控制 revision 与准确命令身份共同参与摘要。硬拒绝先于模式；旧 raw `ask` 拒绝。import 和工厂创建不读取宿主资源，真正审核、人工决定、原接纳与派发复核继续由 [Execution](../execution/interactions.ts) 与 Store 执行。
+[index.ts](index.ts) 的 `createPermissionPolicy` 接收 `readPolicy/describeCapability`，按请求批准、自动审核、完全访问返回通用 `PermissionDecision`。当前模式、工作区信任、真实能力、控制 revision 与准确命令身份共同参与摘要。硬拒绝先于模式；旧 raw `ask` 拒绝。import 和工厂创建不读取宿主资源，真正审核、人工决定、原接纳与派发复核继续由 [Execution](../execution/interactions.ts) 与 Store 执行。
 
 Service 的[权限装配](../../../../apps/service/src/permission-configuration.ts)集中组合 global、model-only、每 Run 的原策略，在同一实际注册项绑定可信描述器，只向当前能力所属模块读取动态事实；普通权限与 Planning 共用路由，不跨模块拼接描述，也不允许动态事实改写 kind／定义／版本。根装配保留配置解析、资源与唯一 Runtime 绑定，权限模块的 Planning 初始化与读取共享原每轮状态。该入口提供事实，不签发批准或执行范围；三模式、只读角色、Task 两种视图及最终派发证明仍按原边界处理。完整装配与[隔离路由回归](../../../../apps/service/test/isolated/capability-description-routing.test.ts)归[Service owner](../../../../apps/service/README.md#默认装配与业务规则归属)。
 
@@ -310,9 +312,9 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 
 默认 Service 的 Auto 普通工作区 `read_file` 免模型审核；普通外部文本先通过完整硬门禁私有读取，实际缺失直接反馈，存在正文须通过原审核与最终派发才释放。`write_file/edit_file` 和原有特殊文件范围的审核规则保持。Files 通过内部 capability 的 `autoTimeoutScope:stop` 选择已有 `stopOnTimeout` 派发合同；该值参与权限 revision，父子交集保留停止要求。需要审核的调用在批准前不释放正文或执行写入，拒绝、取消或审核超时均丢弃私有快照；统一有界重试及技术失败停止规则见下节；不改变持久化协议或工具版本。具体路径范围与原生基线检查见 [Files owner](../tools/files/README.md)。
 
-### 历史审核兼容
+### 通用审核入口
 
-新执行不构造通用审核请求或重试。保留[旧反馈解析](../execution/authorization-check-feedback.ts)与[回执兼容断言](../../test/isolated/execution/authorization-check-feedback.test.ts)。历史范围不能生成新授权。当前 MCP 决定见[真实传输测试](../../../../apps/service/test/isolated/mcp-configuration.test.ts)。
+Runtime 拒绝旧宿主审核绑定，权限决策中的独立通用审核请求也会在派发前拒绝。危险 Shell 审核使用专用流程。回归覆盖[宿主配置](../../test/isolated/execution/authorization-timeout-validation.test.ts)和[并发请求](../../test/isolated/execution/authorization-check-concurrency.test.ts)。
 
 [Bash 分类器](shell-command-policy.ts)按实际命令位置检查原装 Bash 中字面量的 cmd /c、cmd //c 和 PowerShell -Command。前者识别命令动词及参数，后者复用宿主绑定的 PowerShell 语法检查，只传回危险效果和硬拒绝。文本示例和 -WhatIf 预演不等同于删除。外层仍以原装 Bash 身份执行整条命令，不从内层继承只读资格。动态脚本的全部行为无法通过这项检查确定。[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)
 

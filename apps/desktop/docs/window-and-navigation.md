@@ -138,7 +138,7 @@ Delete 和 Backspace 在文本与属性输入处理之后才响应画布选区�
 
 [Main](../electron/output-preview.ts)只接受当前隔离画布的保存与导出请求。[分体保存按钮](../electron/pptx-save-control.ts)使用公共组件和 13px 图标。可编辑的本机 .pptx 在点击「保存」或按 Ctrl/⌘+S 时通过[本机句柄](../electron/local-file-preview.ts)保存到原路径。下拉「另存为」成功后将本次编辑切换到新文件，取消或失败保留原保存目标。Main 校验暂存文件类型、会话授权、源文件身份、单链接、写权限和内容摘要，替换成功后更新保存基线。检测到外部变更或无法写入原件时保留当前画布并提示，解除原件绑定。没有可写原件且尚未绑定副本时，画布将「保存」和 Ctrl/⌘+S 的请求转为「另存为」，打开[新建副本](../electron/pptx-working-copy.ts)对话框。[交付原件核验](../electron/pptx-delivery-source.ts)只为当前本机主会话解析配对服务提供的已验证路径。工作区内容与归档不同时，只允许当前会话同名最新交付在生产记录核验通过后读取原路径。画布加载该工作区快照，并使用其摘要保存。路径、执行根、文件身份和单链接检查保留，提交前再次核对执行根版本及原件摘要。旧版本不替换为新内容。交付快照仍是不可变的。上传、未核验的交付快照及扩展名不符的文件首次保存另存，当前画布随后绑定副本。Main 在保存时复核授权及归档，更新副本前核对文件身份、单链接和摘要，同目录暂存后替换。顶部导出仅创建新文件。取消、冲突和保存失败保留修改。画布只向父窗口报告是否存在未保存修改，包含原位文字输入。宿主核对隔离帧来源后，在关闭、切换标签及手动切换会话前确认是否放弃。图片缓存跟踪当前页面、剪贴板和撤销重做记录，释放不再使用的字节及对象 URL。插图接近 24 MiB 上限时，优先保留当前内容和剪贴板，按需缩短最早的撤销历史。
 
-已有批注按当前幻灯片部件及页内相对坐标定位，和对象编辑共用撤销与保存。[原生批注](../electron/pptx-comments.ts)按幻灯片关系读取经典和新版批注、作者和新版回复。新增批注沿用当前页或演示文稿的格式，无批注时默认新版。保存时将旧版 Kite 扩展迁移到原生批注，保留其他扩展。删页同步移除所属批注部件。编号按钮只在编辑画布显示，不进入放映画面、缩略图或 Agent 请求。
+已有批注按当前幻灯片部件及页内相对坐标定位，和对象编辑共用撤销与保存。[原生批注](../electron/pptx-comments.ts)按幻灯片关系读取经典和新版批注、作者和新版回复。新增批注沿用当前页或演示文稿的格式，无批注时默认新版。检测到早期 Kite 私有批注扩展时，编辑和更改后的导出返回 `pptx_comments`，保留原文件。删页同步移除所属批注部件。编号按钮只在编辑画布显示，不进入放映画面、缩略图或 Agent 请求。
 
 2026-12-22 Windows x64，基于 c718a1a3e 工作树运行 `bun test apps/desktop/test/isolated/office-preview-security.test.ts apps/desktop/test/isolated/pptx-transform.test.ts`。[窗口夹具](../test/office-preview-security.fixture.ts)核对公共控件、文字与图标尺寸、指针编辑、旋转和对齐、图层、插图、增删与顺序按钮、跨页撤销重做、重名重试、撤销再存和重开。[几何与历史测试](../test/isolated/pptx-transform.test.ts)覆盖控制点、旋转、辅助线、页面顺序和撤销分支。
 
@@ -222,7 +222,7 @@ Excel 网格按设备像素对齐共享边界，绘制和虚拟测量使用相�
 
 ### 子 Agent 文件归属与父会话呈现
 
-[Main 产物来源](../electron/output-sources.ts)从原授权后台目录核实 carrier、父 Run、child Session／Run 与根关系，将子 Agent 明确导出的 Shell 文件投影到原父轮末尾和会话「输出」栏；[子详情](../src/native-child-detail.tsx)显示相同历史产物。仍以原 child `OutputFileTarget` 查询、预览和另存，不复制为父产物，不扫描 Workspace，不根据结果邮件接收时间、同名或最新 child 工作猜归属。相同 child 的后继工作分别关联原父轮；历史多层来源仅在完整原 Run 链可证时投影。单来源查询与分页保留原 Service 合同，既有串行修订规则不扩展为跨 Session 去重。
+[Main 产物来源](../electron/output-sources.ts)从原授权后台目录核实 carrier、父 Run、child Session／Run 与根关系，将子 Agent 明确导出的 Shell 文件投影到原父轮末尾和会话「输出」栏；[子详情](../src/native-child-detail.tsx)显示相同历史产物。仍以原 child `OutputFileTarget` 查询、预览和另存，不复制为父产物，不扫描 Workspace，不根据结果邮件接收时间、同名或最新 child 工作猜归属。相同 child 的后继工作分别关联原父轮；多层来源明确拒绝，父栏只接纳当前根的直属子任务。单来源查询与分页保留原 Service 合同，既有串行修订规则不扩展为跨 Session 去重。
 
 [Native 调用者](../electron/native-caller.ts)和 [IPC](../electron/native-ipc.ts)使用准确父选中代次、Store、主体、原 child 来源及不可变 target 的读取准入。来源目录只读且有界，同 scope 倒序响应不能覆盖新目录。目录或单来源文件页读取失败时，在当前准入与来源修订仍有效的范围内保留已核实的列表，后台按有界退避重读。会话中的文件卡展示交付文件及对应操作。环境信息的「输出」栏只显示文件链接和分页。另存或添加待修改附件失败时，使用现有 Toast 反馈。
 

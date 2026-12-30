@@ -628,12 +628,7 @@ export function continuationBinding(configuration: Json, modelId: string): strin
     /^[a-f0-9]{64}$/.test(digest)
   )
     return canonicalJson(['effective', digest, model]);
-  if (digest !== undefined) return;
-  return canonicalJson([
-    'legacy',
-    frozenTokenModelBinding(configuration, modelId) ?? null,
-    model ?? configuration,
-  ]);
+  return undefined;
 }
 
 export function frozenModelInputLimit(configuration: unknown, modelId?: string) {

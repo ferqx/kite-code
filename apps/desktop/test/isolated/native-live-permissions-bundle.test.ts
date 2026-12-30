@@ -59,6 +59,8 @@ test.skipIf(process.platform !== 'darwin')(
     let completed = false;
     let calls = 0;
     let reviews = 0;
+    const reviewTargets = new Set<string>();
+    const finishReviews = Promise.withResolvers<void>();
     let childReports = 0;
     let providerFailure: string | undefined;
     const requests: { actor: string; tools: number; tool?: string }[] = [];
@@ -153,6 +155,10 @@ test.skipIf(process.platform !== 'darwin')(
           try {
             const url = new URL(request.url);
             if (url.pathname === '/facts') return Response.json(facts());
+            if (url.pathname === '/release-reviews') {
+              finishReviews.resolve();
+              return new Response('released');
+            }
             if (url.pathname === '/release') {
               for (const role of ['main', 'child'])
                 writeFileSync(join(workspace, `${role}.release`), 'release\n');
@@ -186,7 +192,7 @@ test.skipIf(process.platform !== 'darwin')(
               if (message.role !== 'user' || typeof message.content !== 'string') return [];
               try {
                 const value = fixtureReviewRequest(message.content);
-                return value?.purpose === 'authorization_check' ? [value] : [];
+                return value?.purpose === 'tool_action' ? [value] : [];
               } catch {
                 return [];
               }
@@ -230,12 +236,26 @@ test.skipIf(process.platform !== 'darwin')(
               assert.equal(review.length, 1);
               assert.deepEqual(body.tools ?? [], []);
               assert.equal(review[0].target.definitionId, 'files.write');
+              assert.equal(review[0].domain, 'files');
+              assert.equal(review[0].operation, 'write');
+              assert.equal(review[0].observations.outside, true);
+              const path = review[0].observations.path;
+              assert.ok([mainEffectPath, childEffectPath].includes(path));
+              assert.ok(!reviewTargets.has(path));
+              reviewTargets.add(path);
               reviews++;
               requests.push({ actor: 'review', tools: 0 });
+              // Keep both exact reviews pending until the independent caller changes
+              // the policy. Neither review can authorize a write under the new mode.
+              await finishReviews.promise;
               delta = {
                 content: JSON.stringify({
-                  decision: 'ask_user',
-                  reason: 'This exact external file write requires a human decision.',
+                  risk: 'medium',
+                  authorization: 'high',
+                  scopeMatch: 'matched',
+                  prohibited: false,
+                  reason: 'The exact external file was requested.',
+                  recommendation: 'Inspect the selected file.',
                 }),
               };
             } else {
@@ -405,7 +425,8 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.electronExitCode).toBe(0);
       expect(report.rendererVisibleModeSynchronized).toBe(true);
       expect(report.answerPosts).toBe(0);
-      expect(report.reviews).toBe(0);
+      expect(report.reviews).toBe(2);
+      expect([...reviewTargets].sort()).toEqual([mainEffectPath, childEffectPath].sort());
       expect(report.childCount).toBe(1);
       expect(childReports).toBe(1);
       expect(report.queueWindowVerified).toBe(true);
@@ -485,6 +506,7 @@ test.skipIf(process.platform !== 'darwin')(
         JSON.stringify({ stage: 'live_permissions_electron_passed', evidence, calls, reviews }),
       );
     } finally {
+      finishReviews.resolve();
       writeFileSync(join(workspace, 'queue.release'), 'release\n');
       for (const role of ['main', 'child'])
         writeFileSync(join(workspace, `${role}.release`), 'release\n');

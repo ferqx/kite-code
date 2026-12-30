@@ -272,11 +272,14 @@ test.skipIf(process.platform !== 'darwin')(
         await store.close();
       }
       const config = JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: control.url.href },
-        ],
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
+            baseURL: control.url.href,
+            models: { fixed: {} },
+          },
+        },
+        agent: { tools: { mode: 'selected', include: [] } },
       });
       writeFileSync(join(profile.profilePath, 'config.jsonc'), config, { mode: 0o600 });
       const backup: ProfileBackup = (

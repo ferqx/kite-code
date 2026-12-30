@@ -164,7 +164,7 @@ test.skipIf(process.platform !== 'darwin')(
               models: { fixture: {} },
             },
           },
-          agent: { model: 'lab:fixture', tools: { mode: 'selected', include: ['files.read'] } },
+          agent: { tools: { mode: 'selected', include: ['files.read'] } },
         }),
       );
       const repository = resolve(import.meta.dir, '../../../..');

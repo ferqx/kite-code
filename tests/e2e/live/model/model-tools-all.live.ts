@@ -212,9 +212,9 @@ try {
       rpc.push(method);
       let result: unknown;
       switch (body.method) {
-        case 'initialize':
+        case 'server/discover':
           result = {
-            protocolVersion: '2024-11-05',
+            supportedVersions: ['2026-07-28'],
             serverInfo: { name: 'synthetic-tools', version: '1' },
             capabilities: { tools: {}, resources: {}, prompts: {} },
           };
@@ -288,7 +288,11 @@ try {
             error: { code: -32601, message: 'Method not found' },
           });
       }
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   cleanup.push({ name: 'mcp_server', close: () => remote.stop(true) });

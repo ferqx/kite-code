@@ -646,7 +646,7 @@ export function sessionSwitchBridge(
               observationId: view,
               canWrite: false,
               errors: [],
-              defaultModelId: 'model-a',
+
               ...(request.method === 'input.models.read'
                 ? {
                     selectedModelId: options.unselectedModel

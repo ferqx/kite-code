@@ -104,7 +104,6 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
     },
   });
   const config = {
-    agent: { model: 'test:parent' },
     providers: {
       test: {
         type: 'openai-compatible',
@@ -369,11 +368,11 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
       },
     });
     const fresh = await f.runtime.waitForCommand('fresh-followup');
-    const freshReceipt = fresh.receipt as { businessCommandId?: string; runId: string };
+    const freshReceipt = fresh.receipt as { runId: string };
     expect(fresh.status).toBe('applied');
     const second = (await f.store.getRun(freshReceipt.runId))!;
     expect(second).toMatchObject({
-      originCommandId: freshReceipt.businessCommandId ?? fresh.id,
+      originCommandId: fresh.id,
       rootWorkCommandId: fresh.id,
       status: 'completed',
     });
@@ -382,7 +381,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
         (execution) => execution.kind === 'model' && execution.runId === second.id,
       ),
     ).toMatchObject({
-      originCommandId: freshReceipt.businessCommandId ?? fresh.id,
+      originCommandId: fresh.id,
       rootWorkCommandId: fresh.id,
     });
     expect(readSkillSelection(second.configuration)).toEqual({
@@ -400,11 +399,11 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
       },
     });
     const omitted = await f.runtime.waitForCommand('omitted-followup');
-    const omittedReceipt = omitted.receipt as { businessCommandId?: string; runId: string };
+    const omittedReceipt = omitted.receipt as { runId: string };
     expect(omitted.status).toBe('applied');
     const third = (await f.store.getRun(omittedReceipt.runId))!;
     expect(third).toMatchObject({
-      originCommandId: omittedReceipt.businessCommandId ?? omitted.id,
+      originCommandId: omitted.id,
       rootWorkCommandId: omitted.id,
       status: 'completed',
     });
@@ -413,7 +412,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
         (execution) => execution.kind === 'model' && execution.runId === third.id,
       ),
     ).toMatchObject({
-      originCommandId: omittedReceipt.businessCommandId ?? omitted.id,
+      originCommandId: omitted.id,
       rootWorkCommandId: omitted.id,
     });
     expect(readSkillSelection(third.configuration)).toEqual({
@@ -1106,7 +1105,6 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
         JSON.stringify({
           ...f.config,
           agent: {
-            ...f.config.agent,
             skills: { mode: 'all', exclude: enabled ? [] : [builtin, personalId] },
           },
         }),
@@ -1230,7 +1228,7 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
       f.configPath,
       JSON.stringify({
         ...f.config,
-        agent: { ...f.config.agent, skills: { mode: 'all', exclude: ['user-skill.calendar'] } },
+        agent: { skills: { mode: 'all', exclude: ['user-skill.calendar'] } },
       }),
     );
     expect((await search({ query: 'calendar' })).items).toEqual([]);

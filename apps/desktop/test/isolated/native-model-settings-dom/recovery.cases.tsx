@@ -97,7 +97,7 @@ export function registerRecoveryTests() {
       );
       expect(f.toggle('c').disabled).toBe(false);
       expect(f.toggle('c').closest('label')).toBe(row);
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
+
       expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       expect(f.button('刷新配置').disabled).toBe(false);
       expect(f.toggle('c').disabled).toBe(false);
@@ -111,7 +111,7 @@ export function registerRecoveryTests() {
 
   test('a disabled route in legacy settings remains a normal row and can be enabled again without silently choosing another route', async () => {
     const f = fixture(async (input) =>
-      input.method === 'settings.models.read' ? { ...facts, defaultModelId: 'c' } : null,
+      input.method === 'settings.models.read' ? { ...facts } : null,
     );
     try {
       await f.render();
@@ -128,7 +128,6 @@ export function registerRecoveryTests() {
           enabled: true,
         },
       ]);
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -138,7 +137,6 @@ export function registerRecoveryTests() {
     const duplicates = {
       ...facts,
       models: ['first', 'second'].map((id) => ({ ...facts.models[0]!, id, model: 'same-name' })),
-      defaultModelId: 'first',
     };
     const f = fixture(async (input) =>
       input.method === 'settings.models.read' ? duplicates : null,
@@ -149,7 +147,6 @@ export function registerRecoveryTests() {
       expect(f.element.textContent).toContain('same-name · first');
       expect(f.element.textContent).toContain('same-name · second');
       expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -229,7 +226,7 @@ export function registerRecoveryTests() {
       await act(async () =>
         lateRead.resolve({
           ...facts,
-          defaultModelId: 'stale-new-view',
+
           models: [{ ...facts.models[0]!, model: 'stale-new-view' }],
         }),
       );
@@ -273,13 +270,7 @@ export function registerRecoveryTests() {
           .filter((input) => input.method === 'settings.models.read')
           .map((input) => input.scope),
       ).toEqual(['user', 'user', 'user']);
-      expect(
-        f.calls.filter(
-          (input) =>
-            input.method === 'settings.models.default' ||
-            input.method === 'settings.models.enabled',
-        ),
-      ).toHaveLength(0);
+      expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -291,7 +282,7 @@ export function registerRecoveryTests() {
       if (input.method !== 'settings.models.read') return null;
       if (++reads === 1) throw Error('configuration_unavailable');
       return reads === 2
-        ? { ...facts, defaultModelId: null, models: [] }
+        ? { ...facts, models: [] }
         : { ...facts, canWrite: false, errors: ['configuration_invalid'] };
     });
     try {

@@ -82,6 +82,28 @@ export interface ServiceOptions {
 export function publicCommand(
   command: NonNullable<Awaited<ReturnType<AgentRuntime['getCommand']>>>,
 ) {
+  const inputReceipt = command.receipt;
+  if (
+    [
+      'human.input',
+      'human.input.decision',
+      'job.report.continue',
+      'job.report.qualification',
+    ].includes(command.kind) ||
+    (['run.start', 'input.steer', 'input.follow_up'].includes(command.kind) &&
+      inputReceipt &&
+      typeof inputReceipt === 'object' &&
+      !Array.isArray(inputReceipt) &&
+      (String(inputReceipt.outcome).startsWith('human_input_') ||
+        [
+          'inputCommandId',
+          'humanInputCommandId',
+          'decisionCommandId',
+          'businessCommandId',
+          'continuationRunId',
+        ].some((key) => Object.hasOwn(inputReceipt, key))))
+  )
+    throw new HttpFailure('input_processing_removed', 400);
   if (
     (command.kind === 'input.steer' || command.kind === 'run.resume') &&
     command.receipt &&

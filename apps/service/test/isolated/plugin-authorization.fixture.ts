@@ -105,7 +105,12 @@ const remote = Bun.serve({
         return Response.json({
           jsonrpc: '2.0',
           id,
-          result: { content: [{ type: 'text', text: 'profile-tool-result' }] },
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            content: [{ type: 'text', text: 'profile-tool-result' }],
+          },
         });
       if (catalogue === 'modern' || catalogue === 'skillsOnly') {
         assert.equal(request.headers.get('mcp-protocol-version'), '2026-07-28');
@@ -148,6 +153,9 @@ const remote = Bun.serve({
           jsonrpc: '2.0',
           id,
           result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
             tools:
               catalogue === 'empty'
                 ? []
@@ -169,17 +177,13 @@ const remote = Bun.serve({
         });
       }
       if (id === undefined) return new Response(null, { status: 202 });
-      if (method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32601, message: 'not available' },
-        });
       const result =
-        method === 'initialize'
+        method === 'server/discover'
           ? {
-              protocolVersion: '2025-11-25',
-              serverInfo: { name: 'test', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {} },
             }
           : method === 'tools/list'
@@ -189,7 +193,11 @@ const remote = Bun.serve({
                 ],
               }
             : {};
-      return Response.json({ jsonrpc: '2.0', id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     }
     if (path === '/dcr') {
       const data = (await request.json()) as Record<string, unknown>;
@@ -302,7 +310,6 @@ const configPath = join(profile.profilePath, 'config.jsonc');
 writeFileSync(
   configPath,
   JSON.stringify({
-    agent: { model: 'local:local' },
     providers: {
       local: {
         type: 'openai-compatible',
@@ -660,13 +667,13 @@ try {
   assert.equal((await store.listExecutions('untrusted')).length, 0);
   assert.ok(calls.slice(afterPublicRead).includes('/mcp'));
   // Explicit preview can read the signed-in account in an untrusted workspace without publishing a connection.
-  const handshake = ['server/discover', 'initialize', 'notifications/initialized', 'tools/list'];
+  const handshake = ['server/discover', 'tools/list'];
   catalogue = 'paged';
   for (const app of [feishu, github]) {
     const start = wire.length;
     const result = await request('tools', app);
     assert.ok(result?.kind === 'tools');
-    assert.equal(result.protocol, '2025-11-25');
+    assert.equal(result.protocol, '2026-07-28');
     assert.deepEqual(result.tools, [
       { name: 'remote_search', description: 'Read an item', access: 'read' },
       { name: 'remote_update', description: 'Update an item', access: 'write' },
@@ -828,13 +835,13 @@ try {
     await connections.invalidate(feishu.serverId);
     assert.equal(await ready('beta', feishu), false);
     assert.equal(await ready('beta', github), true);
-    const baseline = wire.filter((m) => m === 'initialize').length;
+    const baseline = wire.filter((m) => m === 'server/discover').length;
     const [a, b] = await Promise.all([
       connections.selected(expectedStoreId, [feishu.serverId]),
       connections.selected(expectedStoreId, [feishu.serverId]),
     ]);
     assert.ok(a[0] && a[0] === b[0]);
-    assert.equal(wire.filter((m) => m === 'initialize').length, baseline + 1);
+    assert.equal(wire.filter((m) => m === 'server/discover').length, baseline + 1);
     await connections.invalidate(feishu.serverId);
   } finally {
     await lifecycle.close();

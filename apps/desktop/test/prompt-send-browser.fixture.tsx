@@ -212,6 +212,11 @@ const histories = new Map<string, Message[]>(
     ['b', []],
   ],
 );
+// The directory and active session describe the same history. A draft-only
+// session has no saved messages, so its first available sequence is 1.
+function nextSeq(sessionId: string) {
+  return String(BigInt(histories.get(sessionId)?.at(-1)?.seq ?? '0') + 1n);
+}
 const forkOrigins = new Map(persisted?.forkOrigins);
 const forkModels = new Map(persisted?.forkModels);
 const runs = new Map<string, Run[]>(
@@ -683,7 +688,6 @@ const bridge: NativeBridge = {
         gitBashAvailable: false,
         powerShellAvailable: true,
         powerShellVersion: null,
-        powerShell7Version: null,
       };
     if (withReferences && request.method === 'input.references.resolve') {
       const available = new Set(referenceEntries.map(({ kind, id }) => `${kind}:${id}`));
@@ -954,6 +958,14 @@ const bridge: NativeBridge = {
     }
     if (request.method === 'background.open') return null;
     let result = await transport.bridge.request(request);
+    if (request.method === 'directory' && result && 'sessions' in result)
+      result = {
+        ...result,
+        sessions: result.sessions.map((session) => ({
+          ...session,
+          nextSeq: nextSeq(session.id),
+        })),
+      };
     if (
       emptyPluginProfile &&
       request.method === 'directory' &&
@@ -1148,9 +1160,7 @@ const bridge: NativeBridge = {
             ...result.selection.session,
             ...(withMessageEdit && id === 'a' && { contextSelectionId: messageEditSelectionId }),
             ...(withPlanning && { contextSelectionId: `plan-context-${id}` }),
-            nextSeq: String(
-              (histories.get(id)!.at(-1)?.seq ? Number(histories.get(id)!.at(-1)!.seq) : 0) + 1,
-            ),
+            nextSeq: nextSeq(id),
           },
         },
       } satisfies NativeState;
@@ -1614,10 +1624,7 @@ const control = {
       content: pending.intent.content,
       files: 'files' in pending.intent ? pending.intent.files : undefined,
       createdAt: Date.now(),
-      humanInput: {
-        inputCommandId: `business-${sequence}`,
-        publicCommandId: pending.intent.commandId,
-      },
+      originCommandId: pending.intent.commandId,
     };
     histories.get(id)!.push(message);
     if (historyIsolation) {

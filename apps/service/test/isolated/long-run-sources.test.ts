@@ -9,6 +9,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService, type PairedServiceChild } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 type ProviderBody = {
@@ -119,7 +120,7 @@ test(
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          agent: { model: 'local:fixed', tools: { mode: 'selected', include: ['files.read'] } },
+          agent: { tools: { mode: 'selected', include: ['files.read'] } },
           providers: {
             local: {
               type: 'openai-compatible',
@@ -196,6 +197,7 @@ test(
         expectedStoreId: storeId,
         commandId: 'work',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: 'Read 257 original instruction lines, then report completion once.',
       });
       const command = await until(

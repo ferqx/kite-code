@@ -64,18 +64,10 @@ function client() {
 function fixture() {
   const db = new Database(':memory:');
   const data = memoryPrivateData();
+  for (const schema of pendingAttachmentSchemas) db.exec(schema);
   data.attachments = createPendingAttachments(
     () => db as unknown as DatabaseSync,
     (fn) => db.transaction(fn)(),
-    () => {
-      if (
-        Number((db.query('PRAGMA user_version').get() as { user_version: number }).user_version) <
-        13
-      ) {
-        for (const schema of pendingAttachmentSchemas) db.exec(schema);
-        db.exec('PRAGMA user_version=13');
-      }
-    },
   );
   const port = client(),
     caller = new NativeCaller(port, () => {}, data);

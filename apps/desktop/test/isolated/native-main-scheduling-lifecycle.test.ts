@@ -233,8 +233,8 @@ test('Main grant identity survives a real same-selection Caller refresh while re
       host.request({
         op: 'commitGrant',
         requestId,
-        interactionId: 'question',
-        decisionRevision: '1',
+        executionId: 'tool',
+        authorizationDigest: 'a'.repeat(64),
       }) as Promise<{ state: string }>;
     const change = (cursor: string) => {
       snapshotCursor = cursor;

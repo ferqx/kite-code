@@ -8,7 +8,7 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createPermissionPolicy } from '@kite-ai/agent/permissions';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { readSessionLogs } from '@kite-ai/agent/storage';
-import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { createBrowserClient } from '@kite-ai/client/browser';
 import { startDevelopmentWeb } from '../../src/development-web';
@@ -34,32 +34,11 @@ for (const scenario of ['approved', 'denied'] as const)
       ]),
       [finish],
     ]);
-    const reviewer: ModelAdapter = {
-      async *stream() {
-        reviewCalls++;
-        await Bun.sleep(150);
-        yield {
-          type: 'text_delta',
-          text: JSON.stringify({
-            decision: 'approve_once',
-            reason: 'Exact harmless fixture operation.',
-          }),
-        };
-        yield finish;
-      },
-    };
     const runtime = createRuntime({
       store,
       artifacts: createArtifactStore({ profile, store }),
       model,
       modelId: 'fixed',
-      authorizationCheck: {
-        id: 'checker',
-        version: '1',
-        modelId: 'reviewer',
-        model: reviewer,
-        timeoutMs: scenario === 'denied' ? 40 : 1000,
-      },
       permissions: createPermissionPolicy({
         readPolicy: () => ({
           mode: 'auto',

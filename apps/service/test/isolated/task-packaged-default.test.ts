@@ -2,8 +2,9 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import {
   privateDirectory,
   removeTemporaryDirectory,
@@ -41,14 +42,8 @@ test('source-free default collaboration delivers the full child result and wakes
   privateDirectory(buildRoot);
   mkdirSync(workspace);
   mkdirSync(home);
-  const { buildTerminalBundle, verifyTerminalBundle } = await import(
-    '../../../../scripts/release/terminal-bundle'
-  );
-  const built = await buildTerminalBundle({
-    destination: join(buildRoot, 'bundle'),
-    repositoryRoot: resolve(import.meta.dir, '../../../..'),
-    bunExecutable: process.execPath,
-  });
+  const { verifyTerminalBundle } = await import('../../../../scripts/release/terminal-bundle');
+  const built = await testTerminalBundle(buildRoot, join(buildRoot, 'bundle'));
   expect(verifyTerminalBundle(built.root).digest).toBe(built.digest);
   for (const path of [
     built.manifest.entries.service,
@@ -169,7 +164,6 @@ test('source-free default collaboration delivers the full child result and wakes
   writeFileSync(
     ownedUserConfiguration(home).path,
     JSON.stringify({
-      agent: { model: 'local:fixed' },
       providers: {
         local: {
           type: 'openai-compatible',
@@ -262,6 +256,7 @@ test('source-free default collaboration delivers the full child result and wakes
       ).toBe('applied');
       await client.startRun(sessionId, {
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         expectedStoreId,
         commandId: work,
         content: `PACKAGED_PARENT_${scenario}`,

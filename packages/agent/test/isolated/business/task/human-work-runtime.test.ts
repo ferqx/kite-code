@@ -42,25 +42,8 @@ async function fixture(
   const expectedStoreId = (await store.getMetadata()).storeId;
   const scope = { expectedStoreId, sessionId: 'root', subjectId: 'owner' };
   const requests: ModelRequest[] = [];
-  const runtimeStore = new Proxy(store, {
-    get(target, key) {
-      if (
-        [
-          'registerHumanCommand',
-          'registerHumanInput',
-          'decideHumanInput',
-          'beginHumanInputProcessing',
-        ].includes(String(key))
-      )
-        return () => {
-          throw Error(`retired_input_interpreter_called:${String(key)}`);
-        };
-      const value = Reflect.get(target, key);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
   const runtime = createRuntime({
-    store: runtimeStore,
+    store,
     artifacts: createArtifactStore({ profile, store }),
     modelId: 'ordinary',
     modelConcurrency: 4,
@@ -404,44 +387,20 @@ test('a late child result enters the active conversation Run with its original p
   }
 });
 
-test('historical unresolved attribution does not block a new ordinary input or replay its interpreter', async () => {
+test('the Store cannot register an input interpreter or continue an old attribution', async () => {
   const f = await fixture(async function* () {
-    yield { type: 'text_delta', text: 'Ordinary answer' };
     yield finish;
   });
   try {
-    await f.start('A', 'Original A');
-    await f.runtime.waitForCommand('A', { timeoutMs: 5000 });
-    const view = await f.store.getView('root');
-    const raw = await f.store.registerHumanInput({
-      ...f.scope,
-      commandId: 'legacy-input',
-      content: 'unclear old input',
-      observedRunId: view.runs[0]!.id,
-      contextSelectionId: view.session.contextSelectionId,
-      candidateWorkCommandIds: ['A'],
-    });
-    const pending = await f.store.beginHumanInputProcessing({
-      ...f.scope,
-      inputCommandId: raw.id,
-      inputDigest: raw.requestDigest,
-    });
-    const historical = await f.store.getCommand(raw.id);
-    await f.follow('new', 'Check "search" now');
-    await f.runtime.waitForCommand('new', { timeoutMs: 5000 });
-    expect(f.requests).toHaveLength(2);
-    expect((await f.store.getCommand(pending.id))?.receipt).toMatchObject({
-      reason: 'input_processing_removed',
-    });
-    expect(await f.store.getCommand(raw.id)).toEqual(historical);
-    expect(f.db.query("SELECT id FROM command WHERE kind='human.input'").all()).toHaveLength(1);
-    expect(f.db.query("SELECT id FROM command WHERE kind='human.input.decision'").all()).toEqual(
-      [],
-    );
-    expect((await f.store.getView('root')).runs.map((r) => r.originCommandId)).toEqual([
-      'A',
-      'new',
-    ]);
+    for (const method of [
+      'registerHumanCommand',
+      'registerHumanInput',
+      'decideHumanInput',
+      'beginHumanInputProcessing',
+    ])
+      expect(f.store).not.toHaveProperty(method);
+    f.noInterpretation();
+    expect(f.requests).toHaveLength(0);
   } finally {
     await f.close();
   }

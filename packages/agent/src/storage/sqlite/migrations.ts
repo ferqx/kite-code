@@ -9,15 +9,14 @@ export type SchemaVersion = {
   checksum: string;
   migrations: { id: string; checksum: string; sql: string }[];
 };
-const cache = new Map<string, SchemaVersion[]>();
-/** Closed, explicitly supported reviewed schema versions; no arbitrary migration discovery. */
-export function supportedSchemas(
+const cache = new Map<string, SchemaVersion>();
+/** Only the complete reviewed schema is accepted by a Store. */
+export function currentSchema(
   baseline = new URL('../migrations/0001-baseline.sql', import.meta.url),
-): SchemaVersion[] {
+): SchemaVersion {
   const cached = cache.get(baseline.href);
   if (cached) return cached;
   const db = new Database(':memory:');
-  const result: SchemaVersion[] = [];
   const migrations: SchemaVersion['migrations'] = [];
   try {
     for (const id of [
@@ -53,17 +52,14 @@ export function supportedSchemas(
       const checksum = createHash('sha256').update(sql).digest('hex');
       db.exec(sql);
       migrations.push({ id, checksum, sql });
-      result.push({
-        schema: JSON.stringify(db.query(schemaQuery).all()),
-        checksum:
-          migrations.length === 1
-            ? checksum
-            : createHash('sha256')
-                .update(migrations.map((item) => item.checksum).join(':'))
-                .digest('hex'),
-        migrations: [...migrations],
-      });
     }
+    const result = {
+      schema: JSON.stringify(db.query(schemaQuery).all()),
+      checksum: createHash('sha256')
+        .update(migrations.map((item) => item.checksum).join(':'))
+        .digest('hex'),
+      migrations,
+    };
     cache.set(baseline.href, result);
     return result;
   } finally {
@@ -72,8 +68,16 @@ export function supportedSchemas(
 }
 export function matchingSchema(db: Database, baseline?: URL): SchemaVersion | undefined {
   const schema = JSON.stringify(db.query(schemaQuery).all());
-  const version = supportedSchemas(baseline).find((candidate) => candidate.schema === schema);
-  if (!version) return undefined;
+  const version = currentSchema(baseline);
+  if (version.schema !== schema) return undefined;
+  if (
+    db
+      .query(
+        "SELECT 1 FROM command WHERE kind IN ('human.input','human.input.decision','job.report.continue','job.report.qualification') LIMIT 1",
+      )
+      .get()
+  )
+    return undefined;
   const migrations = db
     .query<{ id: string; checksum: string }, []>(
       'SELECT id,checksum FROM schema_migration ORDER BY id',

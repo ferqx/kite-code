@@ -34,30 +34,6 @@ export function usesMarkdownAuthorizationInput(request: Json): boolean {
   );
 }
 
-/** Projection opt-in is presentation metadata; legacy identity still compares every business fact. */
-export function withoutTaskProjectionMarker(value: Json): Json {
-  const request = object(value);
-  if (!request) return value;
-  const result = structuredClone(request);
-  if (Array.isArray(result.policies))
-    result.policies = result.policies.map((entry) => {
-      const policy = object(entry);
-      return policy?.request === undefined
-        ? withoutTaskProjectionMarker(entry)
-        : { ...policy, request: withoutTaskProjectionMarker(policy.request) };
-    });
-  const context = object(result.context);
-  if (
-    context?.reviewInput === 'task_authorization' ||
-    context?.reviewInput === 'task_authorization_markdown'
-  ) {
-    const { reviewInput: _projection, ...original } = context;
-    if (Object.keys(original).length) result.context = original;
-    else delete result.context;
-  }
-  return result;
-}
-
 function operationPolicy(value: Json): Json {
   const request = object(value);
   if (!request) return null;

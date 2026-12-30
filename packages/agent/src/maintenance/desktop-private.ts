@@ -196,7 +196,114 @@ const attachmentDraftId = (store: string, workspace: string, session: string) =>
   digest(JSON.stringify([store, workspace, session]));
 const scopeKey = (store: string, session: string) => `${store}:${session}`;
 
-/** v13 keeps draft BLOBs in the same database. Read them in bounded chunks and prove their scope. */
+function verifyAttachmentBytes(
+  chunks: { iterate(draftId: string, id: string): Iterable<{ offset: number; bytes: Uint8Array }> },
+  draftId: string,
+  entry: Attachment,
+) {
+  let offset = 0;
+  let count = 0;
+  const hasher = createHash('sha256');
+  for (const row of chunks.iterate(draftId, entry.id)) {
+    if (
+      ++count > 8192 ||
+      row.offset !== offset ||
+      !(row.bytes instanceof Uint8Array) ||
+      !row.bytes.byteLength ||
+      row.bytes.byteLength > 65536 ||
+      offset + row.bytes.byteLength > entry.size!
+    )
+      throw invalid();
+    offset += row.bytes.byteLength;
+    hasher.update(row.bytes);
+  }
+  if (offset !== entry.size || hasher.digest('hex') !== entry.hash) throw invalid();
+  return count;
+}
+
+export function verifyDesktopWorktreeStarts(db: Database) {
+  const chunks = db.query<{ offset: number; bytes: Uint8Array }, [string, string]>(
+    'SELECT offset,bytes FROM worktree_attachment_chunks WHERE draft_id=? AND attachment_id=? ORDER BY offset',
+  );
+  let verifiedChunks = 0;
+  let count = 0;
+  for (const row of db
+    .query<{ command_id: string; state: string; raw: string }, []>(
+      'SELECT command_id,state,hex(CAST(state AS BLOB)) AS raw FROM worktree_starts',
+    )
+    .iterate()) {
+    const value = object(
+      persistedJson(row.state, row.raw),
+      ['request', 'draft'],
+      [
+        'prepared',
+        'cancel',
+        'cancelSent',
+        'continuation',
+        'failure',
+        'settled',
+        'terminal',
+        'fileImportsReleased',
+        'frozenAttachmentItems',
+      ],
+    );
+    const request = value.request as {
+      method?: unknown;
+      worktree?: unknown;
+      intent?: { kind?: unknown; commandId?: unknown; expectedStoreId?: unknown };
+      creation?: { sessionId?: unknown; workspaceId?: unknown };
+    };
+    const draft = value.draft as {
+      storeId?: unknown;
+      rootSessionId?: unknown;
+      workspaceId?: unknown;
+    };
+    if (
+      ++count > 128 ||
+      !id(row.command_id) ||
+      request?.method !== 'conversation.send' ||
+      !request.worktree ||
+      request.intent?.kind !== 'run.start' ||
+      request.intent.commandId !== row.command_id ||
+      !id(draft?.storeId) ||
+      !id(draft.rootSessionId) ||
+      !id(draft.workspaceId) ||
+      request.intent.expectedStoreId !== draft.storeId ||
+      request.creation?.sessionId !== draft.rootSessionId ||
+      request.creation.workspaceId !== draft.workspaceId ||
+      (value.settled !== undefined && typeof value.settled !== 'boolean')
+    )
+      throw invalid();
+    const entries = attachmentItems(value.frozenAttachmentItems ?? []);
+    if (!value.settled)
+      for (const item of entries) {
+        if (item.state !== 'ready') throw invalid();
+        if (item.kind !== 'reference')
+          verifiedChunks += verifyAttachmentBytes(chunks, row.command_id, item);
+      }
+  }
+  if (
+    db
+      .query<{ count: number }, []>('SELECT count(*) AS count FROM worktree_attachment_chunks')
+      .get()?.count !== verifiedChunks
+  )
+    throw invalid();
+  for (const span of db
+    .query<{ identity: string; start: number; end: number }, []>(
+      'SELECT identity,start,end FROM reference_spans',
+    )
+    .iterate()) {
+    if (
+      !hash(span.identity) ||
+      !revision(span.start) ||
+      !revision(span.end) ||
+      span.end <= span.start
+    )
+      throw invalid();
+  }
+}
+
+/** Read draft BLOBs in bounded chunks and prove their scope. */
 export function verifyDesktopPendingAttachments(db: Database) {
   type Draft = {
     id: string;
@@ -250,24 +357,8 @@ export function verifyDesktopPendingAttachments(db: Database) {
     let fileBytes = 0;
     for (const entry of entries) {
       if (entry.state !== 'ready' || entry.kind === 'reference') continue;
-      let offset = 0;
-      let count = 0;
-      const hasher = createHash('sha256');
-      for (const row of chunks.iterate(draft.id, entry.id)) {
-        if (
-          ++count > 8192 ||
-          row.offset !== offset ||
-          !(row.bytes instanceof Uint8Array) ||
-          !row.bytes.byteLength ||
-          row.bytes.byteLength > 65536 ||
-          offset + row.bytes.byteLength > entry.size!
-        )
-          throw invalid();
-        offset += row.bytes.byteLength;
-        hasher.update(row.bytes);
-        verifiedChunks++;
-      }
-      if (offset !== entry.size || hasher.digest('hex') !== entry.hash) throw invalid();
+      verifiedChunks += verifyAttachmentBytes(chunks, draft.id, entry);
+      const offset = entry.size!;
       if (entry.kind === 'image') imageBytes += offset;
       else fileBytes += offset;
     }

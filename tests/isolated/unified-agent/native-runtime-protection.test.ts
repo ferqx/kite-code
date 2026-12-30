@@ -12,6 +12,7 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { launchPairedService } from '@kite-ai/service/paired';
 import { terminalSqliteEngineRoot } from '@kite-ai/service/sqlite-release-assets';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -182,6 +183,7 @@ test.skipIf(process.platform !== 'darwin')(
       });
       await client.startRun('s', {
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'protected-work',
         content:

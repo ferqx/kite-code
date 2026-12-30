@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,7 +24,7 @@ import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function setup() {
-  const root = mkdtempSync(join(tmpdir(), 'kite-http-management-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-http-management-')));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
@@ -843,7 +851,6 @@ test('Settings model mutations enforce effective default and exact full read-set
       path,
       '// preserve model comments PRIVATE_A PRIVATE_CONFIG\n' +
         JSON.stringify({
-          agent: { model: 'a:fixture-a' },
           providers: {
             ...Object.fromEntries(
               ['a', 'b', 'c'].map((id) => [
@@ -862,7 +869,7 @@ test('Settings model mutations enforce effective default and exact full read-set
     );
     await client.connect();
     let view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBeNull();
+    expect(view).not.toHaveProperty('defaultModelId');
     expect(view.models.find((m) => m.id === routeId('invalid', 'bad'))?.configured).toBe(false);
     expect(JSON.stringify(view)).not.toContain('127.0.0.1');
     expect(JSON.stringify(view)).not.toContain('PRIVATE_');
@@ -985,28 +992,12 @@ test('Settings model mutations enforce effective default and exact full read-set
     });
     expect(disabledDefault.state).toBe('applied');
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBeNull();
+    expect(view).not.toHaveProperty('defaultModelId');
     expect(view.models.find((model) => model.id === routeId('a', 'fixture-a'))?.enabled).toBe(
       false,
     );
     expect(disabledDefault.receipt).toHaveProperty('postReadSet', view.readSet);
     base = { expectedStoreId: f.storeId, expectedReadSet: view.readSet! };
-    await failure(
-      client.updateModelSettings('user', {
-        ...base,
-        commandId: 'disabled-default',
-        operation: { kind: 'default', modelId: routeId('b', 'fixture-b') },
-      }),
-      'model_settings_default_removed',
-    );
-    await failure(
-      client.updateModelSettings('user', {
-        ...base,
-        commandId: 'invalid-default',
-        operation: { kind: 'default', modelId: routeId('invalid', 'bad') },
-      }),
-      'model_settings_default_removed',
-    );
     const enabled = await client.updateModelSettings('user', {
       ...base,
       commandId: 'enable-b',
@@ -1034,12 +1025,12 @@ test('Settings model mutations enforce effective default and exact full read-set
     await failure(
       client.updateModelSettings('user', {
         ...original,
-        operation: { kind: 'default', modelId: routeId('a', 'fixture-a') },
+        operation: { kind: 'enabled', modelId: routeId('a', 'fixture-a'), enabled: true },
       }),
       'host_mutation_conflict',
     );
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBeNull();
+    expect(view).not.toHaveProperty('defaultModelId');
     expect(view.models.find((m) => m.id === routeId('b', 'fixture-b'))?.enabled).toBe(true);
     expect(view.models.find((m) => m.id === routeId('c', 'fixture-c'))?.enabled).toBe(false);
     await client.updateModelSettings('user', {
@@ -1069,7 +1060,7 @@ test('Settings model mutations enforce effective default and exact full read-set
         expectedStoreId: f.storeId,
         commandId: 'forged-digest',
         expectedReadSet: { ...actual.readSet!, effectiveDigest: '0'.repeat(64) },
-        operation: { kind: 'default', modelId: routeId('c', 'fixture-c') },
+        operation: { kind: 'enabled', modelId: routeId('c', 'fixture-c'), enabled: true },
       }),
       'configuration_read_set_conflict',
     );
@@ -1177,7 +1168,6 @@ for (const mode of ['enabled', 'effort', 'contextWindow'] as const)
       writeFileSync(
         f.userConfiguration.path,
         JSON.stringify({
-          agent: { model: 'local:actual-model-a' },
           providers: {
             local: {
               type: 'openai-compatible',
@@ -1309,9 +1299,9 @@ for (const mode of ['enabled', 'effort', 'contextWindow'] as const)
       expect(await reader.getHostMutation(intent.commandId, { storeId: f.storeId })).toEqual(
         receipt,
       );
-      expect(
-        (await reader.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
-      ).toBeNull();
+      expect(await reader.getModelSettings('user', { storeId: f.storeId })).not.toHaveProperty(
+        'defaultModelId',
+      );
       if (mode === 'contextWindow') {
         const fresh = await reader.getModelSettings('user', { storeId: f.storeId });
         expect(fresh.models.find((model) => model.id === runA)).toMatchObject({
@@ -1334,320 +1324,279 @@ for (const mode of ['enabled', 'effort', 'contextWindow'] as const)
     }
   }, 15000);
 
-for (const initialDefault of [runB, runA] as const)
-  test(`disabling ${initialDefault === runA ? 'default' : 'non-default'} A preserves its active Run and never silently replaces disabled routes`, async () => {
-    const f = await setup();
-    const requests: { model: string }[] = [];
-    let release: (() => void) | undefined;
-    const chunk = (content: string, finish: string | null) =>
-      `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: content ? { content } : {}, finish_reason: finish }] })}\n\n`;
-    const provider = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        const body = (await request.json()) as { model: string };
-        requests.push(body);
-        const first = requests.length === 1;
-        return new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              const encode = (value: string) => controller.enqueue(new TextEncoder().encode(value));
-              encode(chunk(first ? 'Partial response' : 'Completed response', null));
-              const end = () => {
-                encode(chunk('', first ? 'length' : 'stop'));
-                encode('data: [DONE]\n\n');
-                controller.close();
-              };
-              if (first) release = end;
-              else end();
-            },
-          }),
-          { headers: { 'content-type': 'text/event-stream' } },
-        );
-      },
-    });
-    const until = async (predicate: () => Promise<boolean>) => {
-      const deadline = Date.now() + 5000;
-      while (!(await predicate())) {
-        if (Date.now() > deadline) throw Error('active_disabled_model_deadline');
-        await Bun.sleep(5);
-      }
-    };
-    const finishedRun = async (commandId: string) => {
-      await until(async () => {
-        const command = await f.handle.client.getCommand(commandId);
-        const receipt = command.receipt as { runId?: string } | null;
-        return (
-          command.status === 'applied' &&
-          typeof receipt?.runId === 'string' &&
-          !(await f.handle.client.getRun(receipt.runId)).isActive
-        );
-      });
-      const command = await f.handle.client.getCommand(commandId);
-      return f.handle.client.getRun((command.receipt as { runId: string }).runId);
-    };
-    try {
-      writeFileSync(
-        f.userConfiguration.path,
-        JSON.stringify({
-          agent: {
-            model: initialDefault === runA ? 'local:actual-model-a' : 'local:actual-model-b',
-          },
-          providers: {
-            local: {
-              type: 'openai-compatible',
-              baseURL: `${provider.url.href}v1`,
-              models: { 'actual-model-a': {}, 'actual-model-b': {} },
-            },
+test('disabling A preserves its active Run and never silently replaces disabled routes', async () => {
+  const f = await setup();
+  const requests: { model: string }[] = [];
+  let release: (() => void) | undefined;
+  const chunk = (content: string, finish: string | null) =>
+    `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: content ? { content } : {}, finish_reason: finish }] })}\n\n`;
+  const provider = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as { model: string };
+      requests.push(body);
+      const first = requests.length === 1;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            const encode = (value: string) => controller.enqueue(new TextEncoder().encode(value));
+            encode(chunk(first ? 'Partial response' : 'Completed response', null));
+            const end = () => {
+              encode(chunk('', first ? 'length' : 'stop'));
+              encode('data: [DONE]\n\n');
+              controller.close();
+            };
+            if (first) release = end;
+            else end();
           },
         }),
+        { headers: { 'content-type': 'text/event-stream' } },
       );
-      await f.handle.client.createSession({
-        expectedStoreId: f.storeId,
-        commandId: 'create-disable-held',
-        sessionId: 'disable-held',
-        workspaceId: 'workspace',
-        title: 'Disable active model',
-      });
-      await f.handle.client.startRun('disable-held', {
-        expectedStoreId: f.storeId,
-        commandId: 'run-explicit-a',
-        kind: 'run.start',
+    },
+  });
+  const until = async (predicate: () => Promise<boolean>) => {
+    const deadline = Date.now() + 5000;
+    while (!(await predicate())) {
+      if (Date.now() > deadline) throw Error('active_disabled_model_deadline');
+      await Bun.sleep(5);
+    }
+  };
+  const finishedRun = async (commandId: string) => {
+    await until(async () => {
+      const command = await f.handle.client.getCommand(commandId);
+      const receipt = command.receipt as { runId?: string } | null;
+      return (
+        command.status === 'applied' &&
+        typeof receipt?.runId === 'string' &&
+        !(await f.handle.client.getRun(receipt.runId)).isActive
+      );
+    });
+    const command = await f.handle.client.getCommand(commandId);
+    return f.handle.client.getRun((command.receipt as { runId: string }).runId);
+  };
+  try {
+    writeFileSync(
+      f.userConfiguration.path,
+      JSON.stringify({
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            baseURL: `${provider.url.href}v1`,
+            models: { 'actual-model-a': {}, 'actual-model-b': {} },
+          },
+        },
+      }),
+    );
+    await f.handle.client.createSession({
+      expectedStoreId: f.storeId,
+      commandId: 'create-disable-held',
+      sessionId: 'disable-held',
+      workspaceId: 'workspace',
+      title: 'Disable active model',
+    });
+    await f.handle.client.startRun('disable-held', {
+      expectedStoreId: f.storeId,
+      commandId: 'run-explicit-a',
+      kind: 'run.start',
+      modelId: runA,
+      content: 'New task: Continue the partial response to completion',
+    });
+    await until(async () => requests.length === 1 && release !== undefined);
+    const originalCommand = await f.handle.client.getCommand('run-explicit-a');
+    const original = await f.handle.client.getRun(
+      (originalCommand.receipt as { runId: string }).runId,
+    );
+    expect(original).toMatchObject({
+      originStoreId: f.storeId,
+      sessionId: 'disable-held',
+      isActive: true,
+      status: 'running',
+    });
+    expect(originalCommand.subjectId).toBe('local-user');
+    const settings = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
+    expect(settings).not.toHaveProperty('defaultModelId');
+    const intent = {
+      expectedStoreId: f.storeId,
+      commandId: 'disable-active-a',
+      expectedReadSet: settings.readSet!,
+      operation: { kind: 'enabled' as const, modelId: runA, enabled: false },
+    };
+    const applied = await f.handle.client.updateModelSettings('user', intent);
+    expect(applied).toMatchObject({
+      commandId: intent.commandId,
+      originStoreId: f.storeId,
+      scope: 'user',
+      kind: 'model_settings.update',
+      state: 'applied',
+      modelSettings: { expectedReadSet: intent.expectedReadSet, operation: intent.operation },
+    });
+    const disabled = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
+    expect(applied.receipt).toHaveProperty('postReadSet', {
+      userEtag: disabled.readSet!.userEtag,
+      workspaceEtag: disabled.readSet!.workspaceEtag,
+      explicitDigest: disabled.readSet!.explicitDigest,
+      effectiveDigest: disabled.readSet!.effectiveDigest,
+    });
+    expect(disabled).not.toHaveProperty('defaultModelId');
+    expect(disabled.models.find((model) => model.id === runA)?.enabled).toBe(false);
+    expect(disabled.models.filter((model) => model.enabled).map((model) => model.id)).toEqual([
+      runB,
+    ]);
+    expect(requests.map((request) => request.model)).toEqual(['actual-model-a']);
+    expect(await f.handle.client.getRun(original.id)).toEqual(original);
+    release!();
+    release = undefined;
+    const completed = await finishedRun('run-explicit-a');
+    expect(completed).toEqual({
+      ...original,
+      status: 'completed',
+      isActive: false,
+      finishedAt: expect.any(Number),
+    });
+    expect(await f.handle.client.getCommand('run-explicit-a')).toEqual(originalCommand);
+    expect(requests.map((request) => request.model)).toEqual(['actual-model-a', 'actual-model-a']);
+    const activeInputs = await f.handle.client.listModelInputs('disable-held');
+    expect(activeInputs.items).toHaveLength(2);
+    for (const item of activeInputs.items) {
+      expect(item).toMatchObject({
+        runId: original.id,
+        originCommandId: original.originCommandId,
+        rootWorkCommandId: original.rootWorkCommandId,
+        rootWorkSeq: original.rootWorkSeq,
         modelId: runA,
-        content: 'New task: Continue the partial response to completion',
+        status: 'succeeded',
+        confirmation: 'succeeded',
       });
-      await until(async () => requests.length === 1 && release !== undefined);
-      const originalCommand = await f.handle.client.getCommand('run-explicit-a');
-      const original = await f.handle.client.getRun(
-        (originalCommand.receipt as { runId: string }).runId,
-      );
-      expect(original).toMatchObject({
+      const input = await f.handle.client.getModelInput('disable-held', item.executionId);
+      expect(input.request.modelId).toBe(runA);
+      expect(await f.handle.client.getExecution(item.executionId)).toMatchObject({
         originStoreId: f.storeId,
-        sessionId: 'disable-held',
-        isActive: true,
-        status: 'running',
-      });
-      expect(originalCommand.subjectId).toBe('local-user');
-      const settings = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-      expect(settings.defaultModelId).toBeNull();
-      const intent = {
-        expectedStoreId: f.storeId,
-        commandId: 'disable-active-a',
-        expectedReadSet: settings.readSet!,
-        operation: { kind: 'enabled' as const, modelId: runA, enabled: false },
-      };
-      const applied = await f.handle.client.updateModelSettings('user', intent);
-      expect(applied).toMatchObject({
-        commandId: intent.commandId,
-        originStoreId: f.storeId,
-        scope: 'user',
-        kind: 'model_settings.update',
-        state: 'applied',
-        modelSettings: { expectedReadSet: intent.expectedReadSet, operation: intent.operation },
-      });
-      const disabled = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-      expect(applied.receipt).toHaveProperty('postReadSet', {
-        userEtag: disabled.readSet!.userEtag,
-        workspaceEtag: disabled.readSet!.workspaceEtag,
-        explicitDigest: disabled.readSet!.explicitDigest,
-        effectiveDigest: disabled.readSet!.effectiveDigest,
-      });
-      expect(disabled.defaultModelId).toBeNull();
-      expect(disabled.models.find((model) => model.id === runA)?.enabled).toBe(false);
-      expect(disabled.models.filter((model) => model.enabled).map((model) => model.id)).toEqual([
-        runB,
-      ]);
-      expect(requests.map((request) => request.model)).toEqual(['actual-model-a']);
-      expect(await f.handle.client.getRun(original.id)).toEqual(original);
-      release!();
-      release = undefined;
-      const completed = await finishedRun('run-explicit-a');
-      expect(completed).toEqual({
-        ...original,
-        status: 'completed',
-        isActive: false,
-        finishedAt: expect.any(Number),
-      });
-      expect(await f.handle.client.getCommand('run-explicit-a')).toEqual(originalCommand);
-      expect(requests.map((request) => request.model)).toEqual([
-        'actual-model-a',
-        'actual-model-a',
-      ]);
-      const activeInputs = await f.handle.client.listModelInputs('disable-held');
-      expect(activeInputs.items).toHaveLength(2);
-      for (const item of activeInputs.items) {
-        expect(item).toMatchObject({
-          runId: original.id,
-          originCommandId: original.originCommandId,
-          rootWorkCommandId: original.rootWorkCommandId,
-          rootWorkSeq: original.rootWorkSeq,
-          modelId: runA,
-          status: 'succeeded',
-          confirmation: 'succeeded',
-        });
-        const input = await f.handle.client.getModelInput('disable-held', item.executionId);
-        expect(input.request.modelId).toBe(runA);
-        expect(await f.handle.client.getExecution(item.executionId)).toMatchObject({
-          originStoreId: f.storeId,
-          sessionId: original.sessionId,
-          runId: original.id,
-          definitionId: runA,
-          status: 'succeeded',
-          cancelRequestedAt: null,
-        });
-      }
-      await f.handle.client.startRun('disable-held', {
-        expectedStoreId: f.storeId,
-        commandId: 'new-disabled-a',
-        kind: 'run.start',
-        modelId: runA,
-        content: 'New task: Explicit disabled model must be rejected',
-      });
-      await until(
-        async () => (await f.handle.client.getCommand('new-disabled-a')).status === 'rejected',
-      );
-      expect(await f.handle.client.getCommand('new-disabled-a')).toMatchObject({
-        originStoreId: f.storeId,
-        subjectId: originalCommand.subjectId,
-        status: 'rejected',
-        receipt: { reason: 'model_unavailable' },
+        sessionId: original.sessionId,
+        runId: original.id,
+        definitionId: runA,
+        status: 'succeeded',
         cancelRequestedAt: null,
       });
-      expect(requests).toHaveLength(2);
-      expect((await f.handle.client.getView('disable-held')).runs).toHaveLength(1);
-      if (initialDefault === runA) {
-        const reject = async (commandId: string, modelId?: string) => {
-          const count = requests.length;
-          await f.handle.client.startRun('disable-held', {
-            expectedStoreId: f.storeId,
-            commandId,
-            kind: 'run.start',
-            content: 'New task: A disabled route must not be substituted',
-            ...(modelId ? { modelId } : {}),
-          });
-          await until(
-            async () => (await f.handle.client.getCommand(commandId)).status === 'rejected',
-          );
-          expect(await f.handle.client.getCommand(commandId)).toMatchObject({
-            originStoreId: f.storeId,
-            subjectId: originalCommand.subjectId,
-            status: 'rejected',
-            receipt: { reason: 'model_unavailable' },
-            cancelRequestedAt: null,
-          });
-          expect(requests).toHaveLength(count);
-        };
-        const toggle = async (modelId: string, enabled: boolean) => {
-          const before = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-          const result = await f.handle.client.updateModelSettings('user', {
-            expectedStoreId: f.storeId,
-            commandId: `${modelId}-${enabled}`,
-            expectedReadSet: before.readSet!,
-            operation: { kind: 'enabled', modelId, enabled },
-          });
-          const after = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-          expect(result.state).toBe('applied');
-          expect(result.receipt).toHaveProperty('postReadSet', after.readSet);
-          expect(after.defaultModelId).toBeNull();
-          return after;
-        };
-        // B is still usable, but an omitted model must not silently replace disabled default A.
-        await reject('new-disabled-default-a');
-        const allDisabled = await toggle(runB, false);
-        expect(allDisabled.models.every((model) => !model.enabled)).toBe(true);
-        await reject('all-disabled-default-a');
-        await reject('all-disabled-explicit-b', runB);
-        await expect(
-          f.handle.client.updateModelSettings('user', {
-            expectedStoreId: f.storeId,
-            commandId: 'disabled-b-cannot-be-default',
-            expectedReadSet: allDisabled.readSet!,
-            operation: { kind: 'default', modelId: runB },
-          }),
-        ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
-        // Editing a connection preserves both disabled routes and the exact default identity.
-        const providers = await f.handle.client.getProviderSettings({ storeId: f.storeId });
-        const connection = providers.providers.find((entry) => entry.id === 'compatible')!
-          .connections[0]!;
-        const edit = {
-          expectedStoreId: f.storeId,
-          commandId: 'edit-connection-with-disabled-default',
-          expectedReadSet: providers.readSet!,
-          operation: {
-            provider: 'compatible' as const,
-            connectionId: connection.id,
-            name: 'Still disabled',
-            baseURL: `${provider.url.href}v1`,
-            protocol: 'chat-completions' as const,
-            modelNames: ['actual-model-a', 'actual-model-b'],
-            credential: 'none' as const,
-          },
-        };
-        const edited = await f.handle.client.updateProviderSettings(edit);
-        expect(edited).toMatchObject({
-          state: 'applied',
-          receipt: {
-            status: 'applied',
-            credentialState: 'unchanged',
-            configurationState: 'published',
-          },
-        });
-        expect(await f.handle.client.updateProviderSettings(edit)).toEqual(edited);
-        const retained = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-        expect(retained.defaultModelId).toBeNull();
-        expect(retained.models.map((model) => [model.id, model.enabled])).toEqual([
-          [runA, false],
-          [runB, false],
-        ]);
-        expect(requests).toHaveLength(2);
-        await toggle(runA, true);
+    }
+    await f.handle.client.startRun('disable-held', {
+      expectedStoreId: f.storeId,
+      commandId: 'new-disabled-a',
+      kind: 'run.start',
+      modelId: runA,
+      content: 'New task: Explicit disabled model must be rejected',
+    });
+    await until(
+      async () => (await f.handle.client.getCommand('new-disabled-a')).status === 'rejected',
+    );
+    expect(await f.handle.client.getCommand('new-disabled-a')).toMatchObject({
+      originStoreId: f.storeId,
+      subjectId: originalCommand.subjectId,
+      status: 'rejected',
+      receipt: { reason: 'model_unavailable' },
+      cancelRequestedAt: null,
+    });
+    expect(requests).toHaveLength(2);
+    expect((await f.handle.client.getView('disable-held')).runs).toHaveLength(1);
+    {
+      const reject = async (commandId: string, modelId?: string) => {
+        const count = requests.length;
         await f.handle.client.startRun('disable-held', {
           expectedStoreId: f.storeId,
-          commandId: 're-enabled-default-a',
+          commandId,
           kind: 'run.start',
-          content: 'New task: Re-enabled default A is available again',
+          content: 'New task: A disabled route must not be substituted',
+          ...(modelId ? { modelId } : {}),
         });
-        const restoredA = await finishedRun('re-enabled-default-a');
-        expect(restoredA.status).toBe('completed');
-        await toggle(runB, true);
-        await f.handle.client.startRun('disable-held', {
-          expectedStoreId: f.storeId,
-          commandId: 're-enabled-explicit-b',
-          kind: 'run.start',
-          modelId: runB,
-          content: 'New task: Re-enabled B is available without replacing default A',
-        });
-        const restoredB = await finishedRun('re-enabled-explicit-b');
-        expect(restoredB.status).toBe('completed');
-        expect(requests.map((request) => request.model)).toEqual([
-          'actual-model-a',
-          'actual-model-a',
-          'actual-model-a',
-          'actual-model-b',
-        ]);
-        const inputs = await f.handle.client.listModelInputs('disable-held');
-        expect(inputs.items.map((item) => [item.runId, item.modelId, item.status])).toEqual([
-          [original.id, runA, 'succeeded'],
-          [original.id, runA, 'succeeded'],
-          [restoredA.id, runA, 'succeeded'],
-          [restoredB.id, runB, 'succeeded'],
-        ]);
-        expect((await f.handle.client.getRun(original.id)).configuration).toEqual(
-          original.configuration,
+        await until(
+          async () => (await f.handle.client.getCommand(commandId)).status === 'rejected',
         );
-        return;
-      }
+        expect(await f.handle.client.getCommand(commandId)).toMatchObject({
+          originStoreId: f.storeId,
+          subjectId: originalCommand.subjectId,
+          status: 'rejected',
+          receipt: { reason: 'model_unavailable' },
+          cancelRequestedAt: null,
+        });
+        expect(requests).toHaveLength(count);
+      };
+      const toggle = async (modelId: string, enabled: boolean) => {
+        const before = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
+        const result = await f.handle.client.updateModelSettings('user', {
+          expectedStoreId: f.storeId,
+          commandId: `${modelId}-${enabled}`,
+          expectedReadSet: before.readSet!,
+          operation: { kind: 'enabled', modelId, enabled },
+        });
+        const after = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
+        expect(result.state).toBe('applied');
+        expect(result.receipt).toHaveProperty('postReadSet', after.readSet);
+        expect(after).not.toHaveProperty('defaultModelId');
+        return after;
+      };
+      // B is still usable, but an omitted model must not silently replace disabled default A.
+      await reject('new-disabled-default-a');
+      const allDisabled = await toggle(runB, false);
+      expect(allDisabled.models.every((model) => !model.enabled)).toBe(true);
+      await reject('all-disabled-default-a');
+      await reject('all-disabled-explicit-b', runB);
+      // Editing a connection preserves both disabled routes and the exact default identity.
+      const providers = await f.handle.client.getProviderSettings({ storeId: f.storeId });
+      const connection = providers.providers.find((entry) => entry.id === 'compatible')!
+        .connections[0]!;
+      const edit = {
+        expectedStoreId: f.storeId,
+        commandId: 'edit-connection-with-disabled-default',
+        expectedReadSet: providers.readSet!,
+        operation: {
+          provider: 'compatible' as const,
+          connectionId: connection.id,
+          name: 'Still disabled',
+          baseURL: `${provider.url.href}v1`,
+          protocol: 'chat-completions' as const,
+          modelNames: ['actual-model-a', 'actual-model-b'],
+          credential: 'none' as const,
+        },
+      };
+      const edited = await f.handle.client.updateProviderSettings(edit);
+      expect(edited).toMatchObject({
+        state: 'applied',
+        receipt: {
+          status: 'applied',
+          credentialState: 'unchanged',
+          configurationState: 'published',
+        },
+      });
+      expect(await f.handle.client.updateProviderSettings(edit)).toEqual(edited);
+      const retained = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
+      expect(retained).not.toHaveProperty('defaultModelId');
+      expect(retained.models.map((model) => [model.id, model.enabled])).toEqual([
+        [runA, false],
+        [runB, false],
+      ]);
+      expect(requests).toHaveLength(2);
+      await toggle(runA, true);
       await f.handle.client.startRun('disable-held', {
         expectedStoreId: f.storeId,
-        commandId: 'new-default-b',
+        commandId: 're-enabled-a',
+        kind: 'run.start',
+        modelId: runA,
+        content: 'New task: Re-enabled A is available again',
+      });
+      const restoredA = await finishedRun('re-enabled-a');
+      expect(restoredA.status).toBe('completed');
+      await toggle(runB, true);
+      await f.handle.client.startRun('disable-held', {
+        expectedStoreId: f.storeId,
+        commandId: 're-enabled-explicit-b',
         kind: 'run.start',
         modelId: runB,
-        content: 'New task: Use the enabled default model',
+        content: 'New task: Re-enabled B is available without replacing A',
       });
-      const next = await finishedRun('new-default-b');
-      expect(next.id).not.toBe(original.id);
-      expect(next.status).toBe('completed');
+      const restoredB = await finishedRun('re-enabled-explicit-b');
+      expect(restoredB.status).toBe('completed');
       expect(requests.map((request) => request.model)).toEqual([
+        'actual-model-a',
         'actual-model-a',
         'actual-model-a',
         'actual-model-b',
@@ -1656,17 +1605,19 @@ for (const initialDefault of [runB, runA] as const)
       expect(inputs.items.map((item) => [item.runId, item.modelId, item.status])).toEqual([
         [original.id, runA, 'succeeded'],
         [original.id, runA, 'succeeded'],
-        [next.id, runB, 'succeeded'],
+        [restoredA.id, runA, 'succeeded'],
+        [restoredB.id, runB, 'succeeded'],
       ]);
       expect((await f.handle.client.getRun(original.id)).configuration).toEqual(
         original.configuration,
       );
-    } finally {
-      release?.();
-      provider.stop(true);
-      await f.close();
     }
-  }, 15000);
+  } finally {
+    release?.();
+    provider.stop(true);
+    await f.close();
+  }
+}, 15000);
 
 test('effort read/write never resolves credentials or models and explicit options remain immutable', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-effort-no-io-'));
@@ -1674,7 +1625,6 @@ test('effort read/write never resolves credentials or models and explicit option
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
   const value = {
-    agent: { model: 'local:fixture' },
     providers: {
       local: {
         type: 'openai-compatible',

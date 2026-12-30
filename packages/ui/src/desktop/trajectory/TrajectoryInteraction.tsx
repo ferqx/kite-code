@@ -80,18 +80,8 @@ function SavedAnswer({ value, choices = [] }: { value: unknown; choices?: Option
         <SavedAnswer value={item.text} />
       </>
     );
-  if (
-    item &&
-    typeof item.question === 'string' &&
-    Object.hasOwn(item, 'answer') &&
-    Object.keys(item).every((key) => key === 'question' || key === 'answer')
-  )
-    return (
-      <section>
-        <h4>{item.question}</h4>
-        <SavedAnswer value={item.answer} />
-      </section>
-    );
+  if (item && Object.hasOwn(item, 'question') && Object.hasOwn(item, 'answer'))
+    return <p role="status">{localize('unknownOutputRecordFormat')}</p>;
   return (
     <details>
       <summary>{localize('savedReplyJSON')}</summary>

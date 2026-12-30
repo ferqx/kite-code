@@ -17,7 +17,6 @@ import type { NativeBridge } from './native-bridge';
 import type { NativeModelChoice } from './native-model-picker';
 import { nativeReadDeadline } from './native-read-deadline';
 import { readReferenceHistory } from './reference-history';
-import { visualPlainText } from './visualize/legacy';
 
 type Scope = {
   generation: number;
@@ -189,7 +188,7 @@ export function useNativeMessageEditor(
       storeId: scope.storeId,
       editorId: commandId,
       commandId,
-      text: message.deferredText ? '' : visualPlainText(refs?.body ?? message.content, 'draft'),
+      text: message.deferredText ? '' : (refs?.body ?? message.content),
       references,
       loading: !!message.deferredText,
       hasAttachments: !!(references || message.images?.length || message.files?.length),
@@ -200,9 +199,7 @@ export function useNativeMessageEditor(
       }).then(
         (text) =>
           setDraft((value) =>
-            value?.commandId === commandId
-              ? { ...value, text: visualPlainText(text, 'draft'), loading: false }
-              : value,
+            value?.commandId === commandId ? { ...value, text: text, loading: false } : value,
           ),
         () => {
           if (opening.current.get(key) === commandId)

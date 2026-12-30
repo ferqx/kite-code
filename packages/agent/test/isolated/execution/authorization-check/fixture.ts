@@ -19,7 +19,7 @@ export const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 export async function fixture(
-  check: ModelAdapter,
+  _check: ModelAdapter,
   permissions?: Permissions,
   options: Partial<RuntimeOptions> = {},
   storage: Pick<
@@ -49,7 +49,6 @@ export async function fixture(
         return () => {};
       },
     },
-    authorizationCheck: { id: 'checker', version: '1', modelId: 'check-model', model: check },
     permissions: permissions ?? {
       async authorize(request) {
         return request.kind === 'model'

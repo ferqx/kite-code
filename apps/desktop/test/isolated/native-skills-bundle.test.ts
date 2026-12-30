@@ -281,7 +281,7 @@ test.skipIf(process.platform !== 'darwin')(
         }
       });
       expect(report.persisted).toEqual({
-        version: 7,
+        version: 15,
         modelRoutes: 0,
         configurationIntents: 0,
         runs: 0,

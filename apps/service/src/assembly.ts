@@ -41,7 +41,7 @@ import { skillSearch } from './skill-search';
 import { createConfiguredSkillSource } from './skill-source';
 
 const fileIds = ['files.read', 'files.write', 'files.edit'];
-const optionalFileIds = ['files.view_images', 'files.reinspect_images'];
+const optionalFileIds = ['files.view_images'];
 const skillIds = ['skills.load', 'skills.search'];
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function source(id: string, kind: string, content: string): ContextSource {
@@ -152,10 +152,7 @@ export async function createWorkspaceAssembly(options: {
   /** Trusted globally registered definitions, kept in the actual selected facts. */
   externallyRegisteredExtensions?: readonly Extension[];
 }) {
-  // Do not advertise archive access when the parent image capability was deselected.
-  const selectedToolIds = options.toolIds.filter(
-    (id) => id !== 'files.reinspect_images' || options.toolIds.includes('files.view_images'),
-  );
+  const selectedToolIds = options.toolIds;
   const externalExtensions = options.externallyRegisteredExtensions ?? [];
   const externalFiles = options.externallyRegisteredFileTools;
   const known = new Set([

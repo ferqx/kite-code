@@ -16,7 +16,7 @@ import { memoryPrivateData } from '../private-data.fixture';
 import { client, ordinaryJournal, waitForCallerState } from './fixture';
 
 export function registerJournalTests() {
-  test('Native ordinary journal cold lookup confirms the exact derived business Run for every original input kind', async () => {
+  test('Native ordinary journal cold lookup confirms the exact original Run for every original input kind', async () => {
     for (const kind of ['run.start', 'input.follow_up', 'input.steer'] as const) {
       const f = await ordinaryJournal(kind);
       try {
@@ -25,11 +25,7 @@ export function registerJournalTests() {
           expect(f.data.callers()[0]).toEqual({ ...f.prepared, phase: 'applied' });
         }
         expect(f.reads).toEqual(
-          Array.from({ length: 2 }, () => [
-            'command:public-input',
-            'run:business-run',
-            'command:business',
-          ]).flat(),
+          Array.from({ length: 2 }, () => ['command:public-input', `run:${f.run.id}`]).flat(),
         );
         expect(f.writes()).toBe(0);
       } finally {
@@ -38,55 +34,21 @@ export function registerJournalTests() {
     }
   });
 
-  test('Native ordinary journal accepts applied same-Run human supplements with the original Run origin', async () => {
-    const f = await ordinaryJournal('input.steer');
-    try {
-      f.business.kind = 'input.steer';
-      f.business.receipt = { runId: 'original-run' };
-      f.command.receipt = {
-        outcome: 'human_input_applied',
-        businessCommandId: 'business',
-        sourceCommandId: 'business',
-        runId: 'original-run',
-      };
-      expect(await f.journal.lookup(f.request.commandId)).toEqual(f.command);
-      expect(f.data.callers()[0]!.phase).toBe('applied');
-      expect(f.writes()).toBe(0);
-    } finally {
-      f.data.close();
-    }
-  });
-
-  test('Native ordinary journal preserves null business Run observations and accepted unresolved inputs', async () => {
-    for (const outcome of ['human_input_observed', 'human_input_unresolved', 'control'] as const) {
+  test('Native ordinary journal rejects retired input receipts without granting a lookup or replay', async () => {
+    for (const outcome of [
+      'human_input_applied',
+      'human_input_observed',
+      'human_input_unresolved',
+    ]) {
       const f = await ordinaryJournal('input.steer');
       try {
-        f.run.originCommandId = 'processing-command';
         f.command.status = outcome === 'human_input_unresolved' ? 'accepted' : 'applied';
-        f.command.receipt = {
-          outcome: outcome === 'control' ? 'human_input_observed' : outcome,
-          runId: null,
-          businessCommandId: null,
-          humanInputCommandId: 'raw-input',
-          decisionCommandId: 'decision',
-          ...(outcome === 'control'
-            ? {}
-            : {
-                observation: {
-                  runId: f.run.id,
-                  executionId: 'processing-model',
-                  messageId: 'processing-message',
-                  answer: outcome === 'human_input_observed' ? '真实观察' : null,
-                  clarification: outcome === 'human_input_unresolved' ? '请澄清原输入' : null,
-                },
-              }),
-        };
-        expect(await f.journal.lookup(f.request.commandId)).toEqual(f.command);
-        expect(f.data.callers()[0]!.phase).toBe(f.command.status);
-        expect(f.reads.includes('command:business')).toBe(false);
-        expect(f.reads.includes('execution:processing-model')).toBe(
-          outcome === 'human_input_observed',
+        f.command.receipt = { outcome, runId: f.run.id };
+        await expect(f.journal.lookup(f.request.commandId)).rejects.toThrow(
+          'ordinary_command_format_unsupported',
         );
+        expect(f.data.callers()[0]!.phase).toBe('unknown');
+        expect(f.reads).toEqual(['command:public-input']);
         expect(f.writes()).toBe(0);
       } finally {
         f.data.close();
@@ -94,7 +56,7 @@ export function registerJournalTests() {
     }
   });
 
-  test('Native ordinary journal rejects foreign, unapplied, or forged public and business bindings without replay', async () => {
+  test('Native ordinary journal rejects foreign or forged command and Run bindings without replay', async () => {
     const changes: ((f: Awaited<ReturnType<typeof ordinaryJournal>>) => void)[] = [
       (f) => {
         f.command.id = 'foreign';
@@ -106,19 +68,13 @@ export function registerJournalTests() {
         f.command.subjectId = 'foreign';
       },
       (f) => {
-        f.business.originStoreId = 'foreign';
+        f.run.originStoreId = 'foreign';
       },
       (f) => {
-        f.business.sessionId = 'foreign';
+        f.command.sessionId = 'foreign';
       },
       (f) => {
-        f.business.subjectId = 'foreign';
-      },
-      (f) => {
-        f.business.status = 'accepted';
-      },
-      (f) => {
-        f.business.receipt = { runId: 'foreign' };
+        f.command.originStoreId = 'foreign';
       },
       (f) => {
         f.run.originCommandId = 'foreign';
@@ -127,7 +83,7 @@ export function registerJournalTests() {
         f.run.sessionId = 'foreign';
       },
       (f) => {
-        f.command.receipt = { ...(f.command.receipt as object), sourceCommandId: 'foreign' };
+        f.command.receipt = { runId: 'foreign' };
       },
       (f) => {
         const getView = f.port.getView.bind(f.port);
@@ -150,12 +106,12 @@ export function registerJournalTests() {
     }
   });
 
-  test('Native ordinary journal retains original target and context selection checks for legacy technical steer', async () => {
+  test('Native ordinary journal retains original target and context selection checks for a steer input', async () => {
     for (const invalid of ['target', 'selection'] as const) {
       const f = await ordinaryJournal('input.steer');
       try {
         f.command.receipt = {
-          runId: invalid === 'target' ? 'business-run' : 'original-run',
+          runId: invalid === 'target' ? 'foreign-run' : 'original-run',
           contextSelectionId: invalid === 'selection' ? 'foreign' : 'selection',
         };
         await expect(f.journal.lookup(f.request.commandId)).rejects.toThrow();

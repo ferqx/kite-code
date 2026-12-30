@@ -30,6 +30,6 @@ export function localModelConfiguration(
 ) {
   return {
     providers: { [id]: { type: 'openai-compatible', baseURL, models: { [id]: {} } } },
-    agent: { model: id + ':' + id, ...(tools && { tools: { mode: 'selected', include: tools } }) },
+    agent: { ...(tools && { tools: { mode: 'selected', include: tools } }) },
   };
 }

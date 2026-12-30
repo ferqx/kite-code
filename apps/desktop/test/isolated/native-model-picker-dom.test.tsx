@@ -94,7 +94,7 @@ for (const source of [
     const opposite = family === 'responses' ? 'chat-completions' : 'responses';
     const catalogue: NativeModelSettingsFacts = {
       ...facts,
-      defaultModelId: 'first',
+
       selectedModelId: 'first',
       models: [
         {
@@ -157,14 +157,6 @@ for (const source of [
         },
       },
     });
-    if (source.provider === 'codex')
-      first.configuration = {
-        modelId: 'first',
-        snapshot: {
-          kind: 'human_input_processing',
-          originalConfiguration: (first.configuration as { snapshot: never }).snapshot,
-        },
-      };
     const original = structuredClone(first);
     const calls: NativeRequest[] = [];
     const bridge: NativeBridge = {
@@ -267,7 +259,7 @@ test('an existing selected route of the other protocol stays unavailable without
   const catalogue: NativeModelSettingsFacts = {
     ...facts,
     selectedModelId: 'b',
-    defaultModelId: 'a',
+
     models: [
       { ...facts.models[0]!, protocol: 'chat-completions' },
       { ...facts.models[1]!, provider: 'compatible', protocol: 'responses' },
@@ -967,17 +959,11 @@ test('model read failure deduplication ends on session revisit but not a backgro
   }
 });
 
-test('legacy role settings do not produce labels in the model picker', async () => {
+test('the model picker lists the selected model without role labels', async () => {
   const f = fixture();
   const catalogue: NativeModelSettingsFacts = {
     ...facts,
     selectedModelId: 'a',
-    modelRoles: {
-      fast: {
-        model: 'b',
-        purposes: { sessionTitle: { model: 'a' } },
-      },
-    },
   };
   const bridge: NativeBridge = { watch: () => () => {}, request: async () => catalogue };
   const selection = selected('s');

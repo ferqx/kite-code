@@ -25,6 +25,99 @@ import {
 } from './fixture';
 
 export function registerShellTests() {
+  test('only a dispatched interrupted command without a saved receipt needs its input', () => {
+    const selected = selection();
+    const run = {
+      id: 'run',
+      originStoreId: 'store',
+      sessionId: 's',
+      status: 'interrupted' as const,
+      isActive: false,
+      createdAt: 1,
+      finishedAt: 2,
+      reason: 'owner_lost',
+    };
+    const execution = {
+      id: 'e-large',
+      runId: 'run',
+      originStoreId: 'store',
+      sessionId: 's',
+      kind: 'tool' as const,
+      definitionId: 'shell.execute',
+      definitionVersion: '1',
+      status: 'outcome_unknown' as const,
+      authorization: { dispatched: true },
+      resultRevision: '1',
+      cancelRequestedAt: null,
+    };
+    const view = { ...selected, runs: [run], executions: [execution] };
+    expect(liveToolMessages(view, []).map((row) => row.message.status)).toEqual(['unknown']);
+    expect(liveToolMessages(view, [message('large', 'saved')])).toHaveLength(0);
+    expect(
+      liveToolMessages(
+        { ...view, executions: [{ ...execution, authorization: { dispatched: false } }] },
+        [],
+      ),
+    ).toHaveLength(0);
+  });
+
+  test('a deferred window Shell receipt reads its command and verified output before expansion', async () => {
+    const f = fixture();
+    const saved = message('large', '{"output":"partial');
+    const fact = {
+      messageId: saved.id,
+      executionId: 'e-large',
+      definitionId: 'shell.execute',
+      definitionVersion: '1',
+      status: 'succeeded' as const,
+      resultRevision: '1',
+    };
+    const window = {
+      messages: [saved],
+      runs: [],
+      reviews: [],
+      executions: [],
+      tools: [{ ...fact, deferredReceipt: true as const }],
+    };
+    let reads = 0;
+    const bridge = {
+      async request(request: NativeRequest) {
+        if (request.method !== 'toolMessages.list') return null;
+        reads++;
+        return {
+          ...pageFor(request, 's'),
+          entries: [
+            {
+              ...fact,
+              shellInput: {
+                operation: 'execute',
+                command: 'officecli help',
+                commandOffset: 0,
+                commandNextOffset: null,
+              },
+              shellDisplay: { output: 'available output', jobStatus: 'succeeded', exitCode: 0 },
+              shellResultVerified: true,
+            },
+          ],
+        };
+      },
+    } as NativeBridge;
+    try {
+      await act(async () =>
+        f.root.render(<ShellMetadataHarness bridge={bridge} window={window} messages={[saved]} />),
+      );
+      expect(reads).toBe(1);
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!.click(),
+      );
+      expect(f.host.querySelector('.shell-command-text')?.textContent).toBe('officecli help');
+      expect(f.host.querySelector('.shell-console-output')?.textContent).toBe('available output');
+      expect(f.host.textContent).not.toContain('命令结果未提供');
+    } finally {
+      await f.close();
+    }
+  });
+
   test('an open saved Shell body remains unchanged during prose and reads its own corrected receipt', async () => {
     const f = fixture();
     let receipt = message('settled-shell', 'saved original output');
@@ -774,26 +867,7 @@ export function registerShellTests() {
       executionId: 'original-job',
     };
     const command = 'printf first\nprintf second\n';
-    const raw = JSON.stringify({
-      ref,
-      execution: {
-        id: ref.executionId,
-        sessionId: 's',
-        originStoreId: 'store',
-        kind: 'job',
-        definitionId: 'shell.command',
-        definitionVersion: '1',
-        status: 'succeeded',
-        result: { outcome: 'succeeded', content: 'Shell succeeded', details: { exitCode: 0 } },
-      },
-      stdout: 'final output\n',
-      stderr: '',
-      stdoutBytes: '13',
-      stderrBytes: '0',
-      droppedBytes: '0',
-      truncated: false,
-      timedOut: false,
-    });
+    const raw = 'final output\n';
     const receipt: Message = {
       id: 'reading-receipt',
       seq: '2',
@@ -829,6 +903,7 @@ export function registerShellTests() {
         commandNextOffset: null,
       },
       shellResultVerified: true,
+      shellOutputReceipt: { jobStatus: 'succeeded', exitCode: 0, outputComplete: true },
     };
     const projected = (tools: NativeToolMessageFact[]) =>
       groupNativeToolMessages(

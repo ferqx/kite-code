@@ -35,8 +35,8 @@ test('archive reads only on demand, rejects mixed revisions and shows one list w
     { id: 'c', workspaceId: 'projectless-shared', project: 'Shared', title: 'Third' },
     {
       id: 'd',
-      workspaceId: 'projectless-00000000-0000-4000-8000-000000000001',
-      project: 'Legacy',
+      workspaceId: 'w3',
+      project: 'Other',
       title: 'Fourth',
     },
   ];
@@ -76,7 +76,7 @@ test('archive reads only on demand, rejects mixed revisions and shows one list w
       'Project',
       'Project',
       '不关联项目',
-      '不关联项目',
+      'Other',
     ]);
     expect(document.querySelectorAll('.settings-archive time')).toHaveLength(1);
     expect(calls).toBe(5);

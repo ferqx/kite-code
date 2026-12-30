@@ -18,6 +18,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { type BackgroundExecutionItem, createClient, ExecutionOutputPages } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import {
   buildMixedShellSupervisor,
   type MixedShellLedger,
@@ -331,7 +332,6 @@ for (const slots of [4, 16])
             },
           },
           agent: {
-            model: 'mixed:mixed-parent',
             tools: {
               mode: 'selected',
               include: ['task.spawn', 'shell.execute', 'shell.read', 'shell.stop'],
@@ -414,6 +414,7 @@ for (const slots of [4, 16])
               expectedStoreId: storeId,
               commandId: `work-${index}`,
               kind: 'run.start',
+              modelId: routeId('mixed', 'mixed-parent'),
               content: `MIXED_ROOT_${index}`,
             });
           }),

@@ -8,6 +8,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Execution } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../apps/service/src/user-configuration';
 
 import {
   localModelConfiguration,
@@ -525,6 +526,7 @@ posixTest(
         ifDefaultRevision: mode.defaultRevision,
       });
       await client.startRun('s', {
+        modelId: routeId('fixed', 'fixed'),
         kind: 'run.start',
         expectedStoreId,
         commandId: 'remove',

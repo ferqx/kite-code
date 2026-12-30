@@ -124,7 +124,7 @@ export type SettingsFixtureSnapshot = {
   modelSettingsSubmissions: NativeModelSettingsSubmission[];
   audit: { method: string; input?: unknown }[];
   revision: number;
-  defaultModelId: string;
+
   models: ModelSettingsView['models'];
   connection: { name: string; baseURL: string; modelNames: string[] };
   pending: number;
@@ -415,7 +415,7 @@ const bridge: NativeBridge = {
         });
         if (!response.ok) throw Error(`fixture_native_shell_metadata_${response.status}`);
         const entries: NativeToolMessageFact[] = await response.json();
-        // Exercise the saved Job reader alongside the original inline receipt.
+        // Exercise the saved Job reader alongside the saved preview.
         if (toolMotion) {
           const saved = entries.find(
             (entry) => entry.messageId === 'receipt-native-shell-execute-live',
@@ -999,43 +999,13 @@ window.liveAggregationFixture = {
         : {
             ref,
             execution: job,
+            ...(['execute', 'read'].includes(entry.operation)
+              ? { outputFormat: 'model-preview', outputLimited: false, truncated: false }
+              : {}),
             ...(entry.operation === 'execute'
-              ? {
-                  stdout,
-                  stderr,
-                  stdoutBytes: String(new TextEncoder().encode(stdout).length),
-                  stderrBytes: String(new TextEncoder().encode(stderr).length),
-                  droppedBytes: '0',
-                  truncated: false,
-                  timedOut: false,
-                  presentation: 'standalone',
-                }
+              ? { timedOut: false, presentation: 'standalone' }
               : {}),
-            ...(entry.operation === 'read'
-              ? {
-                  output: {
-                    highWaterSeq: '2',
-                    items: [
-                      {
-                        executionId: ref.executionId,
-                        seq: '1',
-                        throughSeq: '1',
-                        stream: 'stdout',
-                        content: stdout,
-                        droppedBytes: null,
-                      },
-                      {
-                        executionId: ref.executionId,
-                        seq: '2',
-                        throughSeq: '2',
-                        stream: 'stderr',
-                        content: 'Native stderr\n',
-                        droppedBytes: null,
-                      },
-                    ],
-                  },
-                }
-              : {}),
+            ...(entry.operation === 'read' ? { next_cursor: '2', caught_up: true, terminal } : {}),
             ...(entry.operation === 'wait' ? { timedOut: true } : {}),
             ...(entry.operation === 'stop' ? { cancelRequested: true } : {}),
           };
@@ -1046,11 +1016,17 @@ window.liveAggregationFixture = {
           ? 'outcome_unknown'
           : 'succeeded';
     const content =
-      kind === 'execute-rejected' ? 'NATIVE_APPROVAL_REJECTION_REASON' : JSON.stringify(details);
+      kind === 'execute-rejected'
+        ? 'NATIVE_APPROVAL_REJECTION_REASON'
+        : entry.operation === 'execute'
+          ? stdout + stderr
+          : entry.operation === 'read'
+            ? stdout + 'Native stderr\n'
+            : JSON.stringify(details);
     execution.result = {
       outcome: execution.status,
       content,
-      ...(kind === 'execute-rejected' ? {} : { details: JSON.parse(content) }),
+      ...(kind === 'execute-rejected' ? {} : { details: JSON.parse(JSON.stringify(details)) }),
     };
     execution.resultRevision = '1';
     if (kind === 'execute-rejected')
@@ -1338,6 +1314,8 @@ window.liveAggregationFixture = {
   modelAttempt(attempt, status) {
     const execution: Execution = {
       id: `model-retry-${attempt}`,
+      rootWorkCommandId: run.rootWorkCommandId ?? 'start',
+      rootWorkSeq: run.rootWorkSeq ?? '1',
       originStoreId: 'store',
       sessionId: 'a',
       runId: run.id,

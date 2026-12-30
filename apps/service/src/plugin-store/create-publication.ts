@@ -8,7 +8,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
@@ -78,14 +77,12 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
     records,
     readDiscardIntent,
     removeFiles,
-    legacyFolders,
     discardPluginData,
     privateRoot,
     pathFor,
     verifySnapshotForLaunch,
     versionsPath,
     park,
-    currentPath,
     marketPath,
     readCurrent,
     sourceRevision,
@@ -105,6 +102,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
   ) {
     assertWorkspace(workspaceId);
     const marketplace = input.marketplace;
+    const ref = marketplace ? input.ref : (input.ref ?? null);
     if (
       !revisionPattern.test(input.revision) ||
       (marketplace
@@ -128,7 +126,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
       (!previous ||
         id !== update.id ||
         previous.revision !== update.revision ||
-        (!marketplace && previous.ref !== input.ref))
+        (!marketplace && previous.ref !== ref))
     )
       fail('plugin_update_changed');
     if (previous && !update && previous.revision !== input.revision)
@@ -171,7 +169,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
     writeRoot();
     const target = join(root, folder);
     const occupied = readdirSync(root).some((name) => name.toLowerCase() === folder.toLowerCase());
-    if (occupied && !previous?.repositoryDirectory) fail('plugin_repository_conflict');
+    if (occupied && !previous) fail('plugin_repository_conflict');
     const prepared = [...input.files.keys()].sort();
     const folded = new Map<string, string>();
     for (const path of prepared) {
@@ -195,7 +193,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
     if (!marketplace || !previous) {
       const discard = previous ? undefined : readDiscardIntent(id);
       if (discard !== undefined && read(id).kind !== 'absent') fail('plugin_removed_data_pending');
-      const cleaned = removeFiles(id, previous ? [] : legacyFolders(id));
+      const cleaned = removeFiles(id);
       if (discard !== undefined) {
         if (!cleaned) fail('plugin_removed_files_pending');
         discardPluginData(id, discard);
@@ -250,7 +248,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
         ...(registry ? { credentialInstance: previous?.credentialInstance ?? randomUUID() } : {}),
         source: input.source,
         revision: input.revision,
-        ...(input.ref !== undefined ? { ref: input.ref } : {}),
+        ...(ref !== undefined ? { ref } : {}),
         repositoryDirectory: folder,
         content,
         skillDigests: Object.fromEntries(
@@ -266,7 +264,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
         format: 1,
         packageFormat: storedFormat,
         source: input.source,
-        ...(input.ref !== undefined ? { ref: input.ref } : {}),
+        ...(ref !== undefined ? { ref } : {}),
         revision: input.revision,
         content,
         files,
@@ -319,7 +317,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
       if (!previous && readDiscardIntent(id) !== undefined) fail('plugin_removed_data_pending');
       const installedEntry = withPublicationTimes(entry, previous, Date.now());
       storeJSON(join(metadata, 'current.json'), installedEntry);
-      const parked = previous?.repositoryDirectory ? park(target, id) : undefined;
+      const parked = previous ? park(target, id) : undefined;
       try {
         renameSync(stage, target);
       } catch (error) {
@@ -327,16 +325,6 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
         throw error;
       }
       fsyncDirectory(root);
-      if (previous && !previous.repositoryDirectory) {
-        // The new directory and its record are already committed together.
-        // If withdrawing the legacy record fails, prefer the new record on reads.
-        try {
-          unlinkSync(currentPath(id));
-          fsyncDirectory(marketPath(id));
-        } catch {
-          // Legacy originals remain readable until their user explicitly removes this plugin.
-        }
-      }
       if (parked) removeFiles(id);
       return installed(installedEntry);
     } finally {
@@ -404,7 +392,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
   }
 
   function setPluginEnabled(entry: RecordEntry, enabled: boolean): RecordEntry {
-    const { enabled: _disabled, activations: _legacy, ...installedEntry } = entry;
+    const { enabled: _disabled, ...installedEntry } = entry;
     return {
       ...installedEntry,
       ...(enabled ? { format: 1 } : { format: 2, enabled: false }),
@@ -467,7 +455,7 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
   ): RecordEntry {
     if (!objectPattern.test(object)) return fail(error);
     const snapshot = join(versionsPath(current.id), object);
-    const candidate = readCurrent(current.id, undefined, snapshot);
+    const candidate = readCurrent(current.id, snapshot);
     if (
       candidate.kind !== 'ready' ||
       candidate.entry.id !== current.id ||
@@ -485,7 +473,6 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
   ): RecordEntry {
     const {
       enabled: _enabled,
-      activations: _activations,
       previousObject: _previous,
       credentialInstance: _credential,
       disabledComponents: _previousComponents,

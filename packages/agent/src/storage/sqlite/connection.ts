@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -20,12 +20,9 @@ import {
 import { defaultWindowsPathSecurity, privateDirectory } from '../../platform/windows-path-security';
 import { initializeDefaultSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
 import { constants, Database } from './driver';
-import { matchingSchema, supportedSchemas } from './migrations';
+import { currentSchema, matchingSchema } from './migrations';
+import { unsupportedOutputIndex } from './output-index-format';
 import { type FileCheckStage, observeOwnerCheck } from './owner-check';
-import {
-  hasStartupForeignKeyViolations,
-  startupForeignKeyIndexMigration,
-} from './startup-foreign-keys';
 export const FORMAT_MAJOR = 1;
 export class StoreOpenError extends Error {
   readonly code: string;
@@ -62,8 +59,8 @@ function validateFiles(access: ProfileAccess, stage: FileCheckStage): void {
 /** Reject an unsupported profile before SQLite can create WAL sidecars.
  * The schema fingerprint also distinguishes prior unpublished schemas with major 1.
  * This is only an early refusal; the database's own major/schema are still checked. */
-function validateProfileFormat(access: ProfileAccess, baseline?: URL): void {
-  const path = join(access.profilePath, 'profile.json');
+export function validateProfileFormat(profilePath: string, baseline?: URL): void {
+  const path = join(profilePath, 'profile.json');
   assertNoSymlinkPath(path);
   if (!existsSync(path)) return;
   privateRegular(path, 'format-read', 'marker');
@@ -82,26 +79,28 @@ function validateProfileFormat(access: ProfileAccess, baseline?: URL): void {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
+    Object.keys(value).length !== 2 ||
     !('formatMajor' in value) ||
     value.formatMajor !== FORMAT_MAJOR ||
     !('schemaChecksum' in value) ||
-    !supportedSchemas(baseline).some((schema) => schema.checksum === value.schemaChecksum)
+    currentSchema(baseline).checksum !== value.schemaChecksum
   )
     throw new StoreOpenError('store_incompatible', 'Unsupported profile format.');
 }
 /** The marker is an early refusal hint; SQLite independently validates the exact schema.
- * Publish after its commit, atomically, so either supported marker survives interruption. */
+ * Publish the current marker atomically after the new Store commits. */
 function publishProfileFormat(profilePath: string): void {
   const path = join(profilePath, 'profile.json');
   assertNoSymlinkPath(path);
-  const checksum = supportedSchemas().at(-1)!.checksum;
+  const checksum = currentSchema().checksum;
+  const marker = JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum });
   if (existsSync(path)) {
     privateRegular(path, 'format-publish', 'marker');
-    if (JSON.parse(readFileSync(path, 'utf8')).schemaChecksum === checksum) return;
+    validateProfileFormat(profilePath);
+    return;
   }
   const temporary = join(profilePath, `.profile-${randomUUID()}.tmp`);
   try {
-    const marker = JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum });
     if (process.platform === 'win32') {
       // Establish the private descriptor at CREATE_NEW, then verify and flush that same handle.
       observeOwnerCheck('format-publish', 'marker-temp', () =>
@@ -137,10 +136,14 @@ export function openDatabase(
 ): Database {
   if (engine === undefined) initializeDefaultSqliteEngine();
   validateFiles(access, 'before-open');
-  validateProfileFormat(access, baseline);
+  validateProfileFormat(access.profilePath, baseline);
   if (readOnly && !existsSync(access.databasePath))
     throw new StoreOpenError('store_not_found', 'Profile has no Store.');
-  if (existsSync(access.databasePath)) preflight(access.databasePath, baseline);
+  if (existsSync(access.databasePath)) {
+    const state = preflight(access.databasePath, baseline);
+    if (readOnly && state.status !== 'compatible')
+      throw new StoreOpenError('store_incompatible', 'Uninitialized Store.');
+  }
   if (!readOnly) {
     observeOwnerCheck('create', 'profile-directory', () => privateDirectory(access.profilePath));
     if (!existsSync(access.databasePath)) {
@@ -207,7 +210,7 @@ export type StorePreflight =
 export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePreflight {
   initializeDefaultSqliteEngine();
   validateFiles(access, 'preflight');
-  validateProfileFormat(access, baseline);
+  validateProfileFormat(access.profilePath, baseline);
   const journal = `${access.databasePath}-journal`;
   assertNoSymlinkPath(journal);
   if (existsSync(journal)) {
@@ -222,6 +225,9 @@ export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePr
 export function openStorePublicationConnection(access: ProfileAccess): Database {
   assertProfileAccess(access);
   validateFiles(access, 'publication');
+  validateProfileFormat(access.profilePath);
+  if (preflight(access.databasePath).status !== 'compatible')
+    throw new StoreOpenError('store_incompatible', 'Uninitialized Store.');
   return new Database(
     access.databasePath,
     constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_NOFOLLOW,
@@ -261,6 +267,8 @@ function preflight(
     if (Number(meta?.format_major) !== FORMAT_MAJOR)
       throw new StoreOpenError('store_incompatible', 'Unsupported Store format.');
     validateBaseline(database, baseline);
+    if (database.query(unsupportedOutputIndex).get())
+      throw new StoreOpenError('store_incompatible', 'Unsupported output index format.');
     const identity = database
       .query<{ store_id: string }, []>('SELECT store_id FROM storage_meta WHERE singleton=1')
       .get();
@@ -291,17 +299,20 @@ export function initializeStoreSchema(database: Database): void {
       )
       .get();
     if (!exists) {
-      const sql = readFileSync(new URL('../migrations/0001-baseline.sql', import.meta.url), 'utf8');
-      database.exec(sql);
-      database.run('INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,?,?)', [
-        randomUUID(),
-        FORMAT_MAJOR,
-      ]);
-      database.run('INSERT INTO schema_migration VALUES(?,?,?)', [
-        '0001-baseline',
-        createHash('sha256').update(sql).digest('hex'),
-        new Date().toISOString(),
-      ]);
+      // Apply the reviewed SQL only to a new database, in a single transaction.
+      for (const migration of currentSchema().migrations) {
+        database.exec(migration.sql);
+        if (migration.id === '0001-baseline')
+          database.run('INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,?,?)', [
+            randomUUID(),
+            FORMAT_MAJOR,
+          ]);
+        database.run('INSERT INTO schema_migration VALUES(?,?,?)', [
+          migration.id,
+          migration.checksum,
+          new Date().toISOString(),
+        ]);
+      }
     } else {
       const meta = database
         .query<{ format_major: number }, []>(
@@ -311,51 +322,7 @@ export function initializeStoreSchema(database: Database): void {
       if (Number(meta?.format_major) !== FORMAT_MAJOR)
         throw new StoreOpenError('store_incompatible', 'Unsupported Store format.');
     }
-    const current = matchingSchema(database);
-    if (!current)
-      throw new StoreOpenError('store_incompatible', 'Store migration identity is invalid.');
-    const latest = supportedSchemas().at(-1)!;
-    const remaining = latest.migrations.slice(current.migrations.length);
-    for (const migration of remaining) {
-      database.exec(migration.sql);
-      database.run('INSERT INTO schema_migration VALUES(?,?,?)', [
-        migration.id,
-        migration.checksum,
-        new Date().toISOString(),
-      ]);
-    }
-    if (matchingSchema(database)?.checksum !== latest.checksum)
-      throw new StoreOpenError('store_incompatible', 'Store migration identity is invalid.');
-    // Validating the supported schema is required on every open, but walking
-    // existing rows is a migration check. Ordinary writes still enforce foreign
-    // keys on this connection, and backup/restore validates its own snapshot.
-    if (remaining.length > 0) {
-      const supportsStartupForeignKeyCheck = remaining.every(
-        ({ id }) =>
-          id === startupForeignKeyIndexMigration ||
-          id === '0012-approval-input-archive' ||
-          id === '0013-recovery-directory-indexes' ||
-          id === '0014-trajectory-evidence' ||
-          id === '0015-model-body-compression' ||
-          id === '0016-history-bodies' ||
-          id === '0017-request-bodies' ||
-          id === '0018-event-history' ||
-          id === '0019-indexed-facts' ||
-          id === '0020-event-lookup-indexes' ||
-          id === '0021-context-calibration' ||
-          id === '0022-retire-model-authorization' ||
-          id === '0023-shell-review' ||
-          id === '0024-shell-review-stop' ||
-          id === '0025-shell-assessment' ||
-          id === '0026-shell-recovery' ||
-          id === '0027-tool-review',
-      );
-      const violation = supportsStartupForeignKeyCheck
-        ? hasStartupForeignKeyViolations(database)
-        : !!database.query('PRAGMA foreign_key_check').get();
-      if (violation)
-        throw new StoreOpenError('store_incompatible', 'Store foreign keys are invalid.');
-    }
+    validateBaseline(database, new URL('../migrations/0001-baseline.sql', import.meta.url));
     database.run('COMMIT');
   } catch (error) {
     try {

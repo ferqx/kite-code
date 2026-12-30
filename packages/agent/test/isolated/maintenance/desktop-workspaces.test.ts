@@ -23,7 +23,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(() => selected?.close());
 test.skipIf(process.platform !== 'darwin')(
-  'actual Node DB8 unknown Workspace intent survives public v17 restore with original bytes and the cold foreign caller performs HTTP zero',
+  'actual Node DB15 unknown Workspace intent survives public v17 restore with original bytes and the cold foreign caller performs HTTP zero',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-desktop-workspaces-'));
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
@@ -103,8 +103,8 @@ test.skipIf(process.platform !== 'darwin')(
       const original = await node('seed', storeId);
       expect(original.rows).toHaveLength(1);
       const backup = await createProfileBackup({ profile, destinationRoot: join(root, 'backups') });
-      expect(backup.manifest.version).toBe(17);
-      expect(backup.manifest.assets.desktopUi.format!.userVersion).toBe(8);
+      expect(backup.manifest.version).toBe(21);
+      expect(backup.manifest.assets.desktopUi.format!.userVersion).toBe(15);
       const restored = await restoreProfileBackup({
         profile,
         expectedStoreId: storeId,

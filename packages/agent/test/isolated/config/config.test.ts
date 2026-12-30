@@ -23,7 +23,6 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
-import { maximumAuthorizationCheckTimeoutMs } from '../../../src/execution/authorization-timing';
 
 const create = () => {
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'kite-config-')));
@@ -715,67 +714,12 @@ test('model protocol is explicit snapshot identity with backward-compatible omis
     ).toThrow('model_protocol_unsupported');
 });
 
-test('Auto review timeout is an optional positive frozen configuration value', () => {
-  const baseline = createConfigurationSnapshot({ tools: [] });
-  const effective = resolveConfiguration({
-    defaults: { tools: [], autoApproval: { timeoutMs: 3000 } },
-    user: { autoApproval: { timeoutMs: 1500 } },
-  });
-  const snapshot = createConfigurationSnapshot(effective);
-  expect(snapshot.configuration.autoApproval).toEqual({ timeoutMs: 1500 });
-  expect(Object.isFrozen(snapshot.configuration.autoApproval)).toBe(true);
-  effective.autoApproval!.timeoutMs = 5000;
-  expect(snapshot.configuration.autoApproval?.timeoutMs).toBe(1500);
-  expect(createConfigurationSnapshot({ tools: [], autoApproval: {} }).digest).toBe(baseline.digest);
-  expect(
-    createConfigurationSnapshot({
-      autoApproval: { timeoutMs: maximumAuthorizationCheckTimeoutMs },
-    }).configuration.autoApproval?.timeoutMs,
-  ).toBe(maximumAuthorizationCheckTimeoutMs);
-  for (const timeoutMs of [
-    0,
-    -1,
-    0.5,
-    '3000',
-    null,
-    maximumAuthorizationCheckTimeoutMs + 1,
-    Number.MAX_SAFE_INTEGER,
-  ])
-    expect(() => createConfigurationSnapshot({ autoApproval: { timeoutMs } } as never)).toThrow(
-      'invalid_authorization_check_timeout',
-    );
-});
-
-test('model roles freeze a closed fast role with optional effort and purpose overrides', () => {
-  const fast = {
-    model: 'fast-model',
-    reasoningEffort: 'low' as const,
-    purposes: {
-      sessionTitle: { model: 'title-model' },
-      autoApproval: { model: 'approval-model', reasoningEffort: 'high' as const },
-    },
-  };
-  const snapshot = createConfigurationSnapshot(
-    resolveConfiguration({
-      defaults: { modelRoles: { fast } },
-    }),
-  );
-  expect(snapshot.configuration.modelRoles).toEqual({ fast });
-  expect(Object.isFrozen(snapshot.configuration.modelRoles?.fast)).toBe(true);
-  expect(Object.isFrozen(snapshot.configuration.modelRoles?.fast?.purposes)).toBe(true);
-  const baseline = createConfigurationSnapshot({ tools: [] });
-  expect(createConfigurationSnapshot({ tools: [], modelRoles: {} }).digest).toBe(baseline.digest);
-  for (const modelRoles of [
-    { fast: 'fast-model' },
-    { slow: { model: 'm' } },
-    { fast: { model: 'm', extra: true } },
-    { fast: { model: 'm', reasoningEffort: 'unsupported' } },
-    { fast: { model: '' } },
-    { fast: { model: 'm', purposes: { other: { model: 'm' } } } },
-    { fast: { model: 'm', purposes: { autoApproval: { model: '' } } } },
-    { fast: { model: 'm', purposes: { sessionTitle: { model: 'm', temperature: 1 } } } },
-  ])
-    expect(() => createConfigurationSnapshot({ modelRoles } as never)).toThrow(
-      'invalid_configuration',
-    );
+test('retired model roles and Auto review timeouts invalidate the configuration', () => {
+  for (const retired of [
+    { modelRoles: { fast: { model: 'm' } } },
+    { autoApproval: { timeoutMs: 1500 } },
+    { modelRoles: {} },
+    { autoApproval: {} },
+  ] as Parameters<typeof createConfigurationSnapshot>[0][])
+    expect(() => createConfigurationSnapshot(retired)).toThrow('invalid_configuration');
 });

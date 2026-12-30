@@ -34,7 +34,6 @@ import {
   nativeAgentDisplayName,
   nativeAgentSpawnBeforeStart,
   nativeFileCreationCandidate,
-  nativeLegacyShellOutput,
   nativeLiveShellInputFact,
   nativeMessageMatchesStoredText,
   nativeToolMessageEligible,
@@ -776,7 +775,6 @@ export class NativeToolMessages {
           execution.definitionVersion === '1' &&
           ['succeeded', 'failed', 'outcome_unknown'].includes(execution.status);
         const creatingFile = nativeFileCreationCandidate(execution);
-        const legacyShellOutput = nativeLegacyShellOutput(execution);
         const taskReceipt =
           execution.definitionVersion === '1' &&
           (['task.events', 'task.message', 'task.follow_up', 'task.interrupt'].includes(
@@ -809,8 +807,7 @@ export class NativeToolMessages {
             execution.status === 'succeeded');
         if (
           execution.runId &&
-          (legacyShellOutput ||
-            optionalReceipt ||
+          (optionalReceipt ||
             (execution.status === 'succeeded' &&
               execution.definitionId === 'files.read' &&
               ['4', '5'].includes(execution.definitionVersion) &&
@@ -826,7 +823,7 @@ export class NativeToolMessages {
             } catch (cause) {
               this.check(lease);
               // Optional receipt classification cannot withdraw the original Tool result.
-              if (!optionalReceipt && !legacyShellOutput) throw cause;
+              if (!optionalReceipt) throw cause;
             }
             receiptRuns.set(execution.runId, receiptRun);
           }

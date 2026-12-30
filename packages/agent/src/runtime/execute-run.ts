@@ -337,12 +337,8 @@ export async function executeRunWithThread(
         // Dispatch freshness checkpoints can occur with a Model or Tool already planned.
         // Like a queued model selection, an asynchronous answer belongs to the next boundary.
         if (allowModelSelection) applied += (await receiveAsyncQuestions()).received;
-        // New child results are mailbox items. Only old unmarked records need
-        // the historical report reader; it cannot observe new result mail.
-        const legacy = await this.receiveLegacyReports(run, owner, controller.signal);
-        if (legacy) inboxVersion++;
         return {
-          applied: applied + (await receiveMail()) + legacy,
+          applied: applied + (await receiveMail()),
           jobResults: intake?.jobResults,
         };
       })().finally(() => {
@@ -682,21 +678,8 @@ export async function executeRunWithThread(
           if (path !== undefined && !recentPaths.has(path)) requests.delete(key);
         }
       }
-      let receipts = historySnapshot.skillReads ?? [];
-      if (sealed?.upperSeq === undefined && sealed) {
-        // A legacy seal without a historical upper bound may rely only on original
-        // receipt identities carried by that very request, never later reads.
-        const original = new Set(
-          sealed.request.messages.flatMap(({ role, content, sourceIds }) =>
-            role === 'tool' ||
-            (role === 'user' &&
-              content.startsWith('Completed Skill read (historical execution data):\n'))
-              ? (sourceIds ?? [])
-              : [],
-          ),
-        );
-        receipts = receipts.filter(({ executionId }) => original.has(executionId));
-      }
+      const receipts = historySnapshot.skillReads ?? [];
+      if (sealed && sealed.upperSeq === undefined) throw new AgentError('run_continuation_invalid');
       const skillReads = selectedSkillReads(receipts, cutoff);
       if (sealed)
         return {
@@ -1252,12 +1235,11 @@ export async function executeRunWithThread(
         ) !== canonicalJson(resumed.modelRequest.tools as unknown as Json) ||
         canonicalJson((scope.bindings.capabilitySnapshot ?? null) as Json) !==
           canonicalJson(resumed.modelSource.capabilitySnapshot ?? null) ||
-        (resumed.modelSource.toolBehaviorBindings !== undefined &&
-          canonicalJson(
-            (scope.bindings.toolBehaviors ?? []).map((behavior) =>
-              this.reviewBinding(behavior),
-            ) as unknown as Json,
-          ) !== canonicalJson(resumed.modelSource.toolBehaviorBindings))
+        canonicalJson(
+          (scope.bindings.toolBehaviors ?? []).map((behavior) =>
+            this.reviewBinding(behavior),
+          ) as unknown as Json,
+        ) !== canonicalJson(resumed.modelSource.toolBehaviorBindings ?? null)
       )
         throw new AgentError('capability_refresh_required');
       const originalSources = (resumed.modelSource.sources ?? []) as unknown as ContextSource[];

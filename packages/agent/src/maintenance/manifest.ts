@@ -1,7 +1,12 @@
 import { fstatSync, readSync } from 'node:fs';
 import { canonicalJson } from '../json';
 import { closePrivate as closeSync, decimal, openPrivate } from './files';
-import { type BackupManifest, type LegacyBackupVersion, MaintenanceError } from './types';
+import {
+  type BackupManifest,
+  backupVersion,
+  desktopPrivateFormat,
+  MaintenanceError,
+} from './types';
 
 export const excluded = [
   'credentials',
@@ -38,40 +43,6 @@ function verifyWorkingFileInventory(value: unknown): void {
   decimal(files.fileCount);
 }
 export function parseManifest(value: unknown): BackupManifest {
-  const version =
-    value && typeof value === 'object' && 'version' in value ? value.version : undefined;
-  if (version === 20) {
-    const row = object(value, [
-      'version',
-      'kind',
-      'createdAt',
-      'source',
-      'engine',
-      'database',
-      'media',
-      'consistency',
-      'assets',
-      'excluded',
-      'assetFormatVersion',
-      'workingFiles',
-    ]);
-    if (
-      !Number.isInteger(row.assetFormatVersion) ||
-      Number(row.assetFormatVersion) < 2 ||
-      Number(row.assetFormatVersion) > 19
-    )
-      throw new MaintenanceError('backup_invalid_manifest');
-    verifyWorkingFileInventory(row.workingFiles);
-    const { assetFormatVersion, workingFiles, ...base } = row;
-    const legacy = parseManifest({ ...base, version: assetFormatVersion });
-    return {
-      ...legacy,
-      version: 20,
-      assetFormatVersion: legacy.version as LegacyBackupVersion,
-      workingFiles: workingFiles as BackupManifest['workingFiles'],
-    };
-  }
-  const currentDesktop = version === 21;
   const row = object(value, [
     'version',
     'kind',
@@ -83,34 +54,16 @@ export function parseManifest(value: unknown): BackupManifest {
     'consistency',
     'assets',
     'excluded',
-    ...(currentDesktop ? ['workingFiles'] : []),
+    'workingFiles',
   ]);
   if (
-    (!currentDesktop &&
-      row.version !== 2 &&
-      row.version !== 3 &&
-      row.version !== 4 &&
-      row.version !== 5 &&
-      row.version !== 6 &&
-      row.version !== 7 &&
-      row.version !== 8 &&
-      row.version !== 9 &&
-      row.version !== 10 &&
-      row.version !== 11 &&
-      row.version !== 12 &&
-      row.version !== 13 &&
-      row.version !== 14 &&
-      row.version !== 15 &&
-      row.version !== 16 &&
-      row.version !== 17 &&
-      row.version !== 18 &&
-      row.version !== 19) ||
+    row.version !== backupVersion ||
     row.kind !== 'profile_backup' ||
     row.consistency !== 'sqlite_snapshot_with_verified_media_and_separate_assets' ||
     canonicalJson(row.excluded as never) !== canonicalJson([...excluded])
   )
     throw new MaintenanceError('backup_invalid_manifest');
-  if (currentDesktop && row.workingFiles !== null) verifyWorkingFileInventory(row.workingFiles);
+  if (row.workingFiles !== null) verifyWorkingFileInventory(row.workingFiles);
   string(row.createdAt);
   if (!Number.isFinite(Date.parse(row.createdAt)))
     throw new MaintenanceError('backup_invalid_manifest');
@@ -145,432 +98,61 @@ export function parseManifest(value: unknown): BackupManifest {
   decimal(media.byteLength);
   decimal(media.blobCount);
   decimal(media.referenceCount);
-  // v21 uses the same non-Desktop assets as v19, with its own Desktop schema.
-  verifyAssetGrammar(
-    { version: currentDesktop ? 19 : row.version, assets: row.assets },
-    currentDesktop,
-  );
+  verifyAssetGrammar(row.assets);
   return value as BackupManifest;
 }
-function verifyAssetGrammar(row: { version: unknown; assets: unknown }, currentDesktop: boolean) {
-  const assets = object(row.assets, [
-    'configuration',
-    'skillWorkflowConfiguration',
-    'desktopUi',
-    'tuiUi',
-    'tuiPreferences',
-    ...(row.version === 3 ||
-    row.version === 4 ||
-    row.version === 5 ||
-    row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['tuiRecovery']
-      : []),
-    ...(row.version === 4 ||
-    row.version === 5 ||
-    row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['callerIntents']
-      : []),
-    ...(row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['fileRecoveryIntents']
-      : []),
-    ...(row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['mcpSelectionIntents']
-      : []),
-    ...(row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['mcpConnectionIntents']
-      : []),
-    ...(row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['mcpSourceApprovalIntents']
-      : []),
-    ...(row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['mcpReconnectionIntents']
-      : []),
-    ...(row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? ['mcpSourceMutationIntents']
-      : []),
-    ...(row.version === 16 || row.version === 17 || row.version === 18 || row.version === 19
-      ? ['mcpConfiguration', 'mcpApprovals', 'mcpAuthBindings']
-      : []),
+function verifyAssetGrammar(value: unknown) {
+  const paths = {
+    configuration: 'config.jsonc',
+    skillWorkflowConfiguration: 'skill-workflow.jsonc',
+    desktopUi: 'desktop-private/data.sqlite',
+    tuiUi: 'ui/tui.json',
+    tuiPreferences: 'ui/preferences.jsonc',
+    tuiRecovery: 'ui/recovery.json',
+    callerIntents: 'ui/caller-intents.json',
+    fileRecoveryIntents: 'ui/file-recovery-intents.json',
+    mcpSelectionIntents: 'ui/mcp-selection-intents.json',
+    mcpConnectionIntents: 'ui/mcp-connection-intents.json',
+    mcpSourceApprovalIntents: 'ui/mcp-source-approval-intents.json',
+    mcpReconnectionIntents: 'ui/mcp-reconnection-intents.json',
+    mcpSourceMutationIntents: 'ui/mcp-source-mutation-intents.json',
+    mcpConfiguration: 'mcp.json',
+    mcpApprovals: 'mcp-approvals.json',
+    mcpAuthBindings: 'mcp-auth-bindings.json',
+  };
+  const assets = object(value, [
+    ...Object.keys(paths),
     'vaultExcluded',
     'configurationMayContainSensitiveContent',
   ]);
   if (assets.vaultExcluded !== true || assets.configurationMayContainSensitiveContent !== true)
     throw new MaintenanceError('backup_invalid_manifest');
-  if (
-    (row.version === 14 || row.version === 15) &&
-    (!(assets.desktopUi as { present?: unknown })?.present ||
-      (assets.desktopUi as { format?: { userVersion?: unknown } })?.format?.userVersion !==
-        (row.version === 15 ? 7 : 6))
-  )
-    throw new MaintenanceError('backup_invalid_manifest');
-  if (
-    row.version === 17 &&
-    (!(assets.desktopUi as { present?: unknown })?.present ||
-      (assets.desktopUi as { format?: { userVersion?: unknown } })?.format?.userVersion !== 8)
-  )
-    throw new MaintenanceError('backup_invalid_manifest');
-  if (
-    !currentDesktop &&
-    (row.version === 18 || row.version === 19) &&
-    (!(assets.desktopUi as { present?: unknown })?.present ||
-      (assets.desktopUi as { format?: { userVersion?: unknown } })?.format?.userVersion !==
-        (row.version === 19 ? 10 : 9))
-  )
-    throw new MaintenanceError('backup_invalid_manifest');
-  for (const [key, path] of [
-    ['configuration', 'config.jsonc'],
-    ['skillWorkflowConfiguration', 'skill-workflow.jsonc'],
-    ['desktopUi', 'desktop-private/data.sqlite'],
-    ['tuiUi', 'ui/tui.json'],
-    ['tuiPreferences', 'ui/preferences.jsonc'],
-    ...(row.version === 3 ||
-    row.version === 4 ||
-    row.version === 5 ||
-    row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['tuiRecovery', 'ui/recovery.json'] as const]
-      : []),
-    ...(row.version === 4 ||
-    row.version === 5 ||
-    row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['callerIntents', 'ui/caller-intents.json'] as const]
-      : []),
-    ...(row.version === 6 ||
-    row.version === 7 ||
-    row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['fileRecoveryIntents', 'ui/file-recovery-intents.json'] as const]
-      : []),
-    ...(row.version === 8 ||
-    row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['mcpSelectionIntents', 'ui/mcp-selection-intents.json'] as const]
-      : []),
-    ...(row.version === 9 ||
-    row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['mcpConnectionIntents', 'ui/mcp-connection-intents.json'] as const]
-      : []),
-    ...(row.version === 10 ||
-    row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['mcpSourceApprovalIntents', 'ui/mcp-source-approval-intents.json'] as const]
-      : []),
-    ...(row.version === 11 ||
-    row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['mcpReconnectionIntents', 'ui/mcp-reconnection-intents.json'] as const]
-      : []),
-    ...(row.version === 12 ||
-    row.version === 13 ||
-    row.version === 14 ||
-    row.version === 15 ||
-    row.version === 16 ||
-    row.version === 17 ||
-    row.version === 18 ||
-    row.version === 19
-      ? [['mcpSourceMutationIntents', 'ui/mcp-source-mutation-intents.json'] as const]
-      : []),
-    ...(row.version === 16 || row.version === 17 || row.version === 18 || row.version === 19
-      ? ([
-          ['mcpConfiguration', 'mcp.json'],
-          ['mcpApprovals', 'mcp-approvals.json'],
-          ['mcpAuthBindings', 'mcp-auth-bindings.json'],
-        ] as const)
-      : []),
-  ] as const) {
+  for (const [key, path] of Object.entries(paths)) {
+    const formatted = key === 'desktopUi' || (path.startsWith('ui/') && key !== 'tuiPreferences');
     const asset = object(assets[key], [
       'path',
       'capturedAt',
       'present',
       'proof',
-      ...([
-        'desktopUi',
-        'tuiUi',
-        'tuiRecovery',
-        'callerIntents',
-        'fileRecoveryIntents',
-        'mcpSelectionIntents',
-        'mcpConnectionIntents',
-        'mcpSourceApprovalIntents',
-        'mcpReconnectionIntents',
-        'mcpSourceMutationIntents',
-      ].includes(key)
-        ? ['format']
-        : []),
+      ...(formatted ? ['format'] : []),
     ]);
     if (asset.path !== path || typeof asset.present !== 'boolean')
       throw new MaintenanceError('backup_invalid_manifest');
     string(asset.capturedAt);
     if (!Number.isFinite(Date.parse(asset.capturedAt)))
       throw new MaintenanceError('backup_invalid_manifest');
-    if (key === 'desktopUi') {
-      if (asset.present) {
+    if (formatted) {
+      if (!asset.present) {
+        if (asset.format !== null) throw new MaintenanceError('backup_invalid_manifest');
+      } else if (key === 'desktopUi') {
         const format = object(asset.format, ['applicationId', 'userVersion']);
         if (
-          format.applicationId !== 1263888689 ||
-          (currentDesktop
-            ? format.userVersion !== 11 && format.userVersion !== 12 && format.userVersion !== 13
-            : format.userVersion !== 1 &&
-              !(
-                (row.version === 3 ||
-                  row.version === 4 ||
-                  row.version === 5 ||
-                  row.version === 6 ||
-                  row.version === 7 ||
-                  row.version === 8 ||
-                  row.version === 9 ||
-                  row.version === 10 ||
-                  row.version === 11 ||
-                  row.version === 12 ||
-                  row.version === 13 ||
-                  row.version === 14 ||
-                  row.version === 15 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 2
-              ) &&
-              !(
-                (row.version === 5 ||
-                  row.version === 6 ||
-                  row.version === 7 ||
-                  row.version === 8 ||
-                  row.version === 9 ||
-                  row.version === 10 ||
-                  row.version === 11 ||
-                  row.version === 12 ||
-                  row.version === 13 ||
-                  row.version === 14 ||
-                  row.version === 15 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 3
-              ) &&
-              !(
-                (row.version === 6 ||
-                  row.version === 7 ||
-                  row.version === 8 ||
-                  row.version === 9 ||
-                  row.version === 10 ||
-                  row.version === 11 ||
-                  row.version === 12 ||
-                  row.version === 13 ||
-                  row.version === 14 ||
-                  row.version === 15 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 4
-              ) &&
-              !(
-                (row.version === 7 ||
-                  row.version === 8 ||
-                  row.version === 9 ||
-                  row.version === 10 ||
-                  row.version === 11 ||
-                  row.version === 12 ||
-                  row.version === 13 ||
-                  row.version === 14 ||
-                  row.version === 15 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 5
-              ) &&
-              !(
-                (row.version === 14 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 6
-              ) &&
-              !(
-                (row.version === 15 ||
-                  row.version === 16 ||
-                  row.version === 17 ||
-                  row.version === 18 ||
-                  row.version === 19) &&
-                format.userVersion === 7
-              ) &&
-              !(row.version === 17 && format.userVersion === 8) &&
-              !(row.version === 18 && format.userVersion === 9) &&
-              !(row.version === 19 && format.userVersion === 10))
+          format.applicationId !== desktopPrivateFormat.applicationId ||
+          format.userVersion !== desktopPrivateFormat.userVersion
         )
           throw new MaintenanceError('backup_invalid_manifest');
-      } else if (currentDesktop || asset.format !== null)
+      } else if (object(asset.format, ['version']).version !== 1)
         throw new MaintenanceError('backup_invalid_manifest');
-    }
-    if (
-      key === 'tuiUi' ||
-      key === 'tuiRecovery' ||
-      key === 'callerIntents' ||
-      key === 'fileRecoveryIntents' ||
-      key === 'mcpSelectionIntents' ||
-      key === 'mcpConnectionIntents' ||
-      key === 'mcpSourceApprovalIntents' ||
-      key === 'mcpReconnectionIntents' ||
-      key === 'mcpSourceMutationIntents'
-    ) {
-      if (asset.present) {
-        if (object(asset.format, ['version']).version !== 1)
-          throw new MaintenanceError('backup_invalid_manifest');
-      } else if (asset.format !== null) throw new MaintenanceError('backup_invalid_manifest');
     }
     if (asset.present) {
       const proof = object(asset.proof, ['sha256', 'byteLength']);
@@ -578,13 +160,6 @@ function verifyAssetGrammar(row: { version: unknown; assets: unknown }, currentD
       decimal(proof.byteLength);
     } else if (asset.proof !== null) throw new MaintenanceError('backup_invalid_manifest');
   }
-  if (
-    row.version === 16 &&
-    !['mcpConfiguration', 'mcpApprovals', 'mcpAuthBindings'].some(
-      (key) => (assets[key] as { present: boolean }).present,
-    )
-  )
-    throw new MaintenanceError('backup_invalid_manifest');
 }
 export function readManifest(path: string): BackupManifest {
   const fd = openPrivate(path);

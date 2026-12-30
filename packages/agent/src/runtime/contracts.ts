@@ -10,7 +10,6 @@ import {
 } from '../context';
 import type { readSkillReceipts, SkillReceiptCursor } from '../context-skill-receipts';
 import type { ScopedBindings } from '../execution';
-import { maximumAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import { inheritHostRevocation } from '../execution/host-control';
 import type { WorkspaceSerialLocks } from '../execution/resource-port';
 import type {
@@ -30,7 +29,7 @@ import type { ModelRetrySource } from '../model-attempt';
 import type { DecodedModelOutput } from '../model-output';
 import type { ModelInputMetadata } from '../model-snapshot';
 import type { RunFileExecutor } from '../run-file-effects';
-import type { AuthorizationCheckIdentity, Store } from '../storage/port';
+import type { Store } from '../storage/port';
 import {
   AgentError,
   type ChildConfiguration,
@@ -214,48 +213,10 @@ export type StepCapabilitiesReader = (input: {
   readonly originalSnapshot?: Json;
 }) => Promise<StepCapabilities>;
 
-export interface AuthorizationCheckBinding extends AuthorizationCheckIdentity {
-  /** Built-in reviewer only. Frozen with the Run and included in the checker version. */
-  readonly sessionFallback?: {
-    readonly modelId: string;
-    readonly model: ModelAdapter;
-    readonly reasoningEffort?: string;
-  };
-  readonly model: ModelAdapter;
-  readonly timeoutMs?: number;
-  /** Explicit capability of the actual review destination, with a known window. */
-  readonly visualEvidence?: {
-    readonly contextWindowTokens: number;
-    readonly maxOutputTokens?: number;
-  };
-}
-export function validateLegacyChecker(binding: AuthorizationCheckBinding | undefined): void {
-  if (!binding) return;
-  if (
-    !/^[A-Za-z0-9_.-]{1,64}$/.test(binding.id) ||
-    !binding.version ||
-    binding.version.length > 128 ||
-    !binding.modelId ||
-    binding.modelId.length > 256 ||
-    !binding.model?.stream ||
-    (binding.sessionFallback &&
-      (binding.id !== 'builtin.auto' ||
-        !binding.sessionFallback.model?.stream ||
-        !binding.sessionFallback.modelId ||
-        (binding.sessionFallback.modelId === binding.modelId &&
-          binding.sessionFallback.model !== binding.model) ||
-        binding.sessionFallback.modelId.length > 256))
-  )
-    throw new AgentError('authorization_check_binding_invalid');
-  if (
-    binding.timeoutMs !== undefined &&
-    (!Number.isSafeInteger(binding.timeoutMs) ||
-      binding.timeoutMs <= 0 ||
-      binding.timeoutMs > maximumAuthorizationCheckTimeoutMs)
-  )
-    throw new AgentError('invalid_authorization_check_timeout');
-  // Preserve validation of legacy host options but never retain an executable
-  // reviewer. A policy requiring one is rejected at admission.
+// Programmatic callers may arrive from JavaScript without the TypeScript contract.
+export function rejectRetiredChecker(options: object | undefined): void {
+  if (options && 'authorizationCheck' in options)
+    throw new AgentError('authorization_check_unavailable');
 }
 export interface AfterTurnPolicy {
   /** A grant checked at dispatch may also authorize delivery of its own report. */
@@ -280,7 +241,6 @@ export interface RunConfiguration {
   readonly verifiedSessionCompressionTarget?: true;
   readonly compressor?: ContextCompressor;
   readonly afterTurn?: AfterTurnPolicy;
-  readonly authorizationCheck?: AuthorizationCheckBinding;
   readonly toolBehaviors?: readonly TrustedToolBehavior[];
   readonly model?: ModelAdapter;
   readonly modelId: string;
@@ -388,7 +348,6 @@ export type RunBinding = {
   verifiedSessionCompressionTarget?: true;
   compressor?: ContextCompressor;
   afterTurn?: AfterTurnPolicy;
-  authorizationCheck?: AuthorizationCheckBinding;
   toolBehaviors?: readonly TrustedToolBehavior[];
   model: ModelAdapter;
   modelId: string;
@@ -465,7 +424,6 @@ export interface RuntimeOptions {
   };
   compressor?: ContextCompressor;
   afterTurn?: AfterTurnPolicy;
-  authorizationCheck?: AuthorizationCheckBinding;
   toolBehaviors?: readonly TrustedToolBehavior[];
   store: Store;
   /** Paired Desktop owns these isolated readers and keeps the original Store for effects. */

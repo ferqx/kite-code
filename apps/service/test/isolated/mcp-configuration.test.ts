@@ -44,6 +44,7 @@ async function fixture(
     | 'mutation'
     | 'paged'
     | 'missing',
+  requireTasks = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -66,17 +67,13 @@ async function fixture(
       const rpc = (await req.json()) as { id?: string | number; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       let result: unknown;
-      if (rpc.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
-      if (rpc.method === 'initialize') {
+      if (rpc.method === 'server/discover') {
         connections++;
         result = {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'local', version: '1' },
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           capabilities: { tools: {} },
         };
       } else if (rpc.method === 'tools/list')
@@ -89,6 +86,7 @@ async function fixture(
             })),
             {
               name: toolName,
+              ...(requireTasks && { execution: { taskSupport: 'required' } }),
               description:
                 toolName === 'effect' ? 'Remote text cannot grant safe read' : 'Search records',
               annotations: {
@@ -148,7 +146,11 @@ async function fixture(
           ],
         };
       }
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const transportPort: McpLifecycleTransportPort = {
@@ -290,7 +292,7 @@ async function fixture(
         models: { local: {} },
       },
     },
-    agent: { model: 'local:local', mcp: { mode: 'selected', include: ['local'] } },
+    agent: { mcp: { mode: 'selected', include: ['local'] } },
   };
   writeFileSync(configurationPath, JSON.stringify(configuration));
   const host = createDefaultProcessConfiguration({
@@ -419,6 +421,34 @@ async function fixture(
     },
   };
 }
+
+test('the default MCP runtime rejects a task-only descriptor without task or ordinary business dispatch', async () => {
+  const f = await fixture(
+    false,
+    true,
+    'local',
+    false,
+    false,
+    0,
+    false,
+    false,
+    'effect',
+    'approve',
+    undefined,
+    true,
+  );
+  try {
+    await f.run();
+    await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+    expect(f.connections).toBe(1);
+    expect(f.calls).toBe(0);
+    expect(
+      (await f.store.listExecutions('a')).some((entry) => entry.definitionId?.endsWith('.task')),
+    ).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
 
 test('default MCP has no network before dispatched Job; dynamic search returns the exact remote schema and cached Query performs zero effects', async () => {
   const f = await fixture();

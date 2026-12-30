@@ -40,7 +40,7 @@ EOF 夹具保留真实管道关闭，Windows 由测试子进程通过 IPC 触发
 
 历史 Kite Store9/11、State26 不作导入来源；原 Store9/11 旧格式转换按 D08 不适用，对应旅程改验当前 Core 的历史重开／维护，State26 保实际旧文件保留与新 Profile 隔离反例，不宣称旧格式兼容。当前新 Store 的校验、历史分页、重启恢复、维护及版本切换照常沿公共接口。三端 PTY／ConPTY 接线与[实际执行范围](../../docs/plans/unified-agent-refactor-v1-progress.md)分别记录，Win／Linux 实测仍后置。
 
-MCP 终端隔离测试通过 [Bun 构建夹具](test/fixtures/mcp-bun-bundle.ts)匹配测试宿主的 Bun 入口和 SQLite 驱动。该路径只验证测试宿主，正式 Electron 制品需独立验证。
+MCP 终端隔离测试通过 [Bun 构建夹具](test/fixtures/mcp-bun-bundle.ts)匹配测试宿主的 Bun 入口和 SQLite 驱动。macOS 测试包使用仓库锁定并核验的 SQLite 构建，避免依赖宿主包管理器版本。该路径只验证测试宿主，正式 Electron 制品需独立验证。
 
 Source 审批 Host、完整安全分页和跨 Session 原申请 journal 已接入；新申请与历史读取的当前边界见[Source owner](#tui-mcp-项目来源决定与原申请)。同 Store 与错 Store 源码外键盘及当前完整默认图已通过，本片取舍和有限资格见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
 
@@ -56,7 +56,6 @@ Source 审批 Host、完整安全分页和跨 Session 原申请 journal 已接�
 
 输出分别打印 `accepted <原 command ID>` 和真实 `terminal`。HTTP 202 不产生成功退出；CLI 查询原 Command 与其 Run/Action Execution，准备下一 attempt 的 predecessor 终态不能冒充本次完成。退出码：0 成功、1 失败、2 结果未知、130 用户取消/已确认取消。缺省前台等待没有隐式总期限；只有明确提供 `timeoutMs` 才限制本地等待，超时不取消已受理的 Service 工作。等待超时及网络结果不明保留原身份，不重放意图。
 
-普通输入已封存为需澄清时，CLI 输出原 command ID、完整 clarification 及准确解释出处，以 `needs_clarification`／退出码 3 返回。公开命令保持 accepted、业务 Run 为空；JSON Work 的 outcome 不把解释轮当业务 Run。它不进入审批 stdin、不制造 Interaction、不取消原工作；重新观察只查原输入，后续由新的真实输入澄清归属。此已知待输入状态与结果未知、真实待审批分别处理，配套／共享宿主沿原退出生命周期收尾。[回归](test/ordinary-command-http.test.ts)核真实 HTTP/SQLite、冷 GET-only、无替代提交和原待决范围。
 
 Ctrl+C 保存中断意图，并用原 `expectedStoreId`/commandId 精确提交一次 cancel；即使尚无 runId，也不取消别的当前 Run。执行终态与 cancel 受理分开输出。`CommandOutcome.cancellationAttempted` 只在实际尝试提交原取消请求后为 true（丢失回执也保留）；宿主跨观察轮次依据该事实停止再次提交，不能以 signal 已 aborted 推断取消已经发送。信号在异步读取 Interaction 期间到达而本轮先返回 waiting 时，下一次观察仍须处理该取消意图。配套进程真实退出由 launcher 独立拥有，网络断开不停止 Service。
 
@@ -190,11 +189,9 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 ## CLI 普通问题 stdin
 
-默认 ask_user 的根 schema 提供闭合题目 object 或 `const:null`。stdio 输入完整一行 `null` 是原 question 的普通信息答案，leaf 返回 `{cancelled:true}` 而不 abort 原 signal；空行／EOF 仍等待，显式 Ctrl+C 仍精确取消原 work。该区别由默认工厂 stdio 用例核对，完整 Native 正常答复与源外 TUI 的原资格仍按下文范围保留。
+[CLI 原 Work 观察](src/index.ts)按原 Store、Session 和 Run 读取独立待答卡。原 Run 完成后，仍可通过同一 Work 读取并回答属于该 Run 的问题。每行只提交当前卡的原题号和答案。纯空白、无效输入或 EOF 保留该卡并退出 3。单题输入 `null` 跳过当前问题，不触发后续回答。Ctrl+C 保留原工作取消逻辑。
 
-[默认 ask_user stdio 测试](test/isolated/ask-user-stdio.test.ts)沿真实默认 Process configuration、compatible Provider、Service/SQLite、公开 Client/CLI 与注入 Readable 回答 canonical 三题。纯空白先保持原卡 pending、零 Answer；合法输入随后一次提交，持久原选项 ID 和闭合自由对象，第二 Provider 与历史收到文案及原 Unicode、多行和空格。自由原文与选项 ID 同字时仍保留自由输入。EOF、未知 schema 和重复观察不建立新的回答权。该测试使用公开源码入口和有限 Readable。
-
-[完整 Native 安装 stdin](../../tests/isolated/unified-agent/native-stdin.test.ts)另沿真实包内 `bin/kite`、共享 Daemon 与系统 pipe 验证。无效纯空白和 EOF 退出3并保原卡，随后新 CLI 进程以原 Work 身份提交唯一答案；内部选项 ID 与文案分离，自由原文即使等于 ID 也保持原对象，Provider 与历史保 Unicode、多行和首尾空格。重复行及已完成原 Work 不增 Answer/Run/Provider；共享 Daemon 独立持原候选使用锁，明确停止并确认 absent 后才卸载。此安装证据限 macOS arm64、新 CLI 进程和普通停止，不外推 Daemon 冷重启、丢回复、窗口或其他平台。
+[普通问题 stdio](test/isolated/ask-user-stdio.test.ts)核对三题各自的原始 ID、自由文本、答案投递和未回答的其他卡片。[Native 安装 stdin](../../tests/isolated/unified-agent/native-stdin.test.ts)直接用包内 `bin/kite` 和共享 Daemon 验证跨进程重开、重复行、原问题的回复与后续模型输入。选项 ID 与展示文案独立，Unicode、多行及首尾空格完整保存。后续回复可进入新的 Run，重复查询原 Work 不重新提交原任务。
 
 ## TUI 普通问题步骤
 
@@ -206,7 +203,7 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 ## 开发 CLI 离线维护
 
-当前安装版 Terminal、Native 组合候选与开发 CLI 使用同一离线维护入口。实际 Desktop DB11–13 由 manifest v21 保存与恢复。MCP 配置、审批记录和认证绑定沿各自的原字节合同采集。Profile 恢复后，原记录保留出处，项目批准与凭据绑定按当前 Store 核实。 [维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db1113-与-manifest-v21)
+当前安装版 Terminal、Native 组合候选与开发 CLI 使用同一离线维护入口。当前清单为 v21，桌面私有库只接受 DB15。MCP 配置、审批记录和认证绑定沿各自的原字节合同采集。Profile 恢复后，原记录保留出处，项目批准与凭据绑定按当前 Store 核实。 [维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db15-与-manifest-v21)
 
 [源码外安装恢复](../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)已实际执行正式 builder→install→删除原 candidate→CLI create/inspect/restore→默认 Service A/B/B-cold。公开 Client 保原决定和 C/E、重新回答当前两份 Question并显式启动/停止 stdio；冷读取 GET-only／cursor保持、Provider0、项目原文和旧目录保留、准确 owned退出与卸载保 Profile。credential transport 未派发，不作为 OS Vault／OAuth 或三平台资格。
 
@@ -226,7 +223,7 @@ backup/restore/reconcile/GC 复用 Agent 外置 profile-use exclusive OS 锁；b
 
 当前 JSON 明确 `coverage.profileComplete:false`：包括SQLite、被引用不可变媒体，以及分别采集的实际config.jsonc原字节和Desktop私有UI一致副本；缺文件如实记录absent，TUI未提交文本由真实 `ui/tui.json` owner 纳入采集，遗留的 `ui/preferences.jsonc` 仍按完整原字节采集，当前用户主文件中的终端显示偏好不随 Profile 还原（含损坏 JSONC，不静默修复）。原配置可能含敏感内容，0600保存，不解析vault或自动redact。恢复保留旧目录，发布备份中实际存在的config/UI，保留原草稿和创建身份；credentials/vault及未采集私有文件仍缺失，不能把该命令解释为完整W19/profile资格。底层身份、fencing、目录发布与 engine/platform 资格见 [maintenance owner](../../packages/agent/src/maintenance/README.md)。
 
-`coverage.desktopUi.supportedUserVersions` 仍输出 DB1–9。实际备份资产及其闭合格式以选定 manifest 为准，DB11–13 对应 v21。源码外 maintenance fixture 沿正式 `packages:external` 构建公开入口并复制实际 npm 闭包，构造失败先确认 Store 关闭才清理所属目录。四个 argv 场景分别验证原字节、原身份、busy 和准确 journal 决定。
+`coverage.desktopUi.supportedUserVersions` 为 `[15]`。备份、检查与恢复只接受 v21 清单及当前数据库格式。旧库或旧清单明确拒绝，原文件保留。实际备份清单记录各项资产的存在状态和摘要。
 
 [test/maintenance-arguments.test.ts](test/maintenance-arguments.test.ts) 核对闭合词汇；[真实离线 argv](test/isolated/maintenance.test.ts) 在源码树外临时 built workspace 包、真实 SQLite 与第二进程验证 create/inspect/restore、旧 Store 拒绝、冷读零 Run/Execution、busy、失败不建库及 exact journal complete/rollback。消费进程没有 Service 运行资产，未使用 source fallback、收费 Provider 或用户数据。此本机 macOS/Bun 证据不建立 Linux/Windows 或完整发行资格。
 
@@ -568,6 +565,6 @@ MCP 目录自动认证观察使用独立 `readDirectory`，只在真实 target.l
 
 TUI display 分别保留原请求输入、动态 `nextContext` 与累计实际 `usage`。Host 优先读取完整会话累计与基于已保存上下文的下一请求预测，核原请求／模型／Run／Store／Session；查询失败时只保留标为 observed 的有限实际用量，动态预测不可用。不可变原输入缓存不会遮住后来收到的 usage 或新增工具结果。已选模型变化时用同一读回的本地分项合计生成下一请求估算，并采用新模型的可用输入预算。新的 `/compact` 申请携带当前观察到的模型 ID。具体口径见 [Core](../../packages/agent/src/context-estimate.README.md)，展示见[上下文指南](../../docs/handbook/clients/tui/guides/context-and-compaction.md)。
 
-普通输入生命周期使用 Client 的 `readOrdinaryCommandApplication`：原公开 ID 保持取消／查询身份，真实业务 Run 可有不同 origin；活动同工作补充仍沿准确业务回执绑定原 Run。进度输入 `human_input_observed` 在顶层 runId=null 时从真实 succeeded ordinary Model 的 observation 收束，答案读取保留原 public ID 与实际 execution／message，不能构造假 Run。纯控制 observed 无正文时不补造答案；技术收束 `human_work_deferred` 不打印业务成功。Host caller 原 requestDigest／subject／Store／Session 核验保留，HTTP 请求形状不变。[真实 HTTP／SQLite 测试](test/ordinary-command-http.test.ts)核首次工作、第二项公开／业务 ID 分离和进度 Model 的三个真实调用；[有限 CLI 回归](test/ordinary-command.test.ts)核业务等待与活动 Run 的观察收束。
+普通输入通过 Client 的 `readOrdinaryCommandApplication` 核对原 Run。旧输入决定和观察回执不再转交或读取，无法确认的结果保留为未知。
 
 Windows [CLI](host/main.ts) 支持 `kite sandbox status`，仅交互终端可主动 `kite sandbox enable` 或 `kite sandbox remove`。发送任务不请求安装。共享宿主核实实际可用性，见[使用说明](../../docs/handbook/features/tools-and-approvals.md#windows-沙箱服务)。

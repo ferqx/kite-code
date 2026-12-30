@@ -68,6 +68,9 @@ try {
   await key('\x1b[B');
   await wait('› Trust this workspace and continue');
   await key('\r');
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run >');
   const trustDb = new Database(input.databasePath, { readonly: true });
   try {

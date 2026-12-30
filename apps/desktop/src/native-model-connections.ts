@@ -1,9 +1,9 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage } from '@kite-ai/ui/desktop';
-import { displayText } from '@kite-ai/ui/desktop/messages';
+import { displayText, modelRetryLink } from '@kite-ai/ui/desktop/messages';
 import { imageRequestOutcomeUnknown } from './native-image-failure';
 
-import type { NativeRunFact, NativeToolExecution } from './tool-messages-bridge';
+import { isRunModel, type NativeRunFact, type NativeToolExecution } from './tool-messages-bridge';
 
 const reasons = ['connection_failed', 'provider_unavailable', 'stream_incomplete'];
 const failures = {
@@ -168,7 +168,7 @@ export function modelReconnectInProgress(
 
   const retry = latest.modelRetry;
   if (
-    !retry ||
+    !retry?.reason ||
     (retry.maxAttempts !== null && retry.reason !== 'connection_failed') ||
     retry.previousExecutionId === latest.id ||
     !['planned', 'dispatching', 'running'].includes(latest.status)
@@ -193,12 +193,11 @@ export function nativeModelConnections(
 ) {
   const models = executions.filter(
     (execution) =>
-      execution.kind === 'model' &&
-      execution.parentExecutionId == null &&
       execution.originStoreId === storeId &&
       execution.sessionId === sessionId &&
       execution.runId &&
-      runs.has(execution.runId),
+      runs.has(execution.runId) &&
+      isRunModel(execution, runs.get(execution.runId)),
   );
   const roots = new Map<string, string>();
   const retries = new Map<
@@ -223,11 +222,20 @@ export function nativeModelConnections(
     if (
       !Number.isSafeInteger(retry.attempt) ||
       retry.attempt < 2 ||
-      !reasons.includes(retry.reason) ||
+      (retry.reason !== undefined && !reasons.includes(retry.reason)) ||
       retry.previousExecutionId === execution.id ||
-      (previous && (previous.runId !== execution.runId || previous.status !== 'failed'))
+      ((previous || !retry.reason) && !modelRetryLink(execution, previous))
     )
       continue;
+    const root =
+      retry.attempt === 2
+        ? retry.previousExecutionId
+        : previous?.modelRetry?.attempt === retry.attempt - 1
+          ? roots.get(previous.id)
+          : undefined;
+    if (root) roots.set(execution.id, root);
+    // Owner loss continues the attempt chain without a Provider failure to display.
+    if (!retry.reason) continue;
     const dispatched =
       execution.authorization?.dispatched ??
       (execution.status === 'running' ||
@@ -249,13 +257,6 @@ export function nativeModelConnections(
       if (owner && execution === reconnect.current && execution.cancelRequestedAt === null)
         activeReconnect = dispatched ? execution : previous;
     }
-    const root =
-      retry.attempt === 2
-        ? retry.previousExecutionId
-        : previous?.modelRetry?.attempt === retry.attempt - 1
-          ? roots.get(previous.id)
-          : undefined;
-    if (root) roots.set(execution.id, root);
     if (root) retries.set(root, { execution, retry });
   }
   for (const [key, { retry }] of retries) {

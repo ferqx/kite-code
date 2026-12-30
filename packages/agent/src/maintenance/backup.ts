@@ -16,7 +16,6 @@ import { selectProfile } from '../platform/profile-identity';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
 import { type Database, constants as sqliteConstants } from '../storage/sqlite/driver';
 import { captureAssets, verifyAssets } from './assets';
-import { verifyCallerIntentsDocument } from './caller-intents';
 import {
   checkpoint,
   closeMaintenanceResources,
@@ -47,9 +46,11 @@ import {
   hasBackupMedia,
   mediaRows,
   openBackupDatabase,
+  validateMaintenanceProfile,
 } from './sqlite';
 import {
   type BackupManifest,
+  backupVersion,
   type CreateProfileBackupInput,
   type InspectProfileBackupInput,
   MaintenanceError,
@@ -119,20 +120,20 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
           ...(manifest.workingFiles ? ['working-files.jsonl', 'files'] : []),
           ...(manifest.assets.configuration.present ? ['config.jsonc'] : []),
           ...(manifest.assets.skillWorkflowConfiguration.present ? ['skill-workflow.jsonc'] : []),
-          ...(manifest.assets.mcpConfiguration?.present ? ['mcp.json'] : []),
-          ...(manifest.assets.mcpApprovals?.present ? ['mcp-approvals.json'] : []),
-          ...(manifest.assets.mcpAuthBindings?.present ? ['mcp-auth-bindings.json'] : []),
+          ...(manifest.assets.mcpConfiguration.present ? ['mcp.json'] : []),
+          ...(manifest.assets.mcpApprovals.present ? ['mcp-approvals.json'] : []),
+          ...(manifest.assets.mcpAuthBindings.present ? ['mcp-auth-bindings.json'] : []),
           ...(manifest.assets.desktopUi.present ? ['desktop-private'] : []),
           ...(manifest.assets.tuiUi.present ||
           manifest.assets.tuiPreferences.present ||
-          manifest.assets.tuiRecovery?.present ||
-          manifest.assets.callerIntents?.present ||
-          manifest.assets.fileRecoveryIntents?.present ||
-          manifest.assets.mcpSelectionIntents?.present ||
-          manifest.assets.mcpConnectionIntents?.present ||
-          manifest.assets.mcpSourceApprovalIntents?.present ||
-          manifest.assets.mcpReconnectionIntents?.present ||
-          manifest.assets.mcpSourceMutationIntents?.present
+          manifest.assets.tuiRecovery.present ||
+          manifest.assets.callerIntents.present ||
+          manifest.assets.fileRecoveryIntents.present ||
+          manifest.assets.mcpSelectionIntents.present ||
+          manifest.assets.mcpConnectionIntents.present ||
+          manifest.assets.mcpSourceApprovalIntents.present ||
+          manifest.assets.mcpReconnectionIntents.present ||
+          manifest.assets.mcpSourceMutationIntents.present
             ? ['ui']
             : []),
         ].includes(item.name)
@@ -148,26 +149,26 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
                 item.name === 'ui'
                   ? [
                       ...(manifest.assets.tuiUi.present ? ['tui.json'] : []),
-                      ...(manifest.assets.tuiRecovery?.present ? ['recovery.json'] : []),
-                      ...(manifest.assets.callerIntents?.present ? ['caller-intents.json'] : []),
-                      ...(manifest.assets.fileRecoveryIntents?.present
+                      ...(manifest.assets.tuiRecovery.present ? ['recovery.json'] : []),
+                      ...(manifest.assets.callerIntents.present ? ['caller-intents.json'] : []),
+                      ...(manifest.assets.fileRecoveryIntents.present
                         ? ['file-recovery-intents.json']
                         : []),
                       ...(manifest.assets.tuiPreferences.present ? ['preferences.jsonc'] : []),
-                      ...(manifest.assets.mcpSourceMutationIntents?.present
+                      ...(manifest.assets.mcpSourceMutationIntents.present
                         ? ['mcp-source-mutation-intents.json']
                         : []),
-                      ...(manifest.assets.mcpReconnectionIntents?.present ||
-                      manifest.assets.mcpSourceMutationIntents?.present
+                      ...(manifest.assets.mcpReconnectionIntents.present ||
+                      manifest.assets.mcpSourceMutationIntents.present
                         ? ['mcp-reconnection-intents.json']
                         : []),
-                      ...(manifest.assets.mcpSourceApprovalIntents?.present
+                      ...(manifest.assets.mcpSourceApprovalIntents.present
                         ? ['mcp-source-approval-intents.json']
                         : []),
-                      ...(manifest.assets.mcpConnectionIntents?.present
+                      ...(manifest.assets.mcpConnectionIntents.present
                         ? ['mcp-connection-intents.json']
                         : []),
-                      ...(manifest.assets.mcpSelectionIntents?.present
+                      ...(manifest.assets.mcpSelectionIntents.present
                         ? ['mcp-selection-intents.json']
                         : []),
                     ]
@@ -288,12 +289,7 @@ async function verify(
       lines.return(undefined);
     }
     await verifyModelBodyArchives(database, directory, signal);
-    verifyAssets(
-      directory,
-      manifest.assets,
-      signal,
-      (manifest.assetFormatVersion ?? manifest.version) >= 13,
-    );
+    verifyAssets(directory, manifest.assets, signal);
     verifyWorkingFiles(directory, database, manifest.workingFiles ?? undefined, signal);
     exactTree(directory, database, manifest);
   } catch (error) {
@@ -334,6 +330,7 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
   let published = false;
   try {
     privateDirectory(access.profilePath);
+    validateMaintenanceProfile(access.profilePath);
     if (existsSync(`${access.databasePath}-journal`))
       throw new MaintenanceError('backup_source_journal_present');
     if (existsSync(`${access.databasePath}-shm`))
@@ -413,8 +410,7 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
       }
       fsyncSync(inventory);
       workingFiles =
-        (await captureWorkingFiles(access.profilePath, staging, candidate, input.signal)) ??
-        undefined;
+        (await captureWorkingFiles(access.profilePath, staging, candidate, input.signal)) ?? null;
     } catch (error) {
       preserveMaintenanceFailure(error);
       throw error;
@@ -425,42 +421,8 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
       );
     }
     const assets = await captureAssets(access.profilePath, staging, input.signal);
-    const desktopVersion = assets.desktopUi.format?.userVersion;
-    const assetFormatVersion =
-      desktopVersion && desktopVersion >= 11
-        ? 21
-        : desktopVersion === 10
-          ? 19
-          : desktopVersion === 9
-            ? 18
-            : desktopVersion === 8
-              ? 17
-              : assets.mcpConfiguration
-                ? 16
-                : desktopVersion === 7
-                  ? 15
-                  : desktopVersion === 6
-                    ? 14
-                    : assets.callerIntents?.present &&
-                        verifyCallerIntentsDocument(join(staging, assets.callerIntents.path), true)
-                      ? 13
-                      : assets.mcpSourceMutationIntents
-                        ? 12
-                        : assets.mcpReconnectionIntents
-                          ? 11
-                          : assets.mcpSourceApprovalIntents
-                            ? 10
-                            : assets.mcpConnectionIntents
-                              ? 9
-                              : assets.mcpSelectionIntents
-                                ? 8
-                                : desktopVersion === 5
-                                  ? 7
-                                  : assets.fileRecoveryIntents
-                                    ? 6
-                                    : 5;
     const manifest = parseManifest({
-      version: assetFormatVersion === 21 || !workingFiles ? assetFormatVersion : 20,
+      version: backupVersion,
       kind: 'profile_backup',
       createdAt: new Date().toISOString(),
       source: { ...sourceCapture, profileAccessKey: access.profileAccessKey },
@@ -475,11 +437,7 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
       assets,
       consistency: 'sqlite_snapshot_with_verified_media_and_separate_assets',
       excluded,
-      ...(assetFormatVersion === 21
-        ? { workingFiles: workingFiles ?? null }
-        : workingFiles
-          ? { assetFormatVersion, workingFiles }
-          : {}),
+      workingFiles: workingFiles ?? null,
     });
     await verify(staging, manifest, input.signal);
     const after = sourceFiles(access.databasePath, input.signal);

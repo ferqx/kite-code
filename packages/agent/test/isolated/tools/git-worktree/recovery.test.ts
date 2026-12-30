@@ -128,7 +128,7 @@ test('the exact ref returned by a list observes its saved query without new jobs
   expect(list).toMatchObject({ outcome: 'succeeded', details: { action: 'list' } });
   const operationRef = (list.details as { operation_ref: string }).operation_ref;
   expect(operationRef).toHaveLength(26);
-  expect(list.content).toEndWith(`\noperation_ref: ${operationRef}`);
+  expect(list.content).not.toContain(operationRef);
   expect(JSON.parse(list.content.split('\n')[0]!)).toMatchObject({
     action: 'list',
     worktrees: [],
@@ -205,10 +205,7 @@ test('exit mentions only safe optional historical path, never a new root-changin
   }
 });
 
-function harness(
-  configuration = config,
-  legacyWorktreeModel?: GitWorktreeHost['legacyWorktreeModel'],
-) {
+function harness(configuration = config) {
   const records = new Map<string, ExtensionRecord>();
   const jobs = new Map<
     string,
@@ -231,7 +228,6 @@ function harness(
       async readRegisteredWorkspaceRoots() {
         return roots;
       },
-      legacyWorktreeModel,
     },
   });
   function context(executionId = 'owner'): ToolContext {
@@ -426,22 +422,16 @@ function value(record: ExtensionRecord | undefined): Record<string, Json> {
   return record!.value as Record<string, Json>;
 }
 
-test('worktree receipts preserve observe references only for proven legacy create catalogues', async () => {
-  for (const legacy of [true, false, undefined]) {
-    const h = harness(config, async () => {
-      if (legacy === undefined) throw Error('frozen catalogue unavailable');
-      return legacy;
-    });
-    const created = await h.tool.execute(create, h.context());
-    expect(created.outcome).toBe('succeeded');
-    const ref = (created.details as Record<string, Json>).operation_ref;
-    expect(typeof ref).toBe('string');
-    if (legacy) expect(created.content).toContain(`operation_ref: ${ref}`);
-    else expect(created.content).not.toContain(String(ref));
-    const resumed = await h.tool.resume!(create, h.context());
-    expect(resumed.content.includes(String(ref))).toBe(legacy === true);
-    expect(h.starts.map((request) => request.phase)).toEqual(['prepare_create', 'create']);
-  }
+test('worktree observation references remain internal across resume', async () => {
+  const h = harness(config);
+  const created = await h.tool.execute(create, h.context());
+  expect(created.outcome).toBe('succeeded');
+  const ref = (created.details as Record<string, Json>).operation_ref;
+  expect(typeof ref).toBe('string');
+  expect(created.content).not.toContain(String(ref));
+  const resumed = await h.tool.resume!(create, h.context());
+  expect(resumed.content).not.toContain(String(ref));
+  expect(h.starts.map((request) => request.phase)).toEqual(['prepare_create', 'create']);
 });
 
 test('omitted create path freezes a stable persistent target before ensure and replays across changed defaults', async () => {

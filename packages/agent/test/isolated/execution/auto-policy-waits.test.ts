@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import { createPermissionPolicy } from '../../../src/permissions';
@@ -45,7 +45,7 @@ async function fixture(phase: 'prepare' | 'queue') {
   let preparationCalls = 0;
   let holderStarts = 0;
   let effects = 0;
-  let reviews = 0;
+  const reviews = 0;
   const prepare = store.prepareAuthorizationCheck.bind(store);
   if (phase === 'prepare')
     store.prepareAuthorizationCheck = async (input) => {
@@ -69,16 +69,6 @@ async function fixture(phase: 'prepare' | 'queue') {
     { ...finish, reason: 'tool_calls' } as ModelEvent,
   ];
   const model = createFixedModel([calls, [finish]]);
-  const reviewer: ModelAdapter = {
-    async *stream() {
-      reviews++;
-      yield {
-        type: 'text_delta',
-        text: JSON.stringify({ decision: 'approve_once', reason: 'Governed local fixture only.' }),
-      };
-      yield finish;
-    },
-  };
   const permissions = createPermissionPolicy({
     readPolicy: () => ({
       mode: 'auto',
@@ -115,13 +105,6 @@ async function fixture(phase: 'prepare' | 'queue') {
     modelId: 'fixed',
     modelConcurrency: 1,
     permissions,
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'reviewer',
-      model: reviewer,
-      timeoutMs: 40,
-    },
     extensions: [
       {
         id: 'fixture',

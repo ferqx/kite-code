@@ -185,8 +185,8 @@ export {
 } from './mcp-tools';
 export { canonicalModelBody, verifyModelInputSnapshot } from './model-input';
 export { verifyModelOutputSnapshot } from './model-output';
-export type { OrdinaryCommandApplication, OrdinaryCommandObservation } from './ordinary-command';
-export { readOrdinaryCommandApplication } from './ordinary-command';
+export type { OrdinaryCommandApplication } from './ordinary-command';
+export { assertCurrentOrdinaryReceipt, readOrdinaryCommandApplication } from './ordinary-command';
 export type { SessionExportFrame, SessionExportSection } from './session-export';
 export {
   type SkillCatalogueVerificationOptions,

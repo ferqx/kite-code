@@ -15,7 +15,6 @@ export type NativeSearchRequest = Scope &
         method: 'webSearch.settings.save';
         revision: string;
         draft: SearchDraft;
-        credential?: { providerId: string; secret: string };
       }
     | { method: 'webSearch.settings.test'; revision: string; sessionId: string }
     | {
@@ -45,14 +44,12 @@ export function nativeSearchSettingsPort(
       if (r.kind === 'webSearch.settings' && 'view' in r) return r.view;
       throw Error('web_search_unavailable');
     },
-    save: async (revision, draft, credentials) => {
-      if (credentials.length > 1) throw Error('invalid_request');
+    save: async (revision, draft) => {
       const r = await request({
         method: 'webSearch.settings.save',
         ...scope,
         revision,
         draft,
-        ...(credentials[0] ? { credential: credentials[0] } : {}),
       });
       if (r.kind === 'webSearch.settings' && 'view' in r) return r.view;
       throw Error('web_search_unavailable');

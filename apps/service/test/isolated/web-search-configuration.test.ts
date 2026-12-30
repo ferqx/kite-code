@@ -124,7 +124,7 @@ test('search choices stay distinct after disambiguation and full aliases still b
     [`${prefix}87654321`]: account(),
   };
   for (const provider of [rows, Object.fromEntries(Object.entries(rows).reverse())]) {
-    const user = config.normalize({ providers: provider, agent: { model: `${long}:chat` } });
+    const user = config.normalize({ providers: provider });
     const bindings = registeredSearchBindings(user);
     expect(new Set(bindings.map(({ choice }) => choice.name)).size).toBe(5);
     expect(bindings.find(({ provider }) => provider.id === 'c')!.choice.name).toBe(

@@ -176,9 +176,6 @@ export async function performModel(
             }
           : {}),
         ...(windowScope ? { imageWindow: windowScope as unknown as Json } : {}),
-        ...(scope.humanInputInterpretation
-          ? { humanInputInterpretation: { ...scope.humanInputInterpretation } }
-          : {}),
         ...(scope.modelRetry ? { retry: { ...scope.modelRetry } } : {}),
         ...(scope.contextRefreshOf ? { contextRefreshOf: scope.contextRefreshOf } : {}),
         ...(scope.overflowRecovery ? { overflowRecovery: { ...scope.overflowRecovery } } : {}),
@@ -384,7 +381,6 @@ export async function performModel(
         !observation &&
         !scope.compressionId &&
         !scope.imageAvailabilityProjection &&
-        !scope.humanInputInterpretation &&
         !windowScope
       )
         calibrationSample = contextDecision(estimate)?.sample;
@@ -636,7 +632,7 @@ export async function performModel(
     // A truncated tool batch cannot prove that all call arguments were received.
     // Retrying the Model is safe because none of these calls has been dispatched.
     if (finish.reason === 'length' && (calls.length || !content.trim()))
-      throw new ModelAttemptError('stream_incomplete');
+      throw new ModelAttemptError('stream_incomplete', 'length_limit');
     // An ordinary tool-free turn cannot finish with private reasoning alone.
     // No tool effects need reconciliation before retrying this closed response.
     if (
@@ -647,8 +643,7 @@ export async function performModel(
       !nativeSent &&
       !windowScope &&
       !scope.imageAvailabilityProjection &&
-      !scope.compressionId &&
-      !scope.humanInputInterpretation
+      !scope.compressionId
     ) {
       recordedUsage ??= finish.usage;
       throw new ModelAttemptError('stream_incomplete', 'empty_response');

@@ -83,7 +83,6 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     settings,
     JSON.stringify({
       agent: {
-        model: 'local:local',
         tools: { mode: 'selected', include: ['files.read', 'files.write', 'files.edit'] },
       },
       providers: {

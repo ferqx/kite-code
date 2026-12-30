@@ -12,7 +12,6 @@ import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
-import { hasCompressionArchiveTools } from '../../src/session-compression-model';
 import { runModelProtocol } from '../../src/session-model-protocol';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -128,7 +127,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
         protocol: 'responses',
       },
     ],
-    tools: imageTools ? [{ id: 'files.view_images' }, { id: 'files.reinspect_images' }] : [],
+    tools: imageTools ? [{ id: 'files.view_images' }] : [],
   };
   const route = (id: string) => routeId(id, config.models.find((m) => m.id === id)?.model ?? id);
   function save() {
@@ -146,13 +145,11 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
         },
       ]),
     );
-    const selected = config.models.find((m) => m.id === config.modelId)!;
     writeFileSync(
       file,
       JSON.stringify({
         providers,
         agent: {
-          model: selected.id + ':' + selected.model,
           ...(config.tools.length
             ? { tools: { mode: 'selected', include: config.tools.map((t) => t.id) } }
             : {}),
@@ -360,7 +357,7 @@ test('an unselected new session never uses a global model and a later run only i
   const f = await fixture();
   try {
     const settings = await f.client.getModelSettings('user', { storeId: f.storeId });
-    expect(settings.defaultModelId).toBeNull();
+    expect(settings).not.toHaveProperty('defaultModelId');
     for (const followUp of [false, true]) {
       const attempted = await f.run(`missing-${followUp}`, undefined, { followUp });
       expect(attempted.command).toMatchObject({
@@ -494,7 +491,7 @@ test('preparation rejection creates no protocol lock and cold SQLite history pre
   }
 }, 15000);
 
-test('sealed protocol extraction handles processing wrappers and Codex defaults, and never completes invalid history from current settings', () => {
+test('sealed protocol extraction accepts current bindings and rejects old processing wrappers and invalid history', () => {
   const manifest = (provider: string, protocol?: 'responses' | 'chat-completions') => ({
     modelId: 'original',
     snapshot: createConfigurationSnapshot({
@@ -513,18 +510,15 @@ test('sealed protocol extraction handles processing wrappers and Codex defaults,
   expect(runModelProtocol({ configuration: manifest('codex') })).toBe('responses');
   expect(runModelProtocol({ configuration: manifest('compatible') })).toBe('chat-completions');
   const original = manifest('openai', 'responses');
-  expect(
-    runModelProtocol({
-      configuration: {
-        modelId: original.modelId,
-        snapshot: { kind: 'human_input_processing', originalConfiguration: original.snapshot },
-      },
-    }),
-  ).toBe('responses');
+  expect(runModelProtocol({ configuration: original })).toBe('responses');
   for (const configuration of [
     null,
     {},
     { ...original, modelId: 'missing' },
+    {
+      ...original,
+      snapshot: { kind: 'human_input_processing', originalConfiguration: original.snapshot },
+    },
     { ...original, snapshot: { ...original.snapshot, digest: 'changed' } },
   ])
     expect(() => runModelProtocol({ configuration })).toThrow('session_model_protocol_unavailable');
@@ -888,7 +882,7 @@ test('empty session manual compression invents neither a historical model nor a 
 });
 
 for (const imageTools of [true, false])
-  test(`fresh runs do not opt into archive reinspection compression even with a legacy configuration: ${imageTools}`, async () => {
+  test(`fresh runs do not opt into archive reinspection compression: ${imageTools}`, async () => {
     const f = await fixture(undefined, undefined, imageTools);
     try {
       await f.run('business-before-compress', 'response-b', { reasoningEffort: 'xhigh' });
@@ -898,39 +892,3 @@ for (const imageTools of [true, false])
       await f.close();
     }
   });
-
-test('removing archive reinspection from current assembly withholds compression target', async () => {
-  const f = await fixture(undefined, undefined, true);
-  try {
-    await f.run('business-before-removal', 'response-b', { reasoningEffort: 'xhigh' });
-    f.config.tools = [{ id: 'files.view_images' }];
-    f.save();
-    await f.compress('without-reinspection');
-    expect(f.compressionTargets).toEqual([undefined]);
-  } finally {
-    await f.close();
-  }
-});
-
-test('archive target rejects hidden, unselected, wrong-owner and wrong-version tools', () => {
-  const tools = [
-    { id: 'files.view_images', version: '1' },
-    { id: 'files.reinspect_images', version: '1' },
-  ];
-  const extension = { id: 'builtin.files', version: '1', tools };
-  const ids = tools.map((tool) => tool.id);
-  expect(hasCompressionArchiveTools([extension], ids, [])).toBe(true);
-  expect(hasCompressionArchiveTools([extension], ids, [ids[1]!])).toBe(false);
-  expect(hasCompressionArchiveTools([extension], [ids[0]!], [])).toBe(false);
-  expect(hasCompressionArchiveTools([{ ...extension, id: 'untrusted.files' }], ids, [])).toBe(
-    false,
-  );
-  expect(hasCompressionArchiveTools([{ ...extension, version: 'other' }], ids, [])).toBe(false);
-  expect(
-    hasCompressionArchiveTools(
-      [{ ...extension, tools: [tools[0]!, { ...tools[1]!, version: 'other' }] }],
-      ids,
-      [],
-    ),
-  ).toBe(false);
-});

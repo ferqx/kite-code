@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, linkSync, readFileSync, writeFileSync } fro
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
+import { routeId } from '../../../service/src/user-configuration';
 import { openCallerJournal } from '../../host/caller-journal';
 import { createCLICallerPort, createTuiCallerPort } from '../../host/caller-port';
 import { observeCommand, runNonInteractive } from '../../src';
@@ -30,6 +31,7 @@ test('actual library run requires durable host port; original new Work request s
         kind: 'run.start' as const,
         expectedStoreId: f.storeId,
         commandId: 'library-work',
+        modelId: routeId('local', 'fixed'),
         content: '新任务：新Work完整🙂e\u0301\r\n',
       },
       options = {

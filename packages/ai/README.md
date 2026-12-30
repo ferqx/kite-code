@@ -101,7 +101,9 @@ Chat Completions 不发送 `response.steer`。官方 OpenAI Chat 不接受函数
 
 [Responses HTTP 测试](test/responses.test.ts)覆盖流式文本/推理、usage、工具结果配对、三轮历史、无可见 summary 的 encrypted reasoning、绑定隔离、取消、错误与未完成调用，以及旧 v1 continuation/新碰撞集合、原 Artifact 不变和八档 effort（含 ultar）的别名 wire；[Service 完整 wire](../../apps/service/test/isolated/responses-loop.test.ts)以真实 SQLite/Client/HTTP 核三轮工具、并行分片、冷 continuation 与新增合法工具名碰撞、反复物理断流跨过五次退避后在固定间隔恢复、断流期间明确取消、纯文本 length 续接与零重复工具效果；[默认配置](../../apps/service/test/isolated/configuration.test.ts)验证 JSONC 路由；[定时任务集成](../../apps/desktop/test/scheduled-task-runner.test.ts)验证固定模型与 Responses mock 都复用普通 Service 运行链。所有 Provider 请求均为本地模拟服务，未验证真实付费调用。
 
-普通 Responses 适配器在成功结束前按输出顺序核对 SDK 已发的正文和结束事件中的完整 assistant 正文。Codex 的 `response.output_item.added` 可能带有 `completed` 状态和空正文。此时只登记消息身份，等后续结束事件提供完整正文。可信前缀只追加缺失尾部，冲突在交付工具调用和 finish 前归类为 `stream_incomplete`。缺少完整正文证据的兼容流沿用 SDK 输出。补齐时，下一请求使用已保存的完整正文与原配对工具历史，因为 SDK 私有 continuation 可能仍缺正文。原生搜索仍由专用校验器核对引用与搜索执行证据。[适配器回归](test/responses.test.ts)模拟开头空占位、缺失片段、正文只见于结束事件和正文冲突。[Service 回归](../../apps/service/test/isolated/responses-loop.test.ts)在结束事件前核对流式前缀，并核对同一消息补齐、冷读和下一次请求的正文。
+普通 Responses 的 `response.output_item.added` 只登记消息 ID 和位置，即使状态为 `completed`，也不将其初始内容认作终稿。适配器从 `response.output_item.done` 和 `response.completed` 读取结束正文，在成功结束前按输出顺序核对 SDK 已发的正文和结束事件中的完整 assistant 正文。可信前缀只追加缺失尾部，冲突在交付工具调用和 finish 前归类为 `stream_incomplete`。缺少完整正文证据的兼容流沿用 SDK 输出。补齐时，下一请求使用已保存的完整正文与原配对工具历史，因为 SDK 私有 continuation 可能仍缺正文。原生搜索仍由专用校验器核对引用与搜索执行证据。[适配器回归](test/responses.test.ts)模拟开头空占位、缺失片段、正文只见于结束事件和正文冲突。[Service 回归](../../apps/service/test/isolated/responses-loop.test.ts)在结束事件前核对流式前缀，并核对同一消息补齐、冷读和下一次请求的正文。
+
+[模型尝试诊断](src/model-attempt.ts)区分未收到终态、输出身份冲突、正文冲突和工具参数未结束。它们仍由 Runtime 按原失败原因和副作用记录决定是否重试。诊断不复制请求正文。
 
 官方语义参考：[OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)、[stateless reasoning](https://developers.openai.com/api/docs/guides/reasoning)、[AI SDK OpenAI provider](https://ai-sdk.dev/providers/ai-sdk-providers/openai)。
 

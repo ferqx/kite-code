@@ -759,7 +759,7 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
       profile: { dataRoot: f.profile.dataRoot, profile: f.profile.profile },
       destinationRoot: join(f.root, 'backups'),
     });
-    expect(backup.manifest.version).toBe(20);
+    expect(backup.manifest.version).toBe(21);
     await inspectProfileBackup({ directory: backup.directory });
     writeFileSync(path, 'After backup');
     writeFileSync(previousPath, 'Previous version after backup');
@@ -1633,13 +1633,14 @@ test.each([
     expect(existsSync(outputPath)).toBe(false);
     const outputs = await f.runtime.queryOutputFiles({ ...f.base, runId: await f.runId() });
     expect(outputs.items).toEqual([]);
-    const views = await f.runtime.queryExtension({
-      ...f.base,
-      extensionId: 'builtin.files',
-      queryId: 'files.outputs',
-      input: {},
-    });
-    expect(views[0]!.payload).toEqual([]);
+    await expect(
+      f.runtime.queryExtension({
+        ...f.base,
+        extensionId: 'builtin.files',
+        queryId: 'files.outputs',
+        input: {},
+      }),
+    ).rejects.toMatchObject({ code: 'query_not_found' });
   } finally {
     await f.close();
   }

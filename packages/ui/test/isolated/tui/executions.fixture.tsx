@@ -354,7 +354,10 @@ const observe = () => {
           }
         }
       },
-      onReady: (ready) => controller.observationReady(ready.storeId),
+      onReady: async (ready) => {
+        controller.observationReady(ready.storeId);
+        await controller.refresh();
+      },
       onReset: (reason) => controller.observationUnavailable(reason),
     })
     .catch(() => {
@@ -386,6 +389,7 @@ const timer = setInterval(() => {
         sessionId: controller.state.sessionId,
         panel: controller.state.panel,
         observation: controller.state.observationState,
+        stale: controller.state.stale,
         read,
         jobStops: [...controller.state.jobStops.values()],
         stopReads,

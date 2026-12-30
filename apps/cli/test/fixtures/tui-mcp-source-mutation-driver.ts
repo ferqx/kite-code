@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { closeSync, constants, fsyncSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openMcpComposer, waitForMcpDirectory } from './tui-mcp-startup';
 import { ptyDeadline, spawnTuiPTY, type TuiPTY, terminateTuiTree } from './tui-pty';
 
 const [controlUrl, executable, hostPath, root, evidence, storeId] = process.argv.slice(2) as [
@@ -174,13 +175,13 @@ const start = async (phase: string) => {
     `${JSON.stringify({ phase, pid: active.host.pid })}\n`,
     'a',
   );
-  await wait('New Run >');
+  await openMcpComposer(current, key);
 };
 const changes = async () => {
   await key('/mcp');
   await wait('New Run > /mcp');
   await key('\r');
-  await wait('Project sources');
+  await waitForMcpDirectory(current);
   await choose('Source entry changes', 'Project sources');
   await key('\r');
   await wait('Add source entry');

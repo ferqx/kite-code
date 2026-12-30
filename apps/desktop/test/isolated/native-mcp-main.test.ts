@@ -74,9 +74,9 @@ async function fixture(withPlugin = false) {
           },
         });
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned-native', version: '1' },
               capabilities: { tools: {} },
             }
@@ -98,7 +98,11 @@ async function fixture(withPlugin = false) {
             : rpc.method === 'tools/call'
               ? { content: [{ type: 'text', text: 'owned-native-effect' }] }
               : {};
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     },
   });
   privateDirectory(join(root, '.kite-code'));
@@ -502,7 +506,7 @@ test('workspace MCP source review is one-time, exact, and does not connect on ei
     const connected = await operate(f, { kind: 'connect', serverId: server.id });
     expect(connected.phase).toBe('completed');
     expect(connected.serverId).toBe(server.id);
-    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+    expect(f.wire).toEqual(['server/discover', 'tools/list']);
     const catalog = await f.manager.read();
     expect(catalog.snapshots).toHaveLength(1);
     const result = await f.manager.tools(catalog.observationId, catalog.snapshots[0]!.recordKey, 0);
@@ -567,7 +571,7 @@ test('Native Main preserves verified authentication and runtime connection failu
       fact: { phase: 'failed', reason: 'mcp_connection_not_established' },
     });
     expect((await f.manager.lookup(failed.commandId)).error).toBe('mcp_connection_failed');
-    expect(f.wire).toEqual(['server/discover', 'server/discover', 'initialize']);
+    expect(f.wire).toEqual(['server/discover', 'server/discover']);
 
     const blockedUrl = 'https://198.18.42.33/mcp';
     const blocked = await operate(f, {
@@ -599,7 +603,7 @@ test('Native Main preserves verified authentication and runtime connection failu
     const reread = await f.manager.lookup(denied.commandId);
     expect(reread.error).toBe('mcp_http_destination_denied');
     expect(JSON.stringify(reread)).not.toContain(blockedUrl);
-    expect(f.wire).toEqual(['server/discover', 'server/discover', 'initialize']);
+    expect(f.wire).toEqual(['server/discover', 'server/discover']);
   } finally {
     await f.close();
   }
@@ -664,7 +668,7 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     const connected = await operate(f, { kind: 'connect', serverId: original.id });
     expect(connected.phase).toBe('completed');
     expect(connected.fact && 'ready' in connected.fact && connected.fact.ready?.toolCount).toBe(1);
-    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+    expect(f.wire).toEqual(['server/discover', 'tools/list']);
     const catalogue = await f.manager.read();
     expect(catalogue.snapshots).toHaveLength(1);
     const tools = await f.manager.tools(
@@ -686,7 +690,7 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     expect(offset).toBe(opened.bodyBytes);
     expect(JSON.parse(Buffer.concat(parts).toString('utf8')).description).toBe(fullDescription);
     f.manager.descriptorClose(readId);
-    expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+    expect(f.wire).toEqual(['server/discover', 'tools/list']);
     const first = f.manager.descriptor(
       catalogue.observationId,
       tools.page.recordKey,
@@ -720,7 +724,7 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
       commandId: connected.commandId,
     });
     expect(refresh.phase).toBe('completed');
-    expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(1);
+    expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(1);
     expect(f.wire.filter((method) => method === 'tools/list')).toHaveLength(2);
     const reconnected = await operate(f, {
       kind: 'reconnect',
@@ -731,7 +735,7 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     expect(
       reconnected.fact && 'oldStop' in reconnected.fact && reconnected.fact.oldStop.confirmed,
     ).toBe(true);
-    expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(2);
+    expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(2);
     f.loseReply();
     const observed = await f.manager.read();
     const unknown = await f.manager.submit(observed.observationId, {

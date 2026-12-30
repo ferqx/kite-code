@@ -33,7 +33,6 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       writeFileSync(
         configurationPath,
         JSON.stringify({
-          agent: { model: 'local:owned' },
           providers: {
             local: {
               type: 'openai-compatible',
@@ -51,20 +50,6 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         localCodex: false,
         browser: false,
         credentialBackend: createTemporaryCredentialBackend(),
-        authorizationCheck: {
-          id: 'child-level-fixture',
-          version: '1',
-          modelId: 'child-level-fixture',
-          model: {
-            async *stream() {
-              yield {
-                type: 'text_delta',
-                text: JSON.stringify({ decision: 'approve_once', reason: 'Owned test workspace' }),
-              };
-              yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
-            },
-          },
-        },
         ...(explicit
           ? {
               child: [

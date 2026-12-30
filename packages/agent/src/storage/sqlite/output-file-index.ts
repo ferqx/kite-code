@@ -1,12 +1,12 @@
 import { canonicalJson } from '../../json';
-import type { Json } from '../types';
+import { AgentError, type Json } from '../types';
 import type { SqliteOperations } from './operations';
 import { projectOutputDeliveries } from './output-file-projection';
+import { outputIndexType, outputIndexVersion } from './output-index-format';
 
 const namespace = 'builtin.files';
 const headKey = 'output-index/state';
 const indexPrefix = 'output-index/';
-const contentType = 'builtin.files.output-index';
 const sourceEvents = `(type='extension.record_updated' AND
   (object_id LIKE 'builtin.files/delivery/%' OR object_id LIKE 'builtin.files/collection/%'))
   OR type IN ('run.started','run.finished','run.interrupted','session.forked')`;
@@ -53,7 +53,7 @@ export function outputProducerRun(
   return { run, toolId: toolId || String(ancestor.id) };
 }
 
-/** Recover the immutable producer's Run for old and new collection/delivery events. */
+/** Recover the immutable producer's Run from a collection or delivery event. */
 export function outputChangeRunId(
   db: Pick<SqliteOperations, 'row'>,
   sessionId: string,
@@ -79,25 +79,36 @@ export function outputChangeRunId(
     : undefined;
 }
 
+function requireIndexFormat(row: NonNullable<ReturnType<SqliteOperations['row']>>) {
+  if (row.content_type !== outputIndexType || row.content_version !== outputIndexVersion)
+    throw new AgentError('output_index_unsupported');
+}
+
 function head(db: SqliteOperations, sessionId: string) {
   const row = db.row(
-    "SELECT json,content_version,origin_store_id FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key=?",
+    "SELECT json,origin_store_id,content_type,content_version FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key=?",
     namespace,
     sessionId,
     headKey,
   );
-  if (row?.content_version !== 1n || row.origin_store_id !== db.metadata().storeId) return null;
+  if (!row) return null;
+  requireIndexFormat(row);
   let value: { format?: unknown; sourceCursor?: unknown };
   try {
     value = JSON.parse(String(row.json));
   } catch {
-    return null;
+    throw new AgentError('output_index_unsupported');
   }
-  return value?.format === 'output-delivery-index' &&
-    typeof value.sourceCursor === 'string' &&
-    /^(0|[1-9][0-9]*)$/.test(value.sourceCursor)
-    ? { sourceCursor: value.sourceCursor }
-    : null;
+  if (
+    value?.format !== 'output-delivery-index' ||
+    Object.keys(value).length !== 2 ||
+    typeof value.sourceCursor !== 'string' ||
+    !/^(0|[1-9][0-9]*)$/.test(value.sourceCursor)
+  )
+    throw new AgentError('output_index_unsupported');
+  // A restored Store rebuilds its private index under the new Store identity.
+  if (row.origin_store_id !== db.metadata().storeId) return null;
+  return { sourceCursor: value.sourceCursor };
 }
 
 function latestOutputSourceCursor(db: SqliteOperations, sessionId: string): string {
@@ -123,16 +134,15 @@ function put(db: SqliteOperations, sessionId: string, key: string, value: Json) 
   const text = canonicalJson(value);
   db.run(
     `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json)
-     VALUES(?,'session',?,?,1,?,1,?,?)
+     VALUES(?,'session',?,?,1,?,?,?,?)
      ON CONFLICT(extension_id,scope_kind,scope_id,key) DO UPDATE SET
-       revision=extension_record.revision+1,json=excluded.json,origin_store_id=excluded.origin_store_id,
-       content_type=excluded.content_type,content_version=excluded.content_version
-     WHERE extension_record.json<>excluded.json OR extension_record.origin_store_id<>excluded.origin_store_id
-       OR extension_record.content_type<>excluded.content_type OR extension_record.content_version<>excluded.content_version`,
+       revision=extension_record.revision+1,json=excluded.json,origin_store_id=excluded.origin_store_id
+     WHERE extension_record.json<>excluded.json OR extension_record.origin_store_id<>excluded.origin_store_id`,
     namespace,
     sessionId,
     key,
-    contentType,
+    outputIndexType,
+    outputIndexVersion,
     db.metadata().storeId,
     text,
   );
@@ -140,27 +150,30 @@ function put(db: SqliteOperations, sessionId: string, key: string, value: Json) 
 
 /** Must run inside the source writer's transaction. Original deliveries remain untouched. */
 function refresh(db: SqliteOperations, sessionId: string, prefix: string) {
-  const wanted = new Set<string>();
-  for (const row of projectOutputDeliveries(db, sessionId, prefix)) {
-    const key = `${indexPrefix}${row.key}`;
-    wanted.add(key);
-    put(db, sessionId, key, { deliveryKey: String(row.key) });
-  }
   const indexedPrefix = `${indexPrefix}${prefix}`;
+  const obsolete = new Set<string>();
   for (const row of db.rows(
-    "SELECT key FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key>=? AND key<?",
+    "SELECT key,content_type,content_version FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key>=? AND key<?",
     namespace,
     sessionId,
     indexedPrefix,
     `${indexedPrefix}\uffff`,
   )) {
-    if (!wanted.has(String(row.key)))
-      db.run(
-        "DELETE FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key=?",
-        namespace,
-        sessionId,
-        String(row.key),
-      );
+    requireIndexFormat(row);
+    obsolete.add(String(row.key));
+  }
+  for (const row of projectOutputDeliveries(db, sessionId, prefix)) {
+    const key = `${indexPrefix}${row.key}`;
+    obsolete.delete(key);
+    put(db, sessionId, key, { deliveryKey: String(row.key) });
+  }
+  for (const key of obsolete) {
+    db.run(
+      "DELETE FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key=?",
+      namespace,
+      sessionId,
+      key,
+    );
   }
 }
 
@@ -219,10 +232,9 @@ export class OutputFileIndex {
       if (!session || session.delete_requested) continue;
       // Do not manufacture a Files namespace in sessions that never produced outputs.
       if (!hasOutputRecords(this.db, sessionId)) continue;
-      // A missing head means legacy data, not an empty prior result.
+      // A missing cache head requires a complete projection of the current deliveries.
       const saved = head(this.db, sessionId);
-      // A previous binary may have changed a different Run before this transaction.
-      // Never certify its stale rows by advancing the head for only our current prefix.
+      // Rebuild all affected Runs when the saved watermark does not cover the previous event.
       const prefixes = saved?.sourceCursor === change.previousCursor ? change.prefixes : null;
       if (prefixes === null) refresh(this.db, sessionId, 'delivery/');
       else for (const prefix of prefixes) refresh(this.db, sessionId, prefix);
@@ -235,7 +247,7 @@ export class OutputFileIndex {
   }
 
   /** Read/write Store startup only: metadata backfill, never execution-owner acquisition.
-   * Source event watermarks also catch writes made by an older producer since the last open.
+   * Source event watermarks detect stale derived data.
    * Seek backwards only in sessions that have output records; never scan the full history
    * (including large unrelated diagnostic rows) just to find their source cursors. */
   initialize() {
@@ -276,8 +288,7 @@ export class OutputFileIndex {
   }
 }
 
-/** Normal reads are key-range reads of the saved projection. Readonly legacy inspection
- * remains possible without granting a GET permission to migrate or recover work. */
+/** A missing or stale index can be projected from the current deliveries without writing. */
 export function readOutputFileIndex(
   db: SqliteOperations,
   sessionId: string,
@@ -308,26 +319,30 @@ function indexedOutputFiles(
       sessionId,
     )!.cursor,
   );
-  // A previous binary can still write this Store schema. Its original events
-  // invalidate the saved projection instead of allowing stale indexed reads.
+  // Only use the projection that covers the exact source watermark.
   if (!saved || saved.sourceCursor !== sourceCursor) return;
   const indexedPrefix = `${indexPrefix}${prefix}`;
-  return db.rows(
-    `SELECT d.key,d.json FROM extension_record i
+  return db
+    .rows(
+      `SELECT d.key,d.json,i.content_type,i.content_version FROM extension_record i
      JOIN extension_record d ON d.extension_id=i.extension_id AND d.scope_kind=i.scope_kind
        AND d.scope_id=i.scope_id AND d.key=json_extract(i.json,'$.deliveryKey')
      WHERE i.extension_id=? AND i.scope_kind='session' AND i.scope_id=?
        AND i.key>=? AND i.key<? AND i.key<?
        AND (json_extract(d.json,'$.generatedImage') IS 1)=?
      ORDER BY i.key DESC LIMIT ?`,
-    namespace,
-    sessionId,
-    indexedPrefix,
-    `${indexedPrefix}\uffff`,
-    beforeKey ? `${indexPrefix}${beforeKey}` : `${indexedPrefix}\uffff`,
-    generatedImagesOnly ? 1 : 0,
-    limit,
-  );
+      namespace,
+      sessionId,
+      indexedPrefix,
+      `${indexedPrefix}\uffff`,
+      beforeKey ? `${indexPrefix}${beforeKey}` : `${indexedPrefix}\uffff`,
+      generatedImagesOnly ? 1 : 0,
+      limit,
+    )
+    .map((row) => {
+      requireIndexFormat(row);
+      return { key: row.key, json: row.json };
+    });
 }
 
 /** The optional opening projection never rebuilds a stale index on the read path. */

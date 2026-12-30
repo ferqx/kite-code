@@ -23,6 +23,7 @@ import {
   reserveDaemonEndpoint,
   selectDaemonEndpoint,
 } from '../../../apps/service/src/daemon/endpoint';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -323,6 +324,8 @@ test('actual CLI development argv stores complete history in the owned user home
           'run',
           '--task',
           'original development task',
+          '--model',
+          routeId('fixture', 'fixture'),
           ...(explicit ? ['--data-root', profile.dataRoot] : []),
           '--workspace',
           workspace,
@@ -642,6 +645,7 @@ test('actual development wrapper new argv binds original Work, cold caller, File
     });
     await client.startRun('s', {
       kind: 'run.start',
+      modelId: routeId('fixture', 'fixture'),
       expectedStoreId: storeId,
       commandId: 'seed',
       content: 'seed actual checkpoint',
@@ -733,6 +737,7 @@ test('actual development wrapper new argv binds original Work, cold caller, File
     };
     const work = {
       kind: 'run.start',
+      modelId: routeId('fixture', 'fixture'),
       expectedStoreId: storeId,
       commandId: 'wrapper-work',
       content: 'New task: 完整 wrapper work 😀\r\n',
@@ -948,6 +953,7 @@ test('actual development JSON Work completes ordinary input and cold same-intent
     });
     await client.startRun('s', {
       kind: 'run.start',
+      modelId: routeId('fixture', 'fixture'),
       expectedStoreId: storeId,
       commandId: 'A',
       content: 'Original clarification host A',
@@ -973,6 +979,7 @@ test('actual development JSON Work completes ordinary input and cold same-intent
     );
     const invocation = {
       kind: 'run.start',
+      modelId: routeId('fixture', 'fixture'),
       expectedStoreId: storeId,
       commandId: 'ambiguous',
       content: '先处理一下',

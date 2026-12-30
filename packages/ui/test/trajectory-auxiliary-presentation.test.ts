@@ -114,7 +114,6 @@ test('running, failed, cancelled, unknown and unproved support Jobs remain reada
     ...['running', 'failed', 'cancelled', 'outcome_unknown'].map((phase) =>
       job({ phase, recordedStatus: phase }),
     ),
-    job({ identityConfidence: 'legacy_local' }),
     job({ parentExecutionOriginStoreId: 'foreign' }),
     job({ parentExecutionId: 'absent' }),
     job({ runId: 'another-run' }),
@@ -195,7 +194,6 @@ test('an exact runless authorization.check remains one approval row, without fic
   for (const extra of [
     { runId: 'run' },
     { parentExecutionOriginStoreId: 'foreign' },
-    { identityConfidence: 'legacy_local' },
     { attributes: { commandId: 'not-the-check', definitionId: 'opaque-model' } },
   ]) {
     expect(
@@ -267,7 +265,6 @@ test('owner-sealed review classifies a proven runless checker without a separate
   const safeParent = parent();
   const invalid = [
     [check],
-    [{ ...safeParent, identityConfidence: 'legacy_local' as const }, check],
     [
       {
         ...safeParent,
@@ -276,7 +273,6 @@ test('owner-sealed review classifies a proven runless checker without a separate
       },
       check,
     ],
-    [safeParent, { ...check, identityConfidence: 'legacy_local' as const }],
     [safeParent, { ...check, parentExecutionId: 'not-the-parent' }],
     [safeParent, { ...check, parentExecutionOriginStoreId: 'foreign' }],
     [safeParent, { ...check, executionOriginStoreId: 'foreign' }],

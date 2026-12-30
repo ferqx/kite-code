@@ -16,8 +16,7 @@ import {
 } from '../../web-search-evidence-identity';
 import type { Store } from '../port';
 import { AgentError, type ArtifactReference, type ArtifactScope } from '../types';
-import { isHumanBoundReviewRequest } from './authorization-review';
-import { hasModelBodyParts, modelBodyParts, saveModelBodyParts } from './model-body-parts';
+import { modelBodyParts, saveModelBodyParts } from './model-body-parts';
 import type { SqliteOperations } from './operations';
 import { drizzle } from './queries';
 import { blobReferences, blobs } from './schema';
@@ -283,7 +282,7 @@ function webSearchReferences(
     ops.identity(input.expectedStoreId);
     const prefix = webSearchRefPrefix(input.sessionId, input.executionId);
     const owner = { kind: 'execution', id: input.executionId } as const;
-    // Even an empty legacy execution must pass the ordinary Artifact read ACL.
+    // An execution without evidence still requires the ordinary Artifact read ACL.
     scope(ops, { ...input, scope: owner, refId: prefix }, false);
     const execution = ops.row(
       `SELECT e.origin_store_id, e.kind FROM execution e JOIN command c ON c.id=e.origin_command_id
@@ -350,29 +349,18 @@ export function callArtifact(
       args[0] as Parameters<Store['listWebSearchEvidenceReferences']>[0],
     );
   const input = args[0] as Register;
-  if (
-    method === 'getArtifactReference' ||
-    method === 'getLegacyReviewArtifactReference' ||
-    method === 'getModelBodyParts'
-  ) {
+  if (method === 'getArtifactReference' || method === 'getModelBodyParts') {
     ops.db.run('BEGIN');
     try {
       ops.identity(input.expectedStoreId);
       scope(ops, input, false);
       const reference = get(ops, input);
       const result =
-        method === 'getLegacyReviewArtifactReference' && reference
-          ? isHumanBoundReviewRequest(ops, reference)
-            ? reference
-            : null
-          : method === 'getModelBodyParts'
-            ? reference &&
-              archivedModelBodyId.test(reference.id) &&
-              reference.hash === input.hash &&
-              hasModelBodyParts(ops.db)
-              ? modelBodyParts(ops.db, reference.hash)
-              : []
-            : reference;
+        method === 'getModelBodyParts'
+          ? reference && archivedModelBodyId.test(reference.id) && reference.hash === input.hash
+            ? modelBodyParts(ops.db, reference.hash)
+            : []
+          : reference;
       ops.db.run('COMMIT');
       return result;
     } catch (error) {

@@ -6,9 +6,8 @@ import { decodeNativeRequest } from '../../electron/decode-native-request';
 import { desktopMessages } from '../../src/native-presentation';
 import { nativePendingInputMessage } from '../../src/native-transcript';
 import { visualHistoryPage } from '../../src/visualize/bridge';
-import { visualPlainText } from '../../src/visualize/legacy';
 
-test('retired visual metadata is inert in history, queued messages and restored drafts', () => {
+test('plain text resembling old visual metadata remains unchanged in pending messages and history', () => {
   const prefix = '〔引用输入框 · "消息输入框" · 第1稿 · c03a44f1bdea0010〕 调整 {"radius":21}';
   const text = `${prefix}\n改成双行`;
   const pending = nativePendingInputMessage(
@@ -29,23 +28,7 @@ test('retired visual metadata is inert in history, queued messages and restored 
     },
   ])[0]!;
   expect(pending.text).toBe(saved.text);
-  expect(pending.text).toBe('改成双行');
-  expect(visualPlainText(text, 'draft')).toBe('改成双行');
-  const chart =
-    '〔引用图表 · "按周增量" · 第3稿 · c03a44f1bdea0010〕 调整 {"view":"line"} 选中 {"label":"=SUM(A1)","value":-3}';
-  expect(visualPlainText(chart, 'draft')).toBe('');
-  expect(visualPlainText(chart, 'history')).toBe('按周增量 · 第 3 稿');
-  expect(visualPlainText(`${chart}\r\n  说明\n第二行`, 'draft')).toBe('  说明\n第二行');
-  for (const original of [
-    '〔引用输入框〕示例',
-    `原文\n${text}`,
-    `${prefix}是示例`,
-    text.replace('21}', '999}'),
-    text.replace('radius', 'unknown'),
-  ]) {
-    expect(visualPlainText(original, 'draft')).toBe(original);
-    expect(visualPlainText(original, 'history')).toBe(original);
-  }
+  expect(pending.text).toBe(text);
 });
 
 test('visual history reads are limited to the active selection and a validated page cursor', () => {

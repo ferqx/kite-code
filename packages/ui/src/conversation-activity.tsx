@@ -12,8 +12,6 @@ export type ConversationResourceRetention = {
 };
 type ConversationActivity = {
   readActive: boolean;
-  /** Local clock only. Never enables reading resources or interacting with retained rows. */
-  timerActive?: boolean;
   retainGallery?: boolean;
   /** Interact with the verified text already displayed by the admitted tree. */
   localActive?: boolean;
@@ -24,6 +22,9 @@ export const ConversationActivityContext = createContext<ConversationActivity>({
   readActive: true,
   resume: 0,
 });
+
+/** A running turn's clock must not invalidate the saved rows' read context. */
+export const ConversationTimerContext = createContext<boolean | undefined>(undefined);
 
 export const useConversationActivity = () => useContext(ConversationActivityContext);
 export const useConversationReadActive = () => useContext(ConversationActivityContext).readActive;

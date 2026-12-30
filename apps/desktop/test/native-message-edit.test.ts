@@ -82,7 +82,6 @@ test('only durable ordinary user messages can be edited', () => {
     { ...target, role: 'system' },
     { ...target, status: 'incomplete' },
     { ...target, runId: null },
-    { ...target, humanInput: { inputCommandId: 'input', duplicateOfMessageId: 'original' } },
   ] satisfies Message[])
     expect(editableUserMessage(message)).toBe(false);
   expect(decodeNativeRequest(request)).toEqual(request);

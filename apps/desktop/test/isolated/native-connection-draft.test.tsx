@@ -134,7 +134,7 @@ test('a sixty-model connection retains its reading state and submits the exact o
     diagnostics: [],
   }));
   state.models.models = routes;
-  state.models.defaultModelId = routes[0]!.id;
+
   state.models.observationId = 41;
   state.providers.providers[0]!.connections = [
     {
@@ -143,7 +143,6 @@ test('a sixty-model connection retains its reading state and submits the exact o
       name: 'Catalog service',
       modelIds: routes.map((model) => model.id),
       modelNames: routes.map((model) => model.model),
-      defaultModelIds: [routes[0]!.id],
     },
   ];
   let original: NativeModelSettingsSubmission | undefined;

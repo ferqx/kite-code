@@ -34,7 +34,6 @@ test('current default Service resumes its original general child, approval and p
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
       agent: {
-        model: 'local:fixed-controlled',
         tools: { mode: 'selected', include: ['task.spawn', 'files.write'] },
       },
       providers: {

@@ -204,7 +204,7 @@ async function fixture(
     user,
     JSON.stringify(
       localCodex
-        ? { agent: { model: `${localCodex.discover()!.alias}:local` } }
+        ? {}
         : {
             providers: {
               paint: {
@@ -221,7 +221,6 @@ async function fixture(
               },
             },
             agent: {
-              model: 'paint:local',
               ...(options.disabled ? { tools: { mode: 'selected', include: ['files.read'] } } : {}),
             },
           },

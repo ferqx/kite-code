@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AgentError } from '@kite-ai/agent';
 import type { JsonObject, ModelConfiguration } from '@kite-ai/agent/config';
-import { modelRoleModelIds } from './model-roles';
 import { resolveModelTransport } from './model-transport';
 import type { NetworkPolicy } from './network-policy';
 
@@ -107,8 +106,6 @@ export type ProviderSettingsConnection = {
   id: string;
   name?: string;
   modelIds?: string[];
-  defaultModelIds?: string[];
-  roleModelIds?: string[];
   baseURL: string;
   hasCredential: boolean;
   /** Local Vault observation; not an upstream model or authentication probe. */
@@ -152,9 +149,6 @@ export function providerSettingsFacts(raw: JsonObject, models: readonly ModelCon
   const declarations = Array.isArray(raw._providerConnections)
     ? (raw._providerConnections as JsonObject[])
     : [];
-  const roleModelIds = new Set(
-    modelRoleModelIds(raw.modelRoles as Parameters<typeof modelRoleModelIds>[0]),
-  );
   const localModels = Array.isArray(raw.models)
     ? (raw.models as ModelConfiguration[]).filter((model) => model.remove !== true)
     : [];
@@ -201,7 +195,7 @@ export function providerSettingsFacts(raw: JsonObject, models: readonly ModelCon
           String(model.providerLabel ?? model.providerName ?? provider.label),
         );
       } catch {
-        /* Legacy labels are not trusted display or write targets. */
+        /* Invalid labels cannot be used as display or write targets. */
       }
       connection = {
         id,
@@ -211,8 +205,6 @@ export function providerSettingsFacts(raw: JsonObject, models: readonly ModelCon
         hasCredential: model.provider === 'codex' || typeof model.credentialRef === 'string',
         modelNames: [],
         modelIds: [],
-        defaultModelIds: [],
-        roleModelIds: [],
         canWrite,
       };
       groups.set(id, connection);
@@ -226,7 +218,6 @@ export function providerSettingsFacts(raw: JsonObject, models: readonly ModelCon
       const connection = add(model);
       connection.modelNames.push(model.model);
       connection.modelIds!.push(model.id);
-      if (roleModelIds.has(model.id)) connection.roleModelIds!.push(model.id);
       const actual = models.find((entry) => entry.id === model.id);
       if (
         !actual ||

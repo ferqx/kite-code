@@ -212,7 +212,6 @@ test.skipIf(process.platform !== 'darwin')(
             },
           },
         },
-        agent: { model: 'local:local' },
       }),
     );
     const serviceEntrypoint = join(root, 'apps/service/dist/service.js'),

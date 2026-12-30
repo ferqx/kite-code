@@ -166,7 +166,7 @@ Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 
 - [Store 端口](src/storage/port.ts)：宿主使用的具名查询和事务；[记录](src/storage/types.ts)保存业务事实，非完整内存 State。
 - [上下文选择与结果](src/storage/sqlite/context/README.md)：当前选择、完整历史和准确结果引用分开保存；双游标读取固定同一选择与顺序上界。
 - [Profile 入口](src/profile.ts)：`selectProfile({dataRoot, profile})` 只读确定规范 data-root、逻辑名称与稳定 `profileAccessKey`，供 launcher 在启动前固定目标；import 与选择均不创建目录、取得锁或打开数据库。
-- [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。当前 Desktop DB11–13 的完整私有资产由 [manifest v21](src/maintenance/README.md#desktop-db1113-与-manifest-v21)承载。维护连接或句柄关闭未确认时，保留原资源、临时目录与 Profile 排他权至宿主实际退出。 [定时任务的离线校验](src/maintenance/desktop-schedules.ts)同时核对任务和运行快照的固定时区、错过处理和工作树选项。调度仍归 Desktop Main。
+- [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。只接受当前完整 Core 结构、Desktop DB15 和 [manifest v21](src/maintenance/README.md#desktop-db15-与-manifest-v21)。维护资源关闭未确认时，保留临时目录及排他锁至宿主实际退出。
 - [Profile 使用权入口](src/platform/README.md)供 SQLite 等宿主显式取得共享使用权。Electron Node 宿主调用原生锁端口，Desktop 的可信一次性 helper 可把同一锁交给 Main 持有的继承 fd。纯身份入口只做规范路径和 Profile 标识解析。
 - [制品使用权入口](src/artifact-access.ts)：显式候选 shared/exclusive OS 使用锁，import 不 acquire，不授予 Profile/Store/执行权限；终端安装器与运行中的宿主共享此协议。
 - [资源入口](src/resources.ts)：`createWorkspaceSerialLocks(profile)` 显式建立同 profile/Workspace 的共享 OS 串行键后端，宿主注入 Runtime；import 不打开资源，普通扩展不取得锁对象。
@@ -289,9 +289,7 @@ child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 
 
 纯 [ask_user](src/tools/ask-user/index.ts) 区分准确执行取消与整 Run 取消：只认相同本执行 signal.reason 的已定义取消代码，或 [InteractionGate](src/execution/interactions.ts) 从已保存、准确同 Scope 的 cancelled Question 生成的类型化证据。该叶返回真实取消信息并让同 Run 继续；空答案取消和整 Run Ctrl+C 保原行为，foreign／错误 kind／未确认的 abort 不借此变成成功。Core 通用已尝试适配器的 unknown 分类不变，不能将无副作用问答的有限证据推广到文件、Shell 或网络效果。
 
-自动审核属于权限系统，宿主选择 `authorizationCheck` 模型绑定和[可信工具行为](src/tool-behavior.ts)。准确定义对象及 kind／id／version 共同登记，普通 Extension、MCP 或模型参数不能提供可信回调。权限策略返回通用 allowed／approval／check；`check.behavior` 明确所选解释器，AND 只保全体一致的行为。Shell owner 准备命令和受限文件证据，Core 绑定任务与有界对话，Shell owner 解释风险、授权程度、范围匹配和理由，Files／worktree owner 计算有限范围；Loop 与 Interaction 不按工具名选择本次审批算法。原 Tool.execute/resume 与 Job 生命周期继续执行和恢复。
-
-Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复用模型派发、取消与总预算。完整 EOF、stop、零 ToolCall 后调用原可信解释器，把原输出及通用 answer 封成[统一回执 v1](src/authorization-check-output.ts)；内联和 Artifact 使用同一绑定合同。Worker 只核原目标／attempt／inputDigest、Run 行为、封存请求、完整输出和私有 owner 来源，不装配回调或重新解析领域风险。新版冷读只读封存结果，缺回执、错绑定、输出不足、取消及迟到结果都不能批准。总预算涵盖等待、准备、排队与全部有界审批尝试，耗尽未派发结束，不产生超时继续、材料批准或会话 grant。准确父 Tool→自身 Job 的复用由 owner 提供通用 parent proof，SQL 核真实父链与两方输入摘要；独立调用、独立 checker 和人工上限保持。新版 grant、撤销与最终消费归[权限 owner](src/permissions/README.md)及[grant SQL](src/storage/sqlite/permission-grants.README.md)，完整行为／冷读证据归[非内置格式回归](test/isolated/execution/tool-behavior-review.test.ts)与[原审核回归](test/isolated/execution/authorization-check.test.ts)。
+权限策略根据实际工具、权限模式和受信宿主判断放行、拒绝或交给用户批准。危险 Shell Job 使用[专用审核](src/permissions/README.md)。Runtime 在创建和解析运行配置时拒绝已退役的 `authorizationCheck` 绑定，错误为 `authorization_check_unavailable`。申请通用审核的权限决定也在派发前拒绝。
 
 [输入事务](src/storage/sqlite/inputs/README.md)区分准确活动 Run 的 `input.steer` 与独立 `input.follow_up`。Core 在安全检查点按持久顺序应用 steer，尚未派发的旧模型或符合条件的完成治理调用沿用 `superseded_by_user_input`。正在输出的普通模型请求可以在原轮内中断，已开始的工具批次保留原参数、来源和真实结果。最终派发与 Run 完成事务复查 pending 输入，完成附近到达的 steer 仍继续同一个 Run。follow-up 保留自己的命令和原 afterRun 关系，不因后来工作或原 Run 取消而换目标；单独取消未应用输入不会生成消息。公开 child 输入目前仍限制在宿主受控路径，完整业务追加消息继续按方案实施。
 
@@ -361,9 +359,9 @@ Core 只依赖中立 `ArtifactContentStore` 端口；Tool/Action 以当前 execu
 
 显式 `resumeRun` 接续仍活动的同 Store 根 Run，支持原 `run.start/input.follow_up` 的三个持久边界：原 Model 派发前、完整 Model 的工具序列、完成判定。只读 `verifyRunResume` 核原身份和安全状态，再通过独立 `RunResumeLease` 封存检查点；准确重建原配置并复核选择、取消与 generation 后，才转成普通 owner，进入同一个 `executeRun/defaultLoop`。HTTP 的 generation 由 Service 内部派生，Core 可信入口仍要求准确 CAS。原 planned Model 使用完整封存请求，原 planned Tool 保留执行身份与审批，已完成调用跳过；完整无工具 stop 回复进入完成门禁，纯文本 length 段保留原响应并继续原任务。原 Model 输入/输出及大正文都从原作用域完整核验，不用预览重建参数；length 段含调用或没有有效正文不能取得恢复资格。
 
-累计已完成历史不以4096条拒绝接续。Store 在正常业务事务内维护增量审计证明；健康证明的首次冷读按索引核当前前沿和未认证变更，不扫描累计已认证历史。旧库一次性升级和失效证明仍完整审计回退。未变化的实际 SQLite 快照可跨准备阶段复用，任何写入使其失效。新 Model 在原来源封存版本化 continuation，用于恢复当前来源请求和原失败序列；失败序列不是次数型取消条件；大 checkpoint 沿原 sourceBody Artifact 完整核验。[模型来源封存](src/runtime/model-storage.ts)在来源超过 64 KiB 时将完整正文存入 Artifact，仍在模型请求记录中保留有序的 `sourceIds`，供 SQLite 核对自动审核所需的会话来源。旧记录仍完整分页重建，不把有限 View 当全集；实际成本和未知边界见[冷恢复协议](src/storage/sqlite/run-resume.README.md)。
+累计已完成历史不以4096条拒绝接续。Store 在正常业务事务内维护增量审计证明；健康证明的首次冷读按索引核当前前沿和未认证变更，不扫描累计已认证历史。证明失效时仍需完整审计。旧库拒绝打开。未变化的实际 SQLite 快照可跨准备阶段复用，任何写入使其失效。新 Model 在原来源封存版本化 continuation，用于恢复当前来源请求和原失败序列；失败序列不是次数型取消条件；大 checkpoint 沿原 sourceBody Artifact 完整核验。[模型来源封存](src/runtime/model-storage.ts)在来源超过 64 KiB 时将完整正文存入 Artifact，仍在模型请求记录中保留有序的 `sourceIds`，供 SQLite 核对自动审核所需的会话来源。旧记录仍完整分页重建，不把有限 View 当全集；实际成本和未知边界见[冷恢复协议](src/storage/sqlite/run-resume.README.md)。
 
-有 Artifact 宿主时，continuation v3 以[来源请求增量链](src/source-request-journal.ts)引用每批首次出现的完整输入；后续 Model、摘要和重试只封存链头及准确失败 streak，不重复写入整个累计请求集。恢复完整核原 Artifact/hash、Store/Session/subject/Run、顺序和无环关系；v1/v2仍按原格式读取，无 Artifact 的小型 Core 保v2。热 Model 只共享 Core 已冻结请求，宿主每次捕获拿独立输入副本；压缩不丢弃早期新鲜性依据。[真实128轮回归](test/isolated/context/source-request-journal.test.ts)核增量保存量、全部原输入、宿主修改隔离及非法引用，原SIGKILL恢复回归继续核不重放。完整 `captureBatch` 现行合同仍要求保留一个准确输入集合；这里消除重复副本和累计重复封存，不承诺常量RSS。
+有 Artifact 宿主时，continuation v3 以[来源请求增量链](src/source-request-journal.ts)引用每批首次出现的完整输入；后续 Model、摘要和重试只封存链头及准确失败 streak，不重复写入整个累计请求集。恢复完整核原 Artifact/hash、Store/Session/subject/Run、顺序和无环关系；无 Artifact 的 Core 使用内联 v2。旧快照拒绝恢复。热 Model 只共享 Core 已冻结请求，宿主每次捕获拿独立输入副本；压缩不丢弃早期新鲜性依据。[真实128轮回归](test/isolated/context/source-request-journal.test.ts)核增量保存量、全部原输入、宿主修改隔离及非法引用，原SIGKILL恢复回归继续核不重放。完整 `captureBatch` 现行合同仍要求保留一个准确输入集合；这里消除重复副本和累计重复封存，不承诺常量RSS。
 
 扩展 `completionGovernance` 的继续提示按每个真实 owner 最近成功投递的 key 去重，同一事实不能反复触发付费续答。提示仍走原 Model 来源，Core 在既有 continuation 内封存各 owner 最近 key 及待投递来源摘要；Model 成功且完整输出后才消费，准备、未派发、失败和部分输出不冒充已投递。冷恢复核原 Run／Session、真实扩展、来源正文与摘要，并沿原输入／输出完整性检查恢复；压缩不重新开启同一诊断。新事实换 key，新 Run 独立处理；没有会话轮数配额或新批准状态。重复提示被略过后，原 required 条件仍独立判定，未批准计划不能变成已完成。[通用继续提示回归](test/isolated/execution/completion-guidance.test.ts)覆盖多 owner、新事实、压缩、派发前刷新和真实强杀恢复。
 
@@ -379,7 +377,7 @@ Job 输出与终态分开保存：单 chunk 32 KiB，内容的 JSON 编码与固
 
 当前资源支持 Runtime/Session 单串行键与单类别槽位。显式 Workspace 后端用稳定 profile 协调区覆盖同 profile、同 Workspace 身份、同 key 的多个 Service；未注入后端时 Workspace 请求仍明确拒绝，不宣称不同 profile 对同一磁盘目录全局互斥。后端等待数与字节有界，取消移除候补；close 拒绝新申请、取消候补并等待活动许可正常释放，期间保留 profile 使用锁，不提前释放执行许可。持有资源的 Action 不能再嵌套获取子操作许可，明确返回不支持。Shell、child、Interaction、输入与结果选择已通过所列本机切片；完整权限/计划/Context、默认 MCP、备份维护、全量客户端与三平台发行资格继续按进度表推进。
 
-MCP 连接 Job 的生命周期可能覆盖整个会话，不占普通 Shell 的短任务 process slot；连接身份、scope admission 和真实停止证明仍归[MCP owner](src/mcp/README.md)。Workspace permit 仅在实际解锁成功后归还；失败保原 permit 的准确重试权并使等待中的 close 明确失败，不能标记成功或无限等待。Profile 解锁也先确认再标 closed；关闭失败后封住新 acquire，准确剩余清理可以重试。[原生故障回归](test/isolated/resources/workspace-release-fault.test.ts)验证 workspace/profile 两级锁真实仍 busy、无候补越过及重试后的维护准入。
+MCP 连接 Job 的生命周期可能覆盖整个会话，与内置 Shell 一样不占通用 process slot；连接身份、scope admission 和真实停止证明仍归[MCP owner](src/mcp/README.md)。Workspace permit 仅在实际解锁成功后归还；失败保原 permit 的准确重试权并使等待中的 close 明确失败，不能标记成功或无限等待。Profile 解锁也先确认再标 closed；关闭失败后封住新 acquire，准确剩余清理可以重试。[原生故障回归](test/isolated/resources/workspace-release-fault.test.ts)验证 workspace/profile 两级锁真实仍 busy、无候补越过及重试后的维护准入。
 
 长期使用按历史累计与当前活动分别处理。Run 执行安全观察完整流式核历史及递归成员并增量计算原 revision，成功历史不再有4096条总量门槛；实际未确认的工具／Job 集合仍保有限安全诊断，不能以截断列表授予安全。Session/Run/Execution取消在原单事务中分页解析完整域，子树去重并核 root/Workspace，取消不再因256个历史子会话或4096项历史而被拒绝。child 创建不再按 root 的累计 Session 数拒绝，实际并发、父子资源顺序、权限、generation 和每 Run 30 分钟截止保持。[成功历史](test/isolated/storage/run-execution-safety-history.test.ts)、[完整取消](test/isolated/storage/cancellation-history.test.ts)和[真实子任务累计](test/isolated/child/history-runtime.test.ts)分别核这些边界，短时加速回归不代表已经运行数天或数周。
 
@@ -411,15 +409,15 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 提交后返回丢失只查回原已应用 Run/Source/resultAcceptance。默认 Service 在派发时封存自动汇总许可，符合资格的原报告可开启空闲父会话的后续 Run。Runtime 核原配置租约、派发许可和期限，续轮的工具权限独立校验。批次待接纳计数及等待状态来自同一接纳快照。缺少资格的结果仍可等待后继活动轮接收。邮件携带问题只在准确 result 已被该 Run 消费且原 carrier/mail 来源成立时关联。
 
-旧 `human.input/decision`、呈现去重证明及已封存业务链仅供历史读取和准确回执兼容。旧 queued processing 在 pump 中拒绝为 `input_processing_removed`，旧活动 processing 的恢复在原 scope/恢复校验后、加载模型配置前拒绝；读取不调用模型。历史控制不自动重算，普通新输入不被旧 unresolved/selected-work 阻塞。取舍及旧决定的部分替代见[直接会话输入](../../.agents/notes/implemented/architecture/2026-10-22-direct-conversation-input.md)。
+Runtime 只接收直接输入。旧输入解释、归属决定和由此派生的报告在打开 Store 时拒绝，错误为 `store_incompatible`。已连接的执行边界遇到旧输入标记时返回 `input_processing_removed`。用户的重复文本可以作为独立的直接输入，消息身份由当前命令和原 Run 证明。
 
-验证由[普通输入与队列](test/isolated/business/task/human-work-runtime.test.ts)、[热冷模型配置](test/isolated/business/task/collaboration-config-continuation.test.ts)、[通知](test/isolated/business/task/collaboration-notifications.test.ts)、[报告事务与丢响应](test/isolated/business/task/collaboration-report-transactions.test.ts)、[稳定协作工具](test/isolated/business/task/collaboration-surface.test.ts)、[旧处理记录真实 SIGKILL](test/isolated/recovery/human-input-processing-crash.test.ts)、[历史 SQL](test/isolated/storage/human-work-control.test.ts)与[父子问答](test/isolated/business/task/question-loop.test.ts)核对应断言；真实 Electron 的首次、同文重交及冷重开归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#真实输入消息的唯一展示)。这些受控模型证据不替代付费 Provider 或其他平台资格。
+验证由[普通输入与队列](test/isolated/business/task/human-work-runtime.test.ts)、[热冷模型配置](test/isolated/business/task/collaboration-config-continuation.test.ts)、[通知](test/isolated/business/task/collaboration-notifications.test.ts)、[报告事务与丢响应](test/isolated/business/task/collaboration-report-transactions.test.ts)、[稳定协作工具](test/isolated/business/task/collaboration-surface.test.ts)、[旧输入与续轮拒绝](test/isolated/storage/preflight.test.ts)覆盖。
 
 2026-10-22，macOS arm64／Bun 1.4.2，历史终态投影的[真实 SQLite／SIGKILL 回归](test/isolated/context/interrupted-history.test.ts)4 项／70 断言通过，含 applied steer、内部 user 结果对照、文件附件、原文同值的新输入、完整 ModelInput 冷读与显式 resume；[历史继续](test/isolated/recovery/history-followup-runtime.test.ts)及[原 Run 接续](test/isolated/recovery/run-resume-runtime.test.ts)另 55 项／820 断言通过。全 context 为 77 项通过／8 项失败；八个旧回执 `businessCommandId` 或 automatic Source 预期失败均在隔离 HEAD `77f6d108` 的原 runtime／原测试中同断言复现，不记为通过。对照仅重定向相对 imports 并复用未变依赖，不是完整独立 HEAD checkout。准确 SHA、红绿、原失败与完整日志保存在 `dist/acceptance/session-anomalies-live-20261022-03.json.workspace/evidence/backend-context`。同次真实模型窗口的效果、顺序与冷开零重放证据归[Desktop owner](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)，不由确定性模型测试代证。
 
 上述 context 八项旧预期已在当前直接输入契约下修正：本目录完整 85 项／2070 断言、普通输入与结果交付四文件 27 项／267 断言通过，未修改 Agent／Store 生产源码。准确分类、保留及新增的断言、原失败与本次日志见[context 测试 owner](test/isolated/context/README.md)。
 
-用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱，结果保留原 Source 与条件续跑；当前事务、旧报告兼容及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
+用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱，结果保留原 Source 与条件续跑；当前事务及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
 
 父轮的原模型目录开放内置 `task.events` 时，可在 Host 显式等待原派发。正常部分成功由同一父 Run 继续观察，全部结算、发生需处理的异常结果或收到需处理的原输入时返回。状态只读快照仅在原 Model 绑定证明内置等待工具时传递其有限公开参数。 [Task owner](src/extensions/task/README.md#完成通知与观察)
 
@@ -443,7 +441,7 @@ Skill 回执与 Model 历史共享冻结上界，成功提交后进入下一份�
 
 默认产品权限通过可信配置 `toolDispatchOrder: model` 按声明顺序准入同批工具。前项等待人工决定时，后项继续排队。Worker 和进程内循环均在调用结算后释放同文件等待。Worker 退出时未派发的等待响应取消，已开始的宿主操作仍需结算。同批内置文件读取、写入和编辑按[目标路径排队](src/runtime/file-call-order.ts)，前项结算后再执行同路径后项。连续文件调用中，同路径后项就绪后再排队，其他路径可先执行。非文件调用仍按原顺序准入。人工拒绝只结算当前调用，后项继续各自的权限检查。该策略以原冻结 Run 配置为准并参与恢复核对。自定义 Permissions 可使用独立并行准入，仍遵循同一结算规则。
 
-[唯一 Loop](src/loop.ts)在完整 Model 回复后并行推进该批工具。Runtime 在任何工具派发前按原声明顺序登记全部 source requests，各调用冻结自己的完整输入、来源和 bindings，再沿现有权限、freshness、串行键与槽位检查执行。各工具可以先后落库。Loop 等整批调用完成结算，再发出下一次 Model 请求，按原调用顺序交回全部配对回执。自动审核拒绝由原工具返回权限失败，后续调用各自核对权限。已保存的未知结果会停止本批后续派发，已启动调用继续结算，Run 可继续解释结果。后发的持久化或 authority 失败仍终止推进，并报告独立失败。同一 abort reason 按一次失败记录。
+[唯一 Loop](src/loop.ts)在完整 Model 回复后并行推进该批工具。Runtime 在任何工具派发前按原声明顺序登记全部 source requests，各调用冻结自己的完整输入、来源和 bindings，再沿现有权限、freshness、串行键与槽位检查执行。[派发核心](src/execution/dispatch/core.ts)对同一 Model Execution 的工具终态和配对消息最多同时提交两项。这样，一项等待提交时另一项仍可独立落库，整批大回执也不会同时进入存储队列。不同模型批次独立提交。单项写入失败时继续结算已尝试的其他调用，原错误向上传递，不重投写入。[48 个并发回执回归](test/isolated/business/task/child-tool-evidence.test.ts)覆盖整批同时返回。Loop 等整批调用完成结算，再发出下一次 Model 请求，按原调用顺序交回全部配对回执。自动审核拒绝由原工具返回权限失败，后续调用各自核对权限。已保存的未知结果会停止本批后续派发，已启动调用继续结算，Run 可继续解释结果。后发的持久化或 authority 失败仍终止推进，并报告独立失败。同一 abort reason 按一次失败记录。
 
 Message 和 Execution 保留实际保存顺序。modelMessages 排除未完成 Model 消息，只在同一 assistant 的结果位置按原 call ID 配对完整 Tool 结果。恢复保 planned A 与 settled B 的混合边界；B 不重放，A 保原身份与审批。提前封存的可信 continuation 可接回仍在监督的内部操作；普通有副作用 Tool、外部 Job 和 unknown 不能由此自动重试。
 
@@ -491,30 +489,4 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 
 ## 宿主观察资产与文件恢复原语
 
-[维护 owner](src/maintenance/README.md)保留 strict manifest v5 的完整 ordinary caller 文件与准确 Desktop DB3；实际包含独立 `ui/file-recovery-intents.json@1` 或 Desktop DB4 时使用 closed v6。DB4 只在原四表上增加准确 `file_recovery_intents(intent_id,state)`，所有旧格式的字段、SQL 和物理白名单保持原契约。ordinary caller 的原 PK/scope/subject/phase/draft、完整 body/request SHA 和文件恢复两 leg 的准确 Core SHA/全局 Command 唯一分别验证；内部坏结构或非法 UTF8 不能由重算外层 proof 掩盖。恢复生成新 Store 保完整原请求、point、Plan/draft、scope 与各自 phase，不取得热 permit、不自动 POST。本机当前新资产 4/67、完整六文件维护 51/677 分别通过，包含真实 Node DB4 冷读零 HTTP 与既有实际 SIGKILL 窗口；详细证据见 owner。`profileComplete:false`、跨介质非瞬时原子、凭据/vault 排除与完整平台/安装资格的边界保留。
-
-准确 Desktop DB5 的整份一致人类答案资产使用 closed v7。实际存在独立 MCP 选择 journal 时使用 closed v8，继承原资产并新增准确 `mcpSelectionIntents`；Agent 自有 codec 独立核完整原请求、Store/subject/read-set、两 SHA、phase 与128/16MiB，不依赖 CLI/UI/Client。恢复保原完整字节与身份，冷 reader foreign Store 零 HTTP，不授予 POST/readproof。新资产4项99断言、当前完整维护8文件59项850断言通过，包含 DB5/v8 和旧版本邻接；真实 Port 的同 Profile 冷 receipt 查回由 CLI owner 另验，Node 纯 codec reader 不替代它。完整契约见[原 MCP 资产 owner](src/maintenance/README.md#mcp-选择意图的独立离线资产)。
-
-[会话日志](src/storage/sqlite/session-logs.README.md)由现有 change_event 的私有有限 envelope 记录当时 metadata，原公开 payload/SSE 不变。`@kite-ai/agent/storage` 提供有限 `readSessionLogs`，精确原主体和 Store/Session，固定 Decimal64 上界；observer AbortSignal 不进入 Worker，也不取消业务。实际原 Model 导航只验证现有 immutable binding，不读取全文或授予权限；Core 最后 subject 三文件 14/231 与原邻接/恢复媒体证据分开记录，HTTP/SDK/UI 各由其 owner 提供消费资格。
-
-[Files](src/tools/files/README.md)公开可信完整`readBytes/restore/remove`，保原Workspace、finite maxBytes与发布后unknown。独立[checkpoint leaf](src/business/file-checkpoints/README.md)捕获原preimage/Model消费边界，跨Fork保存完整业务snapshot并通过通用private readonly来源核未选后像；restore v2保存实际新inode与逐文件effect ledger，旧v1只读不回填。Core不识别Files ID，仅提供通用group/context/records/projection最终SQL约束和actual Run派生的[原selection观察](src/storage/sqlite/context/README.md)。默认跨Fork、A→B和同Session selector变化、Web有限只读均有实际资格；CLI/TUI/Native三个恢复范围与组合unknown caller继续实施，不能用底层手动组合替代产品交付。
-
-## 终端只读展示来源
-
-[执行器](src/execution/index.ts)按同一自适应节奏同时保存 small reasoning 和 content；失败保留实际前缀，未完整 Tool 参数仍不派发。optional reasoning 使用原 JSON message bytes，不改 DDL／format／备份合同，完整 reader 仍核原 scope／hash。Runtime 仅对实际压缩 Session 临时保存 preparing／summarizing／validating，公开 View 按原 active Run／Store投影，finally 清除；冷状态不造阶段。[真实 reasoning](test/isolated/model-output/live-reasoning.test.ts)及[压缩进度](test/isolated/context/compression-progress.test.ts)覆盖这两项来源。
-
-上下文的累计实际用量、最近请求实际输入与下一请求预算分别核对。普通回合结算时计算并保存可核实的估算，当前窗口未变时从该记录读取。实时重建复用封存输入的工具正文，核对原执行、不可变终态和消息来源。主／子 Loop 与 step 工具共用同一路径。Core 基线、完整累计 SQL、只读预测 API 与压缩交接归[上下文统计与预算](src/context-estimate.README.md)。
-
-正式运行使用[字符特征](src/context-calibration/measure.ts)和[校准器](src/context-calibration/estimate.ts)，在模型结果提交时保存数值参数。[回归](test/isolated/context/calibration-persistence.test.ts)核对重开与连接隔离。[离线拟合](scripts/context-calibration/prior.ts)和[回放参数库](scripts/context-calibration/store.ts)仅用于离线验证，不打开生产数据库。
-
-活动Run的有限可信控制Action与只读work资格候选见[生命周期](src/lifecycle.README.md#活动run的有限控制响应候选)。它保留原owner和正常鉴权，禁止新工作，普通Action仍串行；不是新的Browser业务内核或通用并发入口。异步人工请求的耐久记录/响应Job/result.include来源和失效政策归[Browser owner](src/tools/browser/README.md#异步人工交接候选未发布)。
-
-## 办公制作与交付
-
-内置[办公技能与资源](src/tools/documents/README.md)提供 OfficeCLI 的 Word、Excel、PPT 技能以及现有 PDF 技能。任务通过既有 Shell 使用当前环境的 `officecli` 或 PDF helper，沿原模型工具定义。[Shell 输出收集](src/business/output-collection.README.md)在生产者确实结束后独立归档不可变文件，保留原 Run 和文件身份。列举、预览、保存与继续修改沿现有文件接口。
-
-输入继续使用原合法input import；[宿主工作副本](src/tools/input-working-files.ts)在命令提交前复制到工作区，Store登记映射并在原输入绑定事务标记bound。模型只看到该工作路径；同command/import重入复用原记录，不覆盖已绑定副本，历史Blob始终只读。此端口由宿主注入，Runtime不导入native文件实现。[安全回归](test/isolated/tools/input-working-files.test.ts)验证路径/链接、Unicode名称、partial/hash失败与绑定后保留编辑。
-
-分支继续执行时，Runtime 通过当前选择内的消息副本逐层核对来源，沿原绑定读取附件元数据。源会话删除后，已有分支仍可使用尚保留的所选来源。新读取经分支自己的权限和实际文件核验；原会话的工作副本准备记录及审批均由原会话持有。[分支继续与恢复回归](../../apps/service/test/isolated/file-checkpoint-fork.test.ts)
-
-Shell Job 授权与启动共用由 Core 从命令记录绑定的 rootWorkCommandId。它仅用于关联当前任务的受管地址，不从模型参数恢复。参见[权限实现](src/permissions/README.md)。
+[离线维护](src/maintenance/README.md)校验完整清单、当前私有库及原始申请字节。备份恢复保留原请求身份，拒绝重放旧请求。

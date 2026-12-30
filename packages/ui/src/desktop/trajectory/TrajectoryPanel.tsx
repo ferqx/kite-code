@@ -1645,9 +1645,6 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           {props.integrity.facts !== 'complete' && (
             <span>{localize('coverageNotFullyVerified')}</span>
           )}
-          {props.integrity.identityConfidence === 'legacy_local' && (
-            <span>{localize('legacyRecordsMayLackLinksParametersOr')}</span>
-          )}
         </div>
       )}
       <div

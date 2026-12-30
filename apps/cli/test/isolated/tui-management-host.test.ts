@@ -17,7 +17,10 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { ptyDeadline } from '../fixtures/tui-pty';
@@ -130,25 +133,12 @@ test('actual development PTY slash routes manage Session/Fork/current Context an
   });
   try {
     privateDirectory(profile.profilePath);
-    // This fixture asserts English labels independently of the host device locale.
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        compression: { automatic: false, validateExpanded: true },
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ...localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed' }),
+        ui: { language: 'en-US' },
+        agent: { tools: { mode: 'none' } },
       }),
       { mode: 0o600 },
     );
@@ -314,6 +304,18 @@ test('actual development PTY slash routes manage Session/Fork/current Context an
         db
           .query(
             "SELECT count(*) AS n FROM context_snapshot WHERE kind='compression' AND session_id='a'",
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+      expect(
+        db
+          .query(
+            `SELECT count(*) AS n FROM context_snapshot s
+           JOIN command c ON s.id='compression-reset-' || c.id
+           JOIN run r ON r.origin_command_id=c.id
+           WHERE s.session_id='a' AND s.kind='compression_reset'
+             AND c.kind='context.compression.reset' AND c.status='applied'
+             AND r.status='completed' AND r.is_active=0`,
           )
           .get(),
       ).toEqual({ n: 1 });

@@ -1661,9 +1661,9 @@ export function registerWorkspaceTests() {
     }
   });
 
-  test('a public first input hands its optimistic bubble to processing then business history without duplicating it, including a cold mount', async () => {
+  test('a public first input hands its optimistic bubble to saved history without duplication across refresh and cold mount', async () => {
     const text = 'One actual first input 雪🙂';
-    const f = fixture(true, true, 'accept_edits', { firstHumanInput: true });
+    const f = fixture(true, true, 'accept_edits');
     let snapshot: ReturnType<typeof f.snapshot> | undefined;
     try {
       await act(async () => f.root.render(<NativeDesktop />));
@@ -1679,34 +1679,9 @@ export function registerWorkspaceTests() {
       expect(f.host.querySelector('.message.user')?.textContent).toContain(text);
       expect(f.host.querySelector('.message.user.sending')).toBeNull();
 
-      const processing = f.snapshot();
-      const businessId = `business-message-${send.intent.commandId}`;
-      const businessRun = {
-        ...processing.runs[0]!,
-        id: `business-run-${send.intent.commandId}`,
-        originCommandId: `business-${send.intent.commandId}`,
-      };
-      await f.publishMessages(
-        [
-          {
-            ...processing.messages[0]!,
-            humanInput: {
-              ...processing.messages[0]!.humanInput!,
-              duplicateOfMessageId: businessId,
-            },
-          },
-          {
-            ...processing.messages[0]!,
-            id: businessId,
-            runId: businessRun.id,
-            seq: '2',
-            sourceIds: [businessRun.originCommandId],
-            originCommandId: businessRun.originCommandId,
-            inputKind: 'input.follow_up',
-          },
-        ],
-        [...processing.runs, businessRun],
-      );
+      const saved = f.snapshot();
+      expect(saved.messages[0]?.originCommandId).toBe(send.intent.commandId);
+      await f.publishMessages(saved.messages, saved.runs);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       expect(f.host.querySelector('.message.user')?.textContent).toContain(text);
       expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);

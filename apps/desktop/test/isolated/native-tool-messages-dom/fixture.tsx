@@ -47,17 +47,20 @@ Object.assign(globalThis, originalGlobals);
 bootstrap.window.close();
 
 export function ShellMetadataHarness({
+  window,
   bridge,
   messages,
   selected = selection(),
   observationRevision = 0,
 }: {
+  window?: import('../../../src/native-history').NativeHistoryWindow;
   bridge: NativeBridge;
   messages: Message[];
   selected?: NativeSelection;
   observationRevision?: number;
 }) {
   const facts = useNativeToolMessages({
+    window,
     bridge,
     generation: 1,
     selection: selected,

@@ -46,7 +46,7 @@ function withDatabase<T>(path: string, work: (db: Database) => T): T {
   }
 }
 
-async function fixture(version: 10 | 11 | 12 | 13, wal = false, working = false) {
+async function fixture(version: 10 | 11 | 12 | 13 | 14 | 15, wal = false, working = false) {
   const root = temporaryDirectory('kite-current-desktop-backup-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' });
   const store = await openSqliteStore(profile);
@@ -69,14 +69,14 @@ async function fixture(version: 10 | 11 | 12 | 13, wal = false, working = false)
   } finally {
     await store.close();
   }
-  const workPath = `files/${hash(storeId)}/${hash('s')}/outputs/最新文件.txt`;
+  const workPath = `files/${hash(storeId)}/${hash('s')}/plans/${hash('plan')}/plan.md`;
   if (working) {
     withDatabase(profile.databasePath, (db) =>
       db
         .query(
-          "INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) VALUES('builtin.files','session','s','output-operation/original',1,'builtin.files.output',1,?,?)",
+          "INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) VALUES('builtin.planning','session','s','plan/original',1,'builtin.planning.record',1,?,?)",
         )
-        .run(storeId, JSON.stringify({ path: workPath })),
+        .run(storeId, JSON.stringify({ kind: 'plan_document', file: { path: workPath } })),
     );
     privateDirectory(dirname(join(profile.profilePath, workPath)));
     writeFileSync(join(profile.profilePath, workPath), originalDraft, { mode: 0o600 });
@@ -141,7 +141,17 @@ async function fixture(version: 10 | 11 | 12 | 13, wal = false, working = false)
         'interrupted',
       );
     }
-    if (version === 13) {
+    if (version >= 14) {
+      db.exec('CREATE TABLE worktree_starts(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)');
+      db.exec(
+        'CREATE TABLE worktree_attachment_chunks(draft_id TEXT NOT NULL,attachment_id TEXT NOT NULL,offset INTEGER NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(draft_id,attachment_id,offset))',
+      );
+    }
+    if (version === 15)
+      db.exec(
+        'CREATE TABLE reference_spans(identity TEXT PRIMARY KEY,start INTEGER NOT NULL,end INTEGER NOT NULL)',
+      );
+    if (version >= 13) {
       for (const schema of pendingAttachmentSchemas) db.exec(schema);
       const draftId = hash(JSON.stringify([storeId, 'w', 's']));
       const attachment = {
@@ -235,41 +245,24 @@ async function fixture(version: 10 | 11 | 12 | 13, wal = false, working = false)
   };
 }
 
-test('DB10 accepts older snapshots without caller indexes and rejects altered or unknown indexes', async () => {
-  const f = await fixture(10);
+test.each([
+  10, 11, 12, 13, 14,
+] as const)('DB%d is rejected without altering source bytes', async (version) => {
+  const f = await fixture(version);
   try {
-    withDatabase(f.path, (db) =>
-      db.exec('DROP INDEX caller_intents_pending; DROP INDEX caller_intents_invalid'),
-    );
-    const original = readFileSync(f.path);
-    const backup = await createProfileBackup(f);
-    expect((await inspectProfileBackup(backup)).manifest.version).toBe(19);
-    expect(withDatabase(join(backup.directory, 'desktop-private/data.sqlite'), rows)).toEqual(
-      f.original,
-    );
-    expect(readFileSync(f.path)).toEqual(original);
-    for (const sql of [
-      desktopPrivateIndexes[1][1].replace("'run.start'", "'RUN.START'"),
-      'CREATE INDEX caller_intents_invalid ON caller_intents(state)',
-      'CREATE INDEX sqlitex_unlisted ON caller_intents(command_id)',
-    ]) {
-      writeFileSync(f.path, original);
-      withDatabase(f.path, (db) => db.exec(sql));
-      const before = readFileSync(f.path);
-      await expect(createProfileBackup(f)).rejects.toMatchObject({
-        code: 'backup_ui_incompatible',
-      });
-      expect(readFileSync(f.path)).toEqual(before);
-    }
+    const bytes = readFileSync(f.path);
+    await expect(createProfileBackup(f)).rejects.toMatchObject({ code: 'backup_ui_incompatible' });
+    expect(readFileSync(f.path)).toEqual(bytes);
   } finally {
     removeTemporaryDirectory(f.root);
   }
 });
 
 test.each([
-  11, 12, 13,
-] as const)('closed v21 captures and restores unmodified Desktop DB%d facts', async (version) => {
-  const wal = version === 13;
+  false,
+  true,
+])('closed v21 captures and restores unmodified Desktop DB15 facts (WAL=%s)', async (wal) => {
+  const version = 15;
   const f = await fixture(version, wal, wal);
   try {
     const originDb = readFileSync(f.path);
@@ -324,7 +317,7 @@ test.each([
 });
 
 test('v21 rejects rehashed corruption, off-scope bindings, extra database objects and older manifest aliases', async () => {
-  const f = await fixture(13);
+  const f = await fixture(15);
   try {
     const backup = await createProfileBackup(f);
     const readyPath = join(backup.directory, 'ready.json');
@@ -345,6 +338,12 @@ test('v21 rejects rehashed corruption, off-scope bindings, extra database object
         'backup_ui_invalid',
       ],
       ["UPDATE session_read_turns SET status='running'", 'backup_ui_invalid'],
+      ["INSERT INTO worktree_starts VALUES ('bad','{}')", 'backup_ui_invalid'],
+      [
+        "INSERT INTO worktree_attachment_chunks VALUES ('foreign','foreign',0,X'FF')",
+        'backup_ui_invalid',
+      ],
+      ["INSERT INTO reference_spans VALUES ('bad',2,1)", 'backup_ui_invalid'],
       ['CREATE TABLE sqlitex_unlisted(content BLOB)', 'backup_ui_incompatible'],
       [
         `DROP INDEX caller_intents_pending; ${desktopPrivateIndexes[1][1].replace("'run.start'", "'RUN.START'")}`,
@@ -354,7 +353,7 @@ test('v21 rejects rehashed corruption, off-scope bindings, extra database object
       writeFileSync(privatePath, database);
       withDatabase(privatePath, (db) => db.exec(sql));
       const bytes = readFileSync(privatePath);
-      const manifest = structuredClone(backup.manifest);
+      const manifest = JSON.parse(JSON.stringify(backup.manifest));
       manifest.assets.desktopUi.proof = { sha256: hash(bytes), byteLength: String(bytes.length) };
       writeFileSync(readyPath, JSON.stringify(manifest));
       await expect(inspectProfileBackup(backup)).rejects.toMatchObject({ code: error });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describePluginTool } from '@kite-ai/agent/mcp';
+import { describePluginTool, mcpVersionNegotiation } from '@kite-ai/agent/mcp';
 import { Client } from '@modelcontextprotocol/client';
 import { ListToolsResultSchema } from '@modelcontextprotocol/core';
 import { openAppCatalogueTransport } from './mcp-http-port';
@@ -28,7 +28,7 @@ export async function readAppTools(
     { name: 'kite-agent-mcp', version: '1' },
     {
       capabilities: {},
-      versionNegotiation: { mode: 'auto', probe: { maxRetries: 0, timeoutMs: 5000 } },
+      versionNegotiation: mcpVersionNegotiation(5000),
     },
   );
   const channel = await openAppCatalogueTransport(
@@ -49,7 +49,7 @@ export async function readAppTools(
     const names = new Set<string>();
     let cursor: string | undefined;
     let bytes = 0;
-    if (client.getProtocolEra() !== 'modern' || client.getServerCapabilities()?.tools) {
+    if (client.getServerCapabilities()?.tools) {
       do {
         check();
         if (seen.size >= 32) throw unavailable();

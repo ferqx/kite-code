@@ -51,17 +51,13 @@ async function fixture(
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
       let result: unknown;
-      if (rpc.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
-      if (rpc.method === 'initialize') {
+      if (rpc.method === 'server/discover') {
         opens++;
         result = {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'owned', version: '1' },
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           capabilities: { tools: {} },
         };
       } else if (rpc.method === 'tools/list')
@@ -82,7 +78,11 @@ async function fixture(
         effects++;
         result = { content: [{ type: 'text', text: 'actual child effect' }] };
       }
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const sourcePath = join(profile.profilePath, 'mcp.json');
@@ -493,7 +493,7 @@ test(
         await f.run();
         expect(f.opens).toBe(1);
         expect(f.effects).toBe(0);
-        expect(f.wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+        expect(f.wire).toEqual(['server/discover', 'tools/list']);
       } finally {
         await f.close();
       }

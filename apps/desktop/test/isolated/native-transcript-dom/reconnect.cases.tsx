@@ -18,6 +18,8 @@ const attempt = (
   runId,
   sessionId: 's',
   originStoreId: 'store',
+  rootWorkCommandId: 'work',
+  rootWorkSeq: '1',
   kind: 'model',
   definitionId: 'model',
   definitionVersion: '1',
@@ -90,6 +92,95 @@ function reader() {
 }
 
 export function registerReconnectTests() {
+  test('two owner interruptions preserve the attempt count for the first empty Provider reply', () => {
+    const interruption = { code: 'model_attempt_interrupted', incomplete: true };
+    const first = { ...attempt(1), result: interruption };
+    const second = {
+      ...attempt(2),
+      modelRetry: { previousExecutionId: first.id, attempt: 2, maxAttempts: null },
+      result: interruption,
+    };
+    const third = {
+      ...attempt(3),
+      modelRetry: { previousExecutionId: second.id, attempt: 3, maxAttempts: null },
+      result: {
+        code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete',
+        incomplete: true,
+        modelFailure: { detail: 'empty_response' },
+      },
+    };
+    const fourth: NativeToolExecution = {
+      ...attempt(4, 'running'),
+      modelRetry: {
+        previousExecutionId: third.id,
+        attempt: 4,
+        maxAttempts: 6,
+        reason: 'stream_incomplete',
+      },
+    };
+    const connectionRows = (facts: NativeToolExecution[]) =>
+      read([input], facts).messages.filter((row) => row.systemKind === 'model_connection');
+    expect(connectionRows([first, second, third, fourth])).toMatchObject([
+      { status: 'running', text: '第 3/5 次重试', settled: false },
+    ]);
+    expect(connectionRows([first, third, fourth])).toEqual([]);
+  });
+
+  test('a cold retry through a Tool moves the original into activity only with its receipt and final', () => {
+    const prefix: Message = {
+      ...message('partial_r-1', 'assistant', '2', 'before'),
+      status: 'incomplete',
+      sourceIds: ['r-1'],
+    };
+    const step = {
+      ...message('step', 'assistant', '3', ''),
+      sourceIds: ['r-2'],
+      toolCalls: [{ id: 'original', name: 'files.write', arguments: '{}' }],
+    };
+    const receipt = {
+      ...message('receipt', 'tool', '4', 'done'),
+      toolCallId: 'original',
+      sourceIds: ['tool'],
+    };
+    const final = { ...message('final', 'assistant', '5', 'confirmed'), sourceIds: ['r-3'] };
+    const first = {
+      ...attempt(1),
+      result: { code: 'model_attempt_interrupted', incomplete: true },
+    };
+    const second = {
+      ...attempt(2, 'succeeded'),
+      modelRetry: { previousExecutionId: first.id, attempt: 2, maxAttempts: null },
+    };
+    const tool: NativeToolExecution = {
+      ...attempt(1, 'succeeded'),
+      id: 'tool',
+      kind: 'tool',
+      definitionId: 'files.write',
+    };
+    const last = { ...attempt(3, 'succeeded'), modelRetry: undefined };
+    const project = (
+      rows: Message[],
+      facts: NativeToolExecution[] = [first, second, tool, last],
+    ) => {
+      const { messages } = read([input, prefix, ...rows], facts, [run()]);
+      const fragments = messages.filter((entry) => entry.id === prefix.id);
+      expect(fragments).toHaveLength(1);
+      return fragments[0]!.interruptedReplyInActivity;
+    };
+    const rows = [step, receipt, final];
+    expect(project(rows)).toBe(true);
+    expect(project([step, final])).toBeUndefined();
+    expect(project([step, receipt])).toBeUndefined();
+    expect(project([step, { ...receipt, toolCallId: 'foreign' }, final])).toBeUndefined();
+    expect(
+      project(rows, [first, { ...second, modelRetry: undefined }, tool, last]),
+    ).toBeUndefined();
+    expect(project(rows, [first, second, tool, { ...last, rootWorkSeq: '2' }])).toBeUndefined();
+    expect(
+      project(rows, [first, second, { ...tool, status: 'outcome_unknown' }, last]),
+    ).toBeUndefined();
+  });
+
   test('an automatic summary updates the original user Turn reconnect in place', async () => {
     const f = reader();
     const parent = run();

@@ -195,7 +195,7 @@ test('request detail retries only an actual read failure for the active tab', ()
     expect(f.render(tab, null, response('unavailable'))).not.toContain('重试读取材料');
 });
 
-test('four independent request tabs admit only their own exact references and legacy names normalize safely', () => {
+test('four independent request tabs admit only their own exact references and retired names are rejected', () => {
   const f = fixture();
   expect(
     trajectoryRequestTargets(f.row, 'overview').map((target) => target.reference.evidenceId),
@@ -211,8 +211,9 @@ test('four independent request tabs admit only their own exact references and le
     ),
   ).toEqual(['initial-input', 'initial-prefix']);
   expect(trajectoryRequestTargets(f.row, 'overview', 'not-current')).toEqual([]);
-  for (const old of ['raw', 'thinking', 'preview', null, 'future'])
-    expect(normalizeTrajectoryRequestTab(old)).toBe('overview');
+  for (const old of ['raw', 'thinking', 'preview', 'future'])
+    expect(() => normalizeTrajectoryRequestTab(old)).toThrow('trajectory_tab_unsupported');
+  expect(normalizeTrajectoryRequestTab(null)).toBe('overview');
   expect(normalizeTrajectoryRequestTab('usage')).toBe('usage');
 });
 

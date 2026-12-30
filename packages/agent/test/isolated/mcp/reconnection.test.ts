@@ -75,7 +75,7 @@ async function fixture(
       const rpc = (await request.json()) as { id?: number; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
-      if (rpc.method === 'initialize' && rejectInitialize)
+      if (rpc.method === 'server/discover' && rejectInitialize)
         return Response.json({
           jsonrpc: '2.0',
           id: rpc.id,
@@ -85,13 +85,19 @@ async function fixture(
         jsonrpc: '2.0',
         id: rpc.id,
         result:
-          rpc.method === 'initialize'
+          rpc.method === 'server/discover'
             ? {
-                protocolVersion: '2024-11-05',
+                resultType: 'complete',
+                ttlMs: 0,
+                cacheScope: 'private',
+                supportedVersions: ['2026-07-28'],
                 serverInfo: { name: 'owned', version: '1' },
                 capabilities: { tools: {} },
               }
             : {
+                resultType: 'complete',
+                ttlMs: 0,
+                cacheScope: 'private',
                 tools: [
                   {
                     name: 'original',
@@ -1038,7 +1044,7 @@ for (const fault of [
       );
       const opened = fault.stage === 'ready';
       expect(f.opens).toHaveLength(opened ? 2 : 1);
-      expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(opened ? 2 : 1);
+      expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(opened ? 2 : 1);
       expect(children).toHaveLength(fault.stage === 'new_planned' || opened ? 1 : 0);
       if (fault.stage === 'new_planned') {
         const deadline = Date.now() + 5000;
@@ -1122,7 +1128,7 @@ test('fixed programmatic static replacement preserves warm original ref and reje
     expect(fact.phase).toBe('ready');
     expect((fact.oldStop as Record<string, Json>).confirmed).toBe(true);
     expect(f.opens).toHaveLength(2);
-    expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(2);
+    expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(2);
     expect((fact.newConnection as Record<string, Json>).parentExecutionId).toBe(r.id);
     expect((fact.newConnection as Record<string, Json>).definitionId).toBe('mcp.connection.local');
     expect(f.counters).toEqual({ resolves: 0, replacements: 0 });
@@ -1154,7 +1160,7 @@ for (const afterCommit of [false, true]) {
       });
       const id = await f.resultFault();
       expect(f.opens).toHaveLength(2);
-      expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(2);
+      expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(2);
       const durable = await f.store.getExecution(id);
       const fact = await f.query(id);
       const step = await f.step();

@@ -60,10 +60,6 @@ export async function recoveryProfile(
     profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   const userConfiguration = ownedUserConfiguration(join(root, 'home'));
   privateDirectory(workspace);
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   const ledger = join(root, 'model-ledger');
   let calls = 0,
     heldModelRequests = 0;
@@ -203,7 +199,6 @@ export async function recoveryProfile(
           },
         },
         agent: {
-          model: 'local:fixed',
           tools: {
             mode: 'selected',
             include: ['ask_user', 'files.write', ...(shell ? ['shell.execute'] : [])],

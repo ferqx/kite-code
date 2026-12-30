@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { supersededInterruptedReplies } from '../model-retry';
 import { interactionKey } from './cards';
 import { type TuiChromeFacts, TuiHeader } from './chrome';
 import {
@@ -271,21 +272,22 @@ export function TuiHistory({
   const { waitUntilRenderFlush } = useApp();
   const { columns, rows } = useInkWindowSize();
   const { t, testDiagnostics } = useTuiPresentation();
-  const { snapshot, models, permissions } = state;
+  const { snapshot, models, permissions, sessionModelId } = state;
   const facts = useMemo(() => {
-    const facts = chromeFacts({ snapshot, models, permissions });
+    const facts = chromeFacts({ snapshot, models, permissions, sessionModelId });
     // The static header carries the selection; live Run model details belong in the footer.
     return !testDiagnostics && facts.nextModelName
       ? { ...facts, modelName: facts.nextModelName, effort: facts.nextEffort }
       : facts;
-  }, [snapshot, models, permissions, testDiagnostics]);
+  }, [snapshot, models, permissions, sessionModelId, testDiagnostics]);
   const scope = JSON.stringify([
     state.snapshot?.storeId,
     state.snapshot?.view.session.workspaceId,
     state.sessionId,
     state.preferences.resolvedLanguage,
-    facts.modelName,
-    facts.effort,
+    // Native terminal history reflows locally. Non-terminal consumers must
+    // rebuild their in-memory frame when the layout width changes.
+    stdout.isTTY ? null : columns,
     testDiagnostics,
     controller.displayGeneration,
     [...collapsed],
@@ -338,6 +340,23 @@ export function TuiHistory({
       }
       return true;
     });
+    const modelsById = new Map<string, Execution[]>();
+    for (const execution of executions) {
+      if (execution.kind !== 'model') continue;
+      const sameId = modelsById.get(execution.id);
+      if (sameId) sameId.push(execution);
+      else modelsById.set(execution.id, [execution]);
+    }
+    const superseded =
+      !testDiagnostics && snapshot
+        ? supersededInterruptedReplies({
+            messages,
+            executions: modelsById,
+            runs: new Map(snapshot.view.runs.map((run) => [run.id, run])),
+            storeId: snapshot.storeId,
+            sessionId: snapshot.view.session.id,
+          })
+        : undefined;
     const transcript = projectTuiMessages(messages, loadedOutputs);
     const exploration =
       !testDiagnostics && snapshot
@@ -431,8 +450,11 @@ export function TuiHistory({
           })
         : [],
     );
+    // Diagnostic replay can contain a detached Job without an active parent.
+    // Its live state belongs in the background directory, not the transcript.
+    const replaying = testDiagnostics && !snapshot?.view.runs.some((run) => run.isActive);
     const historyMutable = (execution: Execution) =>
-      inkExecutionHistoryMutable(execution, snapshot);
+      !replaying && inkExecutionHistoryMutable(execution, snapshot);
     const phaseByExecution = new Map(
       exploration?.phases.flatMap((phase) =>
         phase.executionIds.map((id) => [id, phase] as const),
@@ -591,7 +613,9 @@ export function TuiHistory({
     return [
       {
         key: 'header',
-        version: JSON.stringify([facts.modelName, facts.effort, facts.workspacePath]),
+        // The header describes the originally opened Session. The footer owns
+        // live Model changes, which must not reset native scrollback mid-turn.
+        version: 'header',
         node: <TuiHeader {...facts} />,
       },
       ...localItems(null),
@@ -721,7 +745,8 @@ export function TuiHistory({
           );
         return [
           ...executionItems(before),
-          ...(!testDiagnostics && (ownedResult || hiddenSettledMessage)
+          ...(!testDiagnostics &&
+          (ownedResult || hiddenSettledMessage || superseded?.has(message.id))
             ? []
             : [
                 {
@@ -872,7 +897,6 @@ export function TuiHistory({
                   />
                   {startOutcomeUnknown && (
                     <Text dimColor>
-                      {t('Outcome unknown')} ·{' '}
                       {t('Checking the original request automatically in its Session')}
                     </Text>
                   )}

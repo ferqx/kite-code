@@ -207,32 +207,7 @@ for (const mode of [
                   return typeof value === 'function' ? value.bind(target) : value;
                 },
               })
-            : mode === 'group_background_job'
-              ? new Proxy(store, {
-                  get(target, key) {
-                    if (key === 'registerHumanCommand')
-                      return async (input: Parameters<Store['registerHumanCommand']>[0]) => {
-                        const command = await target.registerHumanCommand(input);
-                        if (input.commandId === 'human-with-live-background') {
-                          const receipt = command.receipt as { humanInputCommandId: string };
-                          const raw = (await target.getCommand(receipt.humanInputCommandId))!;
-                          // Fix the real SQL ordering: idle preparation wins before
-                          // intake seals the explicit business decision.
-                          await target.beginHumanInputProcessing({
-                            expectedStoreId: raw.originStoreId,
-                            sessionId: raw.sessionId,
-                            subjectId: raw.subjectId,
-                            inputCommandId: raw.id,
-                            inputDigest: raw.requestDigest,
-                          });
-                        }
-                        return command;
-                      };
-                    const value = Reflect.get(target, key);
-                    return typeof value === 'function' ? value.bind(target) : value;
-                  },
-                })
-              : store;
+            : store;
         runtime = new AgentRuntime({
           store: runtimeStore,
           artifacts: createArtifactStore({ profile, store }),
@@ -566,6 +541,8 @@ for (const mode of [
             rootWorkCommandId: publicInput.id,
             status: 'completed',
           });
+          // Configuration disposal precedes the owner's asynchronous release.
+          await until(async () => (await store!.getSession('s'))?.ownerInstanceId === null);
           const beforeReplayLedger = readFileSync(join(directory, 'ledger'), 'utf8');
           const beforeReplay = await store.getView('s');
           expect(

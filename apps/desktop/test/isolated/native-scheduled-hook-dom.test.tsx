@@ -51,7 +51,7 @@ test('model read failures survive list and mutation success, retry independently
     observationId: 1,
     canWrite: false,
     errors: [],
-    defaultModelId: id,
+
     models: [{ id, enabled: true, configured: true, diagnostics: [] }],
   });
   const bridge: NativeBridge = {
@@ -201,7 +201,7 @@ test('superseded scheduled reads and mutations cannot publish stale failures or 
           observationId: 1,
           canWrite: false,
           errors: [],
-          defaultModelId: null,
+
           models: [],
         };
       throw Error('unexpected_request');
@@ -314,7 +314,7 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
           scope: 'user',
           canWrite: false,
           errors: [],
-          defaultModelId: 'fixed',
+
           models: [
             {
               id: 'fixed',
@@ -797,7 +797,7 @@ test('completed notices mark only the viewed task and restore across reopening',
           observationId: 1,
           canWrite: false,
           errors: [],
-          defaultModelId: null,
+
           models: [],
         };
       throw Error('unexpected_request');

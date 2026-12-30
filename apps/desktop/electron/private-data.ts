@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -190,11 +190,36 @@ const worktreeStartSchemas = [
   'CREATE TABLE worktree_starts(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
   'CREATE TABLE worktree_attachment_chunks(draft_id TEXT NOT NULL,attachment_id TEXT NOT NULL,offset INTEGER NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(draft_id,attachment_id,offset))',
 ] as const;
+const privateVersion = 15;
+const privateApplicationId = 1263888689;
+const privateSchemas = [
+  'CREATE TABLE drafts(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, workspace_id TEXT NOT NULL, root_session_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL)',
+  'CREATE TABLE creations(command_id TEXT PRIMARY KEY, input TEXT NOT NULL, phase TEXT NOT NULL, code TEXT)',
+  'CREATE TABLE recovery_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE caller_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE configuration_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE model_routes(store_id TEXT NOT NULL,session_id TEXT NOT NULL,model_id TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
+  'CREATE TABLE mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
+  ...scheduledTaskSchemas,
+  ...pendingAttachmentSchemas,
+  ...worktreeStartSchemas,
+  referenceSchema,
+];
 // Applied ordinary inputs remain queryable by identity without occupying an admission slot.
 const appliedOrdinary = `CASE WHEN json_valid(state) THEN COALESCE(
   json_extract(state,'$.phase')='applied'
     AND json_extract(state,'$.intent.request.kind') IN ('run.start','input.follow_up','input.steer'),
   0) ELSE 0 END`;
+const privateIndexes = [
+  `CREATE INDEX caller_intents_pending ON caller_intents(command_id)
+    WHERE NOT (${appliedOrdinary})`,
+  'CREATE INDEX caller_intents_invalid ON caller_intents(command_id) WHERE NOT json_valid(state)',
+];
 const identity = (scope: DraftScope) =>
   createHash('sha256').update(JSON.stringify(scope)).digest('hex');
 function failure(): never {
@@ -208,7 +233,7 @@ function encodeDraft(
   references?: readonly ContentReference[],
 ): string {
   const annotations = readBrowserAnnotations(notes);
-  const files = readOutputDraftFiles(outputFiles, { allowLegacyExcelRanges: true });
+  const files = readOutputDraftFiles(outputFiles);
   const refs = readContentReferences(references);
   if (!refs.length && !annotations.length && !files.length) return JSON.stringify(content);
   composeBrowserDraft({
@@ -235,10 +260,47 @@ function encodeDraft(
   return encoded;
 }
 
+function checkPrivateSchema(database: DatabaseSync, allowEmpty: boolean): boolean {
+  const version = Number(database.prepare('PRAGMA user_version').get()!.user_version);
+  const application = Number(database.prepare('PRAGMA application_id').get()!.application_id);
+  const objects = database
+    .prepare("SELECT sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+    .all();
+  if (allowEmpty && version === 0 && application === 0 && !objects.length) return true;
+  const expected = [...privateSchemas, ...privateIndexes];
+  const sql = new Set(objects.map((row) => String(row.sql).replace(/\s+/g, ' ')));
+  if (
+    version !== privateVersion ||
+    application !== privateApplicationId ||
+    sql.size !== expected.length ||
+    expected.some((schema) => !sql.has(schema.replace(/\s+/g, ' ')))
+  )
+    failure();
+  return false;
+}
+
+// SQLite refuses even a read-only PRAGMA when a hot rollback journal needs recovery.
+// Only a current private database may be reopened for SQLite's own rollback.
+function hasCurrentPrivateHeader(path: string): boolean {
+  const fd = openSync(path, 'r');
+  try {
+    const header = Buffer.alloc(72);
+    return (
+      readSync(fd, header, 0, header.length, 0) === header.length &&
+      header.toString('ascii', 0, 16) === 'SQLite format 3\0' &&
+      header.readUInt32BE(60) === privateVersion &&
+      header.readUInt32BE(68) === privateApplicationId
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Node-only UI user data, never a substitute for Service command authority. */
 export function openPrivateData(profilePath: string, access: DesktopProfileAccess): PrivateData {
   const releaseAccess = attachDesktopProfileAccess(access, profilePath);
   let db: DatabaseSync | undefined;
+  let created = false;
   try {
     if (!isAbsolute(profilePath)) failure();
     let path: string;
@@ -270,6 +332,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       try {
         const fd = openSync(path, 'wx', 0o600);
         closeSync(fd);
+        created = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
@@ -290,192 +353,35 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       }
     }
     const SQLite = require('node:sqlite') as typeof import('node:sqlite');
+    const probe = new SQLite.DatabaseSync(path, { readOnly: true });
+    let needsRollback = false;
+    try {
+      probe.exec('PRAGMA busy_timeout=1000;');
+      created = checkPrivateSchema(probe, created || process.platform === 'win32');
+    } catch (error) {
+      const SQLITE_READONLY_ROLLBACK = 776;
+      if (
+        (error as { errcode?: number }).errcode !== SQLITE_READONLY_ROLLBACK ||
+        !hasCurrentPrivateHeader(path)
+      )
+        throw error;
+      needsRollback = true;
+    } finally {
+      probe.close();
+    }
     db = new SQLite.DatabaseSync(path);
     db.exec('PRAGMA busy_timeout=1000;');
-    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number })
-      .user_version;
-    if (
-      version !== 0 &&
-      version !== 1 &&
-      version !== 2 &&
-      version !== 3 &&
-      version !== 4 &&
-      version !== 5 &&
-      version !== 6 &&
-      version !== 7 &&
-      version !== 8 &&
-      version !== 9 &&
-      version !== 10 &&
-      version !== 11 &&
-      version !== 12 &&
-      version !== 13 &&
-      version !== 14 &&
-      version !== 15
-    )
-      failure();
-    if (
-      version !== 0 &&
-      Number(db.prepare('PRAGMA application_id').get()!.application_id) !== 1263888689
-    )
-      failure();
-    if (version === 0) {
-      // Existing nonempty databases of another application are never treated as empty UI stores.
-      if (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) failure();
-      db.exec(`BEGIN IMMEDIATE;
-        CREATE TABLE drafts(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, workspace_id TEXT NOT NULL, root_session_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL);
-        CREATE TABLE creations(command_id TEXT PRIMARY KEY, input TEXT NOT NULL, phase TEXT NOT NULL, code TEXT);
-        PRAGMA application_id=1263888689; PRAGMA user_version=1; COMMIT;`);
-    }
-    if (version < 2) {
+    if (needsRollback) checkPrivateSchema(db, false);
+    if (created) {
+      db.exec('PRAGMA synchronous=FULL;');
+      db.exec('BEGIN IMMEDIATE');
+      for (const schema of privateSchemas) db.exec(schema);
+      for (const index of privateIndexes) db.exec(index);
       db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE recovery_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=2; COMMIT;',
+        `PRAGMA application_id=${privateApplicationId}; PRAGMA user_version=${privateVersion}; COMMIT;`,
       );
     }
-    if (version < 3)
-      db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE caller_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=3; COMMIT;',
-      );
-    if (version < 4)
-      db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=4; COMMIT;',
-      );
-    if (version < 5)
-      db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=5; COMMIT;',
-      );
-    if (version < 6)
-      db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE configuration_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); CREATE TABLE model_routes(store_id TEXT NOT NULL,session_id TEXT NOT NULL,model_id TEXT NOT NULL,PRIMARY KEY(store_id,session_id)); PRAGMA user_version=6; COMMIT;',
-      );
-    if (version < 7)
-      db.exec(
-        'PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=7; COMMIT;',
-      );
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-      .all()
-      .map((row) => row.name);
-    if (
-      JSON.stringify(tables) !==
-      JSON.stringify([
-        'answer_intents',
-        'caller_intents',
-        'configuration_intents',
-        'creations',
-        'drafts',
-        'file_recovery_intents',
-        ...(version >= 11 ? ['input_queue_intents'] : []),
-        'mcp_intents',
-        'model_routes',
-        ...(version >= 13
-          ? [
-              'pending_attachment_chunks',
-              'pending_attachment_commands',
-              'pending_attachment_deleted_sessions',
-              'pending_attachment_drafts',
-            ]
-          : []),
-        'recovery_intents',
-        ...(version >= 15 ? ['reference_spans'] : []),
-        ...(version >= 10 ? ['scheduled_task_runs', 'scheduled_tasks'] : []),
-        ...(version >= 12 ? ['session_read_turns'] : []),
-        ...(version >= 8 ? ['workspace_removal_intents'] : []),
-        ...(version >= 14 ? ['worktree_attachment_chunks', 'worktree_starts'] : []),
-      ])
-    )
-      failure();
-    if (
-      version >= 12 &&
-      db.prepare("SELECT sql FROM sqlite_master WHERE name='session_read_turns'").get()?.sql !==
-        'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id))'
-    )
-      failure();
-    if (
-      db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='answer_intents'").get()
-        ?.sql !== 'CREATE TABLE answer_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)'
-    )
-      failure();
-    const fileSchema = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='file_recovery_intents'")
-      .get();
-    if (
-      fileSchema?.sql !==
-      'CREATE TABLE file_recovery_intents(intent_id TEXT PRIMARY KEY,state TEXT NOT NULL)'
-    )
-      failure();
-    db.prepare('SELECT command_id,state FROM caller_intents LIMIT 0').all();
-    if (
-      version >= 11 &&
-      db
-        .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='input_queue_intents'")
-        .get()?.sql !==
-        'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)'
-    )
-      failure();
-    if (
-      db
-        .prepare(
-          "SELECT sql FROM sqlite_master WHERE type='table' AND name='configuration_intents'",
-        )
-        .get()?.sql !==
-        'CREATE TABLE configuration_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)' ||
-      db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='model_routes'").get()
-        ?.sql !==
-        'CREATE TABLE model_routes(store_id TEXT NOT NULL,session_id TEXT NOT NULL,model_id TEXT NOT NULL,PRIMARY KEY(store_id,session_id))'
-    )
-      failure();
-    if (
-      version >= 8 &&
-      db.prepare("SELECT sql FROM sqlite_master WHERE name='workspace_removal_intents'").get()
-        ?.sql !==
-        'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)'
-    )
-      failure();
-    if (version >= 10) {
-      for (const schema of scheduledTaskSchemas) {
-        const name = schema.split(' ')[2]!.split('(')[0]!;
-        if (
-          db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name)
-            ?.sql !== schema
-        )
-          failure();
-      }
-    }
-    if (version >= 13)
-      for (const schema of pendingAttachmentSchemas) {
-        const name = schema.split(' ')[2]!.split('(')[0]!;
-        if (
-          db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name)
-            ?.sql !== schema
-        )
-          failure();
-      }
-    if (
-      version >= 15 &&
-      db.prepare("SELECT sql FROM sqlite_master WHERE name='reference_spans'").get()?.sql !==
-        referenceSchema
-    )
-      failure();
-    if (version >= 14)
-      for (const schema of worktreeStartSchemas) {
-        const name = schema.split(' ')[2]!.split('(')[0]!;
-        if (db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name)?.sql !== schema)
-          failure();
-      }
-    db.prepare('SELECT command_id,state FROM recovery_intents LIMIT 0').all();
-    if (
-      db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='mcp_intents'").get()
-        ?.sql !== 'CREATE TABLE mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)'
-    )
-      failure();
-    db.prepare(
-      'SELECT id,store_id,workspace_id,root_session_id,revision,content FROM drafts LIMIT 0',
-    ).all();
-    db.prepare('SELECT command_id,input,phase,code FROM creations LIMIT 0').all();
-    db.exec(`CREATE INDEX IF NOT EXISTS caller_intents_pending ON caller_intents(command_id)
-      WHERE NOT (${appliedOrdinary})`);
-    db.exec(`CREATE INDEX IF NOT EXISTS caller_intents_invalid ON caller_intents(command_id)
-      WHERE NOT json_valid(state)`);
+
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;');
     if (process.platform === 'win32') verifyWindowsPrivateUi(access);
   } catch {
@@ -485,7 +391,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   }
   const database = () => db ?? failure();
   function inputQueueRows(): NativeQueueRecord[] {
-    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 11) return [];
     const records: NativeQueueRecord[] = [];
     let bytes = 0;
     for (const row of database()
@@ -597,7 +502,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     return result;
   }
   function workspaceRemovalRows(): WorkspaceRemovalIntent[] {
-    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 8) return [];
     const rows: WorkspaceRemovalIntent[] = [];
     let bytes = 0;
     for (const row of database()
@@ -631,13 +535,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   function callerRecord(row: Record<string, unknown>): NativeCallerRecord {
     if (typeof row.state !== 'string') throw Error('caller_storage_unavailable');
     const value = validateCallerRecord(JSON.parse(row.state));
-    if (
-      (value.intent.request.kind === 'extension.invoke' ||
-        (value.intent.request.kind === 'input.steer' &&
-          value.intent.request.queuedInputCommandId !== undefined)) &&
-      Number(database().prepare('PRAGMA user_version').get()!.user_version) < 9
-    )
-      throw Error('caller_storage_unavailable');
     if (value.intent.request.commandId !== row.command_id)
       throw Error('caller_storage_unavailable');
     return value;
@@ -744,7 +641,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       throw error;
     }
   }
-  const draft = (row: Record<string, unknown>): NativeDraft => {
+  const draft = (row: Record<string, unknown>, consuming = false): NativeDraft => {
     const scope = {
       storeId: row.store_id,
       workspaceId: row.workspace_id,
@@ -784,7 +681,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         failure();
       try {
         references = readContentReferences(envelope.references);
-        outputFiles = readOutputDraftFiles(envelope.outputFiles, { allowLegacyExcelRanges: true });
+        outputFiles = readOutputDraftFiles(envelope.outputFiles);
         browserAnnotations = readBrowserAnnotations(envelope.browserAnnotations);
         if (typeof envelope.annotationImageOffset !== 'number') failure();
         annotationImageOffset = envelope.annotationImageOffset;
@@ -799,7 +696,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       content = envelope.content;
     }
     if (typeof content !== 'string' || Buffer.byteLength(content) > 1048576) failure();
-    return {
+    const saved: NativeDraft = {
       id: String(row.id),
       ...(scope as DraftScope),
       revision: Number(row.revision),
@@ -808,6 +705,21 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       ...(references.length ? { references } : {}),
       ...(outputFiles.length ? { outputFiles } : {}),
     };
+    // A submitted revision must have been consumed atomically with its receipt.
+    if (
+      !consuming &&
+      (saved.content || references.length || browserAnnotations.length || outputFiles.length)
+    ) {
+      for (const row of database()
+        .prepare(`SELECT command_id,state FROM caller_intents
+        WHERE CASE WHEN json_valid(state) THEN json_extract(state,'$.intent.draft.id')=?
+          AND json_extract(state,'$.intent.draft.revision')=?
+          AND json_extract(state,'$.phase') IN ('accepted','applied') ELSE 0 END`)
+        .iterate(saved.id, String(saved.revision))) {
+        if (submittedDraft(callerRecord(row), saved)) failure();
+      }
+    }
+    return saved;
   };
   const creation = (row: Record<string, unknown>): NativeCreation => {
     let input: NativeCreation['input'];
@@ -906,7 +818,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     if (!proof || (!withdrawn && !['accepted', 'applied'].includes(record.phase))) return;
     const row = database().prepare('SELECT * FROM drafts WHERE id=?').get(proof.id);
     if (!row) return;
-    const saved = draft(row);
+    const saved = draft(row, true);
     const exact = submittedDraft(record, saved, withdrawn);
     const refs = proof.browserAnnotations;
     const partial =
@@ -959,51 +871,8 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       from: { commandId: record.intent.request.commandId, revision: saved.revision },
     };
   }
-  const read = (scope: DraftScope): NativeDraft => {
-    const saved = readDraft(scope);
-    if (!saved.references?.length && !saved.content && !saved.browserAnnotations?.length)
-      return withConsumption(saved);
-    // Older clients kept accepted input as a saved draft. Reconcile only its exact proof;
-    // opening history performs no command lookup, retry or new submission.
-    const accepted = [
-      ...database()
-        .prepare(`SELECT command_id,state FROM caller_intents
-        WHERE CASE WHEN json_valid(state) THEN json_extract(state,'$.intent.draft.id')=?
-          AND json_extract(state,'$.intent.draft.revision')=?
-          AND json_extract(state,'$.phase') IN ('accepted','applied') ELSE 0 END`)
-        .iterate(saved.id, String(saved.revision)),
-    ]
-      .map(callerRecord)
-      .find((record) => submittedDraft(record, saved));
-    if (!accepted) return withConsumption(saved);
-    let consumed: DraftConsumption | undefined;
-    const result = transaction(() => {
-      consumed = consumeDraft(accepted);
-      return readDraft(scope);
-    });
-    rememberConsumption(consumed);
-    return withConsumption(result);
-  };
-  function ensureAttachmentSchema() {
-    const version = Number(database().prepare('PRAGMA user_version').get()!.user_version);
-    if (version >= 13) return;
-    if (version < 8)
-      database().exec(
-        'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-      );
-    if (version < 10) for (const schema of scheduledTaskSchemas) database().exec(schema);
-    if (version < 11)
-      database().exec(
-        'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-      );
-    if (version < 12)
-      database().exec(
-        'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
-      );
-    for (const schema of pendingAttachmentSchemas) database().exec(schema);
-    database().exec('PRAGMA user_version=13');
-  }
-  const attachments = createPendingAttachments(database, transaction, ensureAttachmentSchema);
+  const read = (scope: DraftScope) => withConsumption(readDraft(scope));
+  const attachments = createPendingAttachments(database, transaction);
   function removeCaller(commandId: string) {
     attachments.clearCommand(commandId);
     database().prepare('DELETE FROM caller_intents WHERE command_id=?').run(commandId);
@@ -1031,13 +900,10 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         )
     `)
       .all();
-    const worktreeStart =
-      Number(current.prepare('PRAGMA user_version').get()!.user_version) >= 14
-        ? current.prepare('SELECT 1 FROM worktree_starts WHERE command_id=?')
-        : undefined;
+    const worktreeStart = current.prepare('SELECT 1 FROM worktree_starts WHERE command_id=?');
     for (const row of candidates) {
       const commandId = callerRecord(row).intent.request.commandId;
-      if (!worktreeStart?.get(commandId) && !attachments.recoveryItems(commandId))
+      if (!worktreeStart.get(commandId) && !attachments.recoveryItems(commandId))
         removeCaller(commandId);
     }
   }
@@ -1049,20 +915,9 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     }
   }
   if (db) reclaimSupersededStarts();
-  function ensureWorktreeTables() {
-    ensureAttachmentSchema();
-    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) {
-      for (const schema of worktreeStartSchemas) database().exec(schema);
-      database().exec('PRAGMA user_version=14');
-    }
-  }
   const port: PrivateData = {
     referenceSpan(store, subject, session, command, content) {
-      if (
-        !content.includes('<reference ') ||
-        Number(database().prepare('PRAGMA user_version').get()!.user_version) < 15
-      )
-        return;
+      if (!content.includes('<reference ')) return;
       const row = database()
         .prepare('SELECT start,end FROM reference_spans WHERE identity=?')
         .get(referenceIdentity(store, subject, session, command, content));
@@ -1080,7 +935,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     browserResults: browserResults(join(profilePath, 'desktop-private')),
     attachments,
     worktreeStarts() {
-      if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) return [];
       return database()
         .prepare('SELECT command_id,state FROM worktree_starts ORDER BY rowid')
         .all()
@@ -1104,7 +958,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     },
     saveWorktreeStart(value) {
       return transaction(() => {
-        ensureWorktreeTables();
         const table = database();
         table
           .prepare(`DELETE FROM worktree_starts WHERE command_id IN (
@@ -1173,7 +1026,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     },
     readTurns(storeId) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(storeId)) throw Error('turn_read_storage_unavailable');
-      if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 12) return [];
       return database()
         .prepare('SELECT session_id,run_id,status FROM session_read_turns WHERE store_id=?')
         .all(storeId)
@@ -1198,21 +1050,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       )
         throw Error('turn_read_storage_unavailable');
       transaction(() => {
-        const version = Number(database().prepare('PRAGMA user_version').get()!.user_version);
-        if (version < 12) {
-          if (version < 8)
-            database().exec(
-              'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-            );
-          if (version < 10) for (const schema of scheduledTaskSchemas) database().exec(schema);
-          if (version < 11)
-            database().exec(
-              'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-            );
-          database().exec(
-            'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id)); PRAGMA user_version=12;',
-          );
-        }
         database()
           .prepare(
             'INSERT INTO session_read_turns VALUES(?,?,?,?) ON CONFLICT(store_id,session_id) DO UPDATE SET run_id=excluded.run_id,status=excluded.status',
@@ -1252,10 +1089,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             ) > 262144
         )
           throw Error('workspace_storage_unavailable');
-        if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 8)
-          database().exec(
-            'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=8;',
-          );
         database()
           .prepare(
             'INSERT INTO workspace_removal_intents VALUES(?,?) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state',
@@ -1360,17 +1193,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             16777216
         )
           throw Error('input_queue_capacity_exceeded');
-        const version = Number(database().prepare('PRAGMA user_version').get()!.user_version);
-        if (version < 11) {
-          if (version < 8)
-            database().exec(
-              'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-            );
-          if (version < 10) for (const schema of scheduledTaskSchemas) database().exec(schema);
-          database().exec(
-            'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL); PRAGMA user_version=11;',
-          );
-        }
         for (const row of remove)
           database()
             .prepare('DELETE FROM input_queue_intents WHERE command_id=?')
@@ -1432,7 +1254,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         ) {
           // The applied receipt may already have consumed the target copy.
           const receipt = caller(commandId);
-          if (!receipt || receipt.phase !== 'applied' || !submittedDraft(receipt, target))
+          if (receipt?.phase !== 'applied' || !submittedDraft(receipt, target))
             throw Error('draft_revision_conflict');
         }
         const source = readDraft(scope);
@@ -1470,7 +1292,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           throw Error('content_references_required');
         if (previous.outputFiles?.length && outputFiles === undefined)
           throw Error('output_draft_required');
-        readOutputDraftFiles(outputFiles, { allowLegacyExcelRanges: true });
+        readOutputDraftFiles(outputFiles);
         if (previous.browserAnnotations?.length && browserAnnotations === undefined)
           throw Error('browser_annotation_draft_required');
         if (previous.revision !== revision) throw Error('draft_revision_conflict');
@@ -1746,18 +1568,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             .get()
         )
           throw Error('draft_storage_unavailable');
-        if (
-          (value.intent.request.kind === 'extension.invoke' ||
-            (value.intent.request.kind === 'input.steer' &&
-              value.intent.request.queuedInputCommandId !== undefined)) &&
-          Number(database().prepare('PRAGMA user_version').get()!.user_version) < 9
-        ) {
-          if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 8)
-            database().exec(
-              'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL);',
-            );
-          database().exec('PRAGMA user_version=9;');
-        }
         database()
           .prepare('INSERT INTO caller_intents VALUES(?,?)')
           .run(value.intent.request.commandId, JSON.stringify(value));
@@ -1795,11 +1605,6 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             ['accepted', 'applied'].includes(value.phase) &&
             'content' in request
           ) {
-            ensureWorktreeTables();
-            if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 15) {
-              database().exec(referenceSchema);
-              database().exec('PRAGMA user_version=15');
-            }
             database()
               .prepare('INSERT OR IGNORE INTO reference_spans VALUES(?,?,?)')
               .run(

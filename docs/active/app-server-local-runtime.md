@@ -4,8 +4,7 @@
 
 旧CLI/TUI／Service普通启动与构建亦已明确拒绝；历史library函数和Service私有helper另保原方法／对象／同步语义，普通App Server不进入该保留通路。准确入口、实际胶水验证和原源码比对见[旧Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/README.md)及[本轮证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13旧-clituiservice-普通入口退役与历史导入保留)。Web按本轮用户要求保持现状；保留这些历史接口不构成当前Stage或平台通过。
 
-> 实施中：[会话存储兼容性与连续性 V1](../plans/session-store-compatibility-and-continuity.md)已统一正式数据入口；已验证转换路径及未完成的平台资格见该计划，不由入口统一推导完整跨版本兼容。
-
+当前[格式准入](sqlite-runtime-log-query.md)只接受完整当前结构。旧库、旧备份和旧执行快照明确拒绝，保留原文件。下面的历史资料仅说明旧 App Server 的设计背景。
 
 状态：active
 
@@ -91,7 +90,6 @@ client把默认same-build mismatch诊断为安装内容可能不完整，并提�
 
 ## 显式 daemon 与 Web
 
-
 `kite server start/status/stop/restart [--server <endpoint>]` 是唯一共享进程 lifecycle。默认 endpoint 是 owner-only Unix socket 或
 current-user Windows named pipe；显式 endpoint 仍须满足 canonical owner-only parent。daemon 固定一个 canonical Workspace，并允许多个
 兼容 client 连接。兼容依据是 exact daemon protocol/capability，build 仅用于 status 诊断。
@@ -110,13 +108,7 @@ alive/uncertain/drift 全部保留。普通 disconnect 不改变 daemon；显式
 
 实现依据：[resolveManagedLocalAppServerTarget](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/scripts/release/app-server-client.ts)将 `runtimeRoot` 与 `configRoot` 指向同一 `home.root`；[Desktop host](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/electron/host.ts)从 canonical config root 构造进程参数；[createKiteAppServerRuntimeOwner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/app-server.ts)将其交给 Store composition。[配对测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/tests/release/app-server-client.test.ts)断言源码入口使用该位置。
 
-Desktop、TUI、CLI 的 source/installed 入口统一打开 `<canonical-config-root>/kite-session.sqlite`。当前目标格式为 schema 14、`kite-session-history-generation-2026-09-28`；启动准备对已验证的 Store 9、Store 10、准确旧 epoch 11、Store 12 和 Store 13 执行受维护保护的备份、候选转换、连续性校验和发布。旧根会话 ID、State、事件及历史投影须保持；未知 epoch 或未经证明的语义明确拒绝，不能仅凭 schema 数字迁移。
-
-启动准备检查正式库、已知 `kite.sqlite` 与 `source-profiles/<digest>/kite-session.sqlite` 历史来源及待结算发布意图；合格来源在独占维护期归并为唯一正式库，并在旧会话可读取后才开放业务连接。Store 13→14 的私有候选将旧 `active`／`detached` execution owner 栅栏化为 cleanup 未确认的 `recovery_required`，不改变原库、不把租约失效当成清理完成。多来源归并与单源连续性共用无活动 owner 判定，也按 authority reader 的默认 idle 状态处理旧会话缺失的执行权行，保留已确认清理但仍标记 `recovery_required` 的记录。转换失败或发布不确定时保留原件与恢复资产，不生成替代空库。普通历史查询保持只读，不能触发转换；见[实施方案](../plans/session-store-compatibility-and-continuity.md)。
-
-Desktop 与 stdio TUI/CLI 首次初始化将白名单结构化启动诊断显示为错误码、阶段和实际/预期 schema；维护准入拒绝另带有限的 `admissionReason`，区分配套身份、清单、父进程、发行选择与旧进程观测失败。客户端只按固定 reason 给出处理动作，不展示任意 stderr、路径或原始 cause。同一已验证 Service build 对相同 source main/WAL 的未完成候选准备再次启动时，持久 marker 使其返回非重试的 `store_preparation_retry_blocked`，不再复制大备份；新 build 或源变化可重试，已提交发布仍先接续，既有恢复资产不自动删除。未分类的候选校验失败 `store_history_reconciliation_required` 也不提示同 build/source 重试，固定报告建议保存诊断并使用修复版本。Service 启动组合对明确的 `store_busy` 每 250ms 重试准备与开库，首个 busy 开始最多等待 10 秒，每轮重新识别真实状态；正常路径不延迟。等待通过封闭的 `waiting_for_store` 阶段展示，超时仍返回 busy。无法验证的身份或进程观测失败保持拒绝且不自动重试；只有已确认旧 writer 存活属于 busy。启动退出请求可以停止等待；已完成发布的退出不冒充提交前取消。只有实际 owner 打开成功后报告 ready。初始化后的普通断连保持原语义。
-
-Store owner 持有同目录固定维护文件的共享锁；迁移者必须取得独占锁，关闭或进程退出释放锁而不删除固定文件。POSIX 使用 flock，Windows 使用 LockFileEx 并由 Service 注入已有 DACL 安全校验。Windows 真实平台资格尚未完成，不能据此放行迁移。普通owner取得共享锁后重新检查发布意图及历史源，存在待结算状态时不打开或创建正式数据库。该锁不追溯约束不参与协议的历史二进制。
+当前 Profile 使用 [Store 预检](../../packages/agent/src/storage/README.md)确认文件身份、格式、完整 SQL 和校验和。普通服务持有共享使用锁，离线维护在排他锁内核对原库及备份。旧库与未完成的恢复事务分别报告错误。
 
 Provider/config/credential/Trust 使用共享 canonical config root 的 file-local lock/revision CAS。
 
@@ -164,19 +156,9 @@ Service 从持久 Store 读取未由当前进程持有执行权的会话时，�
 
 Runtime Client 的父、子 Session 订阅都可能中途接入正在输出的 ephemeral 流；初始 reset 不携带该流的首帧，因此首个观察到的 sequence 建立本地游标，只有已建立游标后的缺帧触发重同步。否则桌面在子 Agent 错峰结算后重新读取父会话时会持续误判首帧缺失，循环撤销 ready 与后台列表。该接入规则不改变 durable revision、订阅 generation 或后续 ephemeral gap 的校验。
 
+## 当前会话格式准入
 
-## 会话格式连续性准备
-
-Service默认存储组合在初始化客户端协议前执行已知格式准备；正常连接持共享维护锁，转换及发布持canonical与所有来源的独占锁。source CLI/TUI采用当前构建和父进程准入；Desktop通过编入Electron Host的清单摘要与配对Service文件摘要核验发行身份。配对清单的纯Node helper仅供Electron主进程，renderer仍只能使用环境无关的协议入口，不能导入文件、进程观测或Service准入。
-
-source CLI/TUI、paired Desktop 和 installed CLI/TUI 的旧写入者观测按目标 canonical config home 限定：没有显式目录的被观测进程按该进程自己的 `HOME` 推导默认 Store，绝不使用隔离 Service 的 `HOME` 代入。同目录活动 Kite 进程或无法核实目录的候选 Kite 进程仍拒绝维护，其他已核实目录的进程不阻断本 Store。发行入口是否存在不再单独作为迁移拒绝条件。进程观测只对可确认无法承载 Kite 入口的无关进程跳过读取失败；身份不明时仍拒绝。该准入只在迁移准备执行，当前格式正常打开不进入旧写入者准入。
-
-准备在私有副本完成严格9/11转换和10来源合并，维护期全量核验后才发布唯一canonical。固定短期意图优先于正常打开，发布后生产读取失败保留恢复阶段；未结清历史来源不能显示成空列表。实际支持矩阵与尚未完成的资格见[会话连续性计划](../plans/session-store-compatibility-and-continuity.md)。此机制不使任意旧安装或手动历史可执行文件自动获得跨版本并发兼容资格。
-
-[Store 13→14 打包升级回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/scripts/session-store13-packaged-upgrade.test.ts)以无活动写连接的隔离 WAL 旧库启动真实 macOS Desktop 与配套 Service，核对父子历史保留及二次启动不重做迁移；本机执行结果与制品边界见[桌面原生验收](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/docs/native-validation.md#electron-本机迁移验收)。对受影响数据的只读候选检查已定位到转换后旧执行 owner 的连续性拒绝，而非这轮维护准入；隔离备份转换与发布验证见[存储 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/README.md)。
-
-已完成历史会话的遗留 `recovery_required` 不直接成为新一轮门禁：发送取得执行权前，在 Store writer 事务内核对无 owner、无 lease、无活跃或未知 Run、无未决 effect 和完整已完成 State。满足条件只确认旧 cleanup 并使用既有 acquire；不改历史或重发旧操作，真正未决执行保留恢复要求。
-
+当前开发和安装入口均以[格式准入与只读查询](sqlite-runtime-log-query.md)为准。旧库拒绝打开，原数据库、历史来源和未核实的恢复意图保留。
 
 关闭会话后的投影加载统一保留该 Host 已发布的 closed 状态，避免只读快照将其回退为 open；较新的清理或恢复事实仍推进投影及订阅版本，但不能仅因版本增加而重新开启会话。
 

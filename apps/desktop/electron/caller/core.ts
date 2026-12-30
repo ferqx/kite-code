@@ -22,6 +22,7 @@ import type {
 } from '../../src/native-bridge';
 import { NativeDisplayCache } from '../../src/native-display-cache';
 import type { OutputDraftFile } from '../../src/output-files-bridge';
+import { needsToolInput } from '../../src/tool-messages-bridge';
 import { NativeAnswerJournal } from '../answer-journal';
 import { NativeBackground } from '../background';
 import { NativeCallerJournal } from '../caller-journal';
@@ -717,15 +718,12 @@ export class NativeCaller {
           snapshot.view.storeId !== scope.storeId
         )
           return [];
-        const runs = new Set(
+        const runs = new Map(
           snapshot.view.runs
             .filter(
-              (run) =>
-                run.isActive &&
-                run.originStoreId === scope.storeId &&
-                run.sessionId === scope.sessionId,
+              (run) => run.originStoreId === scope.storeId && run.sessionId === scope.sessionId,
             )
-            .map((run) => run.id),
+            .map((run) => [run.id, run]),
         );
         return snapshot.view.executions.filter(
           (execution) =>
@@ -733,7 +731,7 @@ export class NativeCaller {
             execution.originStoreId === scope.storeId &&
             execution.sessionId === scope.sessionId &&
             !!execution.runId &&
-            runs.has(execution.runId),
+            needsToolInput(runs.get(execution.runId), execution),
         );
       },
       () => !this.permissionUnavailable && this.controller.snapshot?.sessionId === this.selected,

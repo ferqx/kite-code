@@ -118,7 +118,7 @@ test('real HTTP ordinary business lineage and saved progress Model terminate CLI
     const observed = await readOrdinaryCommandApplication(client, saved);
     expect(observed?.run?.originCommandId).toBe('progress');
     expect(observed?.run?.status).toBe('completed');
-    expect(observed?.observation).toBeNull();
+    expect(observed).not.toHaveProperty('observation');
     expect(
       (await store.listMessages('s')).filter((message) => message.role === 'assistant').at(-1)
         ?.content,
@@ -249,7 +249,7 @@ test('real HTTP ambiguous input reaches the ordinary Agent and cold GET-only obs
     });
     const application = await readOrdinaryCommandApplication(client, command);
     expect(application?.run?.originCommandId).toBe('ambiguous');
-    expect(application?.observation).toBeNull();
+    expect(application).not.toHaveProperty('observation');
     const reply = (await store.listMessages('s'))
       .filter((message) => message.role === 'assistant')
       .at(-1);

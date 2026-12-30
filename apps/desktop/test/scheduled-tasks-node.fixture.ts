@@ -1,11 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { DatabaseSync } from 'node:sqlite';
-import { ScheduledTaskRunner } from '../electron/scheduled-task-runner';
-import { createScheduledTaskData } from '../electron/scheduled-tasks';
+import { createScheduledTaskData, scheduledTaskSchemas } from '../electron/scheduled-tasks';
 
 const path = process.argv[2]!;
 let db = new DatabaseSync(path);
-db.exec('PRAGMA user_version=7');
+for (const schema of scheduledTaskSchemas) db.exec(schema);
 let data = createScheduledTaskData(() => db);
 const task = data.saveScheduledTask(
   {
@@ -65,7 +64,7 @@ const bytes = (database: DatabaseSync) =>
   );
 function fresh() {
   const database = new DatabaseSync(':memory:');
-  database.exec('PRAGMA user_version=9');
+  for (const schema of scheduledTaskSchemas) database.exec(schema);
   const port = createScheduledTaskData(() => database);
   const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = task;
   port.saveScheduledTask({ ...input, enabled: false }, 0);
@@ -124,25 +123,10 @@ function raw(database: DatabaseSync, id: string) {
   const other = port.saveScheduledTask({ ...input, id: 'other' }, 0);
   const live = port.claimScheduledTask(other.id, 1, { manual: true, storeId: 'store' })!;
   const preserved = raw(database, live.id);
-  // Historical files already poisoned by the old writer can be explicitly cleaned up.
   padHistory(database, history.id, budget + 20);
-  assert.equal(port.scheduledTaskRuns().length, 2);
-  const runner = new ScheduledTaskRunner({} as never, {
-    ...port,
-    begin() {
-      throw Error('unexpected_begin');
-    },
-    finish() {
-      throw Error('unexpected_finish');
-    },
-  });
-  assert.equal(runner.list().runs.length, 2);
-  assert.ok(Buffer.byteLength(JSON.stringify(runner.list())) <= 3 * 1024 * 1024);
+  assert.throws(() => port.scheduledTaskRuns(), /scheduled_task_capacity_exceeded/);
   assert.throws(() => port.deleteScheduledTask(other.id), /scheduled_task_active/);
-  port.deleteScheduledTask(task.id);
-  assert.equal(port.scheduledTaskRuns().length, 1);
   assert.equal(raw(database, live.id), preserved);
-  assert.equal(port.scheduledTasks()[0]!.id, other.id);
   database.close();
 }
 {
@@ -214,21 +198,13 @@ function raw(database: DatabaseSync, id: string) {
 console.log('scheduled-node-capacity-and-restore-ok');
 {
   const { database, port, history } = fresh();
-  const recoveryAllowance = Buffer.byteLength(
-    JSON.stringify({
-      ...maximumUpdate,
-      status: 'cancelled',
-      updatedAt: maxTime,
-      finishedAt: maxTime,
-    }),
-  );
-  padHistory(database, history.id, budget + recoveryAllowance);
+  padHistory(database, history.id, budget);
   assert.equal(port.scheduledTaskRuns().length, 1);
   assert.throws(
     () => port.claimScheduledTask(task.id, 1, { manual: true, storeId: 'store' }),
     /scheduled_task_capacity_exceeded/,
   );
-  padHistory(database, history.id, budget + recoveryAllowance + 1);
+  padHistory(database, history.id, budget + 1);
   assert.throws(() => port.scheduledTaskRuns(), /scheduled_task_capacity_exceeded/);
   port.deleteScheduledTask(task.id);
   assert.equal(port.scheduledTaskRuns().length, 0);
@@ -236,7 +212,7 @@ console.log('scheduled-node-capacity-and-restore-ok');
 }
 {
   const database = new DatabaseSync(':memory:');
-  database.exec('PRAGMA user_version=9');
+  for (const schema of scheduledTaskSchemas) database.exec(schema);
   const port = createScheduledTaskData(() => database);
   const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = task;
   for (let index = 0; index < 4; index++)
@@ -260,49 +236,5 @@ console.log('scheduled-node-capacity-and-restore-ok');
   assert.deepEqual(database.prepare('SELECT * FROM scheduled_tasks ORDER BY id').all(), before);
   assert.equal(port.scheduledTasks().length, 4);
   assert.equal(port.scheduledTaskRuns().length, 0);
-  database.close();
-}
-{
-  const { database, port, history, input } = fresh();
-  port.saveScheduledTask({ ...input, id: 'legacy' }, 0);
-  const legacy = port.claimScheduledTask('legacy', 1, { manual: true, storeId: 'store' })!;
-  port.updateScheduledTaskRun(legacy.id, { status: 'failed' }, 1);
-  padHistory(database, history.id, budget - 5);
-  const before = raw(database, legacy.id);
-  assert.equal(port.claimScheduledTask('legacy', 2, { manual: true, storeId: 'store' }), null);
-  assert.throws(() => port.deleteScheduledTask('legacy'), /scheduled_task_active/);
-  assert.throws(
-    () => port.updateScheduledTaskRun(legacy.id, { status: 'failed', settlementVersion: 1 }, 1),
-    /scheduled_task_capacity_exceeded/,
-  );
-  assert.equal(raw(database, legacy.id), before);
-  assert.equal(port.scheduledTaskRuns().length, 2);
-  // Explicit deletion of independently verified history can reclaim room; unverified
-  // history itself is never erased merely to bypass a missing settlement proof.
-  port.deleteScheduledTask(task.id);
-  port.updateScheduledTaskRun(legacy.id, { status: 'failed', settlementVersion: 1 }, 1);
-  port.deleteScheduledTask('legacy');
-  assert.equal(port.scheduledTaskRuns().length, 0);
-  database.close();
-}
-{
-  const { database, port, history, input } = fresh();
-  port.saveScheduledTask({ ...input, id: 'legacy' }, 0);
-  const legacy = port.claimScheduledTask('legacy', 1, { manual: true, storeId: 'store' })!;
-  port.updateScheduledTaskRun(legacy.id, { status: 'failed' }, 1);
-  const live = port.claimScheduledTask(task.id, 1, { manual: true, storeId: 'store' })!;
-  const reserved = Buffer.byteLength(
-    JSON.stringify({ ...live, ...maximumUpdate, updatedAt: maxTime, finishedAt: maxTime }),
-  );
-  padHistory(database, history.id, budget - (reserved - Buffer.byteLength(JSON.stringify(live))));
-  const before = raw(database, legacy.id);
-  assert.throws(
-    () => port.updateScheduledTaskRun(legacy.id, { status: 'failed', settlementVersion: 1 }, 1),
-    /scheduled_task_capacity_exceeded/,
-  );
-  assert.equal(raw(database, legacy.id), before);
-  // The already-admitted run still receives every byte of its promised capacity.
-  port.updateScheduledTaskRun(live.id, maximumUpdate, maxTime);
-  assert.equal(bytes(database), budget);
   database.close();
 }

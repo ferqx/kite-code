@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { selectProfile } from '../../../src/platform/profile';
-import { nodeAssets, nodeWindowsAccess, retainLegacyDb5Fixture } from './assets-fixture';
+import { nodeAssets, nodeWindowsAccess } from './assets-fixture';
 
 const repository = fileURLToPath(new URL('../../../../../', import.meta.url));
 export async function nodeCallerAssets(
@@ -96,7 +96,6 @@ try {
     new Response(child.stderr).text(),
   ]);
   if (exit !== 0) throw Error(`owned_node_caller_ui_failed: ${stderr}`);
-  retainLegacyDb5Fixture(profile);
   return JSON.parse(stdout) as { records: CallerAssetRow[]; httpRequests: 0 };
 }
 export interface CallerAssetRow {

@@ -5,6 +5,7 @@ import {
   type TrajectoryStep,
 } from '@kite-ai/trajectory';
 import { trajectoryVirtualPartTargets } from './loops';
+import { type TrajectoryDetailTab, trajectoryDetailTabIds } from './view-state';
 import type { WorkbenchRow } from './workbench';
 
 export type TrajectoryDetailKind =
@@ -19,19 +20,8 @@ export type TrajectoryDetailKind =
   | 'verification'
   | 'structure'
   | 'metadata';
-export type TrajectoryDetailTab =
-  | 'overview'
-  | 'preview'
-  | 'parameters'
-  | 'result'
-  /** Recognized only for obsolete saved state; never offered as a detail tab. */
-  | 'raw'
-  | 'system_prompt'
-  | 'tools'
-  | 'content'
-  | 'thinking'
-  /** Obsolete node tab; requests now use their independent inspector. */
-  | 'request_info';
+
+export type { TrajectoryDetailTab } from './view-state';
 export interface TrajectoryMaterialTarget {
   event: TrajectoryEvent;
   reference: TrajectoryEvidenceRef;
@@ -60,9 +50,7 @@ export function trajectoryDetailKind(row: WorkbenchRow): TrajectoryDetailKind {
   return 'metadata';
 }
 
-export function trajectoryDetailTabs(
-  row: WorkbenchRow,
-): readonly Exclude<TrajectoryDetailTab, 'raw'>[] {
+export function trajectoryDetailTabs(row: WorkbenchRow): readonly TrajectoryDetailTab[] {
   if (row.virtualPart)
     return row.virtualPart.kind === 'system'
       ? ['system_prompt', 'tools']
@@ -78,15 +66,15 @@ export function trajectoryDetailTabs(
   return ['overview', 'preview'];
 }
 
-/** Removed raw/input/output/lifecycle tabs normalize before any material is requested. */
+/** A stage switch may leave a current tab that is unavailable on the new stage. */
 export function normalizeTrajectoryDetailTab(
   row: WorkbenchRow,
-  tab?: string | null,
+  tab?: TrajectoryDetailTab | null,
 ): TrajectoryDetailTab {
+  if (tab != null && !trajectoryDetailTabIds.includes(tab))
+    throw Error('trajectory_tab_unsupported');
   const tabs = trajectoryDetailTabs(row);
-  return tabs.includes(tab as Exclude<TrajectoryDetailTab, 'raw'>)
-    ? (tab as TrajectoryDetailTab)
-    : tabs[0]!;
+  return tab && tabs.includes(tab) ? tab : tabs[0]!;
 }
 
 /** The observation must belong to this owner; an unavailable revision never falls forward. */

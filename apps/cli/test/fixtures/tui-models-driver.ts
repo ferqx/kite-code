@@ -201,6 +201,7 @@ try {
   await wait('New Run >');
   await send('New task: next-original');
   await wait('DONE two');
+  await wait('New Run >');
   assert.deepEqual(await requests(), [
     { model: 'one' },
     { model: 'two', reasoning_effort: 'high' },

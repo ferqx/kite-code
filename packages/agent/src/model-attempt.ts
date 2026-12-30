@@ -1,6 +1,6 @@
 import { ModelAttemptError } from '@kite-ai/ai';
 import type { Store } from './storage/port';
-import { AgentError, type RunRecord } from './storage/types';
+import { AgentError, type ExecutionRecord, type Json, type RunRecord } from './storage/types';
 
 const emptyResponseMaxAttempts = 6;
 const reconnectIntervalMs = 5_000;
@@ -10,7 +10,70 @@ export interface ModelRetrySource {
   readonly previousExecutionId: string;
   readonly attempt: number;
   readonly maxAttempts: number | null;
-  readonly reason: ModelAttemptError['reason'];
+  /** An owner interruption has a predecessor but no Provider failure reason. */
+  readonly reason?: ModelAttemptError['reason'];
+}
+
+const failureCodes = {
+  'MODEL_ATTEMPT_RETRYABLE_FAILURE:provider_unavailable': 'provider_unavailable',
+  'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed': 'connection_failed',
+  'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete': 'stream_incomplete',
+} as const;
+
+function object(value: Json | undefined) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+}
+
+/** The Store, HTTP projection and recovery share one interpretation of sealed retry metadata. */
+export function readModelRetry(
+  value: Json | undefined,
+  executionId: string,
+): ModelRetrySource | undefined {
+  const retry = object(value);
+  if (!retry) return;
+  const { previousExecutionId, attempt, maxAttempts, reason } = retry;
+  if (
+    typeof previousExecutionId !== 'string' ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(previousExecutionId) ||
+    previousExecutionId === executionId ||
+    typeof attempt !== 'number' ||
+    !Number.isSafeInteger(attempt) ||
+    attempt < 2 ||
+    (maxAttempts !== null &&
+      (typeof maxAttempts !== 'number' ||
+        !Number.isSafeInteger(maxAttempts) ||
+        maxAttempts < attempt)) ||
+    (reason !== undefined &&
+      reason !== 'provider_unavailable' &&
+      reason !== 'connection_failed' &&
+      reason !== 'stream_incomplete')
+  )
+    return;
+  return { previousExecutionId, attempt, maxAttempts, ...(reason ? { reason } : {}) };
+}
+
+type ModelFailure = Pick<ExecutionRecord, 'id' | 'result' | 'decisionSource'> & { status: string };
+
+function recordedReason(result: Json) {
+  const code = object(result)?.code;
+  return typeof code === 'string' && Object.hasOwn(failureCodes, code)
+    ? failureCodes[code as keyof typeof failureCodes]
+    : undefined;
+}
+
+export function matchesRetryPredecessor(retry: ModelRetrySource, previous: ModelFailure) {
+  const result = object(previous.result);
+  const prior = object(previous.decisionSource)?.retry;
+  const attempt = prior === undefined ? 1 : readModelRetry(prior, previous.id)?.attempt;
+  return (
+    previous.id === retry.previousExecutionId &&
+    previous.status === 'failed' &&
+    result?.incomplete === true &&
+    attempt === retry.attempt - 1 &&
+    (retry.reason
+      ? recordedReason(previous.result) === retry.reason
+      : result.code === 'model_attempt_interrupted')
+  );
 }
 /** The Runtime owns visible retries; SDK adapters always perform one Provider attempt. */
 export async function waitForModelRetry(
@@ -66,6 +129,33 @@ export function isReconnectableImageInterruption(error: ModelAttemptError): bool
   );
 }
 
+/** Recovery has already verified effect-free owner loss before a running Model can reach this boundary. */
+export function retryFromModelRecord(
+  previous: ModelFailure,
+  currentAttempt: number,
+  limitedImageReconnect = false,
+): ModelRetrySource | undefined {
+  const result = object(previous.result);
+  const interrupted =
+    previous.status === 'running' ||
+    previous.status === 'dispatching' ||
+    (previous.status === 'failed' && result?.code === 'model_attempt_interrupted');
+  const reason = recordedReason(previous.result);
+  if (previous.status === 'failed' && result?.incomplete !== true) return;
+  if (!interrupted && (previous.status !== 'failed' || !reason)) return;
+  const maxAttempts = limitedImageReconnect
+    ? interruptedImageMaxAttempts
+    : modelRetryLimit(object(result?.modelFailure)?.detail);
+  if (maxAttempts !== null && currentAttempt >= maxAttempts)
+    throw new AgentError('model_reconnect_exhausted');
+  return {
+    previousExecutionId: previous.id,
+    attempt: currentAttempt + 1,
+    maxAttempts,
+    ...(reason && !interrupted ? { reason } : {}),
+  };
+}
+
 export async function nextModelRetry(
   store: Pick<Store, 'getExecution'>,
   run: RunRecord,
@@ -88,29 +178,16 @@ export async function nextModelRetry(
     previous.originCommandId !== run.originCommandId ||
     previous.rootWorkCommandId !== run.rootWorkCommandId ||
     previous.rootWorkSeq !== run.rootWorkSeq ||
-    !previous.result ||
-    typeof previous.result !== 'object' ||
-    Array.isArray(previous.result) ||
-    previous.result.incomplete !== true ||
-    previous.result.code !== error.message
+    object(previous.result)?.code !== error.message
   )
     throw error;
   const limitedImageReconnect = imageWindow && isReconnectableImageInterruption(error);
-  const maxAttempts = limitedImageReconnect
-    ? interruptedImageMaxAttempts
-    : modelRetryLimit(error.detail);
-  if (maxAttempts !== null && currentAttempt >= maxAttempts)
-    throw new AgentError('model_reconnect_exhausted');
-  const attempt = currentAttempt + 1;
+  const retry = retryFromModelRecord(previous, currentAttempt, limitedImageReconnect);
+  if (!retry || !matchesRetryPredecessor(retry, previous)) throw error;
   await waitForModelRetry(
-    attempt,
+    retry.attempt,
     signal,
-    limitedImageReconnect || maxAttempts === null ? 'reconnect' : 'empty_response',
+    limitedImageReconnect || retry.maxAttempts === null ? 'reconnect' : 'empty_response',
   );
-  return {
-    previousExecutionId: previous.id,
-    attempt,
-    maxAttempts,
-    reason: error.reason,
-  };
+  return retry;
 }

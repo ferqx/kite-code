@@ -44,7 +44,13 @@ import {
   writeAll,
 } from './files';
 import { parseManifest } from './manifest';
-import { capture, createMaintenanceDatabase, mediaRows, openBackupDatabase } from './sqlite';
+import {
+  capture,
+  createMaintenanceDatabase,
+  mediaRows,
+  openBackupDatabase,
+  validateMaintenanceProfile,
+} from './sqlite';
 import {
   MaintenanceError,
   type ProfileRestoreJournal,
@@ -212,6 +218,7 @@ function readJournal(profile: ReturnType<typeof selectProfile>): ProfileRestoreJ
   return row;
 }
 function storeId(path: string) {
+  validateMaintenanceProfile(path);
   const db = openBackupDatabase(join(path, 'core.db'));
   try {
     return capture(db).storeId;
@@ -324,12 +331,7 @@ async function runProfileRestoreOwned(
           throw new MaintenanceError('backup_content_changed');
       // Backups contain only immutable bytes. Derive names from verified
       // import references, never from links found in an archive.
-      if (
-        process.platform !== 'win32' &&
-        copied
-          .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='input_file_import'")
-          .get()
-      ) {
+      if (process.platform !== 'win32') {
         for (const { hash, name } of copied
           .query<
             { hash: string; name: string },
@@ -358,12 +360,7 @@ async function runProfileRestoreOwned(
       candidate.run('PRAGMA synchronous=FULL');
       candidate.run('BEGIN IMMEDIATE');
       // A restored Store cannot inherit the original Store's private resume authority.
-      if (
-        candidate
-          .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_reconciliation'")
-          .get()
-      )
-        candidate.run('DELETE FROM session_reconciliation');
+      candidate.run('DELETE FROM session_reconciliation');
       candidate
         .query(
           'UPDATE storage_meta SET store_id=?,replay_floor=last_change_cursor WHERE singleton=1',

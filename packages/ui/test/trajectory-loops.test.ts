@@ -250,12 +250,10 @@ test('part observations bind the selected original attempt and prefix; later com
   expect(
     trajectoryMaterialTargets(input, 'system_prompt', events[1]!.eventId)[0]?.reference.evidenceId,
   ).toBe('old-input');
-  expect(trajectoryMaterialTargets(thinking, 'raw', events[0]!.eventId)).toEqual([]);
+  expect(trajectoryMaterialTargets(thinking, 'overview', events[0]!.eventId)).toEqual([]);
   expect(trajectoryMaterialTargets(thinking, 'thinking', 'missing-event')).toEqual([]);
   expect(trajectoryDetailTabs(input)).toEqual(['system_prompt', 'tools']);
   expect(trajectoryDetailTabs(thinking)).toEqual(['thinking']);
-  expect(normalizeTrajectoryDetailTab(thinking, 'request_info')).toBe('thinking');
-  expect(trajectoryMaterialTargets(thinking, 'request_info')).toEqual([]);
   expect(normalizeTrajectoryDetailTab(input, 'overview')).toBe('system_prompt');
   expect(normalizeTrajectoryDetailTab(thinking, 'preview')).toBe('thinking');
   expect(

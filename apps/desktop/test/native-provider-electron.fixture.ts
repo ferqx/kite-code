@@ -1,9 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelConfiguration } from '@kite-ai/agent/config';
-import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
@@ -45,64 +44,6 @@ export type ProviderReport = {
   refsRevoked: number;
 };
 
-/** Change the global default through the user configuration and reopen its readers. */
-async function setDefaultModel(root: Page, page: Page, modelId: string, label: string) {
-  await openConnectionModels(page, label);
-  await page
-    .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
-    .locator('.settings-model-options[aria-busy="false"]')
-    .waitFor();
-  await closeNativeSettingsPage(app!);
-  const document = readDocument();
-  const model = readConfiguration(document).models.find((value) => value.id === modelId);
-  assert.ok(model && model.enabled !== false);
-  const nextPath = `${configPath}.next`;
-  const route = `${model.providerName}:${model.model}`;
-  writeFileSync(
-    nextPath,
-    JSON.stringify({ ...document, agent: { ...document.agent, model: route } }),
-    {
-      mode: 0o600,
-      flag: 'wx',
-    },
-  );
-  renameSync(nextPath, configPath);
-  page = await openNativeSettingsPage(app!, root);
-  await root.evaluate(
-    async ({ modelId, storeId }) => {
-      const state = (await window.kiteNative!.request({
-        method: 'state',
-        generation: 1,
-      })) as NativeState;
-      const facts = await window.kiteNative!.request({
-        method: 'settings.models.read',
-        generation: state.generation,
-        scope: 'user',
-      });
-      if (
-        !facts ||
-        !('kind' in facts) ||
-        !('models' in facts) ||
-        facts.kind !== 'settings.models' ||
-        facts.storeId !== storeId ||
-        facts.scope !== 'user' ||
-        facts.defaultModelId !== modelId ||
-        !facts.models.some((model) => model.id === modelId && model.enabled && model.configured)
-      )
-        throw Error('fixture_default_observation_unavailable');
-    },
-    { modelId, storeId },
-  );
-  assert.equal(readConfiguration().modelId, modelId);
-  await page.getByRole('button', { name: '模型提供商', exact: true }).click();
-  await openConnectionModels(page, label);
-  await page
-    .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
-    .locator('.settings-model-options[aria-busy="false"]')
-    .waitFor();
-  return page;
-}
-
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
@@ -112,7 +53,6 @@ const [candidate, home, control, storeId, configPath, electron, serviceEntry] = 
   2,
 ) as [string, string, string, string, string, string, string];
 type ProviderDocument = {
-  agent?: { model?: string };
   providers?: Record<
     string,
     {
@@ -142,10 +82,7 @@ function readConfiguration(document = readDocument()) {
       enabled: provider.enabled !== false && settings.enabled !== false,
     })),
   );
-  const selected = models.find(
-    (model) => `${model.providerName}:${model.model}` === document.agent?.model,
-  );
-  return { models, modelId: selected?.id };
+  return { models };
 }
 const started = Date.now();
 const stage = (name: string, facts = {}) =>
@@ -389,34 +326,28 @@ try {
       'enabled model refresh incomplete',
     );
   }
-  settingsUi = await setDefaultModel(page, settingsUi, id('compatible'), 'OpenAI-compatible');
-  await until(
-    async () => readConfiguration().modelId,
-    (v) => v === id('compatible'),
-    'default A absent',
-  );
-  const defaultToggle = settingsUi
+  await openConnectionModels(settingsUi, 'OpenAI-compatible');
+  const compatibleToggle = settingsUi
     .getByRole('group', {
       name: models.find((model) => model.provider === 'compatible')!.model,
       exact: true,
     })
     .getByRole('switch');
-  assert.equal(await defaultToggle.isDisabled(), false);
+  assert.equal(await compatibleToggle.isDisabled(), false);
   for (const enabled of [false, true]) {
-    await defaultToggle.setChecked(enabled);
+    await compatibleToggle.setChecked(enabled);
     await settingsUi.getByRole('button', { name: '保存提供商配置' }).click();
     await until(
       async () => {
         const current = readConfiguration();
         return {
-          modelId: current.modelId,
           enabled: current.models.find((model) => model.id === id('compatible'))?.enabled ?? true,
         };
       },
-      (value) => value.modelId === id('compatible') && value.enabled === enabled,
-      `default model toggle ${enabled} preserves its exact configured default`,
+      (value) => value.enabled === enabled,
+      `provider model toggle ${enabled} persists`,
     );
-    assert.equal(await defaultToggle.isChecked(), enabled);
+    assert.equal(await compatibleToggle.isChecked(), enabled);
   }
   async function choose(alias: string) {
     await closeNativeSettingsPage(app!);
@@ -486,7 +417,6 @@ try {
   }
   await choose('openai');
   await effort('high');
-  assert.equal(readConfiguration().modelId, id('compatible'));
   await select('b');
   await until(
     async () =>
@@ -499,7 +429,7 @@ try {
   assert.equal(
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).isDisabled(),
     true,
-    'unselected B cannot borrow A or the global default',
+    'unselected B cannot borrow the selection from A',
   );
   const untouchedB = await page.evaluate(
     async () =>
@@ -509,7 +439,6 @@ try {
       }),
   );
   assert.equal((untouchedB as { selectedModelId?: string }).selectedModelId, undefined);
-  assert.equal(readConfiguration().modelId, id('compatible'));
   await select('a');
   await send('NATIVE_openai_effort');
   await choose('ollama');
@@ -539,12 +468,7 @@ try {
   await effort('high');
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
-  settingsUi = await setDefaultModel(page, settingsUi, id('openai'), 'OpenAI');
-  await until(
-    async () => readConfiguration().modelId,
-    (v) => v === id('openai'),
-    'changed default B absent',
-  );
+  await openConnectionModels(settingsUi, 'OpenAI');
   await closeNativeSettingsPage(app!);
   await page
     .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
@@ -577,12 +501,6 @@ try {
   await send('NATIVE_openai_next');
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
-  settingsUi = await setDefaultModel(page, settingsUi, id('compatible'), 'OpenAI-compatible');
-  await until(
-    async () => readConfiguration().modelId,
-    (v) => v === id('compatible'),
-    'new session default A missing',
-  );
   const beforeCreate = Number(await (await fetch(`${control}/count`)).text());
   await closeNativeSettingsPage(app!);
   await page.getByRole('button', { name: '在 Providers 中新建对话', exact: true }).focus();
@@ -590,11 +508,10 @@ try {
   await page.locator('.new-conversation-page').waitFor();
   assert.equal(Number(await (await fetch(`${control}/count`)).text()), beforeCreate);
   assert.equal(await page.getByRole('textbox', { name: '新对话草稿', exact: true }).count(), 1);
-  // A valid explicit same-Store recommendation restores A's last deliberate OpenAI choice,
-  // independently of the now-compatible global default. A re-selection below remains explicit.
+  // New conversations require an explicit account choice.
   await page
-    .getByRole('region', { name: '下一轮模型选择', exact: true })
-    .getByRole('button', { name: '模型：model-openai，思考程度：高', exact: true })
+    .locator('[data-model-picker] [data-model-trigger]')
+    .getByText('选择模型', { exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole('button', { name: '发送首条消息', exact: true }).isDisabled(),
@@ -606,6 +523,10 @@ try {
   );
   assert.equal((unbound as { selectedModelId?: string }).selectedModelId, undefined);
   await choose('openai');
+  await page
+    .getByRole('region', { name: '下一轮模型选择', exact: true })
+    .getByRole('button', { name: '模型：model-openai，思考程度：中', exact: true })
+    .waitFor();
   await send('NATIVE_openai_newsession');
   const newSession = runs.at(-1)!;
   await until(
@@ -665,7 +586,7 @@ try {
     },
     { home, commandId: original.commandId },
   );
-  assert.equal(persisted.version, 12);
+  assert.equal(persisted.version, 15);
   assert.equal(persisted.mcpRows, 0);
   assert.equal(typeof persisted.row, 'string');
   const safeRow = JSON.parse(persisted.row as string);
@@ -681,7 +602,6 @@ try {
     async () => await window.kiteNative!.request({ method: 'input.models.read', generation: 1 }),
   );
   assert.equal((coldRoute as { selectedModelId?: string }).selectedModelId, id('openai'));
-  assert.equal(readConfiguration().modelId, id('compatible'));
   const before = Number(await (await fetch(`${control}/count`)).text());
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();

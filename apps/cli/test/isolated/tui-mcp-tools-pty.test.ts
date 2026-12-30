@@ -121,9 +121,9 @@ test('80x24 TUI reads later complete MCP Tool schemas in warm and cold original 
         _meta: { original: `metadata-${remoteVersion}` },
       }));
       const result =
-        row.method === 'initialize'
+        row.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned-tools', version: '1' },
               capabilities: { tools: {} },
             }
@@ -138,7 +138,11 @@ test('80x24 TUI reads later complete MCP Tool schemas in warm and cold original 
           error: { code: -32601, message: 'owned_unexpected_rpc' },
         });
       }
-      return Response.json({ jsonrpc: '2.0', id: row.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: row.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   try {
@@ -247,21 +251,20 @@ test('80x24 TUI reads later complete MCP Tool schemas in warm and cold original 
     });
     expect((await seed.client.getWorkspaceTrust('w', { storeId })).trusted).toBe(true);
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'forbidden',
-        models: [
-          {
-            id: 'forbidden',
-            provider: 'compatible',
-            model: 'forbidden',
+        providers: {
+          forbidden: {
+            type: 'openai-compatible',
             baseURL: `${model.url.href}v1`,
+            models: { forbidden: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );

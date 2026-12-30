@@ -95,10 +95,7 @@ function check(gate: StartupWorktreeGate) {
 }
 
 export function isDesktopStartupWorktreeRoot(root: string, defaultRoot: string) {
-  return (
-    samePath(root, defaultRoot) ||
-    (process.platform === 'win32' && samePath(root, join(defaultRoot, 'new-conversation')))
-  );
+  return samePath(root, defaultRoot);
 }
 
 function startupGateRoot(gate: StartupWorktreeGate, root: string) {

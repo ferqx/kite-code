@@ -11,11 +11,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { prepareDesktopSqliteEngine } from '../../../../../scripts/development/desktop-sqlite';
 import {
   privateDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
+import { nodeSqliteEngineDirectory } from '../../../scripts/build-node-sqlite';
 import {
   type DynamicSqliteEngineManifest,
   parseSqliteEngineManifest,
@@ -24,8 +26,15 @@ import {
 import { buildStorageAssets } from '../../../src/storage/worker/build-assets';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+async function reviewedLibrary(root: string) {
+  await prepareDesktopSqliteEngine(
+    root,
+    resolve(import.meta.dir, '../../../../../.cache/desktop-sqlite'),
+  );
+  return join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib');
+}
 const sourceId =
-  '2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618';
+  '2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc';
 const manifest = (bytes: Uint8Array): DynamicSqliteEngineManifest => ({
   version: 1,
   driver: 'bun:sqlite',
@@ -33,7 +42,7 @@ const manifest = (bytes: Uint8Array): DynamicSqliteEngineManifest => ({
   library: 'libsqlite3.dylib',
   size: bytes.length,
   sha256: sha(bytes),
-  sqlite: { version: '3.51.3', sourceId },
+  sqlite: { version: '3.53.4', sourceId },
 });
 test('engine metadata is closed and cannot supply path traversal, extra authority or malformed identity', () => {
   const valid = manifest(new Uint8Array([1]));
@@ -56,10 +65,7 @@ test.skipIf(process.platform !== 'darwin')(
       const staging = join(root, 'staging'),
         selected = join(root, 'selected');
       privateDirectory(staging);
-      copyFileSync(
-        '/opt/homebrew/Cellar/sqlite/3.51.3/lib/libsqlite3.3.51.3.dylib',
-        join(staging, 'libsqlite3.dylib'),
-      );
+      copyFileSync(await reviewedLibrary(root), join(staging, 'libsqlite3.dylib'));
       chmodSync(join(staging, 'libsqlite3.dylib'), 0o644);
       const bytes = readFileSync(join(staging, 'libsqlite3.dylib')),
         metadata = manifest(bytes),
@@ -68,7 +74,7 @@ test.skipIf(process.platform !== 'darwin')(
       renameSync(staging, selected);
       const selection = { root: selected, manifestSha256: sha(metadataBytes) };
       expect(verifySqliteEngineAsset(selection).manifest.sqlite).toEqual({
-        version: '3.51.3',
+        version: '3.53.4',
         sourceId,
       });
       const node = Bun.which('node');
@@ -85,7 +91,7 @@ test.skipIf(process.platform !== 'darwin')(
           node,
           '--input-type=module',
           '-e',
-          `import assert from 'node:assert/strict'; import {verifySqliteEngineAsset,getLoadedSqliteEngine,initializeSqliteEngine} from ${JSON.stringify(join(root, 'node/sqlite-engine.js'))}; const selected=JSON.parse(process.argv[1]);assert.equal(getLoadedSqliteEngine(),null);assert.equal(verifySqliteEngineAsset(selected).manifest.sqlite.version,'3.51.3');assert.throws(()=>initializeSqliteEngine(selected),/sqlite_engine_runtime_unsupported/);console.log('node_safe_verification_no_db');`,
+          `import assert from 'node:assert/strict'; import {verifySqliteEngineAsset,getLoadedSqliteEngine,initializeSqliteEngine} from ${JSON.stringify(join(root, 'node/sqlite-engine.js'))}; const selected=JSON.parse(process.argv[1]);assert.equal(getLoadedSqliteEngine(),null);assert.equal(verifySqliteEngineAsset(selected).manifest.sqlite.version,'3.53.4');assert.throws(()=>initializeSqliteEngine(selected),/sqlite_engine_runtime_unsupported/);console.log('node_safe_verification_no_db');`,
           JSON.stringify(selection),
         ],
         { cwd: root, env: { HOME: root, PATH: '/usr/bin:/bin' }, stdout: 'pipe', stderr: 'pipe' },
@@ -130,7 +136,7 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(JSON.parse(await run('selected'))).toMatchObject({
         qualification: 'selected',
-        version: '3.51.3',
+        version: '3.53.4',
         sourceId,
       });
       expect(await run('late')).toContain('late_rejected');
@@ -181,7 +187,7 @@ test.skipIf(process.platform !== 'darwin')(
         JSON.stringify({
           librarySha256: metadata.sha256,
           sourceId,
-          version: '3.51.3',
+          version: '3.53.4',
           firstDB: 'selected',
           worker: 'same-native-engine',
           late: 'rejected',
@@ -281,7 +287,7 @@ test.skipIf(process.platform !== 'darwin')(
       await buildStorageAssets(output);
       const engine = join(output, 'storage/engine');
       privateDirectory(engine);
-      const bytes = readFileSync('/opt/homebrew/Cellar/sqlite/3.51.3/lib/libsqlite3.3.51.3.dylib');
+      const bytes = readFileSync(await reviewedLibrary(root));
       writeFileSync(join(engine, 'libsqlite3.dylib'), bytes, { mode: 0o644 });
       const metadata = Buffer.from(JSON.stringify(manifest(bytes)));
       writeFileSync(join(engine, 'engine-manifest.json'), metadata, { mode: 0o600 });

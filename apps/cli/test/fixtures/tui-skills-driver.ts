@@ -8,6 +8,7 @@ const input = JSON.parse(process.argv[2]!) as {
   root: string;
   workspace: string;
   databasePath: string;
+  skillIds: string[];
   ledger: string;
   runner: string;
   settings: object;
@@ -74,6 +75,9 @@ const counts = () => {
 };
 let failure: unknown;
 try {
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run >');
   const baseline = counts();
   // Startup command completion also reads the catalogue. Finish that real read
@@ -90,23 +94,27 @@ try {
   await wait('/skills');
   await key('\r');
   await wait('Knowledge Skills');
-  await wait('total 304');
+  await wait(`total ${input.skillIds.length}`);
   await wait('Catalog read: verified');
   await wait('Guide000 [available]');
   await wait('a001-disabled [disabled]');
   await wait('a002-broken [unavailable]');
   await wait('a003-missing [unavailable]');
-  await key('\x1b[B'.repeat(303));
-  await wait('Entry 304/304');
+  const lastFixtureIndex = input.skillIds.indexOf('g299');
+  await key('\x1b[B'.repeat(lastFixtureIndex));
+  await wait(`Entry ${lastFixtureIndex + 1}/${input.skillIds.length}`);
   await wait('g299 [available]');
-  await key('\x1b[A'.repeat(303));
-  await wait('Entry 1/304');
+  await key('\x1b[A'.repeat(lastFixtureIndex));
+  await wait(`Entry 1/${input.skillIds.length}`);
   await wait('Guide000 [available]');
   const original = rows().slice(firstPanelPage);
   assert.ok(original.length > 1);
   const entries = original.flatMap((page) => page.value.entries);
-  assert.equal(entries.length, 304);
-  assert.equal(new Set(entries.map((entry) => entry.id)).size, 304);
+  assert.deepEqual(
+    entries.map((entry) => entry.id),
+    input.skillIds,
+  );
+  assert.equal(new Set(entries.map((entry) => entry.id)).size, input.skillIds.length);
   assert.ok(original.at(-1)!.value.complete);
   assert.equal(new Set(original.map((page) => page.value.revision)).size, 1);
   assert.equal(entries.find((entry) => entry.id === 'a002-broken')!.state, 'unavailable');

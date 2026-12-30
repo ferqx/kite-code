@@ -3,7 +3,6 @@ import { validateMcpSourceEntry } from '../../config/mcp-entry';
 import {
   modelEfforts,
   validInitialModelSettings,
-  validModelRoleOperation,
   validRemovedModelNames,
   validUserModelSetting,
 } from '../../config/model-settings';
@@ -338,10 +337,9 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
     if (value.modelSettings !== undefined || value.providerSettings !== undefined) {
       if (value.operationCount !== 1) throw new AgentError('invalid_host_mutation');
       if (
-        value.providerSettings !== undefined &&
-        (value.modelSettings !== undefined ||
-          input.kind !== 'config.user.write' ||
-          value.scope !== 'user')
+        input.kind !== 'config.user.write' ||
+        value.scope !== 'user' ||
+        (value.providerSettings !== undefined && value.modelSettings !== undefined)
       )
         throw new AgentError('invalid_host_mutation');
       const marker = value.providerSettings ?? value.modelSettings;
@@ -364,11 +362,8 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
           (key) =>
             typeof readSet[key] !== 'string' || !/^[a-f0-9]{64}$/.test(readSet[key] as string),
         ) ||
-        (value.scope === 'user'
-          ? readSet.workspaceEtag !== null
-          : typeof readSet.workspaceEtag !== 'string' ||
-            !/^[a-f0-9]{64}$/.test(readSet.workspaceEtag)) ||
-        value.ifMatch !== (value.scope === 'user' ? readSet.userEtag : readSet.workspaceEtag)
+        readSet.workspaceEtag !== null ||
+        value.ifMatch !== readSet.userEtag
       )
         throw new AgentError('invalid_host_mutation');
       if (value.providerSettings !== undefined) {
@@ -455,25 +450,18 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
         !operation ||
         typeof operation !== 'object' ||
         Array.isArray(operation) ||
-        (operation.kind === 'providerEfforts' ||
-        operation.kind === 'contextWindow' ||
-        operation.kind === 'modelRole'
-          ? value.scope !== 'user' ||
-            !(operation.kind === 'modelRole'
-              ? validModelRoleOperation(operation)
-              : validUserModelSetting(operation))
+        (operation.kind === 'providerEfforts' || operation.kind === 'contextWindow'
+          ? !validUserModelSetting(operation)
           : typeof operation.modelId !== 'string' ||
             !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(operation.modelId) ||
             (operation.kind === 'enabled'
               ? typeof operation.enabled !== 'boolean' ||
                 Object.keys(operation).sort().join(',') !== 'enabled,kind,modelId'
-              : operation.kind === 'effort'
-                ? Object.keys(operation).sort().join(',') !== 'kind,modelId,reasoningEffort' ||
-                  (operation.reasoningEffort !== null &&
-                    (typeof operation.reasoningEffort !== 'string' ||
-                      !modelEfforts.has(operation.reasoningEffort)))
-                : operation.kind !== 'default' ||
-                  Object.keys(operation).sort().join(',') !== 'kind,modelId'))
+              : operation.kind !== 'effort' ||
+                Object.keys(operation).sort().join(',') !== 'kind,modelId,reasoningEffort' ||
+                (operation.reasoningEffort !== null &&
+                  (typeof operation.reasoningEffort !== 'string' ||
+                    !modelEfforts.has(operation.reasoningEffort)))))
       )
         throw new AgentError('invalid_host_mutation');
     }
@@ -562,7 +550,7 @@ function receipt(
   value: Json,
   provider = false,
   mcp = false,
-  modelScope?: string,
+  model = false,
 ): void {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new AgentError('invalid_host_mutation');
@@ -622,7 +610,7 @@ function receipt(
     ? ['status', 'code', 'etag', 'credentialState', 'configurationState', 'opaqueRef']
     : kind.startsWith('credential.')
       ? ['status', 'code', 'opaqueRef', 'persistence', 'revoked']
-      : modelScope === undefined
+      : !model
         ? ['status', 'code', 'etag']
         : ['status', 'code', 'etag', 'postReadSet'];
   if (Object.keys(value).some((key) => !keys.includes(key)) || Object.keys(value).length === 0)
@@ -639,8 +627,8 @@ function receipt(
   if (value.postReadSet !== undefined) {
     const proof = value.postReadSet;
     if (
-      !['config.user.write', 'config.workspace.write'].includes(kind) ||
-      modelScope === undefined ||
+      kind !== 'config.user.write' ||
+      !model ||
       state !== 'applied' ||
       value.status !== 'applied' ||
       !proof ||
@@ -652,11 +640,7 @@ function receipt(
         (key) => typeof proof[key] !== 'string' || !/^[a-f0-9]{64}$/.test(proof[key] as string),
       ) ||
       proof.userEtag !== value.etag ||
-      (modelScope === 'user'
-        ? proof.workspaceEtag !== null
-        : modelScope !== 'workspace' ||
-          typeof proof.workspaceEtag !== 'string' ||
-          !/^[a-f0-9]{64}$/.test(proof.workspaceEtag))
+      proof.workspaceEtag !== null
     )
       throw new AgentError('invalid_host_mutation');
   }
@@ -693,6 +677,24 @@ function receipt(
               value.configurationState === 'outcome_unknown')))
   )
     throw new AgentError('invalid_host_mutation');
+}
+function savedSettings(db: SqliteOperations, row: Row) {
+  const value = JSON.parse(String(row.safe_request_json)) as Record<string, Json>;
+  if (
+    value.modelSettings !== undefined ||
+    value.providerSettings !== undefined ||
+    value.mcpSettings !== undefined
+  )
+    safe(db, {
+      commandId: String(row.id),
+      subjectId: String(row.subject_id),
+      expectedStoreId: String(row.origin_store_id),
+      kind: row.kind as HostMutationRecord['kind'],
+      scope: String(row.scope),
+      requestDigest: String(row.request_digest),
+      safeRequest: value,
+    });
+  return value;
 }
 export function callHostMutation(
   db: SqliteOperations,
@@ -734,6 +736,7 @@ export function callHostMutation(
         (row.subject_id !== input.subjectId || row.origin_store_id !== input.expectedStoreId)
       )
         throw new AgentError('host_mutation_scope_denied');
+      if (row) savedSettings(db, row);
       const result = row ? record(row) : null;
       db.db.run('COMMIT');
       return result;
@@ -851,20 +854,17 @@ export function callHostMutation(
         safe(db, original);
         checkControlRevision(db, original);
       }
-    } else
+    } else {
+      const value = savedSettings(db, row);
       receipt(
         row.kind as HostMutationRecord['kind'],
         input.state,
         input.receipt,
-        (JSON.parse(String(row.safe_request_json)) as Record<string, Json>).providerSettings !==
-          undefined,
-        (JSON.parse(String(row.safe_request_json)) as Record<string, Json>).mcpSettings !==
-          undefined,
-        (JSON.parse(String(row.safe_request_json)) as Record<string, Json>).modelSettings ===
-          undefined
-          ? undefined
-          : String((JSON.parse(String(row.safe_request_json)) as Record<string, Json>).scope),
+        value.providerSettings !== undefined,
+        value.mcpSettings !== undefined,
+        value.modelSettings !== undefined,
       );
+    }
     if (row.state !== 'pending') {
       if (row.state !== input.state || row.receipt_json !== canonicalJson(finalReceipt))
         throw new AgentError('host_mutation_terminal_conflict');

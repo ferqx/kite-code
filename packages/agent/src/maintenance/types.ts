@@ -32,31 +32,14 @@ export interface CapturedAsset {
   present: boolean;
   proof: { sha256: string; byteLength: string } | null;
 }
-export type LegacyBackupVersion =
-  | 2
-  | 3
-  | 4
-  | 5
-  | 6
-  | 7
-  | 8
-  | 9
-  | 10
-  | 11
-  | 12
-  | 13
-  | 14
-  | 15
-  | 16
-  | 17
-  | 18
-  | 19;
-export type DesktopPrivateVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+export const backupVersion = 21;
+export const desktopPrivateFormat = Object.freeze({
+  applicationId: 1263888689,
+  userVersion: 15,
+} as const);
 export interface BackupManifest {
-  version: LegacyBackupVersion | 20 | 21;
-  /** v20 extends the exact selected legacy asset format without weakening its closed grammar. */
-  assetFormatVersion?: LegacyBackupVersion;
-  workingFiles?: import('./working-files').WorkingFileInventory | null;
+  version: typeof backupVersion;
+  workingFiles: import('./working-files').WorkingFileInventory | null;
   kind: 'profile_backup';
   createdAt: string;
   source: {
@@ -78,25 +61,22 @@ export interface BackupManifest {
   assets: {
     configuration: CapturedAsset;
     skillWorkflowConfiguration: CapturedAsset;
-    mcpConfiguration?: CapturedAsset;
-    mcpApprovals?: CapturedAsset;
-    mcpAuthBindings?: CapturedAsset;
+    mcpConfiguration: CapturedAsset;
+    mcpApprovals: CapturedAsset;
+    mcpAuthBindings: CapturedAsset;
     desktopUi: CapturedAsset & {
-      format: {
-        applicationId: 1263888689;
-        userVersion: DesktopPrivateVersion;
-      } | null;
+      format: typeof desktopPrivateFormat | null;
     };
     tuiUi: CapturedAsset & { format: { version: 1 } | null };
     tuiPreferences: CapturedAsset;
-    callerIntents?: CapturedAsset & { format: { version: 1 } | null };
-    mcpSourceMutationIntents?: CapturedAsset & { format: { version: 1 } | null };
-    mcpReconnectionIntents?: CapturedAsset & { format: { version: 1 } | null };
-    mcpSourceApprovalIntents?: CapturedAsset & { format: { version: 1 } | null };
-    mcpConnectionIntents?: CapturedAsset & { format: { version: 1 } | null };
-    mcpSelectionIntents?: CapturedAsset & { format: { version: 1 } | null };
-    fileRecoveryIntents?: CapturedAsset & { format: { version: 1 } | null };
-    tuiRecovery?: CapturedAsset & { format: { version: 1 } | null };
+    callerIntents: CapturedAsset & { format: { version: 1 } | null };
+    mcpSourceMutationIntents: CapturedAsset & { format: { version: 1 } | null };
+    mcpReconnectionIntents: CapturedAsset & { format: { version: 1 } | null };
+    mcpSourceApprovalIntents: CapturedAsset & { format: { version: 1 } | null };
+    mcpConnectionIntents: CapturedAsset & { format: { version: 1 } | null };
+    mcpSelectionIntents: CapturedAsset & { format: { version: 1 } | null };
+    fileRecoveryIntents: CapturedAsset & { format: { version: 1 } | null };
+    tuiRecovery: CapturedAsset & { format: { version: 1 } | null };
     vaultExcluded: true;
     configurationMayContainSensitiveContent: true;
   };

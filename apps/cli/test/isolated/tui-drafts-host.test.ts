@@ -43,23 +43,17 @@ test('source-tree-external built PTY cold draft, Service SIGKILL holds host leas
   };
   try {
     privateDirectory(profile.profilePath);
-    // This fixture asserts English labels independently of the host device locale.
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'fixture',
+        ui: { language: 'en-US' },
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            models: { fixture: {} },
             baseURL: `${provider.url.href}v1`,
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );

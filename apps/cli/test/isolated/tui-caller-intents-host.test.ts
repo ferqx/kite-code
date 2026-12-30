@@ -9,6 +9,11 @@ const repo = resolve(import.meta.dir, '../../../..');
 for (const crash of ['prepared', 'post-lost'] as const)
   test(`80x24 ${crash} SIGKILL preserves original caller; cold POST/first GET loss never retries original Work`, async () => {
     const f = await recoveryProfile({ completeModelSessionId: 'caller' });
+    const config = JSON.parse(readFileSync(f.userConfiguration.path, 'utf8'));
+    writeFileSync(
+      f.userConfiguration.path,
+      JSON.stringify({ ...config, ui: { language: 'en-US' } }),
+    );
     let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     const base = `${f.root}-caller-${crash}`,
       wire = `${base}.wire.jsonl`,

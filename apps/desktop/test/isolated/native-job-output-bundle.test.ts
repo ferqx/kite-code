@@ -21,7 +21,9 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import {
   localModelConfiguration,
   userConfigurationPath,
@@ -68,12 +70,9 @@ test.skipIf(process.platform !== 'darwin')(
       candidatePaths: string[] = [],
       cleanupFailures: unknown[] = [];
     try {
-      const { buildTerminalBundle } = await import(
-        resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
-      );
       // Production default process Service: no source, resolver, Runtime, credential,
       // model, OAuth, network-policy or processHostFixture injection.
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const terminal = await testTerminalBundle(root, join(root, 'terminal-build'));
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
@@ -582,7 +581,11 @@ async function seedJob({
       subjectId: 'local-user',
       sessionId: 'job-output-window',
       commandId: 'produce-original',
-      request: { kind: 'run.start', content: 'Produce real complete Job output once' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
+        content: 'Produce real complete Job output once',
+      },
     });
     expect((await runtime.waitForCommand('produce-original', { timeoutMs: 20000 })).status).toBe(
       'applied',
@@ -631,7 +634,7 @@ async function seedJob({
         providers: {
           'cold-fixed': { type: 'openai-compatible', baseURL: providerURL, models: { fixed: {} } },
         },
-        agent: { model: 'cold-fixed:fixed', tools: { mode: 'selected', include: [] } },
+        agent: { tools: { mode: 'selected', include: [] } },
       }),
     );
     rmSync(join(root, 'producer'), { recursive: true, force: true });

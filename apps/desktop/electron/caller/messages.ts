@@ -14,13 +14,18 @@ import { previewUploadId } from './reference-inputs';
 import type { RequestContext } from './request';
 import { invokeSubmission } from './submission';
 
+function observeRetryHistory(caller: NativeCaller) {
+  const history = caller.modelRetryHistory;
+  if (history?.epoch === caller.historyEpoch) caller.observedModelRetryHistory(history.view);
+}
+
 export function withReferenceSpans(caller: NativeCaller, rows: readonly Message[]) {
   const server = caller.client.serverInfo;
   const { storeId, subjectId } = server ?? {};
   if (!storeId || !subjectId) return [...rows];
   return rows.map((message) => {
     if (message.role !== 'user' || !message.content.includes('<reference ')) return message;
-    const command = message.humanInput?.publicCommandId ?? message.originCommandId;
+    const command = message.originCommandId;
     const session = message.originMessage?.sessionId ?? message.sessionId;
     const span =
       command &&
@@ -277,6 +282,7 @@ export async function invokeMessages(
         const rows = window.messages.map((message) => structuredClone(message));
         for (const message of rows) this.observedMessages.set(message.id, message);
         for (const input of window.openingInputs ?? []) this.observedMessages.set(input.id, input);
+        observeRetryHistory(this);
         if (request.beforeSeq === undefined)
           reading.window = {
             cursor: snapshot.view.snapshotCursor,
@@ -379,6 +385,7 @@ export async function invokeMessages(
           Buffer.byteLength(JSON.stringify(restored.page)) <= 4 * 1048576 - 256
         ) {
           this.observedMessages = restored.rows;
+          observeRetryHistory(this);
           this.historyResume.complete(
             historyKey,
             request.resume.upperCursor,
@@ -521,6 +528,7 @@ export async function invokeMessages(
         const observed = messages.map((message) => structuredClone(message));
         for (const message of observed) this.observedMessages.set(message.id, message);
         for (const id of changesPage?.removedIds ?? []) this.observedMessages.delete(id);
+        observeRetryHistory(this);
         if (reading.baseline) {
           if (!this.historyResume.append(reading.baseline, observed)) reading.baseline = undefined;
           else if (page.nextAfterSeq === null) {

@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { directoryLink, privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 
@@ -109,7 +110,7 @@ async function fixture(duplicateNames = false) {
           models: { fixture: {} },
         },
       },
-      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: ['skills.load'] } },
+      agent: { tools: { mode: 'selected', include: ['skills.load'] } },
       skillSources: [
         { id: 'alpha', path: 'skills/alpha' },
         { id: 'beta', path: 'skills/beta' },
@@ -163,17 +164,20 @@ async function fixture(duplicateNames = false) {
   );
   const children: ReturnType<typeof Bun.spawn>[] = [];
   async function run(argv: string[]) {
-    const child = Bun.spawn([process.execPath, driver, ...argv], {
-      cwd: elsewhere,
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: {
-        PATH: process.env.PATH ?? '',
-        LANG: 'C.UTF-8',
-        ...userConfiguration.homeEnvironment,
+    const child = Bun.spawn(
+      [process.execPath, driver, ...argv, '--model', routeId('configured', 'fixture')],
+      {
+        cwd: elsewhere,
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: {
+          PATH: process.env.PATH ?? '',
+          LANG: 'C.UTF-8',
+          ...userConfiguration.homeEnvironment,
+        },
       },
-    });
+    );
     children.push(child);
     child.stdin.end();
     const timeout = setTimeout(() => child.kill('SIGTERM'), 5000);
@@ -307,6 +311,7 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
       expect(publicCommand.status).toBe('applied');
       expect(JSON.parse(publicCommand.request_json)).toMatchObject({
         kind: 'run.start',
+        modelId: routeId('configured', 'fixture'),
         content: 'New task: load second',
         selectedSkills: ['beta'],
       });

@@ -193,9 +193,9 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
         const answered = body.messages.some(
           (message) => message.role === 'user' && askUserReply(message.content),
         );
-        // Keep the original model step active while the operator edits a durable
-        // async question. The final stage releases it only after the answer POST.
-        if (posted && !answered) await postedModel;
+        // Keep each continuation active until the next answer steers it or all
+        // three dispositions have been saved. Skipping creates no new input.
+        if (posted) await postedModel;
         return new Response(
           chunk(
             posted
@@ -271,7 +271,7 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        agent: { model: 'fixture:local' },
+        agent: {},
         providers: {
           fixture: {
             type: 'openai-compatible',
@@ -313,6 +313,7 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
       const post = await until('run-post', async () =>
         wire().find((row) => row.body?.kind === 'run.start'),
       );
+      expect(post.body?.modelId).toBe(routeId('fixture', 'local'));
       sessionId = decodeURIComponent(post.path.split('/')[3]!);
       return until('three original questions', async () => {
         const cards = (
@@ -429,8 +430,17 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
             if (index >= answered) expect(actual.revision).toBe(card.revision);
           }
           expect((await client.getRun(original!.runId!)).status).toBe('running');
-          expect(modelRequests).toHaveLength(2);
-          expect(modelRequests[1]!.messages.some((item) => askUserReply(item.content))).toBe(false);
+          await until('answer reached the active model', async () =>
+            modelRequests.length >= 2 + answered ? true : undefined,
+          );
+          expect(modelRequests).toHaveLength(2 + answered);
+          for (const [index, request] of modelRequests.slice(1).entries()) {
+            const ids = request.messages.flatMap((item) => {
+              const reply = askUserReply(item.content);
+              return reply ? [reply.interactionId] : [];
+            });
+            expect(ids).toEqual(groupedCards.slice(0, index).map(({ id }) => id));
+          }
           expect((await client.getExecution(original!.executionId!)).status).toBe('succeeded');
           facts.push({ stage, cardIds: groupedCards.map(({ id }) => id), answerPosts: answered });
           return Response.json({ checked: true, cardIds: groupedCards.map(({ id }) => id) });
@@ -444,7 +454,7 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
             );
             return rows.every((row) => row.state === 'answered') ? rows : undefined;
           });
-          expect(modelRequests).toHaveLength(2);
+          expect(modelRequests).toHaveLength(4);
           expect(
             (
               await client.listInteractions(sessionId, { storeId, state: 'pending' })
@@ -531,8 +541,13 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
           });
           expect(titleView.runs).toHaveLength(1);
           expect(titleJobs.every((job) => job.childSessionId === null)).toBe(true);
-          expect(modelRequests).toHaveLength(3);
-          const continuation = modelRequests[2]!.messages;
+          expect(modelRequests).toHaveLength(4);
+          expect(
+            titleView.executions
+              .filter((row) => row.kind === 'model' && row.runId === original!.runId)
+              .map(({ status }) => status),
+          ).toEqual(['succeeded', 'cancelled', 'cancelled', 'succeeded']);
+          const continuation = modelRequests[3]!.messages;
           const result = continuation.find((message) => message.role === 'tool');
           expect(JSON.parse(result!.content)).toEqual({
             status: 'pending',

@@ -36,7 +36,7 @@ export function fixedNativeModel(model: ModelAdapter): ProcessHostConfiguration 
             scope: input.scope,
             ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
             readSet: null,
-            defaultModelId: 'fixed',
+
             models: [
               {
                 id: 'fixed',

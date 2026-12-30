@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
+import { historyReview } from '../../../apps/service/test/fixtures/history-review';
 import {
   automaticSkills,
   childRole,
@@ -118,11 +119,18 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           },
         };
         try {
-          f = await createChildSpawnFixture({ root: join(root, 'case'), mode, model });
+          const reviews = historyReview(true);
+          f = await createChildSpawnFixture({
+            root: join(root, 'case'),
+            mode,
+            model,
+            reviewAssignment: reviews.delegation,
+          });
           await f.client.startRun('s', {
             expectedStoreId: f.expectedStoreId,
             commandId: 'work',
             kind: 'run.start',
+            modelId: f.modelId,
             content: 'Delegate the one read and report its actual result.',
           });
           await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
@@ -130,6 +138,9 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           const child = directory.executions.filter((row) => row.childSessionId);
           expect((await f.store.getCommand('work'))?.status).toBe('applied');
           expect(child).toHaveLength(1);
+          expect(reviews.inputs.map((item) => item.operation)).toEqual(
+            mode === 'auto' ? ['task.spawn'] : [],
+          );
           expect(child[0]!.status).toBe('succeeded');
           const parent = f.bindings.find((binding) => binding.actor === 'root')!;
           const childBinding = f.bindings.find((binding) => binding.actor === 'child')!;

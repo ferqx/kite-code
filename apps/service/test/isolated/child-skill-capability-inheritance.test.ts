@@ -102,7 +102,6 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
   writeFileSync(
     configPath,
     JSON.stringify({
-      agent: { model: 'local:unused' },
       providers: {
         local: {
           type: 'openai-compatible',

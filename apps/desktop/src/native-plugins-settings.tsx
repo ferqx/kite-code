@@ -1060,11 +1060,9 @@ function Marketplaces({
           setNotice(
             app
               ? 'latestVersionBundledWithKite'
-              : detail?.ref === undefined
-                ? 'noUpdateSourcePinnedToInstalled'
-                : detail.ref && /^[a-f0-9]{40}$/i.test(detail.ref)
-                  ? 'pinnedCommitNoUpdatesAvailable'
-                  : 'latestVersionFromThisSource',
+              : detail?.ref && /^[a-f0-9]{40}$/i.test(detail.ref)
+                ? 'pinnedCommitNoUpdatesAvailable'
+                : 'latestVersionFromThisSource',
           );
         else {
           if (action === 'checkUpdate')

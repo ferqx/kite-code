@@ -106,6 +106,15 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
     const matches = executions.get(id);
     return matches?.length === 1 ? matches[0] : undefined;
   };
+  const retryNumber = (row: WorkbenchRow) => {
+    const latest = row.events
+      .filter((event) => event.kind === 'model' && event.attributes.retryAttempt !== undefined)
+      .at(-1);
+    if (latest?.kind !== 'model') return;
+    const { retryAttempt, maxAttempts } = latest.attributes;
+    if (retryAttempt === undefined || (maxAttempts != null && maxAttempts < retryAttempt)) return;
+    return retryAttempt;
+  };
   const retryParents = new Map<string, WorkbenchRow>(),
     retryChildren = new Map<string, number>();
   for (const row of source) {
@@ -121,8 +130,13 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
     const previous = execution(
       key(step.previousExecutionOriginStoreId, step.sessionId, step.previousExecutionId),
     );
+    const attempt = retryNumber(row);
     if (
       previous?.kind !== 'model' ||
+      previous.phase !== 'failed' ||
+      attempt === undefined ||
+      (previous.step?.previousExecutionId ? retryNumber(previous) : 1) !== attempt - 1 ||
+      origin(previous) !== origin(row) ||
       previous.category !== row.category ||
       previous.runKey !== row.runKey ||
       compare(previous, row) >= 0
@@ -335,11 +349,7 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
     }
     const snapshots = members.map(snapshot);
     const attempts = snapshots.filter((row) => row.kind === 'model');
-    const lastRetry = primary.events
-      .filter((event) => event.kind === 'model' && event.attributes.retryAttempt !== undefined)
-      .at(-1);
-    const retryAttempt =
-      lastRetry?.kind === 'model' ? lastRetry.attributes.retryAttempt : undefined;
+    const retryAttempt = retryNumber(primary);
     const attemptsComplete = !models[0]?.step?.previousExecutionId;
     const reconnectCount =
       retryAttempt === undefined

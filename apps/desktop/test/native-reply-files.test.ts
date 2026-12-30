@@ -84,8 +84,6 @@ test('partial pages, ambiguous versions and other origins cannot take over the c
   for (const key of ['storeId', 'sessionId', 'runId']) {
     expect(await replyFiles({ ...scope, [key]: 'other' }, link, { items })).toBe(items);
   }
-  const fork = [first, { ...second, locator: { kind: 'legacy-inherited' as const, key: 'k' } }];
-  expect(await replyFiles(scope, link, { items: fork })).toBe(fork);
   expect(await replyFiles(scope, link + 'x'.repeat(65536), { items })).toBe(items);
   const many = Array.from({ length: 100 }, (_, i) => `[link](file-${i})`).join(' ');
   expect(await replyFiles(scope, link + ' ' + many, { items })).toBe(items);

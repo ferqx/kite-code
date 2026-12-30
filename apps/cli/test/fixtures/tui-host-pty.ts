@@ -65,6 +65,9 @@ const key = async (value: string) => {
 };
 let failure: unknown;
 try {
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixture');
+  await key('\r');
   await wait('New Run', true);
   const owned = JSON.parse(readFileSync(observation, 'utf8')) as {
     pid: number;

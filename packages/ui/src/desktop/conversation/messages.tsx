@@ -12,13 +12,14 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
-import { useConversationActivity } from '../../conversation-activity';
+import { ConversationTimerContext, useConversationReadActive } from '../../conversation-activity';
 import { ChildAgentIcon } from '../ApprovalHeader';
 import {
   ChildAgentIconStrip,
@@ -212,7 +213,8 @@ export function RunningTurnStatus({
   timerUntilMs?: number;
   label?: string;
 }) {
-  const { readActive, timerActive = readActive } = useConversationActivity();
+  const active = useConversationReadActive();
+  const timerActive = useContext(ConversationTimerContext) ?? active;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!timerActive || startedAtMs === undefined || !Number.isFinite(startedAtMs)) return;

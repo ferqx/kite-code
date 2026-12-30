@@ -330,7 +330,7 @@ S01 不能仅凭文字“听起来模糊”假定 unresolved：普通首输入�
 | 证据键 | 精确原报告/入口 | 结论与资格边界 |
 | --- | --- | --- |
 | E19/主 ID | ledger 的该主行 `reportPaths`；核心原名 `kite-live-final-<group>-<case>-20261019-01.json`；六工具为 `kite-live-model-tools-all-20261019-03.json` | 保原冻结 1c5c136… 及上文 23 变体/工具证据；S01–03 只映射手册，绝不补入 80 项 |
-| EI/变体 | `kite-live-frozen2-inputs-<变体>-r{1,2,3}-20261020.json`；[输入模块](collaboration-inputs.live.ts) | I04、I04-result-first、I07、I08-queued、I08-running、I09-clarified、I09-dual-clarified、I10，共 8×3 份；真实资料/模型首事件可暂缓，模型提案/参数/结果原样通过 |
+| EI/变体 | `kite-live-frozen2-inputs-<变体>-r{1,2,3}-20261020.json`；已退役输入模块 | I04、I04-result-first、I07、I08-queued、I08-running、I09-clarified、I09-dual-clarified、I10，共 8×3 份；真实资料/模型首事件可暂缓，模型提案/参数/结果原样通过 |
 | EA | `kite-live-frozen2-approval-P04-<变体>-r{1,2,3}-20261020.json`；[审批竞争模块](collaboration-approval-races.live.ts) | 变体恰为 cancel-first、dispatch-first、parent-cancel-first、parent-dispatch-first、root-cancel-first、root-dispatch-first；child Execution/父 Run/root Session 正式停止，原默认策略。dispatch-first 必须先有真实物理写入，不能用“批准已保存”替代 |
 | EN | `kite-live-native-window-20261020-{10,11,12}.json`；[Native 模块](collaboration-native-window.live.ts) | 普通真实 Native 窗口与真实 Provider 透明代理，准确键入/点击、原 Store/效果；关闭普通客户端后同 Store 冷客户端。无客户端测试诊断入口；不授冷后端、全 Store 零写或其他平台资格 |
 | ET | `kite-live-tui-window-20261020-{14,15,16}.json`；[PTY 模块](collaboration-tui-window.live.ts) | 正式原生连接、普通源码 TUI、80×24 PTY；trust、模式、业务、Ctrl+B、一次允许与另一卡 Esc 均正常键入。新 PTY 原输入历史可读、零 Model/Store mutation，正常退出；预置命名 Session，不授标题/安装版/其他平台资格 |

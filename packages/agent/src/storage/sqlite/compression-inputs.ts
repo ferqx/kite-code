@@ -3,7 +3,7 @@ import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import { verifyFirstActivation } from './child-first-activation';
 import { messageOriginRow } from './context-lineage';
-import { type HumanInputPage, humanInputDisplay } from './human-input-display';
+import type { InputProofPage } from './input-proof-page';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -240,8 +240,8 @@ export function originalCompressionInput(
   db: SqliteOperations,
   selected: Row,
   subjectId: string,
-  rootPage?: HumanInputPage,
-): { duplicateOfMessageId?: string } | null {
+  rootPage?: InputProofPage,
+): Record<string, never> | null {
   if (selected.role !== 'user' || selected.status !== 'complete') return null;
   try {
     const row = selected.fork_source_message_id
@@ -297,14 +297,7 @@ export function originalCompressionInput(
       !same(body.files, request.files)
     )
       return null;
-    const legacy = humanInputDisplay(db, selected, object(selected.source_json), page);
-    if (legacy)
-      return legacy.duplicateOfMessageId
-        ? { duplicateOfMessageId: legacy.duplicateOfMessageId }
-        : {};
-    // Historical interpretation commands need their original proof, not a
-    // fallback to the modern direct-admission protocol.
-    if (command.target_command_id !== null) return null;
+    if (command.target_command_id !== null) throw new AgentError('input_processing_removed');
     const runOrigin =
       run.origin_command_id === command.id
         ? command

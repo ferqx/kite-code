@@ -643,9 +643,16 @@ export async function projectContextEstimate(
         input.signal?.throwIfAborted();
         return undefined;
       }));
+    // A retained tool batch may still point at a model from before the latest
+    // summary. Its measured input only applies within the same window.
+    const compressionId = before.compression?.id;
     if (
       prior &&
       previous &&
+      (!compressionId ||
+        previous.request.messages.some(
+          (message) => message.role === 'user' && message.sourceIds?.includes(compressionId),
+        )) &&
       prior.runId === run.id &&
       prior.modelDispatched === true &&
       prior.rootWorkCommandId === run.rootWorkCommandId &&
@@ -659,10 +666,6 @@ export async function projectContextEstimate(
     if (['planned', 'dispatching', 'running'].includes(execution.status)) request = saved.request;
   }
   if (rebuiltAfterCompression) baseline = undefined;
-  const lastActualInput =
-    (live || (terminalReceipt && !seed && !settling)) && baseline
-      ? { executionId: baseline.executionId, inputTokens: baseline.inputTokens }
-      : undefined;
   const estimate = await projectContextObservationAsync(
     {
       request,
@@ -687,6 +690,11 @@ export async function projectContextEstimate(
   );
   if (!estimate) throw new AgentError('context_estimate_unavailable', undefined, true);
   let { projection, breakdown } = estimate;
+  const lastActualInput =
+    baseline &&
+    (live || (terminalReceipt && !seed && !settling && projection.source === 'local_estimate'))
+      ? { executionId: baseline.executionId, inputTokens: baseline.inputTokens }
+      : undefined;
   // A rebuilt live forecast can collapse/reorder runtime notices or retire
   // image history. A local estimate of that different request is not an
   // authoritative occupancy or dispatch budget. Present the exact last

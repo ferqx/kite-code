@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, closeSync, fsyncSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openMcpComposer } from './tui-mcp-startup';
 import { ptyDeadline, spawnTuiPTY, type TuiPTY, terminateTuiTree } from './tui-pty';
 
 const input = JSON.parse(process.argv[2]!) as {
@@ -73,7 +74,7 @@ const start = async () => {
   } finally {
     closeSync(fd);
   }
-  await wait('New Run >');
+  await openMcpComposer(current, key);
 };
 const waitSeed = async (executionId: string) => {
   const end = Date.now() + 10000;

@@ -1,4 +1,5 @@
 import type { Execution } from '@kite-ai/client';
+import { modelRetryLink } from '../model-retry';
 
 /** A displayed retry joins its real failed predecessor; text alone never creates an attempt. */
 export function observedModelRetry(
@@ -9,26 +10,7 @@ export function observedModelRetry(
   if (execution?.kind !== 'model' || !retry) return undefined;
   const predecessors = executions.filter((item) => item.id === retry.previousExecutionId);
   const previous = predecessors.length === 1 ? predecessors[0] : undefined;
-  if (
-    previous?.kind !== 'model' ||
-    previous.status !== 'failed' ||
-    previous.id === execution.id ||
-    !execution.originStoreId ||
-    !execution.rootWorkCommandId ||
-    execution.rootWorkSeq === undefined ||
-    previous.originStoreId !== execution.originStoreId ||
-    previous.sessionId !== execution.sessionId ||
-    previous.runId !== execution.runId ||
-    previous.rootWorkCommandId !== execution.rootWorkCommandId ||
-    previous.rootWorkSeq !== execution.rootWorkSeq ||
-    !previous.result ||
-    typeof previous.result !== 'object' ||
-    Array.isArray(previous.result) ||
-    previous.result.code !== `MODEL_ATTEMPT_RETRYABLE_FAILURE:${retry.reason}` ||
-    (previous.modelRetry?.attempt ?? 1) !== retry.attempt - 1
-  )
-    return undefined;
-  return retry;
+  return modelRetryLink(execution, previous) ? retry : undefined;
 }
 
 /** Hot presentation state for one exact Model execution. It never authorizes work. */

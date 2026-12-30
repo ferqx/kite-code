@@ -499,6 +499,39 @@ for (const mode of [
           { id: ready.executionId, status: 'succeeded', authorization: { dispatched: true } },
         ]);
       }
+      if (mode === 'retry_failed' || mode === 'retry_lineage' || mode === 'running_model') {
+        const replacement = after.filter((execution) => execution.kind === 'model').at(-1)!;
+        const retry = (replacement.decisionSource as { retry: unknown }).retry;
+        expect(retry).toEqual({
+          previousExecutionId: ready.executionId,
+          attempt: mode === 'retry_lineage' ? 5 : 2,
+          maxAttempts: null,
+          ...(mode === 'retry_failed' ? { reason: 'provider_unavailable' } : {}),
+        });
+        const scope = { storeId: ready.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+        const snapshot = await store.openTrajectory(scope);
+        const page = await store.readTrajectoryEvents({
+          ...scope,
+          upperCursor: snapshot.upperCursor,
+          afterCursor: '0',
+          limit: 200,
+        });
+        const facts = page.events.filter(
+          (event) => event.kind === 'model' && event.executionId === replacement.id,
+        );
+        expect(facts.length).toBeGreaterThan(0);
+        for (const event of facts) {
+          expect(event.attributes).toMatchObject({
+            previousExecutionId: ready.executionId,
+            previousExecutionOriginStoreId: ready.expectedStoreId,
+            retryAttempt: mode === 'retry_lineage' ? 5 : 2,
+            maxAttempts: null,
+          });
+          if (mode === 'retry_failed')
+            expect(event.attributes).toHaveProperty('retryReason', 'provider_unavailable');
+          else expect(event.attributes).not.toHaveProperty('retryReason');
+        }
+      }
       if (mode === 'retry_lineage') {
         expect(
           after.find((execution) => execution.id === ready.executionId)!.decisionSource,
@@ -609,7 +642,7 @@ for (const mode of [
   'prior_refresh_legacy',
   'prior_preserve_legacy',
 ] as const)
-  test(`genuine SIGKILL reconstructs trusted Tool failure streak at ${mode}`, async () => {
+  test(`genuine SIGKILL checks checkpoint eligibility at ${mode}`, async () => {
     const { streakBinding } = await import('./run-resume-streak-fixture');
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-streak-resume-')));
     const child = Bun.spawn(
@@ -690,6 +723,27 @@ for (const mode of [
         .split('\n')
         .filter((line) => line.startsWith('effect:'));
       expect(oldEffects).toHaveLength(mode.includes('preserve') ? 4 : 0);
+      if (mode.endsWith('_legacy')) {
+        const error = await runtime
+          .resumeRun({
+            ...ready,
+            sessionId: 's',
+            commandId: 'resume',
+            subjectId: 'owner',
+          })
+          .then(
+            () => null,
+            (error) => error,
+          );
+        expect(error?.code).toBe('run_continuation_invalid');
+        expect(await store.getCommand('resume')).toBeNull();
+        expect(
+          readFileSync(join(directory, 'ledger'), 'utf8')
+            .split('\n')
+            .filter((line) => line.startsWith('effect:')),
+        ).toEqual(oldEffects);
+        return;
+      }
       const receipt = await runtime.resumeRun({
         ...ready,
         sessionId: 's',

@@ -50,7 +50,8 @@ export async function verifyLoopbackReads(
   await checkRead(read, { method: 'resources/list' }, [
     { uri: resourceUri, name: 'note', mimeType: 'text/plain' },
   ]);
-  await checkRead(read, { method: 'resources/read', uri: resourceUri }, { contents: [resource] });
+  const resourceResult = { contents: [resource], ttlMs: 0, cacheScope: 'private' };
+  await checkRead(read, { method: 'resources/read', uri: resourceUri }, resourceResult);
   await checkRead(read, { method: 'prompts/list' }, [
     { name: promptName, arguments: [{ name: 'name', required: true }] },
   ]);
@@ -58,6 +59,8 @@ export async function verifyLoopbackReads(
     read,
     { method: 'prompts/get', name: promptName, arguments: promptArguments },
     {
+      ttlMs: 0,
+      cacheScope: 'private',
       messages: [{ role: 'user', content: { type: 'text', text: 'alpha:hello Kite' } }],
     },
   );
@@ -81,7 +84,7 @@ export async function verifyLoopbackReads(
     await reopened.snapshotTools();
     assert.deepEqual(
       wire.slice(reconnectStart).map((rpc) => rpc.method),
-      ['initialize', 'notifications/initialized', 'tools/list'],
+      ['server/discover', 'tools/list'],
     );
     const nextGeneration = adapter.getCatalogue().generation;
     assert(nextGeneration > generation);
@@ -89,9 +92,7 @@ export async function verifyLoopbackReads(
     await checkRead(
       reopened.captureRead(nextGeneration),
       { method: 'resources/read', uri: resourceUri },
-      {
-        contents: [resource],
-      },
+      resourceResult,
     );
     return {
       resourceUri,

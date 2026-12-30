@@ -121,16 +121,6 @@ export function webSearchSchemas<I extends z.ZodType, R extends z.ZodType>(id: I
           label: z.string().min(1).max(120).optional(),
         })
         .optional(),
-      eligibleConnections: z
-        .array(
-          z.strictObject({
-            providerAlias: providerId,
-            name: z.string().min(1).max(120),
-            adapter: z.enum(['deepseek-search', 'perplexity-search', 'openai-search']),
-          }),
-        )
-        .max(128)
-        .optional(),
       errors: z.array(z.string().regex(/^[a-z0-9_]{1,128}$/)),
     }),
     WebSearchSettingsRequest: z.strictObject({

@@ -64,7 +64,6 @@ async function scenario(kind: string) {
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
   const configuration: Record<string, unknown> = {
-    agent: { model: 'local:fixture' },
     providers: {
       local: {
         type: 'openai-compatible',

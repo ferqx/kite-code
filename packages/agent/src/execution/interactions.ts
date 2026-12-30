@@ -232,6 +232,35 @@ export class InteractionGate {
     }
   }
 
+  async refreshPolicy(
+    scope: InteractionScope,
+    previous: PermissionDecision,
+    current: PermissionDecision,
+  ) {
+    if (
+      previous.revision === current.revision ||
+      !modeControlsChanged(previous.controlReads, current.controlReads)
+    )
+      return false;
+    if (!previous.actionRisk && !previous.shellRisk) return true;
+    scope.signal.throwIfAborted();
+    await this.store.invalidateAuthorizationCheck({
+      expectedStoreId: scope.expectedStoreId,
+      owner: scope.owner,
+      executionId: scope.executionId,
+      previousPolicyRevision: previous.revision,
+      policyRevision: current.revision,
+      reviewControlReads: previous.controlReads,
+      controlReads: current.controlReads,
+    });
+    // A superseded automatic review cannot become a request for human approval.
+    if (current.approval && !current.actionRisk && !current.shellRisk) {
+      const refuse = previous.actionRisk ? actionRefusal : shellRefusal;
+      throw publicDenial(refuse('shell_review_target_changed'), true);
+    }
+    return true;
+  }
+
   /** Durable changes trigger fresh reads; a wake never supplies authorization. */
   async policyChanged(
     scope: InteractionScope,
@@ -256,7 +285,7 @@ export class InteractionGate {
       await scope.checkFreshness?.();
       const current = await this.currentDecision(request);
       if (current.revision !== decision.revision) {
-        if (modeControlsChanged(decision.controlReads, current.controlReads))
+        if (await this.refreshPolicy(scope, decision, current))
           throw new AuthorizationRefreshRequired();
         throw new AgentError('permission_control_changed');
       }
@@ -566,6 +595,11 @@ export class InteractionGate {
     let decision = await this.currentDecision(request);
     scope.onAdmissionPhase?.('policyReturned');
     scope.signal.throwIfAborted();
+    if (
+      (scope.previousPolicy?.actionRisk || scope.previousPolicy?.shellRisk) &&
+      (await this.refreshPolicy(scope, scope.previousPolicy, decision))
+    )
+      throw new AuthorizationRefreshRequired();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
     if (scope.readAdmission?.read) {
@@ -655,6 +689,8 @@ export class InteractionGate {
           );
         }
         const fresh = await this.currentDecision(request);
+        if (await this.refreshPolicy(scope, decision, fresh))
+          throw new AuthorizationRefreshRequired();
         if (
           fresh.revision !== decision.revision ||
           (decision.actionRisk
@@ -666,6 +702,12 @@ export class InteractionGate {
           return { ...fresh, allowed: true, actionReviewBinding: result.binding };
         return { ...fresh, allowed: true, shellReviewBinding: result.binding };
       } catch (error) {
+        if (
+          error instanceof AgentError &&
+          error.code === 'permission_control_changed' &&
+          (await this.refreshPolicy(scope, decision, await this.currentDecision(request)))
+        )
+          throw new AuthorizationRefreshRequired();
         if (error instanceof AgentError && error.code === 'shell_review_target_changed')
           throw publicDenial(refuse('shell_review_target_changed'), true);
         throw error;

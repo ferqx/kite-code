@@ -1,14 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { renameSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  createFixedModel,
-  ModelAttemptError,
-  type ModelEvent,
-  type ModelRequest,
-} from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -50,10 +45,6 @@ async function fixture(
   const profile = { dataRoot: root, profile: 'test' };
   const script = join(root, 'script.sh');
   if (options.replaceScriptAt) writeFileSync(script, '#!/bin/sh\nprintf before\n');
-  const replaceScript = () => {
-    writeFileSync(`${script}.new`, '#!/bin/sh\nprintf after\n');
-    renameSync(`${script}.new`, script);
-  };
   const nativeReview = options.replaceScriptAt
     ? createShellRiskPreparer({
         workspaceRoot: root,
@@ -83,10 +74,7 @@ async function fixture(
     revision = 0;
   const requests: ModelRequest[] = [];
   const reviewedExecutions: boolean[] = [];
-  let releaseReview!: () => void;
-  const reviewGate = new Promise<void>((resolve) => {
-    releaseReview = resolve;
-  });
+
   let releasePreparation!: () => void;
   const preparationGate = new Promise<void>((resolve) => {
     releasePreparation = resolve;
@@ -127,14 +115,16 @@ async function fixture(
         ? { autoReview: 'check' as const, reviewBehavior: fixtureReviewBinding(behaviors, request) }
         : {}),
     }),
-    readCheckContext: () => {
-      contexts++;
-      return {
-        reviewInput: 'task_authorization',
-        task: 'PRIVATE-TASK',
-        plan: 'PRIVATE-PLAN',
-        rejectionReasons: [],
-      };
+    ...{
+      readCheckContext: () => {
+        contexts++;
+        return {
+          reviewInput: 'task_authorization',
+          task: 'PRIVATE-TASK',
+          plan: 'PRIVATE-PLAN',
+          rejectionReasons: [],
+        };
+      },
     },
   });
   const prepareRiskReview = async () => {
@@ -188,64 +178,6 @@ async function fixture(
     model,
     modelId: 'fixed',
     permissions: policy,
-    authorizationCheck: {
-      id: 'risk',
-      version: 'fixture-risk',
-      modelId: 'reviewer',
-      timeoutMs:
-        options.reviewBudgetMs ?? (options.hangPreparation || options.delayedEnsure ? 30 : 5000),
-      model: {
-        async *stream(input, { signal }) {
-          requests.push(structuredClone(input));
-          if (requests.length <= (options.disconnects ?? 0)) {
-            if (options.changeDuringReview) revision++;
-            if (options.replaceScriptAt === 'retry') replaceScript();
-            throw new ModelAttemptError('connection_failed', 'connection_interrupted');
-          }
-          if (options.hangReview)
-            await Promise.race([
-              reviewGate,
-              new Promise<void>((resolve) => {
-                if (signal.aborted) resolve();
-                else signal.addEventListener('abort', () => resolve(), { once: true });
-              }),
-            ]);
-          const user = input.messages.find((message) => message.role === 'user')!.content;
-          const payload = JSON.parse(user);
-          expect(payload.purpose).toBe('shell_risk');
-          expect(payload.operation).toMatchObject({ kind: 'tool', definitionId: 'fixture.effect' });
-          expect(payload.material.command).toBe(nativeReview ? './script.sh' : command);
-          expect(user).not.toContain('PRIVATE-TASK');
-          expect(user).not.toContain('PRIVATE-PLAN');
-          if (options.shellPolicy) {
-            expect(payload.authorizationContext.availability).toBe('available');
-            expect(payload.authorizationContext.taskInputs).toContainEqual(
-              expect.objectContaining({ commandId: 'work', source: 'user', content: task }),
-            );
-          } else {
-            expect(user).not.toContain('BUSINESS-SECRET');
-            expect(payload.authorizationContext).toBeUndefined();
-          }
-          expect(payload.decisionContext).toBeUndefined();
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify(
-              options.invalid
-                ? { decision: 'approve_once', reason: 'Wrong output contract.' }
-                : {
-                    risk: options.risk ?? 'ordinary',
-                    authorization: options.verifiedUpload ? 'high' : 'medium',
-                    scopeMatch:
-                      options.risk === 'high' && !options.verifiedUpload ? 'uncertain' : 'matched',
-                    reason: 'Exact bounded fixture effect.',
-                  },
-            ),
-          };
-          if (options.replaceScriptAt === 'complete') replaceScript();
-          yield finish;
-        },
-      },
-    },
     extensions,
     toolBehaviors: behaviors,
   });
@@ -284,7 +216,7 @@ async function fixture(
     },
     async close() {
       releasePreparation();
-      releaseReview();
+
       await runtime.close();
       await store.close();
       removeTemporaryDirectory(root);

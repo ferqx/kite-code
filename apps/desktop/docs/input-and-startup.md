@@ -10,7 +10,7 @@
 
 [主发送](../src/desktop/use-conversation-input.tsx)和[Main 核验](../electron/caller/submission.ts)从同一结构组装用户正文与引用。来源、范围和摘录按白名单编码，评论只出现一次。旧选区的正文仍为正文。只有明确直发时才把该处输入作为评论。内部摘要与资源映射保留在草稿证明和文件核验中。已创建会话的首发重试保留原创建与权限核验，沿用同一份结构化草稿和引用资源准备逻辑。PDF 区域图先于普通图片，网页截图排在最后。空正文有引用时可以发送，特殊斜杠命令不吞掉引用。
 
-旧开发主进程在解码时拒绝当前版本已验证的引用时，若全部引用为消息摘录，且无输出文件或网页注释，使用同一修订把完整用户输入和摘录保存为发送文本。此兼容路径保留原文，重开后没有结构化标签。不重试提交，不对文件来源降级。
+结构化引用保存失败时保留原草稿和引用。草稿写入使用同一结构，拒绝后不改写为纯文本。
 
 恢复会话时先建立本次连接的草稿所有者，侧栏目录随后到达时沿用同一 Store 的所有者。自动保存回执不明时，[后续自动保存](../src/desktop/use-first-submission.tsx)先读回同一草稿，只在原修订未变时重试写入，或在下一修订与原尝试的[完整内容](../src/note-draft-revision.ts)一致时复用。已受理清空仍需原有消费证明。每次保存按写入开始时的命令核对原修订的清空记录。并发提交的下一条消息保留自己的回执，退出时仍需确认最新草稿已保存。普通消息携带点击时的完整草稿，Main 核对实际文本、图片顺序及文件来源。只有匹配已保存内容时才关联消费证明。保存冲突或延迟不影响显式发送，命令回执未确认时仍禁止重放。独立工作树启动保留原有持久交接记录。[保存失败与回执回归](../test/isolated/native-read-ownership-dom/observation.cases.tsx)和 [macOS Electron 实窗](../test/isolated/native-reference-send.test.ts)覆盖空评论引用、切换和冷启动。
 
@@ -87,7 +87,7 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 提示词输入使用UI的原生多行[PromptEditor](../../../packages/ui/src/desktop/PromptEditor.tsx)，只编辑原始Markdown字符串，不预览或标准化源文。首次发送、已有会话投递占位、已保存用户消息和Agent正文复用[MessageContent](../../../packages/ui/src/desktop/MessageContent.tsx)，[PromptMarkdown](../../../packages/ui/src/desktop/PromptMarkdown.tsx)仅增加用户正文的高度与展开控制，内部复用同一renderer；表格对齐、CJK强调、公式、提示块、脚注和图表沿共同语义与Native内容主题。输入法、选区、撤销及scope隔离见[UI owner](../../../packages/ui/README.md#markdown-提示词编辑)与[纯文本输入决定](../../../.agents/notes/implemented/bug-fix/2026-11-07-plain-prompt-markdown-messages.md)。[Native展示](../src/native.tsx)让普通inline用户正文在占位与历史之间保持同一组件位置；[正文reader](../src/native-model-output-message.tsx)保留完整读取、复制与文件打开准入。Agent正文HTTP(S)链接由宿主显式拦截，在右侧现有浏览器标签打开，仍经Main地址、当前会话与页面控制权校验，不交系统浏览器；阅读暂停时不导航。文件路径由messageFile.open沿原message/run/workspace、保护根、实际路径和文件身份核验；代码沿原编辑器，其余返回绑定scope的只读随机handle，经独立NativeLocalFilePreview进入右侧。该handle不是OutputFileTarget、不产生交付记录，不授予另存或原文件写入权限；本地PDF可沿现有读取授权提交可信标注请求，其他类型保持只读；同一标签切换仅关闭原生view，显式关闭释放handle，满标签时释放未展示handle，scope变化由Main释放。活跃只读检查失败时关闭view并提示重新打开，不自动重试读取。草稿链接只是文本。正文首末及引用／列表／单元格边缘不叠加外边距，末尾一级／二级标题不显示分隔线和其留白，有后续内容时保留原排版。普通用户正文默认约360px上限，矮窗口收敛至约半屏；超出时折叠正文只显示完整的文字行，可通过正文下方独立一行的“展开”按钮阅读全文并再次收起。附件、发送失败／未知提示及全文复制不被裁切，手动展开随同一节点跨接管／缓存保留，冷重开默认收起；具体生命周期沿UI owner。
 
 2026-11-07补修输入区闪烁，仍基于`556398400`加当前工作树、Windows x64／Bun1.4.4／Chrome156.0.8078.80：发送等待原本使原生textarea disabled、透明度降到0.55并丢焦，首发历史接管又因启用`synchronizePresentation`重建准备身份而隐藏footer一帧。Composer现只阻止重复提交，loading期间输入保持可编辑；SessionPage记住未启用屏障时已显示的准确scope，保存记录接管不重新隐藏，同scope资格不跨会话沿用。首发等待中的新编辑即时绑定原创建意图的目标Session，受理只消费原草稿；可见Session接管后才清理准备页副本，回执丢失也不覆盖新编辑或显式清空。[输入回归](../../../packages/ui/test/isolated/prompt-editor.test.tsx)、[页面回归](../../../packages/ui/test/isolated/desktop-session-page-render.test.tsx)及[Native新对话回归](../test/isolated/native-new-conversation-dom.test.tsx)按准确`./`路径逐文件`bun test --parallel=1 --max-concurrency=1`，共143项／2614断言通过，保留不同scope加载、页壳重用、未知恢复及附件断言；其余未变Markdown、复制、滚动和transcript结论沿前述证据。生产浏览器夹具补核深浅×1280／800px的新旧会话loading中编辑、重复Enter／form零重发、受理后新草稿保留、随后连续发送，以及逐帧原生节点、透明度、焦点、边框和光圈稳定；原四组Markdown、折叠、历史和冷重开同跑。UI／Desktop类型、UI Desktop构建、格式、边界、测试归属及文档检查通过；仍仅为浏览器生产renderer与隔离桥，不扩展Electron安装、真实Service／Provider或其他平台资格。本机原始证据已缺失。
-[transcript](../src/native-transcript.ts)以已保存用户消息的`humanInput.publicCommandId`或`originCommandId`提供稳定`presentationKey`；旧记录仅有sourceIds时，[Native](../src/native.tsx)只在当前Store／Session的原Run确认该来源后使用其原commandId。继承记录不能借用当前投递身份；相同正文不会用于关联，独立两次输入保留两条。稳定标识只负责展示，不替代物理消息ID、业务回执或操作权限。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx)核Markdown与附件在延迟选择／历史交接过程中的原节点；[transcript回归](../test/isolated/native-transcript-dom.test.tsx)核当前输入、已保存消息、选区、两条同文与冷挂载。
+[transcript](../src/native-transcript.ts)以已保存用户消息的`originCommandId`提供稳定`presentationKey`。继承记录不能借用当前投递身份；相同正文不会用于关联，独立两次输入保留两条。稳定标识只负责展示，不替代物理消息ID、业务回执或操作权限。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx)核Markdown与附件在延迟选择／历史交接过程中的原节点；[transcript回归](../test/isolated/native-transcript-dom.test.tsx)核当前输入、已保存消息、选区、两条同文与冷挂载。
 
 已有会话按发送时的输入快照，在同一次 Renderer 更新中插入发送占位并隐藏该次提交的正文、引用标记和附件。主进程先发布的待确认日志不能把仍在等待本次提交回执的界面切到未知状态，原会话草稿仍由受理回执按原快照核销。失败或结果未知时恢复原文，期间编辑过的草稿按快照身份保留。[发送浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)的 `--sending-only` 在 Windows／Chrome 158 的深浅主题和 1280／800px 窗口核对了首帧清空、输入焦点、历史先于回执、失败恢复、发送期间继续编辑及冷重开。结果覆盖生产 Renderer 和隔离测试桥。
 
@@ -247,9 +247,9 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 [排队引导](../electron/native-input-queue.ts)允许在同一视图刷新时用保留快照核对队列来源，不用它准许写入。[Native Main](../electron/native-caller.ts)在提交前等待有界的新快照，重新核对原 Store、账号、会话、项目和读取代次；切换会话或权限读回未就绪时不发送、不消费原队列项。Service 仍核原轮次和队列项。
 
-旧处理／业务双记录继续通过 [呈现投影](../src/native-presentation.ts)消费准确 `Message.humanInput` 证明，只有本次读取含同 Session／原输入／公开提交身份的替代 Message 才合并副本。业务对象在原输入位置呈现，保原 ID/seq/Run/正文/附件；不改 SQL 顺序、不删除原历史、不按正文去重，Fork 只映射本分支已封存的替代行。证明来源归 [输入 owner](../../../packages/agent/src/storage/sqlite/inputs/README.md)。
+旧处理／业务双记录不支持读取。当前输入以单条持久消息和原提交身份接管本地占位，沿保存顺序展示。
 
-[普通页面回归](../test/isolated/native-new-conversation-dom.test.tsx)覆盖旧历史、缺少替代行和重复提交相同正文。[普通 Electron 回归](../test/isolated/native-human-input-electron.test.ts)使用真实 Main、Service、SQLite 和受控业务模型，关闭产品调试入口。回复正文可先于轮次结束出现，等最终回复与时间就绪后再核对消息身份、正文和记录时间。正常退出后冷重开保持原顺序和身份，零新提交。再次发送同文产生独立的一对输入和回复。SQL 不生成 raw、decision 或 processing 记录，新请求无分类调用。
+[普通页面回归](../test/isolated/native-new-conversation-dom.test.tsx)覆盖历史重开、继承来源和重复提交相同正文。[普通 Electron 回归](../test/isolated/native-human-input-electron.test.ts)使用真实 Main、Service、SQLite 和受控业务模型，关闭产品调试入口。回复正文可先于轮次结束出现，等最终回复与时间就绪后再核对消息身份、正文和记录时间。正常退出后冷重开保持原顺序和身份，零新提交。再次发送同文产生独立的一对输入和回复。SQL 不生成 raw、decision 或 processing 记录，新请求无分类调用。
 
 2026-10-25，新对话准备闪烁修复：Windows x64／Bun1.4.3，原[新对话DOM回归](../test/isolated/native-new-conversation-dom.test.tsx)82项／1666断言、Desktop类型检查与定向Biome通过，新增暂停读取期间的目标展示、同项目控件节点保持、失败禁发及重试恢复断言。实际NativeDesktop／共享CSS在隔离浏览器中逐步观察重复点击→读取暂停→完成、其他空间→全局默认空间→迟到读取返回；目标高亮与项目名直接更新，重复点击期间分支节点保留，选择器不变淡，草稿保持，原请求不覆盖后选空间，页面无错误。该夹具使用模拟NativeBridge，覆盖此前仅共享SessionPage夹具遗漏的宿主异步准备过程，不替代完整安装版Electron或真实IPC验收。
 
@@ -280,6 +280,8 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 普通客户端的[异常提示](../../../packages/ui/src/desktop/TurnFailure.tsx)使用公共 Alert，以中性信息图标、圆角细边框和灰色正文显示详细原因与检查建议。主会话与子详情使用原 Run 原因和当前阅读窗口呈现临时说明。[轮次投影](../src/native-transcript.ts)用 `failure.readingOnly` 标记只属于当次阅读的说明。[本地展示缓存](../src/native-transcript-display.ts)和[共享页面缓存](../../../packages/ui/src/desktop/session-page/shared.tsx)在恢复前排除这类提示，保留原终态、用时、工具回执及已保存的连接终态原因。暂时性模型故障期间保留原轮次「进行中」和侧栏活动指示，期间省略活动计时。同轮的重连请求共用一条带 Wi-Fi 图标的工具消息。收到输出后恢复普通计时，停止与结算沿原 Run 状态。已知上下文读取失败或请求体超限沿用准确说明，缺少分类时明确记录不足。原输入拒绝尚无 Run 时继续保留未启动事实。普通历史只显示可读说明，原失败码及恢复诊断限于隔离诊断制品，重发仍由用户操作。
 
 [模型重试历史读取](../electron/model-retry-history.ts)在执行 View 达到 200 条窗口时，用现有轨迹按固定上界分页定位原模型重试，再读取同 Store、会话和轮次的原执行回执。Main 按窗口选择和历史代际取消旧读取。回读保留每次派发的执行事实，网络重连在展示时按轮次合并。历史空回复及旧轮次的实际失败仍独立呈现。历史读取沿既有只读协议和可见范围。[回归](../test/isolated/native-transcript-dom.test.tsx)核对实时与历史执行窗口接管、诊断读取、原轮次顺序和零额外派发。
+
+宿主中断没有提供商失败原因。Main 可从原会话轨迹读取这次接续的前驱和次数，结合执行回执交给[共享展示规则](../../../packages/ui/src/model-retry.ts)。同轮独立的进度汇报、带有工具的消息、复制的历史和缺少前驱的片段不因后文出现而消失。
 
 2026-12-07，Windows x64／Bun 1.4.4。真实配套 Service、SQLite 和受控模型端点中，首次请求加五次重连共发出六个请求。以 200 条近期执行模拟原链退出 View，新 Main 读回原重连行与可展开原因，过渡期间未出现通用失败副本，模型请求数仍为六。桌面及共享 UI 整文件 137 项和隔离浏览器 7 项通过，浏览器覆盖压缩回执、草稿交接、旧消息节点和权限切换。本轮验证范围是源码、配套 Service 与隔离浏览器，Windows 安装制品未重验。
 
@@ -440,6 +442,8 @@ Main／preload及其IPC投影变更，包括被 Main 导入打包的 `src` 共�
 2026-10-30，macOS arm64／Bun1.4.2，`3c45bbb0c`加当前浏览器工作树：`bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts tests/isolated/unified-agent/development-desktop-reload.test.ts`完整两文件48项通过、3项Windows平台跳过、547断言，Desktop类型、根`tsc --noEmit`与定向Biome通过。新增用例先复现settled失败永久占位，再核实际保存队列→认证TCP→reload响应的明确失败、下一新保存和停止零重发，以及原cleanup unknown、quitting和SIGTERM等待准确Service资源。这些是原Main模块的受控端口、构建与loopback证据，没有启动真实客户端或模型，不能补造此前退出unknown的正常回执。
 
 开发 Main 在页面加载后沿原 `openCaller` 完成 Service 握手、Client 连接和私有数据准入，才在准确父连接报告 `desktop.ready`；初次失败携有限错误码报告 `desktop.failed`。连接建立本身不报告就绪；父宿主最长等待45秒，失败以非零结束并等待所属 Electron 退出后清理目录，不把加载失败窗口当成成功。正常候选的启动错误／重试展示及控制边界保持。
+
+[开发启动器](../../../scripts/development/unified-desktop.ts)收到 SIGINT、SIGTERM、POSIX SIGHUP、监听失败或父控制流结束时，停止接收变更并关闭本次控制连接。停止请求只生效一次，握手未完成也计时。Main 保留原有 4 秒资源收尾预算。启动器在独立事件循环等待 5 秒，超时仅通过本次启动保存的子进程句柄终止该 Electron。清理会等待 Electron 实际退出、控制通道、Vite、源码监听及重载队列全部结束，清理失败时保留临时目录。没有按进程名扫描或删除锁文件的步骤。启动器被强杀时，Main 依靠原有父连接断开收尾，无法由已退出的启动器执行超时处理。
 
 Vite 使用 middleware 模式，HTTP 与 HMR WebSocket 共用宿主拥有的 loopback 端口；其默认 SIGTERM／stdin EOF 退出处理不再接管整个开发进程。宿主信号处理器保留到 Vite、父通道与所属 Electron 收尾完成并清理私有应用目录，防止 Vite 直接退出而跳过清理。
 

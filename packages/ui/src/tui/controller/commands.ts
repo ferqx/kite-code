@@ -110,11 +110,8 @@ export async function routeCommand(this: TuiController, text: string) {
   }
   if (command.kind === 'background') {
     consumeCommand();
-    if (!this.port.executions) {
-      this.publish({ error: 'tui_execution_reader_unavailable' });
-      return;
-    }
-    this.publish({ panel: 'executions' });
+    this.openExecutions(command.id);
+    if (!this.port.executions) return;
     if (command.action === 'stop') await this.stopJob(command.id!);
     else if (command.action === 'output') await this.readExecution(command.id!, false);
     else if (command.action === 'child') await this.readExecution(command.id!, true);
@@ -315,7 +312,7 @@ export async function routeCommand(this: TuiController, text: string) {
     return;
   }
   if (
-    (command.kind === 'compact' || command.kind === 'compact_reset') &&
+    (command.kind === 'new' || command.kind === 'compact' || command.kind === 'compact_reset') &&
     management &&
     snapshot &&
     this.value.snapshotStale &&
@@ -395,7 +392,7 @@ export async function routeCommand(this: TuiController, text: string) {
       },
     });
   if (command.kind === 'compact') {
-    const modelId = this.value.sessionModelId;
+    const modelId = this.value.sessionModelId ?? this.value.snapshot?.environment?.modelId;
     await this.manage({
       kind: 'context.compress',
       sessionId: session.id,
@@ -1142,7 +1139,14 @@ export function openExecutions(this: TuiController, executionId?: string) {
     (item) =>
       item.id === executionId && item.kind !== 'model' && item.sessionId === this.value.sessionId,
   );
-  this.publish({ panel: 'executions', executionSelectedId: selected?.id });
+  this.publish({
+    panel: 'executions',
+    executionSelectedId: selected?.id,
+    executionReading:
+      selected?.id === this.value.executionReading?.target.executionId
+        ? this.value.executionReading
+        : undefined,
+  });
 }
 
 export function jobTarget(this: TuiController, id: string): TuiJobTarget | undefined {

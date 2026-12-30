@@ -124,7 +124,6 @@ test.skipIf(process.platform !== 'darwin')(
           },
         },
         agent: {
-          model: 'fixed:fixed',
           tools: { mode: 'selected', include: ['files.read', 'files.write'] },
         },
       }),

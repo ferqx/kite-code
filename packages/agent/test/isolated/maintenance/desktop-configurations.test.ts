@@ -57,7 +57,7 @@ function mutate(path: string, work: (db: Database) => void) {
   }
 }
 
-test('actual Node DB6 and manifest v14 preserve original configuration GETs, Session routes and full effort requests across new-Store restore', async () => {
+test('actual Node DB15 and manifest v21 preserve original configuration GETs, Session routes and full effort requests across new-Store restore', async () => {
   const f = await fixture();
   try {
     const original = await nodeConfigurationAssets(f.root, f.profile, f.storeId);
@@ -79,10 +79,10 @@ test('actual Node DB6 and manifest v14 preserve original configuration GETs, Ses
     expect(JSON.stringify(original.configurations)).not.toContain('reasoningEffort');
     const before = readFileSync(f.path);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(14);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 6,
+      userVersion: 15,
     });
     expect(readFileSync(f.path)).toEqual(before);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
@@ -204,7 +204,7 @@ test('backup validates model and initial provider preferences and restores only 
   }
 }, 60000);
 
-test('DB6 rejects secret-bearing original metadata, invalid UTF8 and route authority before ready publication without changing source bytes', async () => {
+test('DB15 rejects secret-bearing original metadata, invalid UTF8 and route authority before ready publication without changing source bytes', async () => {
   const f = await fixture();
   try {
     await nodeConfigurationAssets(f.root, f.profile, f.storeId);
@@ -282,7 +282,7 @@ test('DB6 rejects secret-bearing original metadata, invalid UTF8 and route autho
   }
 }, 30000);
 
-test('DB6 backup preserves a named provider deletion as cold GET metadata without recreating its connection or credentials', async () => {
+test('DB15 backup preserves a named provider deletion as cold GET metadata without recreating its connection or credentials', async () => {
   const f = await fixture();
   try {
     await nodeConfigurationAssets(f.root, f.profile, f.storeId);

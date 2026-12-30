@@ -3,9 +3,11 @@ import {
   type WindowsPrivateRead,
 } from '../platform/windows-path-security';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
+import { StoreOpenError, validateProfileFormat } from '../storage/sqlite/connection';
 import { constants, Database } from '../storage/sqlite/driver';
 import { matchingSchema } from '../storage/sqlite/migrations';
-import { hasModelBodyParts, physicalBlobRequiredSql } from '../storage/sqlite/model-body-parts';
+import { physicalBlobRequiredSql } from '../storage/sqlite/model-body-parts';
+import { unsupportedOutputIndex } from '../storage/sqlite/output-index-format';
 import {
   closePrivate as closeSync,
   decimal,
@@ -16,6 +18,17 @@ import {
 import { MaintenanceError } from './types';
 
 const maintenanceBaseline = new URL('../storage/migrations/0001-baseline.sql', import.meta.url);
+
+export function validateMaintenanceProfile(profilePath: string): void {
+  initializeDefaultSqliteEngine();
+  try {
+    validateProfileFormat(profilePath, maintenanceBaseline);
+  } catch (error) {
+    if (error instanceof StoreOpenError && error.code === 'store_incompatible')
+      throw new MaintenanceError('backup_store_incompatible');
+    throw error;
+  }
+}
 
 /** Only this maintenance connection's successful strict close releases its ownership. */
 export function createMaintenanceDatabase(
@@ -81,11 +94,17 @@ export function openPrivateDatabase(path: string): Database {
     throw error;
   }
 }
+function verifiedSchema(db: Database) {
+  const schema = matchingSchema(db, maintenanceBaseline);
+  if (!schema) throw new MaintenanceError('backup_store_incompatible');
+  return schema;
+}
 function validateDatabase(db: Database): Database {
   try {
     db.run('PRAGMA busy_timeout=100');
     db.run('PRAGMA synchronous=FULL');
-    if (!matchingSchema(db, maintenanceBaseline))
+    verifiedSchema(db);
+    if (db.query(unsupportedOutputIndex).get())
       throw new MaintenanceError('backup_store_incompatible');
     if (
       db.query<{ integrity_check: string }, []>('PRAGMA integrity_check(1)').get()
@@ -135,7 +154,7 @@ export function capture(db: Database) {
   return {
     ...row,
     snapshotCursor: decimal(row.snapshotCursor),
-    migrationChecksum: matchingSchema(db, maintenanceBaseline)!.checksum,
+    migrationChecksum: verifiedSchema(db).checksum,
   };
 }
 export interface MediaRow {
@@ -143,9 +162,6 @@ export interface MediaRow {
   size: string;
   referenceCount: string;
 }
-const legacyMediaRows = `
-  SELECT b.hash,CAST(b.size AS TEXT) AS size,CAST(COUNT(*) AS TEXT) AS referenceCount
-  FROM blob b JOIN blob_ref r ON r.blob_hash=b.hash GROUP BY b.hash`;
 const compactMediaRows = `
   WITH physical AS (
     SELECT b.hash,b.size,COUNT(*) AS references_count
@@ -160,13 +176,10 @@ const compactMediaRows = `
   FROM physical GROUP BY hash`;
 
 export function mediaRows(db: Database): IterableIterator<MediaRow> {
-  const rows = hasModelBodyParts(db) ? compactMediaRows : legacyMediaRows;
-  return db.query<MediaRow, []>(`${rows} ORDER BY hash`).iterate();
+  return db.query<MediaRow, []>(`${compactMediaRows} ORDER BY hash`).iterate();
 }
 
 export function hasBackupMedia(db: Database, hash: string): boolean {
-  if (!hasModelBodyParts(db))
-    return !!db.query('SELECT 1 FROM blob_ref WHERE blob_hash=? LIMIT 1').get(hash);
   return !!db
     .query(`
     SELECT 1 FROM model_body_part WHERE part_hash=?

@@ -39,7 +39,6 @@ export { agentLoopThreadAsset, openAgentLoopThread } from './run-loop-thread';
 export {
   type AfterTurnPolicy,
   AgentRuntime,
-  type AuthorizationCheckBinding,
   type ChildAgentConfiguration,
   ConfigurationPreparationCleanupError,
   createRuntime,
@@ -56,7 +55,7 @@ export {
   type StepCapabilities,
   type StepCapabilitiesReader,
 } from './runtime';
-export { coveredToolProgress, renderedToolProgress } from './runtime/run-tool-progress';
+export { coveredToolProgress } from './runtime/run-tool-progress';
 export type {
   SessionExecutionRoot,
   SessionExecutionRootPreparation,

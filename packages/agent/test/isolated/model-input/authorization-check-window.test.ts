@@ -71,12 +71,6 @@ test('a retired permission check cannot reserve an entry in the Model directory 
       owner,
       commandId: 'work',
       configuration: {
-        authorizationCheck: {
-          id: 'checker',
-          version: '1',
-          modelId: 'check-model',
-          timeoutMs: 3000,
-        },
         modelId: 'ordinary',
         tools: [{ id: 'fixture.effect', version: '1', extensionId: 'fixture' }],
       },

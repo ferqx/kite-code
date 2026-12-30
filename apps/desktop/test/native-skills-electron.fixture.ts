@@ -334,7 +334,7 @@ try {
     }
   }, home!);
   assert.deepEqual(persisted, {
-    version: 7,
+    version: 15,
     modelRoutes: 0,
     configurationIntents: 0,
     runs: 0,

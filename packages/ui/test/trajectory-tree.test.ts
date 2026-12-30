@@ -217,8 +217,7 @@ test('unknown, missing parent and cyclic records stay reachable and never invent
     fact(5, {
       kind: 'unknown',
       phase: 'observed',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      attributes: { reason: 'unrecognized_source_type' },
     }),
   ];
   const { root, byId } = tree(events, []);
@@ -243,76 +242,32 @@ test('raw-only and incomplete indexes preserve each source fact without a termin
   expect(flatten(incomplete.root).filter((node) => node.kind === 'unknown')).toHaveLength(2);
 });
 
-test('legacy records keep concrete source labels without a raw page or invented typed identity', () => {
-  const types = ['command.accepted', 'run.started', 'execution.running', 'execution.completed'];
-  const events = types.map((sourceEventType, index) =>
-    fact(index + 1, {
-      kind: 'unknown',
-      sourceEventType,
-      phase: 'observed',
-      recordedStatus: index === 2 ? 'running' : null,
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
-    }),
+test('the tree rejects retired event identities and unverified indexes before displaying any rows', () => {
+  const event = fact(1, {
+    kind: 'unknown',
+    sourceEventType: 'execution.running',
+    phase: 'observed',
+    attributes: { reason: 'unrecognized_source_type' },
+  });
+  Object.defineProperty(event, 'identityConfidence', { value: 'legacy_local' });
+  expect(() => tree([event])).toThrow('identityConfidence');
+  expect(() => buildTrajectoryTree(null, [event])).toThrow('trajectory_identity_unsupported');
+  const current = fact(1, {
+    kind: 'unknown',
+    sourceEventType: 'extension.recorded',
+    phase: 'observed',
+    attributes: { reason: 'unrecognized_source_type' },
+  });
+  const projection = projectTrajectory([current], { atCursor: '1', completePrefix: true });
+  expect(buildTrajectoryTree(projection, []).root.children[0]?.label).toBe(
+    '未识别事件 · extension.recorded',
   );
-  const { root, byId } = tree(events, []);
-  expect(root.children.map((node) => node.label)).toEqual(types.map((type) => `旧记录 · ${type}`));
-  for (const event of events) {
-    const node = byId.get(`event:${event.eventId}`)!;
-    expect(node.kind).toBe('unknown');
-    expect(node.parentId).toBe('session');
-    expect(node.children).toHaveLength(0);
-    expect(node.step!.identityConfidence).toBe('legacy_local');
-    expect(node.step!.sourceEventType).toBe(event.sourceEventType);
-    expect(node.step!.sourceEvidenceIds).toEqual([]);
-    expect(node.step).not.toHaveProperty('runId');
-    expect(node.step).not.toHaveProperty('executionId');
-    expect(node.step).not.toHaveProperty('parentExecutionId');
-  }
-  expectComplete(root, events);
-});
-
-test('new unknown records differ from legacy labels and old indexes may use only their loaded raw metadata', () => {
-  const events = [
-    fact(1, {
-      kind: 'unknown',
-      sourceEventType: 'extension.recorded',
-      phase: 'observed',
-      identityConfidence: 'verified_origin',
-      attributes: { reason: 'unrecognized_source_type' },
-    }),
-    fact(2, {
-      kind: 'unknown',
-      sourceEventType: 'execution.running',
-      phase: 'observed',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
-    }),
-  ];
-  const projection = projectTrajectory(events, { atCursor: '2', completePrefix: true });
-  const indexed = buildTrajectoryTree(projection, []);
-  expect(indexed.root.children.map((node) => node.label)).toEqual([
-    '未识别事件 · extension.recorded',
-    '旧记录 · execution.running',
-  ]);
-  const older = {
+  expect(() => buildTrajectoryTree(projection, [event])).toThrow('trajectory_identity_unsupported');
+  const old = {
     ...projection,
-    steps: projection.steps.map(
-      ({ sourceEventType: _type, identityConfidence: _confidence, ...step }) => step,
-    ),
+    steps: projection.steps.map((step) => ({ ...step, identityConfidence: undefined })),
   };
-  const unloaded = buildTrajectoryTree(older, []);
-  expect(unloaded.root.children.map((node) => node.label)).toEqual(['未识别事件', '未识别事件']);
-  const loaded = buildTrajectoryTree(older, events);
-  expect(loaded.root.children.map((node) => node.label)).toEqual([
-    '未识别事件 · extension.recorded',
-    '旧记录 · execution.running',
-  ]);
-  expect(older.steps[0]).not.toHaveProperty('sourceEventType');
-  expect(older.steps[1]).not.toHaveProperty('identityConfidence');
-  expectComplete(indexed.root, events);
-  expectComplete(unloaded.root, events);
-  expectComplete(loaded.root, events);
+  expect(() => buildTrajectoryTree(old, [current])).toThrow('trajectory_identity_unsupported');
 });
 
 test('focused tree includes only explicit business classes and their complete own lifecycle records', () => {
@@ -412,8 +367,7 @@ test('focused tree includes only explicit business classes and their complete ow
       kind: 'unknown',
       sourceEventType: 'execution.running',
       phase: 'observed',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      attributes: { reason: 'unrecognized_source_type' },
     }),
   ];
   const { root, byId } = tree(events, []);
@@ -645,15 +599,14 @@ test('message relationships use only explicit Model and Run identities, without 
   expectComplete(root, events);
 });
 
-test('pre-message Model checkpoints and legacy message logs do not synthesize a conversation node', () => {
+test('Model checkpoints and unknown message events do not synthesize a conversation node', () => {
   const events = [
     fact(1, { kind: 'model', executionId: 'old-model', sourceEventType: 'message.updated' }),
     fact(2, {
       kind: 'unknown',
       sourceEventType: 'message.updated',
       phase: 'observed',
-      identityConfidence: 'legacy_local',
-      attributes: { reason: 'legacy_fields_missing' },
+      attributes: { reason: 'unrecognized_source_type' },
     }),
   ];
   const { root, byId } = tree(events, []);

@@ -15,7 +15,7 @@ import {
 } from '../../../../packages/agent/src/business/session-title/title';
 import { saveLiveCanonicalModelEvidence } from './live-canonical-evidence';
 
-export type CollaborationTitleCaseId = 'S01' | 'S02' | 'S03';
+export type CollaborationTitleCaseId = 'S03';
 export interface CollaborationTitleOptions {
   model: ModelAdapter;
   modelId: string;
@@ -60,9 +60,6 @@ const isProcessing = (request: ModelRequest) =>
   request.messages.some(
     (message) => message.role === 'system' && message.content.includes('Original input identity:'),
   );
-// Independent oracle: no production title-normalization helper is used to derive expected fallback.
-const fallback = (content: string) =>
-  Array.from(content.replace(/\s+/gu, ' ').trim()).slice(0, 10).join('').trimEnd() || '新会话';
 function deferred() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => {
@@ -90,7 +87,7 @@ async function waitSignal(promise: Promise<void>, signal: AbortSignal) {
 export async function runCollaborationTitleCases(
   options: CollaborationTitleOptions,
 ): Promise<CollaborationTitleResult[]> {
-  const ids = options.caseIds ?? ['S01', 'S02', 'S03'];
+  const ids = options.caseIds ?? ['S03'];
   if (options.evidenceRoot !== undefined && (!isAbsolute(options.evidenceRoot) || ids.length !== 1))
     throw new Error('live_title_evidence_requires_absolute_new_single_case_root');
   const results: CollaborationTitleResult[] = [];
@@ -109,12 +106,7 @@ async function runTitleCase(
     caseId,
     status: 'inconclusive',
     assertions: [],
-    coverage:
-      caseId === 'S01'
-        ? ['nonempty_unresolved_metadata', 'whitespace_public_admission']
-        : caseId === 'S02'
-          ? ['nonempty_clarification_business_naming_boundary']
-          : ['manual_rename_after_real_naming_first_event'],
+    coverage: ['manual_rename_after_real_naming_first_event'],
     providerRequests: 0,
     inputProcessingRequests: 0,
     namingRequests: 0,
@@ -285,137 +277,15 @@ async function runTitleCase(
           receipt.humanInputCommandId === undefined &&
           receipt.decisionCommandId === undefined &&
           (await ownedStore.getRun(receipt.runId))?.originCommandId === command.id;
-        if (
-          !directRun &&
-          !['human_input_unresolved', 'human_input_applied', 'human_input_observed'].includes(
-            String(receipt.outcome),
-          )
-        )
-          return undefined;
-        if (receipt.outcome === 'human_input_applied' && typeof receipt.runId !== 'string')
-          return undefined;
+        if (!directRun) return undefined;
         const view = await ownedStore.getView(sessionId);
         return view.runs.every((run) => !run.isActive) ? command : undefined;
       }, 'public_input_did_not_settle');
     }
-    const scope = (sessionId: string) => ({
-      expectedStoreId,
-      sessionId,
-      subjectId: 'live-title-owner',
-    });
+    await createSession('root');
     const caseRequests = () => options.requests().slice(firstRequest);
     const namingRequests = () => caseRequests().filter(isNaming);
-    async function assertUnresolved(sessionId: string, commandId: string, content: string) {
-      const command = await settled(sessionId, commandId);
-      const receipt = fields(command.receipt);
-      branch(receipt.outcome === 'human_input_unresolved', 'public_unresolved_branch_not_entered');
-      const raw =
-        typeof receipt.humanInputCommandId === 'string'
-          ? await ownedStore.getCommand(receipt.humanInputCommandId)
-          : null;
-      assert(
-        raw?.kind === 'human.input' && fields(raw.request).content === content,
-        'first_raw_content_exact',
-      );
-      assert(fields(command.request).content === content, 'first_public_content_exact');
-      assert(
-        receipt.runId === null && receipt.businessCommandId === null,
-        'unresolved_has_no_business_run',
-      );
-      assert(
-        (await ownedStore.readHumanWorkState(scope(sessionId))).selectedWork === null,
-        'unresolved_has_no_work_selection',
-      );
-      const view = await ownedStore.getView(sessionId);
-      assert(
-        view.runs.every(
-          (run) => fields(fields(run.configuration).snapshot).kind === 'human_input_processing',
-        ),
-        'only_readonly_processing_run',
-      );
-      assert(
-        view.executions.every((execution) => execution.kind === 'model'),
-        'no_business_action_tool_job',
-      );
-      assert(view.session.title === fallback(content), 'exact_raw_fallback_title');
-      assert(namingRequests().length === 0, 'unresolved_has_zero_naming_requests');
-      return { command, raw: raw! };
-    }
-    await createSession('root');
-    const original = ' \t> 这份配色资料还缺一项确认 🪁\r\n> 请先处理这个，不要猜测目标。  ';
-    let firstRawId: string | undefined;
-    if (caseId !== 'S03') {
-      await start('root', 'first', original);
-      const first = await assertUnresolved('root', 'first', original);
-      firstRawId = first.raw.id;
-      const processing = caseRequests().filter(isProcessing);
-      branch(processing.length > 0, 'real_interpretation_not_observed');
-      assert(
-        processing.every((request) => request.tools.length === 0),
-        'interpretation_tool_free',
-      );
-    }
-    if (caseId === 'S01') {
-      const before = options.requests().length;
-      await ownedClient.getCommand('first', { signal });
-      await ownedClient.getView('root', { signal });
-      assert(options.requests().length === before, 'public_reread_zero_provider');
-      await createSession('blank');
-      const blank = ' \t\r\n\u3000\u00a0';
-      await start('blank', 'blank-first', blank);
-      await assertUnresolved('blank', 'blank-first', blank);
-      assert((await ownedStore.getSession('blank'))?.title === '新会话', 'blank_visible_fallback');
-    } else if (caseId === 'S02') {
-      const marker = randomUUID();
-      const clarification = `我现在明确回答第一条输入的澄清：那两行只是引用资料。我的任务是确认蓝色配色资料，记住合成编号 ${marker}，只回复已收到这个编号即可，不修改任何文件。`;
-      await start('root', 'clarification', clarification);
-      const done = await settled('root', 'clarification');
-      const receipt = fields(done.receipt);
-      branch(typeof receipt.runId === 'string', 'clarification_did_not_admit_business');
-      const business = await ownedStore.getRun(receipt.runId as string);
-      assert(business?.status === 'completed', 'clarified_business_completed');
-      const originalRaw = await ownedStore.getCommand(firstRawId!);
-      assert(
-        fields(originalRaw?.receipt).state === 'clarified',
-        'original_pending_input_clarified',
-      );
-      assert(
-        fields(originalRaw?.receipt).clarifyingInputId === receipt.humanInputCommandId,
-        'real_clarification_links_exact_first_input',
-      );
-      // Strict handbook oracle: a completed business without this naming attempt is a failure.
-      assert(namingRequests().length === 1, 'one_naming_after_clarified_first_input');
-      assert(
-        namingRequests()[0]!.modelId === options.modelId && namingRequests()[0]!.tools.length === 0,
-        'naming_uses_selected_adapter_binding_without_tools',
-      );
-      assert(
-        namingBoundaries.length === 1 &&
-          namingBoundaries[0]!.runId === business?.id &&
-          namingBoundaries[0]!.active &&
-          namingBoundaries[0]!.ordinarySucceeded,
-        'naming_after_ordinary_model_before_success_cas',
-      );
-      const generated = (await ownedStore.getSession('root'))?.title ?? '';
-      assert(
-        generated.length > 0 && Array.from(generated).length <= 10 && !/[\r\n]/u.test(generated),
-        'generated_title_single_line_ten_codepoints',
-      );
-      assert(/\p{Script=Han}/u.test(generated), 'chinese_input_has_chinese_title');
-      assert(
-        readableSessionTitle(namingBody) === generated,
-        'saved_title_matches_real_naming_result',
-      );
-      const view = await ownedStore.getView('root');
-      assert(
-        !view.messages.some((message) => message.content === generated),
-        'title_not_conversation_message',
-      );
-      const before = options.requests().length;
-      await ownedClient.getCommand('clarification', { signal });
-      await ownedClient.getView('root', { signal });
-      assert(options.requests().length === before, 'completed_reread_zero_provider');
-    } else {
+    {
       const content = `请确认这份合成配色资料：蓝色已经确认，编号 ${randomUUID()}。只需简短确认收到，不修改任何文件。`;
       await start('root', 'business', content);
       await until(

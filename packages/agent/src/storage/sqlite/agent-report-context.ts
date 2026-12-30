@@ -22,7 +22,7 @@ export function agentReportContext(
       COALESCE(json_extract(tool.intent_json,'$.prompt'),json_extract(tool.intent_json,'$.content')) AS assignment,
       EXISTS(SELECT 1 FROM command prior WHERE prior.session_id=c.session_id
         AND prior.origin_store_id=c.origin_store_id AND prior.subject_id=c.subject_id
-        AND prior.kind IN('job.report','job.report.continue') AND prior.status='applied'
+        AND prior.kind ='job.report' AND prior.status='applied'
         AND prior.mail_selection_id=c.mail_selection_id
         AND json_extract(prior.receipt_json,'$.runId')=?
         AND json_extract(prior.receipt_json,'$.agentSummaryScope.dispatchRunId')=dispatch.id) AS has_scope

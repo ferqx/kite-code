@@ -12,6 +12,8 @@ Status: implemented
 
 2026-10-13 进一步由 `row/rows` 直接 prepare：Bun query cache 中已 finalize 的条目在下次使用时仍会重新 prepare，缓存包装不能复用本请求的原生句柄，因此移除这两处额外缓存 owner，不建立第二份应用 cache。原 query／prepare 统一追踪、每 ACK 全部 finalize、safeIntegers、事务及计时保持。固定 Bun 实现见[原版本源码](https://raw.githubusercontent.com/oven-sh/bun/744846f844374847c902b5e7fd59b4342a51ef99/src/js/bun/sqlite.ts)，没有据此声称 RSS 因果或门禁通过。既有[备份关闭决定](../architecture/2026-10-02-offline-profile-backup.md)的 strict close 与锁释放理由继续有效；本决定补充连接仍打开时的请求 owner，并不取代关闭证明。
 
+2026-12-29 调整了同一请求内的复用范围。长批次读操作会反复准备同一条 SQL，且每份句柄都保留到请求结束。[物化读取](../../../../packages/agent/src/storage/sqlite/operations/core.ts)在请求内按 SQL 复用已追踪的只读语句，每次重新绑定参数。请求结束时先清空索引，再由原持有者逐条释放。写入、流式迭代及跨请求读取不共享语句，成功或失败 ACK 仍以原释放边界为准。
+
 ## Alternatives considered
 
 - 等待 Worker GC：原生语句最终可被回收，但原负载已实测较大的分配峰值和 RSS 失败，响应边界不能据此宣称资源已释放。

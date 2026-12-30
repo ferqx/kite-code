@@ -164,6 +164,8 @@ const quit = async () => {
 
 try {
   await start();
+  await wait('› forbidden');
+  await key('\r');
   await wait('New Run');
   for (const ordinal of [1, 2]) {
     await key('/mcp');
@@ -193,10 +195,13 @@ try {
   const row = await check('warm-closed');
   const second = row.originals[1]!;
   await start();
+  await wait('› forbidden');
+  await key('\r');
   await wait('New Run');
   await key('/mcp');
   await wait('/mcp');
   await key('\r');
+  await wait('Server list ready');
   await wait('No configured MCP servers');
   await check('cold-open');
   await choose(`Original change: ${second}`);

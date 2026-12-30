@@ -2,15 +2,17 @@ import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
+import { createRuntime, type RunConfiguration } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import type { InteractionRecord } from '@kite-ai/agent/storage';
+import type { ExecutionRecord, InteractionRecord } from '@kite-ai/agent/storage';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { createDefaultProcessConfiguration } from '../../../apps/service/src/configuration';
+import { routeId } from '../../../apps/service/src/user-configuration';
+import { assignmentReply } from '../../../apps/service/test/fixtures/history-review';
 import { initializeLivePermissionFixture } from '../../../apps/service/test/fixtures/live-permission-fixture';
 import {
   privateDirectory,
@@ -63,7 +65,6 @@ for (const { mode, followupKind } of cases) {
           },
         },
         agent: {
-          model: 'local:controlled',
           tools: {
             mode: 'selected',
             include: ['files.write', 'task.spawn', 'task.follow_up', 'task.events'],
@@ -72,28 +73,46 @@ for (const { mode, followupKind } of cases) {
       }),
     );
     const reviews: string[] = [];
+    const decisions = new Map<string, { path: string; resolve(approved: boolean): void }>();
     const reviewer: ModelAdapter = {
       async *stream(request) {
-        const input = request.messages.flatMap((message) => {
-          if (message.role !== 'user') return [];
-          try {
-            const value = JSON.parse(message.content);
-            return value.purpose === 'authorization_check' ? [value] : [];
-          } catch {
-            return [];
-          }
-        });
         expect(request.tools).toEqual([]);
-        expect(input).toHaveLength(1);
-        expect(['files.write', 'task.follow_up']).toContain(input[0].target.definitionId);
-        reviews.push(input[0].target.definitionId);
-        yield {
-          type: 'text_delta',
-          text: JSON.stringify({
-            decision: 'ask_user',
-            reason: 'Confirm this exact synthetic operation.',
-          }),
-        };
+        const packet = request.messages.at(-1)!.content;
+        if (packet.startsWith('Recorded events\n')) {
+          const operation = JSON.parse(packet.split('\n').at(-1)!);
+          expect(operation.domain).toBe('delegation');
+          reviews.push(operation.operation);
+          yield { type: 'text_delta', text: assignmentReply() };
+        } else {
+          const proposal = JSON.parse(packet);
+          expect(proposal).toMatchObject({
+            purpose: 'tool_action',
+            domain: 'files',
+            operation: 'write',
+            target: { definitionId: 'files.write' },
+          });
+          const path = proposal.observations.path;
+          expect(targets).toContain(path);
+          expect(packet).not.toContain(bodies[targets.indexOf(path)]!);
+          const id = request.requestId.slice('action-review-'.length);
+          expect(request.requestId).toBe('action-review-' + id);
+          expect(decisions.has(id)).toBe(false);
+          const decision = Promise.withResolvers<boolean>();
+          decisions.set(id, { path, resolve: decision.resolve });
+          reviews.push('files.write');
+          const approve = await decision.promise;
+          yield {
+            type: 'text_delta',
+            text: JSON.stringify({
+              risk: 'medium',
+              authorization: 'high',
+              scopeMatch: approve ? 'matched' : 'limit_violated',
+              prohibited: !approve,
+              reason: 'Controlled file decision.',
+              recommendation: 'Check the intended target.',
+            }),
+          };
+        }
         yield finish;
       },
     };
@@ -103,12 +122,6 @@ for (const { mode, followupKind } of cases) {
       localCodex: false,
       browser: false,
       credentialBackend: createTemporaryCredentialBackend(),
-      authorizationCheck: {
-        id: 'controlled-review',
-        version: '1',
-        modelId: 'controlled',
-        model: reviewer,
-      },
     });
     const store = await openSqliteStore(profile);
     const locks = createWorkspaceSerialLocks(profile);
@@ -150,7 +163,10 @@ for (const { mode, followupKind } of cases) {
             yield { ...finish, reason: 'tool_calls' };
           } else {
             const result = request.messages.filter((message) => message.role === 'tool').at(-1)!;
-            if (index === 1) expect(result.content).toContain('approval_denied');
+            if (index === 1)
+              expect(result.content).toContain(
+                mode === 'auto' ? 'Controlled file decision.' : 'approval_denied',
+              );
 
             yield { type: 'text_delta', text: `WROTE ${bodies[index]}` };
             yield finish;
@@ -205,6 +221,10 @@ for (const { mode, followupKind } of cases) {
         } else yield finish;
       },
     };
+    const inject = (binding: RunConfiguration) => {
+      if (binding.permissions?.shellReviewer) binding.permissions.shellReviewer.model = reviewer;
+      return { ...binding, model };
+    };
     const runtime = createRuntime({
       ...host,
       store,
@@ -213,10 +233,10 @@ for (const { mode, followupKind } of cases) {
       workspaceSerialLocks: locks,
       modelConcurrency: 4,
       async resolveRunConfiguration(input) {
-        return { ...(await host.resolveRunConfiguration!(input)), model };
+        return inject(await host.resolveRunConfiguration!(input));
       },
       async resolveChildRunConfiguration(input) {
-        return { ...(await host.resolveChildRunConfiguration!(input)), model };
+        return inject(await host.resolveChildRunConfiguration!(input));
       },
     });
     const controls = host.permissionManagement!(runtime);
@@ -270,47 +290,104 @@ for (const { mode, followupKind } of cases) {
         ...identity,
         commandId: 'first',
         sessionId: 'parent',
-        request: { kind: 'run.start', content: 'Two exact child writes.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'controlled'),
+          content: 'Two exact child writes.',
+        },
       });
-      const cards = await until(async () => {
-        const value = await pending();
+      // The human and automatic gates both bind an original execution. Only
+      // the human path has an Interaction and an answer command.
+      type Write = { tool: ExecutionRecord; card?: InteractionRecord };
+      const pendingWrites = async (cards: readonly InteractionRecord[]): Promise<Write[]> => {
+        if (mode === 'auto') {
+          expect(cards).toHaveLength(0);
+          const tools = await Promise.all(
+            [...decisions.keys()].map((id) => store.getExecution(id)),
+          );
+          return tools
+            .filter((tool): tool is ExecutionRecord => tool?.status === 'planned')
+            .map((tool) => ({ tool }));
+        }
+        expect(cards.every((card) => card.definitionId === 'files.write')).toBe(true);
+        return Promise.all(
+          cards.map(async (card) => ({
+            tool: (await store.getExecution(card.executionId))!,
+            card,
+          })),
+        );
+      };
+      const writes = await until(async () => {
+        const value = await pendingWrites(await pending());
         return value.length === 2 ? value : undefined;
       });
-      const byPath = (card: InteractionRecord) => String(object(object(card.request).input).path);
-      const a = cards.find((card) => byPath(card) === targets[0])!;
-      const b = cards.find((card) => byPath(card) === targets[1])!;
+      const byPath = (write: Write) => String(object(write.tool.input).path);
+      const decide = async (write: Write, approved: boolean) => {
+        if (write.card) await answer(write.card, approved);
+        else decisions.get(write.tool.id)!.resolve(approved);
+      };
+      const assertStillPending = async (write: Write) => {
+        const current = await store.getExecution(write.tool.id);
+        expect(current?.status).toBe('planned');
+        expect(current?.authorization?.dispatched).not.toBe(true);
+        if (write.card) {
+          expect(
+            (
+              await runtime.getInteraction({
+                expectedStoreId,
+                sessionId: 'parent',
+                interactionId: write.card.id,
+              })
+            )?.state,
+          ).toBe('pending');
+        } else {
+          expect(decisions.get(write.tool.id)?.path).toBe(byPath(write));
+          expect(current?.authorization?.check).toMatchObject({
+            executionId: write.tool.id,
+            status: 'running',
+            requireApproval: false,
+          });
+          expect(current?.authorization?.human).toBeUndefined();
+        }
+      };
+      const a = writes.find((write) => byPath(write) === targets[0])!;
+      const b = writes.find((write) => byPath(write) === targets[1])!;
       expect(a).toBeDefined();
       expect(b).toBeDefined();
-      expect(a.sessionId).not.toBe(b.sessionId);
+      expect(a.tool.sessionId).not.toBe(b.tool.sessionId);
       expect((await store.getView('parent')).runs.some((run) => run.isActive)).toBe(true);
       expect(targets.every((target) => !existsSync(target))).toBe(true);
       const originalCarriers = (await store.listExecutions('parent')).filter(
         (entry) => entry.childSessionId,
       );
       expect(originalCarriers).toHaveLength(2);
-      for (const card of cards) {
-        const tool = (await store.getExecution(card.executionId))!;
-        expect(card).toMatchObject({
-          definitionId: 'files.write',
-          definitionVersion: '3',
-          presentationSessionId: 'parent',
-          originStoreId: expectedStoreId,
-        });
+      for (const write of writes) {
+        const { tool, card } = write;
+        await assertStillPending(write);
+        if (card) {
+          expect(card).toMatchObject({
+            definitionId: 'files.write',
+            definitionVersion: '3',
+            presentationSessionId: 'parent',
+            originStoreId: expectedStoreId,
+          });
+          expect(tool.sessionId).toBe(card.sessionId);
+          expect(tool.runId).toBe(card.runId);
+        }
         expect(tool).toMatchObject({
           definitionId: 'files.write',
           definitionVersion: '3',
-          sessionId: card.sessionId,
-          runId: card.runId,
+          originStoreId: expectedStoreId,
           status: 'planned',
         });
         expect(tool.authorization?.dispatched).not.toBe(true);
         expect(tool.input).toEqual({
-          path: byPath(card),
-          content: bodies[targets.indexOf(byPath(card))]!,
+          path: byPath(write),
+          content: bodies[targets.indexOf(byPath(write))]!,
         });
-        expect(object(card.request).input).toEqual(tool.input);
-        expect((await store.getSession(card.sessionId))?.parentSessionId).toBe('parent');
-        const carrier = originalCarriers.find((entry) => entry.childSessionId === card.sessionId)!;
+        if (card) expect(object(card.request).input).toEqual(tool.input);
+        expect((await store.getSession(tool.sessionId))?.parentSessionId).toBe('parent');
+        const carrier = originalCarriers.find((entry) => entry.childSessionId === tool.sessionId)!;
         const spawn = (await store.getExecution(carrier.parentExecutionId!))!;
         expect(spawn).toMatchObject({
           sessionId: 'parent',
@@ -318,28 +395,20 @@ for (const { mode, followupKind } of cases) {
           definitionVersion: '1',
           status: 'succeeded',
         });
-        expect(object(carrier.reference).runId).toBe(card.runId);
+        expect(object(carrier.reference).runId).toBe(tool.runId);
         expect(carrier.rootWorkCommandId).toBe(tool.rootWorkCommandId);
         expect(carrier.rootWorkSeq).toBe(tool.rootWorkSeq);
       }
       expect((await controls.readMode({ ...identity, sessionId: 'parent' })).mode).toBe(mode);
-      await answer(a, true);
+      await decide(a, true);
       await until(async () =>
-        (await store.getExecution(a.executionId))?.status === 'succeeded' ? true : undefined,
+        (await store.getExecution(a.tool.id))?.status === 'succeeded' ? true : undefined,
       );
       expect(readFileSync(targets[0]!, 'utf8')).toBe(bodies[0]!);
-      expect(
-        (
-          await runtime.getInteraction({
-            expectedStoreId,
-            sessionId: 'parent',
-            interactionId: b.id,
-          })
-        )?.state,
-      ).toBe('pending');
-      expect((await store.getExecution(b.executionId))?.authorization?.dispatched).not.toBe(true);
+      await assertStillPending(b);
+      expect((await store.getExecution(b.tool.id))?.authorization?.dispatched).not.toBe(true);
       expect(existsSync(targets[1]!)).toBe(false);
-      await answer(b, false);
+      await decide(b, false);
       await until(async () => {
         const settled = await Promise.all(
           originalCarriers.map((entry) => store.getExecution(entry.id)),
@@ -350,12 +419,17 @@ for (const { mode, followupKind } of cases) {
           ? true
           : undefined;
       });
-      expect((await store.getExecution(b.executionId))?.result).toMatchObject({
-        content: 'approval_denied',
-      });
+      const denied = (await store.getExecution(b.tool.id))!;
+      if (mode === 'auto') {
+        expect(denied.authorization?.check?.decision).toBe('reject');
+        expect(denied.authorization?.dispatched).toBe(false);
+        expect((await store.getExecution(a.tool.id))?.authorization?.check?.decision).toBe(
+          'approve_once',
+        );
+      } else expect(denied.result).toMatchObject({ content: 'approval_denied' });
       expect(existsSync(targets[1]!)).toBe(false);
       const originalCarrier = originalCarriers.find(
-        (entry) => entry.childSessionId === a.sessionId,
+        (entry) => entry.childSessionId === a.tool.sessionId,
       )!;
       const originalSource = (await store.getExecution(originalCarrier.parentExecutionId!))!;
       const originalParentRunId = originalSource.runId!;
@@ -368,7 +442,7 @@ for (const { mode, followupKind } of cases) {
         );
       }
       const oldParentRun = await store.getRun(originalParentRunId);
-      const oldChildRun = await store.getRun(a.runId!);
+      const oldChildRun = await store.getRun(a.tool.runId!);
       const oldCarrier = (await store.getExecution(originalCarrier.id))!;
       const checkOriginal = async () => {
         const current = (await store.getExecution(originalCarrier.id))!;
@@ -381,13 +455,16 @@ for (const { mode, followupKind } of cases) {
           });
         } else expect(current).toEqual(oldCarrier);
       };
-      const oldTool = await store.getExecution(a.executionId);
-      const oldCard = await runtime.getInteraction({
-        expectedStoreId,
-        sessionId: 'parent',
-        interactionId: a.id,
-      });
-      childA = a.sessionId;
+      const oldTool = await store.getExecution(a.tool.id);
+      const originalCard = () =>
+        a.card &&
+        runtime.getInteraction({
+          expectedStoreId,
+          sessionId: 'parent',
+          interactionId: a.card.id,
+        });
+      const oldCard = await originalCard();
+      childA = a.tool.sessionId;
       targetA =
         'a' +
         (
@@ -413,7 +490,11 @@ for (const { mode, followupKind } of cases) {
                   afterRunId: originalParentRunId,
                   contextSelectionId: (await store.getView('parent')).session.contextSelectionId,
                 }
-              : { kind: 'run.start', content: 'Continue the same child with WRITE:C.' },
+              : {
+                  kind: 'run.start',
+                  modelId: routeId('local', 'controlled'),
+                  content: 'Continue the same child with WRITE:C.',
+                },
         });
       }
       let delegationCard: InteractionRecord | undefined;
@@ -421,54 +502,53 @@ for (const { mode, followupKind } of cases) {
         const value = await pending();
         for (const card of value)
           if (card.definitionId === 'task.follow_up') {
+            expect(mode).toBe('accept_edits');
             delegationCard = card;
             expect(object(object(card.request).input)).toMatchObject({
               agentId: targetA,
               content: 'WRITE:C',
             });
             await answer(card, true);
+            return undefined;
           }
-        return value.find((card) => card.definitionId === 'files.write');
+        return (await pendingWrites(value)).find((write) => byPath(write) === targets[2]);
       });
-      expect(next).toMatchObject({
+      expect(next.tool).toMatchObject({
         sessionId: childA,
         definitionId: 'files.write',
         definitionVersion: '3',
-        presentationSessionId: 'parent',
       });
-      expect(next.id).not.toBe(a.id);
-      expect(next.runId).not.toBe(a.runId);
-      expect(next.executionId).not.toBe(a.executionId);
-      expect(object(next.request).input).toEqual({ path: targets[2], content: bodies[2] });
+      if (next.card) {
+        expect(next.card).toMatchObject({
+          sessionId: childA,
+          definitionId: 'files.write',
+          definitionVersion: '3',
+          presentationSessionId: 'parent',
+        });
+        expect(next.card.id).not.toBe(a.card!.id);
+      }
+      expect(next.tool.runId).not.toBe(a.tool.runId);
+      expect(next.tool.id).not.toBe(a.tool.id);
+      if (next.card)
+        expect(object(next.card.request).input).toEqual({ path: targets[2], content: bodies[2] });
+      expect(next.tool.input).toEqual({ path: targets[2]!, content: bodies[2]! });
       expect(existsSync(targets[2]!)).toBe(false);
-      expect((await store.getExecution(next.executionId))?.authorization?.dispatched).not.toBe(
-        true,
-      );
-      expect(await store.getExecution(a.executionId)).toEqual(oldTool);
-      expect(
-        await runtime.getInteraction({ expectedStoreId, sessionId: 'parent', interactionId: a.id }),
-      ).toEqual(oldCard);
+      expect((await store.getExecution(next.tool.id))?.authorization?.dispatched).not.toBe(true);
+      expect(await store.getExecution(a.tool.id)).toEqual(oldTool);
+      expect(await originalCard()).toEqual(oldCard);
       // Repeating the original answer receipt cannot approve a later child call.
-      await answer(a, true);
-      expect(
-        (
-          await runtime.getInteraction({
-            expectedStoreId,
-            sessionId: 'parent',
-            interactionId: next.id,
-          })
-        )?.state,
-      ).toBe('pending');
+      await decide(a, true);
+      await assertStillPending(next);
       expect(existsSync(targets[2]!)).toBe(false);
       const nextCarrier = (await store.listExecutions('parent')).find(
-        (entry) => object(entry.reference).runId === next.runId,
+        (entry) => object(entry.reference).runId === next.tool.runId,
       )!;
       const source = (await store.getExecution(nextCarrier.parentExecutionId!))!;
       const parentRun = (await store.getRun(source.runId!))!;
       const parentCommand = (await store.getCommand(parentRun.originCommandId))!;
-      const childRun = (await store.getRun(next.runId!))!;
+      const childRun = (await store.getRun(next.tool.runId!))!;
       const childCommand = (await store.getCommand(childRun.originCommandId))!;
-      const nextTool = (await store.getExecution(next.executionId))!;
+      const nextTool = (await store.getExecution(next.tool.id))!;
       expect(nextCarrier.id).not.toBe(originalCarrier.id);
       expect(nextCarrier.childSessionId).toBe(childA);
       expect(source).toMatchObject({
@@ -481,6 +561,7 @@ for (const { mode, followupKind } of cases) {
       if (mode === 'auto') {
         expect(delegationCard).toBeUndefined();
         expect(source.authorization?.human).toBeUndefined();
+        expect(source.authorization?.check?.decision).toBe('approve_once');
       } else {
         expect(delegationCard).toBeDefined();
         const delegationAnswer = (await runtime.getInteraction({
@@ -511,7 +592,7 @@ for (const { mode, followupKind } of cases) {
         id: `child-start-${nextCarrier.id}`,
         sessionId: childA,
         kind: 'input.follow_up',
-        request: { kind: 'input.follow_up', afterRunId: a.runId, content: 'WRITE:C' },
+        request: { kind: 'input.follow_up', afterRunId: a.tool.runId, content: 'WRITE:C' },
       });
       for (const fact of [source, parentRun, nextCarrier, childRun, childCommand, nextTool]) {
         expect(fact.originStoreId).toBe(expectedStoreId);
@@ -542,18 +623,16 @@ for (const { mode, followupKind } of cases) {
         expect(parentCommand.rootWorkSeq).not.toBe(originalCarrier.rootWorkSeq);
         expect(await store.getRun(originalParentRunId)).toEqual(oldParentRun);
       }
-      expect(await store.getRun(a.runId!)).toEqual(oldChildRun);
+      expect(await store.getRun(a.tool.runId!)).toEqual(oldChildRun);
       await checkOriginal();
-      await answer(next, true);
+      await decide(next, true);
       await runtime.waitForCommand(followupKind === 'active_parent' ? 'first' : 'second', {
         timeoutMs: 10000,
       });
-      expect(await store.getExecution(a.executionId)).toEqual(oldTool);
-      expect(await store.getRun(a.runId!)).toEqual(oldChildRun);
+      expect(await store.getExecution(a.tool.id)).toEqual(oldTool);
+      expect(await store.getRun(a.tool.runId!)).toEqual(oldChildRun);
       await checkOriginal();
-      expect(
-        await runtime.getInteraction({ expectedStoreId, sessionId: 'parent', interactionId: a.id }),
-      ).toEqual(oldCard);
+      expect(await originalCard()).toEqual(oldCard);
       if (followupKind !== 'active_parent')
         expect(await store.getRun(originalParentRunId)).toEqual(oldParentRun);
       const completedCarrier = (await store.getExecution(nextCarrier.id))!;
@@ -580,8 +659,22 @@ for (const { mode, followupKind } of cases) {
         ),
       ).toBe(true);
       expect((await controls.readMode({ ...identity, sessionId: 'parent' })).mode).toBe(mode);
-      expect(reviews).toHaveLength(0);
+      if (mode === 'auto') {
+        expect(reviews.sort()).toEqual([
+          'files.write',
+          'files.write',
+          'files.write',
+          'task.follow_up',
+          'task.spawn',
+          'task.spawn',
+        ]);
+        expect((await store.getExecution(next.tool.id))?.authorization?.check?.decision).toBe(
+          'approve_once',
+        );
+        expect(await pending()).toHaveLength(0);
+      } else expect(reviews).toHaveLength(0);
     } finally {
+      for (const decision of decisions.values()) decision.resolve(false);
       await runtime.close();
       releaseFollowup();
       await locks.close();

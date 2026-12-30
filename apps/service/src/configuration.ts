@@ -1,4 +1,9 @@
-import type { AfterTurnPolicy, ContextCompressor, RuntimeOptions } from '@kite-ai/agent';
+import {
+  type AfterTurnPolicy,
+  AgentError,
+  type ContextCompressor,
+  type RuntimeOptions,
+} from '@kite-ai/agent';
 import type { CredentialBackend } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
@@ -61,8 +66,6 @@ export function createDefaultProcessConfiguration(options: {
   credentialBackend?: CredentialBackend;
   /** Trusted host policy; configuration files cannot supply permissions or capability grants. */
   permissions?: RuntimeOptions['permissions'];
-  /** Optional trusted authorization checker override, also available to runless Actions. JSONC cannot supply it. */
-  authorizationCheck?: RuntimeOptions['authorizationCheck'];
   /** Programmatic current host policy only; JSONC never grants execution authority. */
   permissionPolicy?: Pick<PermissionPolicyOptions, 'readPolicy'>;
   /** Trusted host business constraints; JSONC selects tools, never these permission/requirement options. */
@@ -98,6 +101,7 @@ export function createDefaultProcessConfiguration(options: {
   allowedToolCapabilities?: readonly string[];
   computerAccess?: () => Promise<boolean>;
 }): ProcessHostConfiguration {
+  if ('authorizationCheck' in options) throw new AgentError('authorization_check_unavailable');
   const processBindings = createBindings(options, () => runBindings);
   const runBindings = createRunBinding(processBindings);
   return createConfiguration(processBindings, runBindings);

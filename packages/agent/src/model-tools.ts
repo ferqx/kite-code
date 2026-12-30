@@ -1,7 +1,9 @@
 import type { ModelRequest, ModelTool, ModelToolCall } from '@kite-ai/ai';
 import type Ajv from 'ajv';
+import type { ScopedBindings } from './execution';
 import type { ToolDefinition } from './extensions';
 import { isAgentCreationTaskTool } from './extensions/task/roles';
+import { canonicalJson } from './json';
 import { compileModelSchema } from './model-schema';
 import { AgentError, type Json, type JsonSchema, type ToolCall } from './storage/types';
 
@@ -446,6 +448,7 @@ export function createModelToolSurface(
   }
   return {
     changed,
+    declarations: request.tools,
     bindingIds: tools.map((tool) => catalogue.get(tool.id)!.id),
     tools,
     messages,
@@ -485,4 +488,70 @@ export function createModelToolSurface(
       }
     },
   };
+}
+
+type Surface = ReturnType<typeof createModelToolSurface>;
+type FrozenTools = {
+  originals: ReadonlyMap<string, ModelTool>;
+  owners: ReadonlyMap<string, string>;
+  advertised: ReadonlyMap<string, ModelTool>;
+};
+
+function sameContract(first: ModelTool, current: ModelTool, guidanceOnly: boolean) {
+  const saved = guidanceOnly ? { ...first, description: current.description } : first;
+  return canonicalJson(saved as unknown as Json) === canonicalJson(current as unknown as Json);
+}
+
+/** Only the registered Shell pair permits a guidance change. Its saved internal
+ * and public declarations must agree before either is compared to today's tools. */
+function shellGuidance(
+  id: string,
+  owner: string,
+  original: ModelTool,
+  advertised: ModelTool | undefined,
+) {
+  return (
+    id === 'shell.execute' &&
+    owner === 'builtin.shell' &&
+    advertised?.id === 'exec_command' &&
+    advertised.definitionVersion === original.definitionVersion &&
+    advertised.description === original.description
+  );
+}
+
+/** A projection can display a frozen declaration even when no live binding
+ * authorizes its use. Budget, discovery and decoding use this same lookup. */
+export function currentToolBindings(live: Surface, bindings: ScopedBindings, frozen?: FrozenTools) {
+  const owners = new Map<string, string>();
+  for (const extension of bindings.extensions)
+    for (const tool of extension.tools ?? []) {
+      if (tool.version === bindings.tools.get(tool.id)?.version) owners.set(tool.id, extension.id);
+    }
+  const publicTools = new Map(live.bindingIds.map((id, i) => [id, live.tools[i]!]));
+  const available = new Set<string>();
+  for (const declaration of live.declarations) {
+    const { id } = declaration;
+    const owner = owners.get(id);
+    const active = bindings.tools.get(id);
+    if (!owner || !active || active.version !== declaration.definitionVersion) continue;
+    if (
+      active.inputSchema !== declaration.inputSchema &&
+      canonicalJson(active.inputSchema as Json) !== canonicalJson(declaration.inputSchema as Json)
+    )
+      continue;
+    if (frozen && owner !== 'builtin.planning') {
+      const original = frozen.originals.get(id);
+      if (!original || frozen.owners.get(id) !== owner) continue;
+      const advertised = frozen.advertised.get(id);
+      const guidanceOnly = shellGuidance(id, owner, original, advertised);
+      if (owner === 'builtin.shell' && id === 'shell.execute' && !guidanceOnly) continue;
+      if (!sameContract(original, declaration, guidanceOnly)) continue;
+      if (advertised) {
+        const current = publicTools.get(id);
+        if (!current || !sameContract(advertised, current, guidanceOnly)) continue;
+      }
+    }
+    available.add(id);
+  }
+  return { owners, available };
 }

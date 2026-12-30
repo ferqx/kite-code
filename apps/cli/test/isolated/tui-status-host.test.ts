@@ -16,7 +16,10 @@ import { ClientError, createClient, createServiceLifecycleClient } from '@kite-a
 import { bootstrapSchema, selectDaemonEndpoint } from '@kite-ai/service/daemon';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { ptyDeadline } from '../fixtures/tui-pty';
@@ -43,11 +46,6 @@ for (const mode of ['paired', 'shared', 'shared-loss'] as const)
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
     const userConfiguration = ownedUserConfiguration(join(root, 'home'));
     privateDirectory(profile.profilePath);
-    // This fixture asserts English labels independently of the host device locale.
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     let calls = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -60,15 +58,8 @@ for (const mode of ['paired', 'shared', 'shared-loss'] as const)
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ...localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed' }),
+        ui: { language: 'en-US' },
       }),
       { mode: 0o600 },
     );

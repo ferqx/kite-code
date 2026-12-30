@@ -45,11 +45,10 @@ test('actual SQLite caller reads preserve all six effort values and existing non
     for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultar', 'none', 'minimal']) {
       const f = fixture(kind, effort);
       try {
-        verifyDesktopCallerRows(f.db, true);
+        verifyDesktopCallerRows(f.db);
         expect(
           f.db.query<{ state: string }, []>('SELECT state FROM caller_intents').get()!.state,
         ).toBe(f.text);
-        expect(() => verifyDesktopCallerRows(f.db)).toThrow('backup_ui_invalid');
       } finally {
         f.db.close(true);
       }
@@ -57,7 +56,7 @@ test('actual SQLite caller reads preserve all six effort values and existing non
   }
 });
 
-test('historical caller grammar still reads requests without effort', () => {
+test('current caller grammar accepts requests without effort', () => {
   const f = fixture('run.start');
   try {
     verifyDesktopCallerRows(f.db);
@@ -73,7 +72,7 @@ test('unrecognized spelling and invalid effort types reject even with matching o
   for (const effort of ['ultra', 'extreme', ['ultar'], 5, null]) {
     const f = fixture('run.start', effort);
     try {
-      expect(() => verifyDesktopCallerRows(f.db, true)).toThrow('backup_ui_invalid');
+      expect(() => verifyDesktopCallerRows(f.db)).toThrow('backup_ui_invalid');
       expect(
         f.db.query<{ state: string }, []>('SELECT state FROM caller_intents').get()!.state,
       ).toBe(f.text);

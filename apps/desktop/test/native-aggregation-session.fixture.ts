@@ -194,7 +194,7 @@ function settingsBackend() {
     { connectionId: 'e'.repeat(64), choices: null },
     { connectionId: 'f'.repeat(64), choices: null },
   ];
-  let defaultModelId = 'model-a';
+
   const connection = {
     id: 'e'.repeat(64),
     name: 'Fixture Connection',
@@ -279,10 +279,9 @@ function settingsBackend() {
         if (operation.kind === 'providerEfforts')
           providerEfforts.find((row) => row.connectionId === operation.connectionId)!.choices =
             operation.choices;
-        else if (operation.kind !== 'modelRole') {
+        else {
           const model = models.find((entry) => entry.id === operation.modelId)!;
-          if (operation.kind === 'default') defaultModelId = model.id;
-          else if (operation.kind === 'enabled') model.enabled = operation.enabled;
+          if (operation.kind === 'enabled') model.enabled = operation.enabled;
           else if (operation.kind === 'contextWindow')
             model.contextWindowTokens = operation.contextWindowTokens ?? 262144;
         }
@@ -387,7 +386,7 @@ function settingsBackend() {
         storeId: 'store',
         scope: 'user',
         readSet: readSet(),
-        defaultModelId,
+
         providerEfforts,
         models,
         errors: [],
@@ -425,11 +424,8 @@ function settingsBackend() {
             connections: [
               {
                 ...connection,
-                defaultModelIds: connection.modelIds.includes(defaultModelId)
-                  ? [defaultModelId]
-                  : [],
               },
-              { ...secondaryConnection, defaultModelIds: [] },
+              { ...secondaryConnection },
             ],
           },
         ],
@@ -462,7 +458,7 @@ function settingsBackend() {
     modelSettingsSubmissions: configuration.submissions,
     audit,
     revision,
-    defaultModelId,
+
     models,
     connection,
     pending: releases.length,
@@ -521,12 +517,6 @@ function settingsBackend() {
           case 'settings.models.read':
             audit.push({ method: 'settings.models.read', input: structuredClone(input) });
             value = await configuration.read(input.afterCommandId);
-            break;
-          case 'settings.models.default':
-            value = await configuration.submit(input.observationId, {
-              kind: 'default',
-              modelId: input.modelId,
-            });
             break;
           case 'settings.models.providerEfforts':
             value = await configuration.submit(input.observationId, {

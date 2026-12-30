@@ -179,16 +179,14 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
     join(profile.profilePath, 'config.jsonc'),
     Buffer.from(
       JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
+        agent: { tools: { mode: 'selected', include: [] } },
       }),
     ),
   );

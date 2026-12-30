@@ -111,7 +111,6 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
   writeFileSync(
     path,
     JSON.stringify({
-      agent: { model: 'local:fixed' },
       providers: {
         local: {
           type: 'openai-compatible',

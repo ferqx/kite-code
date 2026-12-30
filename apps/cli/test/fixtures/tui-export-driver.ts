@@ -336,6 +336,8 @@ let owned: number[] = [],
   failure: unknown;
 try {
   stage('driver_started');
+  await wait('› fixture');
+  await key('\r');
   await wait('New Run');
   stage('initial_composer');
   owned = await childProcessIds(pty.host.pid);

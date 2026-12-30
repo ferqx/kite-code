@@ -284,9 +284,9 @@ async function finished(
     },
     timeoutMs,
   );
-  const receipt = completed.command.receipt as { runId: string; businessCommandId?: string };
+  const receipt = completed.command.receipt as { runId: string };
   const commandRun = completed.view.runs.find((run) => run.id === receipt.runId)!;
-  expect(commandRun.originCommandId).toBe(receipt.businessCommandId ?? commandId);
+  expect(commandRun.originCommandId).toBe(commandId);
   return { ...completed.view, commandRun };
 }
 

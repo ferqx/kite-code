@@ -652,7 +652,7 @@ export async function submitRecovery(
   let modelSelection: Awaited<ReturnType<TuiController['readCheckpointModel']>>;
   try {
     modelSelection =
-      kind === 'run'
+      kind === 'run' && this.port.models
         ? await this.readCheckpointModel(snapshot.view.session.workspaceId, read.signal)
         : undefined;
   } catch (error) {

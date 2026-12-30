@@ -250,25 +250,35 @@ try {
     }
     assert.equal((await fetch(`${control}/continue?request=${modelRequest}`)).status, 200);
     await page.getByRole('form', { name: '问题表单' }).waitFor();
-    const card = (await state()).selection!.interactions.find(
+    const cards = (await state()).selection!.interactions.filter(
       (value) => value.kind === 'question' && value.state === 'pending',
-    )!;
-    assert.ok(card);
-    assert.equal(card.definitionId, 'ask_user');
+    );
+    assert.equal(cards.length, 3);
+    for (const card of cards) {
+      assert.equal(card.definitionId, 'ask_user');
+      assert.equal(card.runId, cards[0]!.runId);
+      assert.equal(card.executionId, cards[0]!.executionId);
+    }
     assert.equal(await page.getByRole('button', { name: '停止原命令', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /^取消原申请/ }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /^停止原 Job/ }).count(), 0);
     assert.equal(await promptText(input), originalDraft);
-    const action = page.locator('.composer-actions button');
-    assert.equal(await action.count(), 1);
-    assert.equal(await action.getAttribute('aria-label'), '停止任务');
-    const composer = page.locator('form.composer');
-    assert.equal(await composer.evaluate((el) => el.getBoundingClientRect().height), 44);
-    assert.equal(await input.evaluate((el) => el.getBoundingClientRect().height), 20);
-    const choices = page.locator('.questionnaire-content');
+    await completed(cards[0]!.runId!);
+    await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).waitFor();
+    assert.equal(await input.isEditable(), true);
+    assert.equal(await promptText(input), originalDraft);
+    const choices = page.locator('.questionnaire-content:visible');
     await choices.locator('.questionnaire-choice').last().waitFor();
     assert.ok(await choices.evaluate((list) => list.scrollHeight <= list.clientHeight + 1));
-    return card;
+    return ['q1', 'q2', 'q3'].map((questionId) => {
+      const card = cards.find(
+        (item) =>
+          (item.request as { schema: { oneOf: { required: string[] }[] } }).schema.oneOf[0]!
+            .required[0] === questionId,
+      );
+      assert.ok(card);
+      return card;
+    });
   }
   const mainDraft = '  原主草稿🙂\n保留空格  ';
   const first = await start('Complete original Native questionnaire', mainDraft, 1);
@@ -298,14 +308,11 @@ try {
   assert.equal(await firstChoice.isChecked(), false);
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('2/3', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '查看下一题', exact: true }).click();
+  await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('3/3', { exact: true }).waitFor();
   assert.equal(await page.getByText(/还有\s*\d+\s*题待答/).count(), 0);
-  assert.equal(
-    await page.getByRole('button', { name: '提交回答', exact: true }).isDisabled(),
-    true,
-  );
-  await page.getByText('自定义输入', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
+  await page.getByText('自定义输入', { exact: true }).filter({ visible: true }).click();
   const custom = page.getByRole('textbox', { name: '自定义输入', exact: true });
   assert.equal(await custom.evaluate((input) => input === input.ownerDocument.activeElement), true);
   await custom.fill(' \n ');
@@ -320,56 +327,68 @@ try {
   await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('form', { name: '问题表单' }).count(), 0);
   await select('Question A');
+  await questionProgress.getByText('1/3', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '上一题', exact: true }).click();
   assert.equal(
     await page.getByRole('textbox', { name: '自定义输入', exact: true }).inputValue(),
     text,
   );
-  assert.equal(await page.getByRole('button', { name: '下一题', exact: true }).count(), 0);
-  await page.getByRole('button', { name: '上一题', exact: true }).click();
-  await page.getByRole('radio', { name: 'q1-o1（推荐）', exact: true }).check();
-  await page.getByRole('button', { name: '上一题', exact: true }).click();
-  await page.getByRole('radio', { name: 'Alpha（推荐）', exact: true }).check();
-  await page.getByRole('button', { name: '下一题', exact: true }).click();
-  await questionProgress.getByText('2/3', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('3/3', { exact: true }).waitFor();
+  async function settled(pending: number, answered: number, requests: number) {
+    const end = Date.now() + 10000;
+    for (;;) {
+      const current = (await state()).selection!;
+      if (
+        current.interactions.filter((c) => c.state === 'pending').length === pending &&
+        current.runs.filter((r) => r.status === 'completed').length ===
+          requests - (answered > 3 ? 2 : 1)
+      )
+        break;
+      assert(Date.now() < end, 'answer did not settle');
+      await page.waitForTimeout(20);
+    }
+    assert.equal(await posts(), answered);
+    assert.equal(Number(await (await fetch(control + '/count')).text()), requests);
+  }
+  await page.getByRole('button', { name: '上一题', exact: true }).click();
+  await questionProgress.getByText('2/3', { exact: true }).waitFor();
   assert.equal(await posts(), 0);
+  await page.getByRole('radio', { name: 'q1-o1（推荐）', exact: true }).click();
+  await settled(2, 1, 3);
+  await questionProgress.getByText('2/2', { exact: true }).waitFor();
+  assert.equal(await custom.inputValue(), text);
+  await page.getByRole('button', { name: '上一题', exact: true }).click();
+  await firstChoice.click();
+  await settled(1, 2, 4);
+  assert.equal(await questionProgress.count(), 0);
+  assert.equal(await custom.inputValue(), text);
   await page.getByRole('button', { name: '提交回答', exact: true }).click();
+  await settled(0, 3, 5);
   await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
-  await completed(first.runId!);
-  assert.equal(
-    await page.locator('form.composer').evaluate((el) => el.getBoundingClientRect().height),
-    124,
-  );
-  await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
   assert.equal(
     await promptText(page.getByRole('textbox', { name: '当前会话私有草稿' })),
     mainDraft,
   );
-  assert.equal(await posts(), 1);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '2');
   const cancelDraft = '  取消问卷前的主草稿\n雪🙂  ';
   const second = await start(
     '新任务：Cancel only this Native questionnaire and continue its task',
     cancelDraft,
-    3,
+    6,
   );
-  assert.notEqual(second.runId, first.runId);
-  await page.getByRole('button', { name: '跳过', exact: true }).click();
+  assert.notEqual(second[0]!.runId, first[0]!.runId);
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: '跳过', exact: true }).click();
+    await settled(2 - i, 4 + i, 7);
+  }
   await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
-  await completed(second.runId!);
-  await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
   assert.equal(
     await promptText(page.getByRole('textbox', { name: '当前会话私有草稿' })),
     cancelDraft,
   );
-  assert.equal(await posts(), 2);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
   const answerIds = await app.evaluate(
     () => (globalThis as typeof globalThis & { answerIds: Record<string, string> }).answerIds,
   );
-  const cards = [first, second].map((card) => {
+  const cards = [...first, ...second].map((card) => {
     const commandId = answerIds[card.id];
     assert.ok(commandId);
     return {
@@ -381,8 +400,8 @@ try {
   });
   await select('Question B');
   await select('Question A');
-  assert.equal(await posts(), 2);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
+  assert.equal(await posts(), 6);
+  assert.equal(await (await fetch(`${control}/count`)).text(), '7');
   const owned = app;
   const exit = new Promise<void>((resolve) => owned.process().once('exit', () => resolve()));
   await owned.evaluate(({ app }) => app.quit());
@@ -391,16 +410,16 @@ try {
   assert.throws(() => process.kill(childPid!, 0));
   writeFileSync(
     join(home, 'questionnaire-report.json'),
-    JSON.stringify({ cards, posts: 2, childPid }),
+    JSON.stringify({ cards, posts: 6, childPid }),
   );
   childPid = undefined;
   console.log(
     JSON.stringify({
       sourceFree: true,
       defaultService: true,
-      answered: 1,
-      informationCancelled: 1,
-      providerRequests: 4,
+      answered: 3,
+      informationCancelled: 3,
+      providerRequests: 7,
       originalRunsCompleted: 2,
     }),
   );

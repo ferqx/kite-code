@@ -35,6 +35,7 @@ export type Input = {
     firstInputCommandId?: string;
     reason: string;
     needsReview?: boolean;
+    hostRevocation?: true;
     configuration: Json;
     requirements: RequirementRef[] & RequirementEvaluation[];
     runId: string | null;

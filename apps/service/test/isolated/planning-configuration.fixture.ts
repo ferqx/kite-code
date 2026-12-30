@@ -226,11 +226,8 @@ export async function fixture(
       return currentCommand;
     },
     async runId() {
-      const command = await store.getCommand(currentCommand);
-      const receipt = command?.receipt as Record<string, Json> | null;
       return (await store.listExecutions('s')).find(
-        (x) =>
-          x.originCommandId === (receipt?.businessCommandId ?? currentCommand) && x.runId !== null,
+        (x) => x.originCommandId === currentCommand && x.runId !== null,
       )!.runId!;
     },
     async record(key: string) {

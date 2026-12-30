@@ -10,10 +10,8 @@ import {
 import { jsonBody } from '../model-body/codec';
 import { archivedRequestImages, splitModelBody } from '../model-body/parts';
 import { acquireProfileAccess, type ProfileOptions } from '../platform/profile';
-import { initializeStoreSchema } from '../storage/sqlite/connection';
 import type { Database } from '../storage/sqlite/driver';
 import {
-  hasModelBodyParts,
   modelBodyParts,
   modelBodyReferenceSql,
   physicalBlobRequiredSql,
@@ -32,7 +30,7 @@ import {
   withPrivateDatabaseSnapshot,
 } from './files';
 import { retainGcArtifact } from './gc';
-import { capture, openMaintenanceDatabase } from './sqlite';
+import { capture, openMaintenanceDatabase, validateMaintenanceProfile } from './sqlite';
 import { MaintenanceError } from './types';
 
 export interface ModelBodyCompactionInput {
@@ -48,19 +46,13 @@ interface Candidate {
   size: string;
 }
 
-function candidates(db: Database, after: string, latest: boolean) {
+function candidates(db: Database, after: string) {
   return db
     .query<Candidate, [string]>(
       `SELECT b.hash,CAST(b.size AS TEXT) AS size FROM blob b
      WHERE b.hash>? AND b.size>=65536
         AND EXISTS(SELECT 1 FROM blob_ref r WHERE r.blob_hash=b.hash AND ${modelBodyReferenceSql})
-        AND NOT (${
-          latest
-            ? physicalBlobRequiredSql
-            : `
-          EXISTS(SELECT 1 FROM blob_ref r WHERE r.blob_hash=b.hash AND NOT (${modelBodyReferenceSql}))
-          OR EXISTS(SELECT 1 FROM execution_output o WHERE o.blob_hash=b.hash)`
-        })
+        AND NOT (${physicalBlobRequiredSql})
      ORDER BY b.hash LIMIT 128`,
     )
     .all(after);
@@ -116,11 +108,7 @@ async function compactOwned(input: ModelBodyCompactionInput) {
       const storeId = capture(db).storeId;
       if (expectedStoreId !== undefined && storeId !== expectedStoreId)
         throw new MaintenanceError('store_identity_mismatch');
-      if (apply) {
-        db.run('PRAGMA foreign_keys=ON');
-        if (!hasModelBodyParts(db)) initializeStoreSchema(db);
-      }
-      const latest = hasModelBodyParts(db);
+      if (apply) db.run('PRAGMA foreign_keys=ON');
       const estimatedParts = new Set<string>();
       let after = '';
       let scanned = 0;
@@ -130,13 +118,13 @@ async function compactOwned(input: ModelBodyCompactionInput) {
       let newBytes = 0n;
       let removed = 0n;
       for (;;) {
-        const batch = candidates(db, after, latest);
+        const batch = candidates(db, after);
         if (!batch.length || selected === limit) break;
         for (const row of batch) {
           signal?.throwIfAborted();
           after = row.hash;
           scanned++;
-          const stored = latest ? modelBodyParts(db, row.hash) : [];
+          const stored = modelBodyParts(db, row.hash);
           if (stored.length && !existsSync(artifactPath(access.profilePath, row.hash))) continue;
           const raw = await readPublishedArtifactAsync(
             access.profilePath,
@@ -225,6 +213,7 @@ async function compactOwned(input: ModelBodyCompactionInput) {
     }
   }
   try {
+    validateMaintenanceProfile(access.profilePath);
     if (existsSync(`${access.databasePath}-journal`))
       throw new MaintenanceError('backup_source_journal_present');
     if (apply) return await run(access.databasePath);

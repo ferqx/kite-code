@@ -124,7 +124,7 @@ async function wireRequest(request: ModelRequest, protocol: 'responses' | 'chat-
   }
   return wire;
 }
-async function fixture(legacySetting = false, withShell = false) {
+async function fixture(withShell = false) {
   const root = temporaryDirectory('kite-service-image-'),
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -147,7 +147,6 @@ async function fixture(legacySetting = false, withShell = false) {
   writeFileSync(
     user,
     JSON.stringify({
-      agent: { model: 'local:unused' },
       providers: {
         local: {
           type: 'openai-compatible',
@@ -209,9 +208,6 @@ async function fixture(legacySetting = false, withShell = false) {
               },
             },
           }
-        : {}),
-      ...(legacySetting
-        ? { hostConfiguration: { configuration: { tools: [{ id: 'files.reinspect_images' }] } } }
         : {}),
       credentialBackend: createTemporaryCredentialBackend(),
       permissions: withShell
@@ -329,7 +325,7 @@ async function fixture(legacySetting = false, withShell = false) {
 test.skipIf(process.platform !== 'darwin')(
   'view_images reads a persistent workspace preview and rejects obsolete scratch aliases',
   async () => {
-    const f = await fixture(false, true);
+    const f = await fixture(true);
     const scratch = '$KITE_SCRATCH_DIR';
     const preview = 'preview/年度报告.png';
     try {
@@ -625,8 +621,8 @@ test('default assembly binds saved originals and refuses private paths, wrong-se
   }
 }, 30000);
 
-test('fresh runs retire configured archive reinspection while preserving archived pixels after reopening', async () => {
-  const f = await fixture(true);
+test('fresh runs reject archive reinspection while preserving archived pixels after reopening', async () => {
+  const f = await fixture();
   const path = join(f.workspace, 'archived.png');
   writeFileSync(path, png(true));
   try {

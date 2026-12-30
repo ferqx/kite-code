@@ -18,7 +18,6 @@ import { childAgentRoleSource } from '../../../../packages/agent/src/model-conte
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
-import { readContinuedReportOrigin } from '../../src/planning-configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -388,7 +387,6 @@ async function fixture(
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      agent: { model: 'local:parent' },
       providers: {
         local: {
           type: 'openai-compatible',
@@ -1188,7 +1186,7 @@ test('default report final source digest rejects changed original Tool intent wh
   }
 }, 20000);
 
-async function plannedReport(singleSlot: boolean, driftPlan = false, continued = false) {
+async function plannedReport(singleSlot: boolean, driftPlan = false) {
   const f = await fixture('default', false, false, true, singleSlot);
   let phase = 'initial_plan_and_original_approvals';
   try {
@@ -1270,43 +1268,7 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
         db.close();
       }
     }
-    if (continued) {
-      phase = 'pause_original_work';
-      await f.runtime.submitCommand({
-        expectedStoreId: f.expectedStoreId,
-        sessionId: 's',
-        subjectId: 'user',
-        commandId: 'pause-planned',
-        request: {
-          kind: 'run.start',
-          modelId: routeId('local', 'parent'),
-          content: '暂停当前任务 work',
-        },
-      });
-      await f.runtime.waitForCommand('pause-planned', { timeoutMs: 8000 });
-    }
     f.release();
-    if (continued) {
-      phase = 'paused_report_suppression';
-      await until(async () =>
-        (await f.store.getExecution(carrier.executionId))?.delivery === 'suppressed'
-          ? true
-          : undefined,
-      );
-      phase = 'continue_original_work_wait';
-      await f.runtime.submitCommand({
-        expectedStoreId: f.expectedStoreId,
-        sessionId: 's',
-        subjectId: 'user',
-        commandId: 'continue-planned',
-        request: {
-          kind: 'run.start',
-          modelId: routeId('local', 'parent'),
-          content: '继续当前任务 work',
-        },
-      });
-      await f.runtime.waitForCommand('continue-planned', { timeoutMs: 8000 });
-    }
     if (singleSlot) {
       const consumed = (await f.store.getExecution(carrier.executionId))!;
       expect(consumed.delivery).toBe('consumed');
@@ -1346,72 +1308,12 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
       ).toBe(true);
       return;
     }
-    let continuedCommand: Awaited<ReturnType<typeof f.store.getCommand>> = null;
-    if (continued) {
-      phase = 'continued_report_proof';
-      continuedCommand = await until(async () => {
-        const database = new Database(join(f.profile.profilePath, 'core.db'), { readonly: true });
-        try {
-          const row = database
-            .query(
-              "SELECT id FROM command WHERE kind='job.report.continue' AND status='applied' AND json_extract(request_json,'$.executionId')=?",
-            )
-            .get(carrier.executionId) as { id: string } | null;
-          return row ? (await f.store.getCommand(row.id))! : undefined;
-        } finally {
-          database.close();
-        }
-      });
-    }
-    const report = continuedCommand
-      ? (await f.store.getRun((continuedCommand.receipt as { runId: string }).runId))!
-      : await until(async () =>
-          (await f.store.getView('s')).runs.find((run) =>
-            run.originCommandId.startsWith('report-'),
-          ),
-        );
+    const report = await until(async () =>
+      (await f.store.getView('s')).runs.find((run) => run.originCommandId.startsWith('report-')),
+    );
     phase = 'exact_report_command_wait';
     await f.runtime.waitForCommand(report.originCommandId, { timeoutMs: 8000 });
     phase = 'historical_receipt_and_plan_assertions';
-    if (continuedCommand) {
-      const originalId = (continuedCommand.request as { originalReportCommandId: string })
-        .originalReportCommandId;
-      expect((await f.store.getCommand(originalId))!).toMatchObject({
-        kind: 'job.report',
-        status: 'rejected',
-        receipt: { reason: 'work_paused' },
-      });
-      const result = (await f.store.getExecution(carrier.executionId))!;
-      expect(await readContinuedReportOrigin(f.runtime, continuedCommand, result)).toBe(originalId);
-      const qualificationId = (continuedCommand.request as { continuationCommandId: string })
-        .continuationCommandId;
-      const qualification = (await f.store.getCommand(qualificationId))!;
-      const damagedRuntime = new Proxy(f.runtime, {
-        get(target, key) {
-          if (key === 'getCommand')
-            return async (id: string) =>
-              id === qualification.id
-                ? {
-                    ...qualification,
-                    request: {
-                      ...(qualification.request as Record<string, Json>),
-                      subscriptionDigest: 'wrong-subscription',
-                    },
-                  }
-                : target.getCommand(id);
-          const value = Reflect.get(target, key);
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      });
-      let rejected = false;
-      try {
-        await readContinuedReportOrigin(damagedRuntime, continuedCommand, result);
-      } catch (error) {
-        expect((error as { code: string }).code).toBe('planning_run_scope_unavailable');
-        rejected = true;
-      }
-      expect(rejected).toBe(true);
-    }
     if (driftPlan) {
       const failed = (await f.store.getRun(report.id))!;
       if (failed.status !== 'failed' || f.reports !== 0)
@@ -1556,14 +1458,12 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
           });
         const executions = database
           .query(
-            'SELECT id,session_id,run_id,kind,adapter_id,state,dispatched,result_json,decision_source_json FROM execution ORDER BY rowid',
+            'SELECT id,session_id,run_id,kind,adapter_id,state,dispatched,result_json FROM execution ORDER BY rowid',
           )
           .all()
           .map((value) => {
             const row = record(value),
-              result = parse(row.result_json),
-              source = parse(row.decision_source_json);
-            const interpreting = record(source.humanInputInterpretation);
+              result = parse(row.result_json);
             return {
               id: alias(row.id),
               session: alias(row.session_id),
@@ -1573,38 +1473,26 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
               state: code(row.state),
               dispatched: Boolean(row.dispatched),
               resultCode: code(result.code ?? record(result.details).code),
-              interpretedInput: alias(interpreting.inputCommandId),
             };
           });
         const commands = database
           .query(
-            "SELECT id,kind,status,request_json,receipt_json FROM command WHERE kind IN('human.input','human.input.decision','input.follow_up','input.steer','job.report','job.report.continue','run.start') ORDER BY rowid",
+            "SELECT id,kind,status,request_json,receipt_json FROM command WHERE kind IN('input.follow_up','input.steer','job.report','run.start') ORDER BY rowid",
           )
           .all()
           .map((value) => {
             const row = record(value),
               request = parse(row.request_json),
-              receipt = parse(row.receipt_json),
-              proposal = record(request.proposal);
+              receipt = parse(row.receipt_json);
             return {
               id: alias(row.id),
               kind: code(row.kind),
               status: code(row.status),
-              raw: alias(request.inputCommandId ?? receipt.humanInputCommandId),
               observedRun: alias(request.observedRunId),
-              decision: alias(receipt.decisionCommandId),
-              business: alias(receipt.businessCommandId),
-              processing: alias(receipt.processingCommandId),
               run: alias(receipt.runId),
-              continuationRun: alias(receipt.continuationRunId),
               state: code(receipt.state),
-              applicationState: code(receipt.applicationState),
               outcome: code(receipt.outcome),
               reason: code(receipt.reason),
-              relation: code(proposal.relation),
-              purpose: code(proposal.purpose),
-              targetWork: alias(proposal.targetRootWorkCommandId),
-              selectionEffect: code(proposal.selectionEffect),
             };
           });
         const events = database
@@ -1626,7 +1514,6 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
             errorCode: code(record(error).code),
             singleSlot,
             driftPlan,
-            continued,
             cursor: (await f.store.getMetadata()).lastChangeCursor,
             runs,
             executions,

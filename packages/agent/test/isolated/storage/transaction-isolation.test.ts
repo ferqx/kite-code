@@ -1,12 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { currentSchema } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
 for (const ended of [false, true])
   test(`rollback failure preserves both errors and ${ended ? 'confirmed rollback remains usable' : 'unconfirmed transaction isolates reads and writes'}`, () => {
     const native = new Database(':memory:');
     native.run('CREATE TABLE effect(id TEXT PRIMARY KEY)');
-    native.run('CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)');
+    for (const migration of currentSchema().migrations) native.exec(migration.sql);
     const business = new Error('original business failure');
     const rollback = new Error('actual rollback failure');
     let armed = true;
@@ -215,9 +216,9 @@ for (const mode of [
 test('a real COMMIT followed by a thrown acknowledgment error is never replayed', () => {
   const native = new Database(':memory:');
   native.run('CREATE TABLE effect(id TEXT PRIMARY KEY)');
-  native.run('CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)');
+  for (const migration of currentSchema().migrations) native.exec(migration.sql);
   const commit = new Error('fixture_commit_ack_lost');
-  let armed = true;
+  let armed = false;
   let callbacks = 0;
   const database = new Proxy(native, {
     get(target, key) {
@@ -237,6 +238,7 @@ test('a real COMMIT followed by a thrown acknowledgment error is never replayed'
   const operations = new SqliteOperations(database, false);
   try {
     operations.beginRequest();
+    armed = true;
     let failure: unknown;
     try {
       operations.tx(() => {

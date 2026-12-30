@@ -49,7 +49,6 @@ test.each([
     status?: number;
   }[] = [];
   let permitAnonymousDiscovery = slug === 'zotero';
-  let modernPublicDirectory = false;
   const upstream = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -72,8 +71,6 @@ test.each([
       if (slug === 'joplin' || slug === 'zotero')
         expect(req.headers.get('authorization')).toBeNull();
       else expect(url.search).toBe('');
-      if (modernPublicDirectory && parsed.method === 'initialize' && credential === 'anonymous')
-        return new Response(null, { status: 401 });
       if (credential !== 'valid' && !permitAnonymousDiscovery) {
         const status = slug === 'joplin' ? 403 : 401;
         subject.status = status;
@@ -83,26 +80,13 @@ test.each([
       const envelope = { jsonrpc: '2.0', id: parsed.id };
       switch (parsed.method) {
         case 'server/discover':
-          return Response.json(
-            modernPublicDirectory
-              ? {
-                  ...envelope,
-                  result: {
-                    resultType: 'complete',
-                    ttlMs: 0,
-                    cacheScope: 'private',
-                    supportedVersions: ['2026-07-28'],
-                    capabilities: { tools: {} },
-                  },
-                }
-              : { ...envelope, error: { code: -32601, message: 'unsupported' } },
-          );
-        case 'initialize':
           return Response.json({
             ...envelope,
             result: {
-              protocolVersion: '2025-11-25',
-              serverInfo: { name: 'fixture', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {} },
             },
           });
@@ -110,11 +94,9 @@ test.each([
           return Response.json({
             ...envelope,
             result: {
-              ...(modernPublicDirectory && {
-                resultType: 'complete',
-                ttlMs: 0,
-                cacheScope: 'private',
-              }),
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
               tools: [{ name: 'read_fixture', inputSchema: { type: 'object' } }],
             },
           });
@@ -300,9 +282,7 @@ test.each([
         subjects.some((s) => s.credential === 'invalid' && s.method === 'tools/list'),
       ).toBeTrue();
       expect(subjects.some((s) => s.method === 'tools/call')).toBeFalse();
-      // A 401 on legacy initialize cannot validate a different, public modern RPC.
       subjects.length = 0;
-      modernPublicDirectory = true;
       await expect(simulated.changed(serverId)).rejects.toMatchObject({
         code: 'mcp_app_credentials_unverified',
       });

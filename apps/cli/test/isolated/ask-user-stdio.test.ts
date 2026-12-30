@@ -87,7 +87,7 @@ async function fixture() {
     },
   });
   const config = {
-    agent: { model: 'local:fixed' },
+    agent: {},
     providers: {
       local: {
         type: 'openai-compatible',
@@ -240,6 +240,7 @@ test('real Service and CLI send each answer without waiting for other questions'
   const intent = {
     expectedStoreId: f.expectedStoreId,
     commandId: 'work',
+    modelId: routeId('local', 'fixed'),
     kind: 'run.start' as const,
     content: 'Ask three exact questions',
   };
@@ -261,7 +262,7 @@ test('real Service and CLI send each answer without waiting for other questions'
       timeoutMs: 5000,
       answerInteraction: invalid.answerInteraction,
     });
-    expect(['waiting_interaction', 'succeeded']).toContain(waiting.status);
+    expect(waiting.status).toBe('waiting_interaction');
     expect(posts).toBe(0);
     const scope = { storeId: f.expectedStoreId };
     const cards = (await f.client.listInteractions('s', scope)).interactions;
@@ -303,6 +304,16 @@ test('real Service and CLI send each answer without waiting for other questions'
     expect(JSON.parse(posted.find((message) => message.role === 'tool')!.content)).toEqual(pending);
     expect(posted.some((message) => askUserReply(message.content))).toBe(false);
     expect((await f.client.getExecution(origin.executionId!)).status).toBe('succeeded');
+    const reopened = await observeCommand('s', intent, {
+      client: f.client,
+      write() {},
+      pollIntervalMs: 5,
+      timeoutMs: 5000,
+      answerInteraction: invalid.answerInteraction,
+    });
+    expect(reopened).toMatchObject({ status: 'waiting_interaction', exitCode: 3 });
+    expect(reopened.interactions).toEqual(cards);
+    expect(posts).toBe(0);
     expect(await read(origin, '')).toBeUndefined();
     expect(await read(origin, `${JSON.stringify(answers)}\n`)).toBeUndefined();
 
@@ -395,6 +406,7 @@ test('skipping every async question closes the cards without sending a message o
       {
         expectedStoreId: f.expectedStoreId,
         commandId: 'ask-for-skip',
+        modelId: routeId('local', 'fixed'),
         kind: 'run.start',
         content: 'Ask questions I can decline',
       },

@@ -735,15 +735,6 @@ export async function invokeSettings(
         choices: request.choices,
       });
       break;
-    case 'settings.models.role':
-      result = await this.configuration.submit(request.observationId, {
-        kind: 'modelRole',
-        role: request.role,
-        value: request.value,
-      });
-      break;
-    case 'settings.models.default':
-      throw new ClientError('model_settings_default_removed');
     case 'settings.models.enabled':
       result = await this.configuration.submit(request.observationId, {
         kind: 'enabled',

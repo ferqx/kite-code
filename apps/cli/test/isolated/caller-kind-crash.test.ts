@@ -3,6 +3,7 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { TuiCallerRequest } from '@kite-ai/ui/tui';
+import { routeId } from '../../../service/src/user-configuration';
 import { recoveryProfile, untilRecovery } from '../fixtures/recovery-profile';
 
 const repo = resolve(import.meta.dir, '../../../..');
@@ -65,6 +66,7 @@ for (const kind of ['input.steer', 'input.follow_up', 'command.cancel'] as const
         kind: 'run.start',
         expectedStoreId: f.storeId,
         commandId: 'work-after-interrupt',
+        modelId: routeId('local', 'fixed'),
         content: 'New task: held original Work',
       });
       await untilRecovery(

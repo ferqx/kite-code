@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openMcpComposer, waitForMcpDirectory } from './tui-mcp-startup';
 import { ptyDeadline, spawnTuiPTY, type TuiPTY, terminateTuiTree } from './tui-pty';
 
 const [controlUrl, executable, hostPath, root, evidence, storeId] = process.argv.slice(2) as [
@@ -204,31 +205,13 @@ const start = async (phase: string) => {
     `${JSON.stringify({ phase, pid: active.host.pid })}\n`,
     'a',
   );
-  const end = Date.now() + 10000;
-  for (;;) {
-    const frame = await current();
-    if (frame.fresh && frame.text.includes('New Run >')) break;
-    if (
-      frame.fresh &&
-      frame.text.includes('Open this workspace?') &&
-      frame.text.includes('› Exit Kite Code')
-    ) {
-      await key('\x1b[A');
-      await wait('› Trust this workspace and continue', false, end);
-      await key('\r');
-      await wait('New Run >', false, end);
-      break;
-    }
-    if (Date.now() > end) throw Error('owned_frame_deadline:workspace-trust-or-main');
-    if (active!.ended) throw Error('owned_pty_eof');
-    await Bun.sleep(50);
-  }
+  await openMcpComposer(current, key);
 };
 const sources = async () => {
   await key('/mcp');
   await wait('New Run > /mcp');
   await key('\r');
-  await wait('❯ Project sources');
+  await waitForMcpDirectory(current);
   await key('\r');
   await wait('Project sources');
 };

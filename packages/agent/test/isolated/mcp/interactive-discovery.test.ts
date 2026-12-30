@@ -5,11 +5,11 @@ import { mcpToolTitle } from '../../../src/mcp/tool-title';
 import { createMcpToolsSearchTool } from '../../../src/mcp/tools-search';
 import { hostReadOnlyTool } from '../../../src/permissions/capabilities';
 
-test('MCP display titles prefer title, accept legacy annotations and reject unsafe labels', () => {
+test('MCP display titles prefer title, ignore annotations and reject unsafe labels', () => {
   const annotations = { title: 'Legacy' };
   expect(mcpToolTitle({ title: '  读取\n文件 ', annotations })).toBe('读取 文件');
-  expect(mcpToolTitle({ title: '  ', annotations })).toBe('Legacy');
-  expect(mcpToolTitle({ title: '<img>', annotations })).toBe('Legacy');
+  expect(mcpToolTitle({ title: '  ', annotations })).toBeUndefined();
+  expect(mcpToolTitle({ title: '<img>', annotations })).toBeUndefined();
   expect(mcpToolTitle({ title: 42, annotations: { title: '\u202e' } })).toBeUndefined();
   expect(mcpToolTitle({})).toBeUndefined();
 });

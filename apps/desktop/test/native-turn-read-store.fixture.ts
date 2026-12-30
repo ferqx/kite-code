@@ -62,7 +62,7 @@ try {
     );
     const raw = new DatabaseSync(join(profilePath, 'desktop-private/data.sqlite'));
     try {
-      assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 12);
+      assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 15);
       raw.exec(
         "CREATE TRIGGER reject_read_receipt BEFORE UPDATE ON session_read_turns BEGIN SELECT RAISE(ABORT,'receipt failure'); END",
       );

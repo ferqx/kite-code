@@ -170,6 +170,7 @@ mock.module(${JSON.stringify(module('maintenance/files.ts'))}, () => ({
  },
 }));
 mock.module(${JSON.stringify(module('maintenance/sqlite.ts'))}, () => ({
+ validateMaintenanceProfile(profile) { assert.equal(profile, '/owned-' + mode); assert.ok(regions.has(mode)); },
  capture: () => ({ storeId: 'owned-store' }),
  openBackupDatabase() {
   const owner = {}, release = actualFiles.retainMaintenanceResource(owner);

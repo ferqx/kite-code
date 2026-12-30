@@ -71,7 +71,6 @@ test('root and sibling Agents start all built-in Shell Jobs without acquiring ge
     version: '1',
     description: 'Controlled Shell observation',
     inputSchema: { type: 'object' },
-    resources: { slot: 'process' },
     async start(_input, context) {
       started.add(context.executionId);
       const gate = Promise.withResolvers<void>();

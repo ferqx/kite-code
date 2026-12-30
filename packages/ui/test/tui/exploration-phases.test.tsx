@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Execution, Message } from '@kite-ai/client';
 import { render } from 'ink-testing-library';
+import { supersededInterruptedReplies } from '../../src/model-retry';
 import { TuiSession } from '../../src/tui';
 import { TuiController, type TuiPort, type TuiSnapshot } from '../../src/tui/controller';
 import { projectInkExplorationPhases } from '../../src/tui/exploration-phases';
@@ -450,6 +451,12 @@ test('retry presentation requires the real failed predecessor in the exact origi
     },
   });
   expect(observedModelRetry(next, [previous, next])).toEqual(next.modelRetry);
+  expect(
+    observedModelRetry({ ...next, modelRetry: { ...next.modelRetry!, maxAttempts: 1 } }, [
+      previous,
+      next,
+    ]),
+  ).toBeUndefined();
   expect(observedModelRetry(next, [{ ...previous, rootWorkSeq: '2' }, next])).toBeUndefined();
   expect(
     observedModelRetry(next, [{ ...previous, status: 'outcome_unknown' }, next]),
@@ -470,6 +477,127 @@ test('retry presentation requires the real failed predecessor in the exact origi
     },
   };
   expect(observedModelRetry(sixth, [fifth, sixth])).toEqual(sixth.modelRetry);
+});
+
+test('reopening a TUI session shows one confirmed reply and preserves independent interrupted work', async () => {
+  const source = fixture([[], [], []]);
+  const previous = source.view.executions[0]!;
+  const independent = source.view.executions[1]!;
+  const final = source.view.executions[2]!;
+  for (const failed of [previous, independent]) {
+    failed.status = 'failed';
+    failed.result = { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed', incomplete: true };
+  }
+  final.modelRetry = {
+    previousExecutionId: previous.id,
+    attempt: 2,
+    maxAttempts: null,
+    reason: 'connection_failed',
+  };
+  const messages = source.messages as Message[];
+  for (const [index, partial] of [previous, independent].entries()) {
+    messages[index] = {
+      ...messages[index]!,
+      id: `partial_${partial.id}`,
+      status: 'incomplete',
+      content: index === 0 ? 'REPLACED_PREFIX' : 'INDEPENDENT_PROGRESS',
+    };
+  }
+  const forbidden = async () => {
+    throw Error('read-only presentation');
+  };
+  const controller = new TuiController({
+    storeId: 'store',
+    nextCommandId: () => 'unused',
+    readSession: async () => source,
+    listSessions: async () => [],
+    submit: forbidden,
+    answer: forbidden,
+    cancel: forbidden,
+    getCommand: forbidden,
+  });
+  await controller.select('session');
+  const app = render(<TuiSession controller={controller} />);
+  try {
+    for (let i = 0; i < 2; i++) {
+      if (i) await controller.select('session');
+      for (let j = 0; j < 80 && !app.lastFrame()?.includes('ANSWER'); j++) await Bun.sleep(5);
+      const frame = app.lastFrame()!;
+      expect(frame).toContain('INDEPENDENT_PROGRESS');
+      expect(frame).not.toContain('REPLACED_PREFIX');
+      expect(frame.match(/ANSWER/g)).toHaveLength(1);
+    }
+  } finally {
+    app.unmount();
+    controller.dispose();
+  }
+});
+
+test('a partial reply folds only when a later visible reply proves its retry lineage', () => {
+  const first = execution('first', {
+    kind: 'model',
+    status: 'failed',
+    result: { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed', incomplete: true },
+  });
+  const middle = execution('middle', {
+    ...first,
+    id: 'middle',
+    modelRetry: {
+      previousExecutionId: first.id,
+      attempt: 2,
+      maxAttempts: null,
+      reason: 'connection_failed',
+    },
+  });
+  const last = execution('last', {
+    kind: 'model',
+    modelRetry: {
+      previousExecutionId: middle.id,
+      attempt: 3,
+      maxAttempts: null,
+      reason: 'connection_failed',
+    },
+  });
+  const prefix: Message = {
+    role: 'assistant',
+    status: 'incomplete',
+    id: 'partial_first',
+    content: 'partial',
+    sessionId: first.sessionId,
+    runId: first.runId,
+    seq: '1',
+    sourceIds: [first.id],
+  };
+  const reply: Message = {
+    ...prefix,
+    id: 'answer',
+    status: 'complete',
+    content: 'confirmed',
+    seq: '3',
+    sourceIds: [last.id],
+  };
+  const check = (facts: Execution[], messages = [prefix, reply]) =>
+    supersededInterruptedReplies({
+      storeId: 'store',
+      sessionId: first.sessionId,
+      messages,
+      runs: new Map([['run', first]]),
+      executions: new Map(facts.map((fact) => [fact.id, [fact]])),
+    });
+  expect(check([first, middle, last])).toEqual(new Set([prefix.id]));
+  expect(check([first, last])).toEqual(new Set());
+  expect(check([first, middle, { ...last, modelRetry: undefined }])).toEqual(new Set());
+  expect(check([first, middle, { ...last, rootWorkSeq: '2' }])).toEqual(new Set());
+  expect(check([first, middle, { ...last, originStoreId: 'foreign' }])).toEqual(new Set());
+  expect(check([first, middle, { ...last, status: 'cancelled' }])).toEqual(new Set());
+  expect(check([first, middle, last], [prefix, { ...reply, content: '' }])).toEqual(new Set());
+  expect(check([first, middle, last], [prefix, { ...reply, seq: '0' }])).toEqual(new Set());
+  expect(
+    check(
+      [first, middle, last],
+      [prefix, { ...reply, toolCalls: [{ name: 'read', id: 'tool', arguments: '{}' }] }],
+    ),
+  ).toEqual(new Set());
 });
 
 test('queued or cancelled exploration retains its actual row without claiming performed shell searches', () => {

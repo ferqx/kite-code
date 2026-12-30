@@ -897,7 +897,6 @@ test('completed action summaries include only allowlisted actions without rewrit
     ['read_file', '读取了文件'],
     ['read_skill_resource', ''],
     ['view_images', ''],
-    ['reinspect_images', ''],
     ['write_file', '写入了文件'],
     ['edit_file', '编辑了文件'],
     ['web_fetch', '读取了网页'],
@@ -971,15 +970,6 @@ test('completed action summaries include only allowlisted actions without rewrit
   );
   const image = { ...read, toolName: 'view_images', toolImageCount: 7 };
   expect(completedToolSummary(image)).toBe('查看了图片');
-  expect(completedToolSummary({ ...image, toolName: 'reinspect_images' })).toBe('查看了图片');
-  expect(
-    completedToolSummary({
-      ...image,
-      toolName: 'reinspect_images',
-      toolImageCount: 0,
-      imageSourcesListed: true,
-    }),
-  ).toBe('查看了图片来源');
   expect(image.toolImageCount).toBe(7);
   for (const [operation, expected] of [
     ['execute', '运行了命令'],

@@ -122,7 +122,6 @@ async function fixture(
   createPrivateText(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      agent: { model: 'local:local' },
       providers: {
         local: {
           type: 'openai-compatible',

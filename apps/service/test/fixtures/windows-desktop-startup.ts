@@ -64,7 +64,7 @@ createPrivateText(
         models: { unused: {} },
       },
     },
-    agent: { model: 'local:unused', tools: { mode: 'selected', include: ['shell.execute'] } },
+    agent: { tools: { mode: 'selected', include: ['shell.execute'] } },
   }),
 );
 let runtime: AgentRuntime | undefined;

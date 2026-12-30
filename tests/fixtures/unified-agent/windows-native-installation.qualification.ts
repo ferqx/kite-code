@@ -472,17 +472,14 @@ export async function qualifyWindowsNativeInstallation(
       configPath,
       Buffer.from(
         JSON.stringify({
-          modelId: 'fixed',
-          tools: [],
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              ...(crossCode ? { modelCapabilities: { contextWindowTokens: 1_000_000 } } : {}),
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: crossCode ? { contextWindowTokens: 1_000_000 } : {} },
             },
-          ],
+          },
+          agent: { tools: { mode: 'selected', include: [] } },
         }),
       ),
     );

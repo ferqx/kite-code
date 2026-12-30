@@ -5,7 +5,6 @@ import { currentLanguage, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeBridge, NativeFileRecoveryObservation, NativeSelection } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
-import { desktopUserText } from './native-presentation';
 
 export function NativeFileRecoveryPanel({
   bridge,
@@ -36,7 +35,7 @@ export function NativeFileRecoveryPanel({
         ? trigger
         : undefined;
     const recorded = item.recordedAt ?? source?.createdAt;
-    const text = source && !source.deferredText ? desktopUserText(source.content).trim() : '';
+    const text = source && !source.deferredText ? source.content.trim() : '';
     return [
       recorded != null && new Date(recorded).toLocaleString(currentLanguage()),
       t('turn', { seq: triggerSeq }),

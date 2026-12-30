@@ -85,11 +85,11 @@ for (const format of ['populated', 'empty'] as const) {
       if (format === 'populated')
         writeFileSync(
           f.file,
-          '// preserve this comment\n{"providers":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":{"prior":{}}}},"agent":{"model":"local:prior"},"ui":{"colorPreset":"preserved"}}',
+          '// preserve this comment\n{"providers":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":{"prior":{}}}},"ui":{"colorPreset":"preserved"}}',
         );
-      expect(
-        (await f.client.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
-      ).toBeNull();
+      expect(await f.client.getModelSettings('user', { storeId: f.storeId })).not.toHaveProperty(
+        'defaultModelId',
+      );
       const initial = [
         { name: 'explicit', enabled: true, contextWindowTokens: 131072 },
         { name: 'custom', enabled: false, contextWindowTokens: 213777 },
@@ -128,7 +128,7 @@ for (const format of ['populated', 'empty'] as const) {
       );
       expect(f.puts).toBe(1);
       const view = await f.client.getModelSettings('user', { storeId: f.storeId });
-      expect(view.defaultModelId).toBeNull();
+      expect(view).not.toHaveProperty('defaultModelId');
       const byName = (name: string) => view.models.find((row) => row.model === name)!;
       expect(byName('active')).toMatchObject({ enabled: true, contextWindowTokens: 262144 });
       expect(byName('untouched')).toMatchObject({ enabled: false, contextWindowTokens: 262144 });
@@ -205,14 +205,6 @@ for (const format of ['populated', 'empty'] as const) {
       const drop = view.models.find((model) => model.model === 'drop')!;
       const connectionId = String(keep.connectionId);
       expect(drop.connectionId).toBe(connectionId);
-      await expect(
-        f.client.updateModelSettings('user', {
-          commandId: 'removal-default',
-          expectedStoreId: f.storeId,
-          expectedReadSet: view.readSet!,
-          operation: { kind: 'default', modelId: keep.id },
-        }),
-      ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
       const text = readFileSync(f.file, 'utf8');
       const saved = JSON.parse(text.slice(text.indexOf('{'))) as Record<string, unknown>;
       const alias = Object.keys(saved.providers as object)[0]!;
@@ -224,18 +216,6 @@ for (const format of ['populated', 'empty'] as const) {
         kind: 'upsert' as const,
         connectionId,
         modelNames: [],
-      };
-      saved.agent = {
-        model: alias + ':keep',
-        modelRoles: {
-          fast: {
-            model: alias + ':keep',
-            purposes: {
-              sessionTitle: { model: alias + ':drop' },
-              autoApproval: { model: alias + ':keep' },
-            },
-          },
-        },
       };
       writeFileSync(f.file, text.slice(0, text.indexOf('{')) + JSON.stringify(saved) + '\n');
       const baseline = readFileSync(f.file, 'utf8');
@@ -273,7 +253,7 @@ for (const format of ['populated', 'empty'] as const) {
       });
       const after = await read();
       expect(after.models.map((model) => model.id)).toEqual([keep.id]);
-      expect(after.defaultModelId).toBeNull();
+      expect(after).not.toHaveProperty('defaultModelId');
       expect(after.models[0]).toMatchObject({
         enabled: true,
         contextWindowTokens: 131072,
@@ -286,17 +266,13 @@ for (const format of ['populated', 'empty'] as const) {
       const kept = (output.providers as Record<string, { models: object }>)[alias]!.models;
       expect(Object.keys(kept)).toEqual(['keep']);
       expect(kept).toMatchObject({ keep: { contextWindowTokens: 131072 } });
-      expect(after.modelRoles).toEqual({
-        fast: { model: keep.id },
-      });
       const last = await f.client.updateProviderSettings(
         await f.input('remove-last', { ...removeBase, removeModelNames: ['keep'] }),
       );
       expect(last).toMatchObject({ state: 'applied' });
       const empty = await read();
       expect(empty.models).toHaveLength(0);
-      expect(empty.defaultModelId).toBeNull();
-      expect(empty.modelRoles).toBeUndefined();
+      expect(empty).not.toHaveProperty('defaultModelId');
       const remaining = await f.client.getProviderSettings({ storeId: f.storeId });
       expect(
         remaining.providers.flatMap((row) => row.connections).find((c) => c.id === connectionId)
@@ -331,7 +307,6 @@ test('context is route-specific and effort choices are isolated between same-add
           models: { ...provider.models, same: { ...provider.models.same, enabled: false } },
         },
       },
-      agent: { model: 'one:same' },
     };
     writeFileSync(f.file, `// retain provider metadata\n${JSON.stringify(raw)}`);
     const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
@@ -358,7 +333,7 @@ test('context is route-specific and effort choices are isolated between same-add
       saved,
     );
     expect(await f.client.updateModelSettings('user', request)).toEqual(saved);
-    expect(after.defaultModelId).toBe(before.defaultModelId);
+    expect(after).not.toHaveProperty('defaultModelId');
     expect(after.models.find((entry) => entry.id === model.id)).toMatchObject({
       enabled: false,
       contextWindowTokens: 1048576,
@@ -472,7 +447,7 @@ test('adding models and changing the protocol preserve the connection choice unt
     expect(current.providerEfforts?.filter((entry) => entry.connectionId === connectionId)).toEqual(
       [{ connectionId, choices: ['medium', 'high'] }],
     );
-    expect(current.defaultModelId).toBe(before.defaultModelId);
+    expect(current).not.toHaveProperty('defaultModelId');
     expect(readFileSync(f.file, 'utf8')).toContain('"efforts"');
     const remove = await f.input('remove-with-choice', {
       ...conn,
@@ -499,7 +474,6 @@ test('context and connection choices are separate closed operations, reject unus
   try {
     const model = { options: { topP: 0.75 }, maxOutputTokens: 4096 };
     const source = JSON.stringify({
-      agent: { model: 'test:open' },
       providers: {
         test: {
           type: 'openai-compatible',
@@ -616,26 +590,19 @@ test('four explicit provider families save actual names, protect default and ret
       expect(saved.models.find((entry) => entry.id === model.id)!.reasoningEffort).toBe('ultar');
     }
     const model = view.models[0]!;
-    const update = async (kind: 'enabled' | 'default', commandId: string, enabled = true) => {
+    const update = async (commandId: string, enabled: boolean) => {
       const fresh = await f.client.getModelSettings('user', { storeId: f.storeId });
       return f.client.updateModelSettings('user', {
         expectedStoreId: f.storeId,
         commandId,
         expectedReadSet: fresh.readSet!,
-        operation:
-          kind === 'default' ? { kind, modelId: model.id } : { kind, modelId: model.id, enabled },
+        operation: { kind: 'enabled', modelId: model.id, enabled },
       });
     };
-    await expect(update('default', 'disabled-default')).rejects.toMatchObject({
-      code: 'model_settings_default_removed',
-    });
-    await update('enabled', 'enable');
-    await expect(update('default', 'default')).rejects.toMatchObject({
-      code: 'model_settings_default_removed',
-    });
-    expect(await update('enabled', 'disable-default', false)).toMatchObject({ state: 'applied' });
+    await update('enable', true);
+    expect(await update('disable-default', false)).toMatchObject({ state: 'applied' });
     const disabledDefault = await f.client.getModelSettings('user', { storeId: f.storeId });
-    expect(disabledDefault.defaultModelId).toBeNull();
+    expect(disabledDefault).not.toHaveProperty('defaultModelId');
     expect(disabledDefault.models.find((entry) => entry.id === model.id)!.enabled).toBe(false);
     await f.client.updateProviderSettings(
       await f.input('second-endpoint', manual('compatible', 'http://127.0.0.1:1235/v1')),
@@ -1052,22 +1019,13 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
       baseURL: 'http://127.0.0.1:1222/v1',
     });
     expect(edited[1]).toEqual(before[1]);
-    let models = await f.client.getModelSettings('user', { storeId: f.storeId });
+    const models = await f.client.getModelSettings('user', { storeId: f.storeId });
     await f.client.updateModelSettings('user', {
       expectedStoreId: f.storeId,
       commandId: 'enable-work',
       expectedReadSet: models.readSet!,
       operation: { kind: 'enabled', modelId: before[0]!.modelIds![0]!, enabled: true },
     });
-    models = await f.client.getModelSettings('user', { storeId: f.storeId });
-    await expect(
-      f.client.updateModelSettings('user', {
-        expectedStoreId: f.storeId,
-        commandId: 'default-work',
-        expectedReadSet: models.readSet!,
-        operation: { kind: 'default', modelId: before[0]!.modelIds![0]! },
-      }),
-    ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
     const remove = (id: string): ProviderSettingsRequest['operation'] => ({
       ...manual('openai'),
       kind: 'remove',
@@ -1075,7 +1033,7 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
       modelNames: [],
       credential: 'none',
     });
-    expect((await connections())[0]!.defaultModelIds).toEqual([]);
+    expect((await connections())[0]!).not.toHaveProperty('defaultModelIds');
     const request = await f.input('remove-personal', remove(before[1]!.id));
     const removed = await f.client.updateProviderSettings(request);
     expect(removed.receipt).toMatchObject({
@@ -1092,16 +1050,16 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
     expect(f.puts).toBe(3);
     const final = await f.client.getModelSettings('user', { storeId: f.storeId });
     expect(final.models.map((entry) => entry.id)).toEqual(before[0]!.modelIds!);
-    expect(final.defaultModelId).toBeNull();
+    expect(final).not.toHaveProperty('defaultModelId');
     expect(readFileSync(f.file, 'utf8')).toContain('// preserve this comment');
     expect(readFileSync(f.file, 'utf8')).not.toContain('owned-');
     const removedDefault = await f.client.updateProviderSettings(
       await f.input('remove-default', remove(before[0]!.id)),
     );
     expect(removedDefault).toMatchObject({ state: 'applied' });
-    expect(
-      (await f.client.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
-    ).toBeNull();
+    expect(await f.client.getModelSettings('user', { storeId: f.storeId })).not.toHaveProperty(
+      'defaultModelId',
+    );
     expect(f.keys.size).toBe(3);
   } finally {
     await f.close();
@@ -1125,7 +1083,6 @@ test('user aliases and empty declarations are stable, removing one preserves the
         beta: { ...alias, name: 'Beta', models: { same: { enabled: false } } },
         empty: { type: 'ollama', name: 'Empty account' },
       },
-      agent: { model: 'alpha:same' },
     });
   try {
     writeFileSync(f.file, source);
@@ -1846,16 +1803,6 @@ test('one provider submission stages existing preferences, additions, removals a
       contextWindowTokens: 262144,
     });
     const fourth = cleared.models.find((row) => row.model === 'fourth')!;
-    const raw = readFileSync(f.file, 'utf8');
-    const saved = JSON.parse(raw.slice(raw.indexOf('{')));
-    const providerKey = Object.keys(saved.providers)[0]!;
-    const ref = providerKey + ':fourth';
-    saved.agent = {
-      ...saved.agent,
-      model: ref,
-      modelRoles: { fast: { model: ref, purposes: { sessionTitle: { model: ref } } } },
-    };
-    writeFileSync(f.file, JSON.stringify(saved));
     const rename = await f.input('rename-model-id', {
       ...aliasRequest.operation,
       modelNames: ['first', 'second', 'fourth'],
@@ -1870,10 +1817,6 @@ test('one provider submission stages existing preferences, additions, removals a
       alias: '新模型',
       contextWindowTokens: 155555,
       connectionId: fourth.connectionId,
-    });
-    const newRef = providerKey + ':fourth-next';
-    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent).toMatchObject({
-      modelRoles: { fast: { model: newRef, purposes: { sessionTitle: { model: newRef } } } },
     });
     const duplicate = await f.input('rename-duplicate', {
       ...aliasRequest.operation,

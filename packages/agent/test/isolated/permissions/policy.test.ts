@@ -423,9 +423,11 @@ async function fixture(
           }
         : capability;
     },
-    readCheckContext() {
-      reviews++;
-      return { task: 'explicit task', plan: null, rejectionReasons: [] };
+    ...{
+      readCheckContext() {
+        reviews++;
+        return { task: 'explicit task', plan: null, rejectionReasons: [] };
+      },
     },
   });
   const runtime = createRuntime({
@@ -957,9 +959,11 @@ test('registered builtin browser operations retain their effects and never reque
           allowed: [identity],
         }),
         describeCapability: () => capability,
-        readCheckContext() {
-          reviews++;
-          return { task: null, plan: null, rejectionReasons: [] };
+        ...{
+          readCheckContext() {
+            reviews++;
+            return { task: null, plan: null, rejectionReasons: [] };
+          },
         },
       });
       const decision = await policy.authorize({

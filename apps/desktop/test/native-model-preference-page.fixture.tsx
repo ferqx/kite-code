@@ -45,7 +45,7 @@ function Fixture() {
         scope: 'user',
         canWrite: true,
         errors: [],
-        defaultModelId: 'a',
+
         models,
       }),
     }),

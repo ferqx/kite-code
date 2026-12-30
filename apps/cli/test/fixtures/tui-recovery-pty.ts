@@ -112,6 +112,11 @@ async function drive(config: Configuration) {
   let failure: unknown;
   try {
     launch();
+    if (config.mode !== 'report') {
+      await wait('Choose an existing model or configure a provider');
+      await wait('› fixed');
+      await key('\r');
+    }
     await wait('会话 s');
     if (config.mode !== 'report' && !config.cold) {
       // The real seed owner was killed. Initial activation must settle its
@@ -183,6 +188,9 @@ async function drive(config: Configuration) {
         database.close();
       }
       launch();
+      await wait('Choose an existing model or configure a provider');
+      await wait('› fixed');
+      await key('\r');
       const cold = active.host.pid;
       assert.notEqual(cold, warm);
       await wait('会话 s');
@@ -283,6 +291,18 @@ async function drive(config: Configuration) {
       } else if (config.mode === 'report') {
         await key('\x1b');
         await wait('REPORT_ORIGINAL_CHILD_DONE', true);
+        // The final text can arrive before the host commits the terminal Run state.
+        const end = Date.now() + 10000;
+        const database = new Database(join(config.profilePath, 'core.db'), { readonly: true });
+        try {
+          const run = database.query('SELECT is_active FROM run WHERE origin_command_id=?');
+          while ((run.get(config.reportId!) as { is_active: number } | null)?.is_active !== 0) {
+            if (Date.now() > end || active.ended) throw Error('original report Run did not settle');
+            await Bun.sleep(50);
+          }
+        } finally {
+          database.close();
+        }
       }
       await exitNormally();
       console.log(

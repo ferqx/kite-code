@@ -101,7 +101,6 @@ async function providerLifecycle(page: import('playwright').Page) {
   await button(label + ' 的更多操作').waitFor({ state: 'detached' });
   eq(mainConfig().providers[key], undefined);
   assert.deepEqual(mainConfig().providers.lab, before.providers.lab);
-  eq(mainConfig().agent?.model, before.agent?.model);
   await closeNativeSettingsPage(app);
   await task.getByText('已暂停', { exact: true }).waitFor();
   await task.getByRole('button', { name: /更多操作/ }).click();
@@ -536,7 +535,6 @@ try {
         facts.kind !== 'settings.models' ||
         facts.storeId !== storeId ||
         facts.scope !== 'user' ||
-        facts.defaultModelId !== null ||
         !facts.canWrite ||
         !facts.models.some((model) => model.id === B && model.enabled && model.configured)
       )
@@ -590,7 +588,6 @@ try {
   eq((await state(page)).selection!.runs.find((r) => r.id === oldRun)!.isActive, true);
   eq(await count(), 1);
   const committed = JSON.parse(await (await controlFetch('configuration')).text());
-  eq(committed.agent?.model, undefined);
   eq(committed.providers.lab.models['fixed-B'].contextWindowTokens, 65536);
   await openSettings(page);
   eq(await panel.getByRole('combobox', { name: '模型配置范围' }).count(), 0);
@@ -679,10 +676,6 @@ try {
   const picker = page.getByRole('region', { name: '下一轮模型选择', exact: true });
   // The unrelated settings write leaves this Session on A.
   eq(await picker.getByRole('button', { name: /^模型：fixed-A/ }).isVisible(), true);
-  eq(
-    JSON.parse(retained.replace(/\n\/\/ external editor retained\n$/, '')).agent?.model,
-    undefined,
-  );
   await picker.getByRole('button', { name: /^模型：/ }).click();
   const modelPopup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
   await modelPopup.getByRole('option', { name: `选择模型 ${B}`, exact: true }).click();
@@ -754,7 +747,6 @@ try {
     .locator('.connection-save .provider-save:disabled:not([aria-busy=true])')
     .waitFor();
   eq(mainConfig().providers.lab.baseURL, edited);
-  eq(mainConfig().agent?.model, undefined);
   await capture(settingsPage, '02-provider-saved');
   await closeNativeSettingsPage(app);
   await setMcp(page, false);
@@ -782,7 +774,6 @@ try {
   );
   eq(mainConfig().providers.lab.models['fixed-A'], undefined);
   eq(mainConfig().providers.lab.models['fixed-A-next'].enabled, false);
-  eq(mainConfig().agent?.model, undefined);
   await capture(settingsPage, '07-model-saved');
   await closeNativeSettingsPage(app);
   const savedMain = readFileSync(join(root, '.kite-code', 'kite-code.jsonc'), 'utf8');
@@ -811,10 +802,6 @@ try {
   eq(await enabledB.locator('..').getByText('默认', { exact: true }).count(), 0);
   const coldConfiguration = await (await controlFetch('configuration')).text();
   eq(coldConfiguration.includes('// external editor retained'), true);
-  eq(
-    JSON.parse(coldConfiguration.replace(/\n\/\/ external editor retained\n$/, '')).agent?.model,
-    undefined,
-  );
   eq(await count(), 4);
   eq((await state(page)).selection!.runs.length, 3);
   eq(

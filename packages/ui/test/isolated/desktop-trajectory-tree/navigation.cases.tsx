@@ -777,7 +777,7 @@ export function registerNavigationTests() {
       node(thinkingId).querySelector('.trajectory-node-select')!.getAttribute('aria-pressed'),
     ).toBe('true');
     const restoredReads = h.opened.length;
-    await h.setState({ ...h.state(), workbenchTab: 'request_info' });
+    await h.setState({ ...h.state(), workbenchTab: 'thinking' });
     assertThoughtOnly();
     expect(document.querySelector('[aria-label="模型请求详情"]')).toBeNull();
     expect(detail().textContent).toContain('EXACT retry-result-version');

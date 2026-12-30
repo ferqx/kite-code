@@ -315,23 +315,8 @@ const reasoningEffortValue = z.enum([
   'max',
   'ultar',
 ]);
-const modelRoleTarget = z.strictObject({
-  model: definitionId,
-  reasoningEffort: reasoningEffortValue.optional(),
-});
-const modelRoleConfiguration = z.strictObject({
-  model: definitionId,
-  reasoningEffort: reasoningEffortValue.optional(),
-  purposes: z
-    .strictObject({
-      sessionTitle: modelRoleTarget.optional(),
-      autoApproval: modelRoleTarget.optional(),
-    })
-    .optional(),
-});
 const modelSettingsOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('enabled'), modelId: definitionId, enabled: z.boolean() }),
-  z.strictObject({ kind: z.literal('default'), modelId: definitionId }),
   z.strictObject({
     kind: z.literal('contextWindow'),
     modelId: definitionId,
@@ -347,13 +332,8 @@ const modelSettingsOperation = z.discriminatedUnion('kind', [
     modelId: definitionId,
     reasoningEffort: reasoningEffortValue.nullable(),
   }),
-  z.strictObject({
-    kind: z.literal('modelRole'),
-    role: z.literal('fast'),
-    value: modelRoleConfiguration.nullable(),
-  }),
 ]);
-const modelSettingsMarker = z.strictObject({
+export const modelSettingsMarker = z.strictObject({
   expectedReadSet: modelSettingsReadSet,
   operation: modelSettingsOperation,
 });
@@ -408,7 +388,7 @@ const providerSettingsMarker = z.strictObject({
   expectedReadSet: modelSettingsReadSet,
   operation: providerSettingsOperation,
 });
-const legacyHostMutation = z.object({
+const hostMutation = z.object({
   commandId: id,
   originStoreId: id,
   scope: z.enum(['user', 'workspace']),
@@ -934,7 +914,6 @@ export const schemas = {
     scope: z.enum(['user', 'workspace']),
     workspaceId: id.optional(),
     readSet: modelSettingsReadSet.nullable(),
-    defaultModelId: definitionId.nullable(),
     credentialReadiness: z
       .strictObject({
         modelId: definitionId,
@@ -943,11 +922,6 @@ export const schemas = {
       .optional(),
     providerEfforts: z
       .array(z.strictObject({ connectionId: etag, choices: providerEffortSelection }))
-      .optional(),
-    modelRoles: z
-      .object({
-        fast: modelRoleConfiguration.optional(),
-      })
       .optional(),
     models: z.array(
       z.object({
@@ -1005,8 +979,6 @@ export const schemas = {
               id: etag,
               name: z.string().optional(),
               modelIds: z.array(definitionId).optional(),
-              defaultModelIds: z.array(definitionId).optional(),
-              roleModelIds: z.array(definitionId).optional(),
               baseURL: z.string(),
               hasCredential: z.boolean(),
               credentialReadiness: z.enum(['available', 'not_required', 'unavailable']).optional(),
@@ -1099,8 +1071,8 @@ export const schemas = {
     credentialOwner: z.enum(['models', 'profile']).optional(),
   }),
   HostMutation: z.union([
-    legacyHostMutation,
-    legacyHostMutation
+    hostMutation,
+    hostMutation
       .extend({
         kind: z.literal('model_settings.update'),
         modelSettings: modelSettingsMarker,

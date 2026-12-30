@@ -427,6 +427,69 @@ test('a missing root during first Model selection does not freeze a degraded pre
   }
 });
 
+test('Shell guidance can change while saved views agree and both schemas match', () => {
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['shell.execute', 'exec_command', 'builtin.shell'],
+  ];
+  const scope = { selected: [], cached: [] };
+  const { snapshot } = surface(new SessionPrefix(), declarations, scope);
+  const description = 'Run a supervised command';
+  const internal = snapshot.request.tools.find((tool) => tool.id === 'shell.execute')!;
+  const external = snapshot.metadata.context!.toolSurface!.find(
+    (tool) => tool.id === 'exec_command',
+  )!;
+  Object.assign(internal, { description });
+  Object.assign(external, { description });
+  const decode = () => {
+    const prefix = new SessionPrefix();
+    prefix.restore(snapshot);
+    const { result } = surface(prefix, declarations, scope);
+    expect(result.tools[0]!.description).toBe(description);
+    return result.decode({ id: 'call', name: 'exec_command', arguments: '{}' });
+  };
+  expect(decode().name).toBe('shell.execute');
+  Object.assign(internal, { description: description + ' changed' });
+  expect(decode().model?.error).toBe('tool_not_available');
+  Object.assign(internal, { description });
+  Object.assign(external, { inputSchema: { type: 'string' } });
+  expect(decode().model?.error).toBe('tool_not_available');
+});
+
+test('Shell bindings require the registered alias and both saved declarations to agree', () => {
+  const declarations: [string, string, string][] = [
+    ['shell.execute', 'exec_command', 'builtin.shell'],
+  ];
+  const { snapshot } = surface(new SessionPrefix(), declarations);
+  const original = snapshot.request.tools[0]!;
+  const advertised = snapshot.metadata.context!.toolSurface![0]!;
+  const call = { id: 'shell', name: 'exec_command', arguments: '{}' };
+  Object.assign(original, { description: 'different saved command' });
+  Object.assign(advertised, { description: 'same' });
+  const cold = new SessionPrefix();
+  cold.restore(snapshot);
+  expect(surface(cold, declarations).result.decode(call).model?.error).toBe('tool_not_available');
+
+  const warm = new SessionPrefix();
+  const first = surface(warm, declarations);
+  const disabled = surface(warm, []).result;
+  expect(disabled.tools).toEqual(first.result.tools);
+  expect(disabled.decode(call).model?.error).toBe('tool_not_available');
+  expect(surface(warm, declarations).result.decode(call).name).toBe('shell.execute');
+  expect(
+    surface(warm, [['shell.execute', 'renamed', 'builtin.shell']]).result.decode(call).model?.error,
+  ).toBe('tool_not_available');
+});
+
+test('a saved surface cannot assign one public name to two internal declarations', () => {
+  const { snapshot } = surface(new SessionPrefix(), [
+    ['a', 'foo', 'fixture'],
+    ['b', 'bar', 'fixture'],
+  ]);
+  Object.assign(snapshot.metadata.context!.toolSurface![1]!, { id: 'foo' });
+  expect(() => new SessionPrefix().restore(snapshot)).toThrow('model_tool_name_collision');
+});
+
 test('cold worktree discovery uses the standard gateway and preserves the registered Shell identity', () => {
   const declarations: [string, string, string][] = [
     ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
@@ -514,8 +577,8 @@ test('browser_execute is direct while search_tools loads plugins and preserves b
     },
   });
   const resumed = surface(upgraded, declarations, scope).result;
-  expect(resumed.decode(browser).name).toBe('browser.execute');
-  expect(resumed.tools.filter((t) => t.id === browser.name)).toHaveLength(1);
+  expect(resumed.decode(browser).model?.error).toBe('tool_not_available');
+  expect(resumed.tools.some((t) => t.id === browser.name)).toBe(false);
   expect(
     surface(upgraded, declarations.slice(0, 3), scope).result.decode(browser).model?.error,
   ).toBe('tool_not_available');

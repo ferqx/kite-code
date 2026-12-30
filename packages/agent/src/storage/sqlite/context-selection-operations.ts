@@ -18,8 +18,7 @@ import {
   validForkDesktop,
 } from './context-lineage';
 import { decimal, filter, has, selected } from './context-ranges';
-import { readHumanInputPage } from './human-input-display';
-import { continuationReportProof } from './job-report-continuation';
+import { readInputProofPage } from './input-proof-page';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
 import { type ReadPlan, runReadPlan } from './read-plan';
@@ -134,8 +133,7 @@ export function validateMessageEdit(db: SqliteOperations, input: AcceptCommandIn
     decimal(edit.seq),
   );
   const proof = row && originalCompressionInput(db, row, input.subjectId);
-  if (!row || !proof || proof.duplicateOfMessageId)
-    throw new AgentError('context_boundary_invalid');
+  if (!row || !proof) throw new AgentError('context_boundary_invalid');
   const original = db.message(messageOriginRow(db, row, input.subjectId));
   const command =
     original.sourceIds?.[0] && db.row('SELECT kind FROM command WHERE id=?', original.sourceIds[0]);
@@ -1039,14 +1037,12 @@ export function callContextSelection(
       const report =
         reportRun &&
         db.row(
-          "SELECT * FROM command WHERE session_id=? AND kind IN('job.report','job.report.continue') AND status='applied' AND json_extract(request_json,'$.executionId')=? AND json_extract(request_json,'$.resultRevision')=? AND json_extract(receipt_json,'$.runId')=?",
+          "SELECT * FROM command WHERE session_id=? AND kind ='job.report' AND status='applied' AND json_extract(request_json,'$.executionId')=? AND json_extract(request_json,'$.resultRevision')=? AND json_extract(receipt_json,'$.runId')=?",
           input.sessionId,
           input.executionId,
           input.resultRevision,
           input.targetRunId!,
         );
-      if (report && report.kind === 'job.report.continue')
-        continuationReportProof(db, report, execution);
       if (
         !report ||
         !reportRun ||
@@ -1343,7 +1339,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
     const pageRows = messageRows.slice(0, messageLimit);
     const inputPage =
       identifyInputs && current.parent_id === null
-        ? readHumanInputPage(db, input.sessionId, pageRows)
+        ? readInputProofPage(db, input.sessionId, pageRows)
         : undefined;
     let scannedMessageSeq = after;
     let scannedMessages = 0;
@@ -1353,16 +1349,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
       const originalInput = identifyInputs
         ? originalCompressionInput(db, row, inputSubject!, inputPage)
         : null;
-      const duplicate =
-        originalInput?.duplicateOfMessageId &&
-        db.row(
-          `SELECT id FROM message WHERE id=? AND session_id=? AND seq<=? AND ${mf.sql}`,
-          originalInput.duplicateOfMessageId,
-          input.sessionId,
-          upper,
-          ...mf.args,
-        );
-      if (modelContext && ((BigInt(row.seq!) <= covered && !originalInput) || duplicate)) {
+      if (modelContext && BigInt(row.seq!) <= covered && !originalInput) {
         scannedMessageSeq = String(row.seq);
         scannedMessages++;
         continue;
@@ -1371,7 +1358,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
         throw new AgentError(
           row.fork_source_message_id ? 'fork_content_unsupported' : 'context_content_unsupported',
         );
-      const value = db.message(row, inputPage),
+      const value = db.message(row),
         size = Buffer.byteLength(JSON.stringify(value));
       if (size > byteLimit) throw new AgentError('context_item_too_large');
       if (bytes + size > byteLimit) {

@@ -411,12 +411,13 @@ for (const transport of ['static-stdio', 'scoped-source'] as const)
     const held: (() => void)[] = [];
     const controller = new AbortController();
     try {
-      expect(shell.resources).toEqual({ slot: 'process' });
+      expect(shell.resources).toBeUndefined();
+      const generic = { slot: 'process' as const };
       // Keep the permits for the complete connection lifetimes, just as ExecutionCoordinator does.
       for (let index = 0; index < 4; index++)
         held.push(await resources.acquire(job.resources, scope, controller.signal));
-      const shellPermit = await resources.acquire(shell.resources, scope, AbortSignal.timeout(250));
-      shellPermit();
+      const genericPermit = await resources.acquire(generic, scope, AbortSignal.timeout(250));
+      genericPermit();
       const fifthConnection = await resources.acquire(
         job.resources,
         scope,
@@ -425,9 +426,9 @@ for (const transport of ['static-stdio', 'scoped-source'] as const)
       fifthConnection();
       // Exhaust the host's actual process capacity while every connection stays idle.
       for (let index = 0; index < hostResourceBudget().process; index++)
-        held.push(await resources.acquire(shell.resources, scope, AbortSignal.timeout(250)));
+        held.push(await resources.acquire(generic, scope, AbortSignal.timeout(250)));
       const cancelled = new AbortController();
-      const queued = resources.acquire(shell.resources, scope, cancelled.signal);
+      const queued = resources.acquire(generic, scope, cancelled.signal);
       cancelled.abort(Error('owned waiting Shell cancellation'));
       await expect(queued).rejects.toThrow('owned waiting Shell cancellation');
     } finally {

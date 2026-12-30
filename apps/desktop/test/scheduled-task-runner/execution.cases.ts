@@ -19,10 +19,7 @@ import { startService } from '@kite-ai/service';
 import { createPermissionManagement } from '../../../service/src/permission-management';
 import { registerProjectlessWorkspace } from '../../electron/projectless-workspace';
 import { ScheduledTaskRunner } from '../../electron/scheduled-task-runner';
-import {
-  legacyProjectlessWorkspaceId,
-  sharedProjectlessWorkspaceId,
-} from '../../src/native-projectless';
+import { sharedProjectlessWorkspaceId } from '../../src/native-projectless';
 import { fakeClient, fixture } from './fixture';
 
 export function registerExecutionTests() {
@@ -49,6 +46,7 @@ export function registerExecutionTests() {
       zone = 'UTC';
       expect(runner.list().tasks[0]!.nextRunAt).toBe(Date.UTC(2026, 9, 15, 9));
       runner.start();
+      await runner.tick();
       f.advance(60000);
       await runner.tick();
       expect(c.posts).toEqual(['create', 'start']);
@@ -444,7 +442,7 @@ export function registerExecutionTests() {
     }
   });
 
-  test('cold recovery reads a legacy projectless run in its original workspace without replay', async () => {
+  test('projectless runs without a shared workspace identity cannot be resumed', async () => {
     const f = fixture();
     const c = fakeClient(f);
     const runner = new ScheduledTaskRunner(c.client, f.data, {
@@ -454,38 +452,10 @@ export function registerExecutionTests() {
     const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
     try {
       f.data.saveScheduledTask({ ...input, workspaceId: null }, f.clock.now());
-      const run = f.data.claimScheduledTask(f.task.id, f.clock.now(), { manual: true })!;
-      const workspaceId = legacyProjectlessWorkspaceId(run.sessionId);
+      f.data.claimScheduledTask(f.task.id, f.clock.now(), { manual: true });
       f.db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.workspaceId')");
-      const creation = {
-        expectedStoreId: 'store',
-        commandId: run.createCommandId,
-        sessionId: run.sessionId,
-        workspaceId,
-        title: f.task.name,
-      };
-      f.data.begin(creation);
-      f.data.updateScheduledTaskRun(run.id, { status: 'creating' });
-      await c.client.createSession(creation);
-      f.data.updateScheduledTaskRun(run.id, { status: 'starting' });
-      const command = await c.client.startRun(run.sessionId, {
-        kind: 'run.start',
-        expectedStoreId: 'store',
-        commandId: run.startCommandId,
-        content: f.task.prompt,
-        modelId: f.task.modelId,
-      });
-      const observed = [...c.runs.values()].find((item) => item.originCommandId === command.id)!;
-      Object.assign(observed, { status: 'completed', isActive: false });
-      const getView = c.client.getView.bind(c.client);
-      c.client.getView = async (...args) => {
-        const view = await getView(...args);
-        return { ...view, session: { ...view.session, workspaceId } };
-      };
-      runner.start();
-      await runner.tick();
-      expect(c.posts).toEqual(['create', 'start']);
-      expect(runner.list().runs[0]).toMatchObject({ id: run.id, status: 'completed' });
+      expect(() => runner.list()).toThrow('scheduled_task_invalid');
+      expect(c.posts).toEqual([]);
     } finally {
       await runner.stop();
       f.db.close();
@@ -641,7 +611,7 @@ export function registerExecutionTests() {
               storeId: (await store.getMetadata()).storeId,
               scope: 'user',
               readSet: null,
-              defaultModelId: 'fixed',
+
               models: [
                 {
                   id: 'fixed',
@@ -958,6 +928,10 @@ export function registerExecutionTests() {
     const service = await startService({
       runtime,
       profile,
+      permissionManagement: createPermissionManagement({
+        runtime,
+        profile: resolveProfile({ dataRoot, profile: 'test' }),
+      }),
       buildId: 'scheduled-approval',
       subjectId: 'owner',
     });

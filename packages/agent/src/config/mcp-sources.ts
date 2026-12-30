@@ -589,7 +589,6 @@ function userOnlyFields(raw: unknown, trustedPluginStdio = false) {
       (raw.auth.type === 'bearer' ||
         raw.auth.type === 'credential' ||
         raw.auth.clientSecretRef !== undefined)) ||
-      raw.certificate !== undefined ||
       typeof raw.bearerTokenEnv === 'string' ||
       (record(raw.headersFromEnv) && Object.keys(raw.headersFromEnv).length > 0) ||
       (record(raw.headers) && Object.keys(raw.headers).length > 0))
@@ -610,7 +609,7 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   const common = ['type', 'enabled', 'timeoutMs', 'name', '_kiteSourceCreation'];
   const fields =
     type === 'http'
-      ? ['url', 'headers', 'headersFromEnv', 'certificate', 'auth']
+      ? ['url', 'headers', 'headersFromEnv', 'auth']
       : ['command', 'commandTarget', 'args', 'env', 'envPassthrough', 'cwd'];
   if (
     !closed(raw, [...common, ...fields]) ||
@@ -655,7 +654,6 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
     const declaration = {
       type,
       url: url.href,
-      ...(raw.certificate !== undefined ? { certificate: raw.certificate } : {}),
       ...(raw.headers !== undefined ? { headers: raw.headers } : {}),
       ...(raw.headersFromEnv !== undefined ? { headersFromEnv: raw.headersFromEnv } : {}),
       ...(raw.bearerTokenEnv !== undefined ? { bearerTokenEnv: raw.bearerTokenEnv } : {}),

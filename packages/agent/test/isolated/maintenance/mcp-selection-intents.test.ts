@@ -64,7 +64,7 @@ async function code(work: Promise<unknown>) {
 }
 
 test(
-  'real journal owner v1 and actual cold Node preserve exact old scope, subject, readSet and two hashes through DB5/v8 new-Store restore without HTTP authority',
+  'real journal owner v1 and actual cold Node preserve exact old scope, subject, readSet and two hashes through DB15/v8 new-Store restore without HTTP authority',
   async () => {
     const f = await fixture();
     try {
@@ -76,8 +76,8 @@ test(
       expect(warm.scope).toBe('original');
       expect(original.map((r) => r.phase)).toEqual(['failed', 'outcome_unknown']);
       const backup = await createProfileBackup(f);
-      expect(backup.manifest.version).toBe(8);
-      expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(5);
+      expect(backup.manifest.version).toBe(21);
+      expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
       expect(backup.manifest.assets.fileRecoveryIntents).toMatchObject({
         present: false,
         proof: null,
@@ -238,7 +238,7 @@ test(
       writeFileSync(f.path, full);
       verifyMcpSelectionIntentsDocument(f.path);
       const backup = await createProfileBackup(f);
-      expect(backup.manifest.version).toBe(8);
+      expect(backup.manifest.version).toBe(21);
       expect(readFileSync(join(backup.directory, 'ui/mcp-selection-intents.json'))).toEqual(full);
       expect(JSON.parse(readFileSync(f.path, 'utf8')).records).toHaveLength(128);
       expect(readFileSync(f.path)).toEqual(full);
@@ -272,26 +272,26 @@ test(
     const f = await fixture();
     try {
       const absent = await createProfileBackup(f);
-      expect(absent.manifest.version).toBe(5);
-      expect(absent.manifest.assets.mcpSelectionIntents).toBeUndefined();
+      expect(absent.manifest.version).toBe(21);
+      expect(absent.manifest.assets.mcpSelectionIntents).toMatchObject({ present: false });
       expect(existsSync(f.path)).toBe(false);
       const records = await seedMcpSelectionAssets(f.profile, f.storeId);
       const original = readFileSync(f.path),
         backup = await createProfileBackup(f);
       const ready = join(backup.directory, 'ready.json');
       for (const version of [2, 3, 4, 5, 6, 7, 9]) {
-        const manifest = structuredClone(backup.manifest);
+        const manifest = JSON.parse(JSON.stringify(backup.manifest));
         manifest.version = version as typeof manifest.version;
         writeFileSync(ready, JSON.stringify(manifest));
         expect(await code(inspectProfileBackup(backup))).toBe('backup_invalid_manifest');
       }
-      const disguised = structuredClone(backup.manifest);
+      const disguised = JSON.parse(JSON.stringify(backup.manifest));
       disguised.version = 7;
       delete disguised.assets.mcpSelectionIntents;
       writeFileSync(ready, JSON.stringify(disguised));
-      expect(await code(inspectProfileBackup(backup))).toBe('backup_unexpected_asset');
+      expect(await code(inspectProfileBackup(backup))).toBe('backup_invalid_manifest');
       for (const format of [{ version: 2 }, { version: 1, authority: true }]) {
-        const manifest = structuredClone(backup.manifest);
+        const manifest = JSON.parse(JSON.stringify(backup.manifest));
         Object.assign(manifest.assets.mcpSelectionIntents!, { format });
         writeFileSync(ready, JSON.stringify(manifest));
         expect(await code(inspectProfileBackup(backup))).toBe('backup_invalid_manifest');

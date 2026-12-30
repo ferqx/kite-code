@@ -181,8 +181,7 @@ try {
   const durable = desktop.query<{ role: string; run: string; source: string }>(
     `
     SELECT role,run,source FROM (
-      SELECT role,run_id AS run,seq,COALESCE(json_extract(source_json,'$.humanInput.publicCommandId'),
-        json_extract(source_json,'$.originCommandId')) AS source FROM message WHERE session_id='root'
+      SELECT role,run_id AS run,seq,json_extract(source_json,'$.originCommandId') AS source FROM message WHERE session_id='root'
     ) WHERE role='user' AND source IN(?,?) ORDER BY seq
   `,
     guide.id,

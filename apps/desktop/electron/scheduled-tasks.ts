@@ -48,11 +48,7 @@ const maximumRunUpdate = {
   finishedAt: 8639999999999999,
   settlementVersion: 1 as const,
 };
-// The old writer could cross the limit once; its next read refused any further writes.
-// Allow that bounded growth for recovery reads, without accepting unbounded history.
-const recoveryRunByteLimit = runByteLimit + Buffer.byteLength(JSON.stringify(maximumRunUpdate));
-// Reserve live records only; legacy terminal verification may fail closed at capacity. JSON escaping
-// can consume six bytes per permitted error code unit; timestamps and IDs are bounded too.
+// Reserve enough room for the largest terminal update before dispatch.
 const reservedRunBytes = (run: ScheduledTaskRun) =>
   terminal(run.status) ? runBytes(run) : runBytes({ ...run, ...maximumRunUpdate });
 const statuses = [
@@ -73,8 +69,7 @@ export function parseScheduledTaskSaveInput(value: unknown): ScheduledTaskSaveIn
     !schedule ||
     typeof schedule !== 'object' ||
     Array.isArray(schedule) ||
-    'timeZone' in schedule ||
-    'missed' in schedule
+    'timeZone' in schedule
   )
     fail();
   const clean = parseScheduledTaskInput({
@@ -117,7 +112,7 @@ function parseTaskFields(value: unknown, allowUnbound: boolean): ScheduledTaskIn
     typeof schedule !== 'object' ||
     Array.isArray(schedule) ||
     Object.keys(schedule).some(
-      (k) => !['frequency', 'time', 'weekday', 'timeZone', 'fixedTimeZone', 'missed'].includes(k),
+      (k) => !['frequency', 'time', 'weekday', 'timeZone', 'fixedTimeZone'].includes(k),
     )
   )
     fail();
@@ -168,7 +163,6 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
   if (
     !s ||
     (s.fixedTimeZone !== undefined && s.fixedTimeZone !== s.timeZone) ||
-    (s.missed !== undefined && s.missed !== 'skip') ||
     !['daily', 'weekdays', 'weekly'].includes(s.frequency) ||
     typeof s.time !== 'string' ||
     !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time) ||
@@ -201,7 +195,6 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
       time: s.time,
       timeZone: s.timeZone,
       ...(s.fixedTimeZone && { fixedTimeZone: s.fixedTimeZone }),
-      ...(s.missed && { missed: s.missed }),
       ...(s.weekday !== undefined ? { weekday: s.weekday } : {}),
     },
   };
@@ -273,16 +266,6 @@ export const scheduledTaskSchemas = [
   'CREATE TABLE scheduled_task_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,occurrence_at INTEGER NOT NULL,state TEXT NOT NULL)',
 ];
 export function createScheduledTaskData(database: () => DatabaseSync): NativeScheduledTaskData {
-  const version = () => Number(database().prepare('PRAGMA user_version').get()!.user_version);
-  const migrate = () => {
-    if (version() >= 10) return;
-    if (version() < 8)
-      database().exec(
-        'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-      );
-    for (const schema of scheduledTaskSchemas) database().exec(schema);
-    database().exec('PRAGMA user_version=10');
-  };
   const transaction = <T>(action: () => T): T => {
     const db = database();
     db.exec('BEGIN IMMEDIATE');
@@ -324,6 +307,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       fail();
     const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = t;
     parseTaskFields(input, true);
+    if (t.permissionMode === undefined) fail();
     if (
       !idValid(t.id) ||
       !timeValid(t.createdAt) ||
@@ -366,15 +350,25 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       (r.serviceRunId !== undefined && !idValid(r.serviceRunId)) ||
       (r.error !== undefined && (typeof r.error !== 'string' || r.error.length > 4096)) ||
       (r.finishedAt !== undefined && !timeValid(r.finishedAt)) ||
-      (r.settlementVersion !== undefined && (r.settlementVersion !== 1 || !terminal(r.status)))
+      (terminal(r.status) ? r.settlementVersion !== 1 : r.settlementVersion !== undefined)
     )
       fail();
     const task = parseTask(r.task);
     if (
       !task.modelId ||
       task.id !== r.taskId ||
-      (r.workspaceId !== undefined &&
-        (task.workspaceId !== null || r.workspaceId !== sharedProjectlessWorkspaceId))
+      (task.workspaceId === null
+        ? r.workspaceId !== sharedProjectlessWorkspaceId
+        : r.workspaceId !== undefined) ||
+      r.sessionId !== `st_s_${r.id}` ||
+      r.createCommandId !== `st_c_${r.id}` ||
+      r.startCommandId !== `st_r_${r.id}` ||
+      !['manual', 'scheduled'].some(
+        (kind) =>
+          createHash('sha256')
+            .update(`${r.taskId}:${task.storeId}:${kind}:${r.occurrenceAt}`)
+            .digest('hex') === r.id,
+      )
     )
       fail();
     return r;
@@ -384,7 +378,6 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
     parse: (v: unknown) => T,
     target?: { column: 'id' | 'task_id'; id: string },
   ): T[] => {
-    if (version() < 10) return [];
     const result: T[] = [];
     let bytes = 0;
     for (const row of database()
@@ -396,7 +389,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       const raw = Buffer.from(String(row.raw), 'hex'),
         text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
       bytes += raw.length;
-      if (!target && table === 'scheduled_task_runs' && bytes > recoveryRunByteLimit)
+      if (!target && table === 'scheduled_task_runs' && bytes > runByteLimit)
         throw Error('scheduled_task_capacity_exceeded');
       if (
         text !== row.state ||
@@ -494,7 +487,10 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
         .sort((a, b) => b.createdAt - a.createdAt);
     },
     saveScheduledTask(input, now = Date.now()) {
-      const clean = parseScheduledTaskInput(input);
+      const clean = parseScheduledTaskInput({
+        ...input,
+        permissionMode: input.permissionMode ?? 'auto',
+      });
       if (!timeValid(now)) fail();
       return transaction(() => {
         const all = tasks(),
@@ -519,7 +515,6 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
           1048576
         )
           throw Error('scheduled_task_capacity_exceeded');
-        migrate();
         writeTask(task);
         return task;
       });
@@ -530,18 +525,10 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
         // Inspect only this target, without the aggregate history budget. Explicit deletion
         // can therefore recover old oversized metadata without silently dropping history.
         const history = rows('scheduled_task_runs', parseRun, { column: 'task_id', id });
-        if (
-          history.some(
-            (r) =>
-              r.task.storeId === task?.storeId &&
-              (!terminal(r.status) || r.settlementVersion !== 1),
-          )
-        )
+        if (history.some((r) => r.task.storeId === task?.storeId && !terminal(r.status)))
           throw Error('scheduled_task_active');
-        if (version() >= 10) {
-          database().prepare('DELETE FROM scheduled_tasks WHERE id=?').run(id);
-          database().prepare('DELETE FROM scheduled_task_runs WHERE task_id=?').run(id);
-        }
+        database().prepare('DELETE FROM scheduled_tasks WHERE id=?').run(id);
+        database().prepare('DELETE FROM scheduled_task_runs WHERE task_id=?').run(id);
       });
     },
     claimScheduledTask(id, now, options = {}) {
@@ -558,18 +545,6 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
         if (!options.manual && (!task.enabled || task.nextRunAt === null || task.nextRunAt > now))
           return null;
         const history = runs();
-        // Old foreground terminal labels are not settlement proof. Preserve the due
-        // occurrence while the runner verifies every original group, not just the latest.
-        if (
-          history.some(
-            (r) =>
-              r.taskId === id &&
-              r.task.storeId === task.storeId &&
-              terminal(r.status) &&
-              r.settlementVersion !== 1,
-          )
-        )
-          return null;
         // Consume elapsed occurrences even while another run blocks dispatch; never queue a backlog.
         const occurrenceAt = options.manual ? now : latestScheduledOccurrence(task.schedule, now);
         if (!options.manual)
@@ -578,9 +553,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             nextRunAt: nextScheduledOccurrence(task.schedule, now),
             updatedAt: now,
           });
-        // Wall-clock schedules are minute-granular. A normal poll within the minute is on time.
         if (
-          (!options.manual && task.schedule.missed === 'skip' && now - occurrenceAt >= 60_000) ||
           history.some(
             (r) => r.taskId === id && r.task.storeId === task.storeId && !terminal(r.status),
           )
@@ -591,15 +564,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             `${id}:${task.storeId}:${options.manual ? 'manual' : 'scheduled'}:${occurrenceAt}`,
           )
           .digest('hex');
-        const legacyHash = createHash('sha256')
-          .update(`${id}:${options.manual ? 'manual' : 'scheduled'}:${occurrenceAt}`)
-          .digest('hex');
-        if (
-          history.some(
-            (r) => r.id === hash || (r.id === legacyHash && r.task.storeId === task.storeId),
-          )
-        )
-          return null;
+        if (history.some((r) => r.id === hash)) return null;
         if (history.length >= 10000) throw Error('scheduled_task_capacity_exceeded');
         const run: ScheduledTaskRun = {
           id: hash,
@@ -652,8 +617,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       return transaction(() => {
         const old = rows('scheduled_task_runs', parseRun, { column: 'id', id })[0];
         if (!old) throw Error('scheduled_task_run_not_found');
-        if (terminal(old.status) && (old.settlementVersion === 1 || update.settlementVersion !== 1))
-          return old;
+        if (terminal(old.status)) return old;
         if (old.serviceRunId && update.serviceRunId && old.serviceRunId !== update.serviceRunId)
           fail();
         const value = parseRun({
@@ -675,27 +639,6 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             .get(id)!.bytes,
         );
         if (bytes + runBytes(value) > runByteLimit) throw Error('scheduled_task_capacity_exceeded');
-        if (terminal(old.status)) {
-          // A legacy settlement marker has no reserved growth of its own. It must
-          // not spend capacity already promised to other in-flight occurrences.
-          const stored = new Map<string, number>();
-          for (const row of database()
-            .prepare('SELECT id,length(CAST(state AS BLOB)) AS bytes FROM scheduled_task_runs')
-            .iterate())
-            stored.set(String(row.id), Number(row.bytes));
-          if (runBytes(value) > stored.get(id)!) {
-            const promised = runs().reduce(
-              (n, record) =>
-                n +
-                (terminal(record.status)
-                  ? 0
-                  : Math.max(0, reservedRunBytes(record) - stored.get(record.id)!)),
-              0,
-            );
-            if (bytes + runBytes(value) + promised > runByteLimit)
-              throw Error('scheduled_task_capacity_exceeded');
-          }
-        }
         database()
           .prepare('UPDATE scheduled_task_runs SET state=? WHERE id=?')
           .run(JSON.stringify(value), id);

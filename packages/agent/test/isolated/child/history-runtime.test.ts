@@ -75,22 +75,6 @@ test('more than a thousand sequential children without any approval checks reuse
         };
       },
     },
-    authorizationCheck: {
-      id: 'reviewer',
-      version: '1',
-      modelId: 'review-model',
-      model: {
-        async *stream(request) {
-          reviews++;
-          expect(request.tools).toEqual([]);
-          yield {
-            type: 'text_delta',
-            text: '{"decision":"approve_once","reason":"Exact child effect"}',
-          };
-          yield finish;
-        },
-      },
-    },
     childConfigurations: [
       {
         id: 'child',

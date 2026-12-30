@@ -26,7 +26,7 @@ const ordinaryReads = new Set([
 ]);
 
 // Only defer presentation. Never use a model call as a verified tool result.
-// Unknown legacy receipts may represent standalone content, so resolve them
+// Unknown receipts may represent standalone content, so resolve them
 // as soon as their owning row enters the virtual window.
 export function historyToolDemand({
   messages,

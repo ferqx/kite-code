@@ -170,8 +170,12 @@ test('new Step binding replaces only its original Model manifest; empty and malf
     f.physical.run("UPDATE execution SET decision_source_json=? WHERE id='target'", [
       JSON.stringify({ kind: 'model_decision', modelExecutionId: 'model' }),
     ]);
-    expect(executionBehaviorManifest(f.db, f.target()).bindings).toEqual([old]);
-    verifyAuthorizationBehaviorBinding(f.db, f.target(), old, {});
+    expect(() => executionBehaviorManifest(f.db, f.target())).toThrow(
+      'execution_behavior_source_invalid',
+    );
+    expect(() => verifyAuthorizationBehaviorBinding(f.db, f.target(), old, {})).toThrow(
+      'authorization_check_binding_invalid',
+    );
   } finally {
     await f.close();
   }

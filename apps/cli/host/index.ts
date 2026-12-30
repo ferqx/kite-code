@@ -264,22 +264,8 @@ async function printOriginalAnswer(
     throw new CLIHostError('command_identity_mismatch');
   const application = await readOrdinaryCommandApplication(client, command, { signal });
   if (!application) throw new CLIHostError('command_receipt_unavailable');
-  if (!application.run) return;
   const runId = application.run.id;
   const originCommandId = application.run.originCommandId;
-  if (application.observation) {
-    write(
-      `answer ${JSON.stringify({
-        storeId,
-        sessionId,
-        commandId,
-        ...application.observation,
-        complete: true,
-        content: application.observation.answer,
-      })}`,
-    );
-    return;
-  }
   if (
     !client.serverInfo?.capabilities.includes('model_inputs') ||
     !client.serverInfo.capabilities.includes('model_outputs')
@@ -423,7 +409,7 @@ export async function runSelectedCLI(input: {
         try {
           const command = await caller.lookup(sessionId, intent);
           const application = await readOrdinaryCommandApplication(client, command);
-          if (application?.run && !application.observation) actualRun = application.run;
+          if (application?.run) actualRun = application.run;
         } catch {}
         input.write(
           JSON.stringify({
@@ -528,11 +514,7 @@ export async function runSelectedCLI(input: {
       savedAnswer = outcome.answerIntent ? structuredClone(outcome.answerIntent) : savedAnswer;
       cancellationObserved ||= outcome.cancellationAttempted === true;
     }
-    if (
-      outcome.status !== 'outcome_unknown' &&
-      outcome.status !== 'waiting_interaction' &&
-      outcome.status !== 'needs_clarification'
-    ) {
+    if (outcome.status !== 'outcome_unknown' && outcome.status !== 'waiting_interaction') {
       try {
         await printOriginalAnswer(client, storeId, sessionId, commandId, write);
       } catch {

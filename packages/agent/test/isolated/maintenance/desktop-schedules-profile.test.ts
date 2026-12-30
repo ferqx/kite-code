@@ -18,7 +18,7 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { matchingSchema } from '../../../src/storage/sqlite/migrations';
 
 const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
-test('actual Node DB10 backup restores exact original bindings and foreign Store runner issues zero requests', async () => {
+test('actual Node DB15 backup restores exact original bindings and foreign Store runner issues zero requests', async () => {
   const qualified = await prepareQualifiedSqliteFixture();
   const root = realpathSync(temporaryDirectory('kite-schedule-profile-')),
     profile = { dataRoot: join(root, 'data'), profile: 'schedule' };
@@ -215,8 +215,8 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
     }
     const originalCore = readFileSync(corePath);
     const backup = await createProfileBackup({ profile, destinationRoot: join(root, 'backups') });
-    expect(backup.manifest.version).toBe(19);
-    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(10);
+    expect(backup.manifest.version).toBe(21);
+    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
     expect(backup.manifest.source.migrationChecksum).toBe(coreChecksum);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
     expect(readFileSync(path)).toEqual(original);
@@ -304,7 +304,7 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
       profile,
       destinationRoot: join(root, 'rebound-backups'),
     });
-    expect((await inspectProfileBackup(reboundBackup)).manifest.version).toBe(19);
+    expect((await inspectProfileBackup(reboundBackup)).manifest.version).toBe(21);
   } finally {
     rmSync(root, { recursive: true, force: true });
     qualified.close();

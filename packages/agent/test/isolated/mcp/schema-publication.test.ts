@@ -1,7 +1,6 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import { InMemoryTransport } from '@modelcontextprotocol/client';
-import { Server } from '@modelcontextprotocol/server';
-import type { JobContext, Json, ToolContext } from '../../../src/extensions';
+import type { ToolContext } from '../../../src/extensions';
 import * as workerModule from '../../../src/platform/process/owned-worker';
 
 // Delay only actual owned cleanup; schema compilation and RPCs use their real implementations.
@@ -80,15 +79,11 @@ async function until(read: () => boolean) {
 }
 async function fixture() {
   const start = workers.length;
-  const server = new Server(
-    { name: 'schema-publication', version: '1' },
-    { capabilities: { tools: {} } },
-  );
   let description = 'original';
   let invalidSchema = false;
   let fresh = true;
   let calls = 0;
-  server.setRequestHandler('tools/list', async () => ({
+  const list = () => ({
     tools: [
       {
         name: 'echo',
@@ -99,13 +94,28 @@ async function fixture() {
         },
       },
     ],
-  }));
-  server.setRequestHandler('tools/call', async () => {
+  });
+  const invoke = () => {
     calls++;
     return { content: [{ type: 'text', text: 'original result' }] };
-  });
+  };
   const [client, peer] = InMemoryTransport.createLinkedPair();
-  await server.connect(peer);
+
+  peer.onmessage = (message) => {
+    if (!('method' in message) || !('id' in message)) return;
+    const payload =
+      message.method === 'server/discover'
+        ? { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } }
+        : message.method === 'tools/list'
+          ? list()
+          : invoke();
+    void peer.send({
+      jsonrpc: '2.0',
+      id: message.id!,
+      result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...payload },
+    });
+  };
+  await peer.start();
   const adapter = createMcpAdapter({
     id: 'publication',
     transport: { type: 'http', url: 'http://unused.invalid/mcp' },
@@ -121,7 +131,7 @@ async function fixture() {
     scope,
     original,
     start,
-    closeServer: () => server.close(),
+    closeServer: () => peer.close(),
     oldWorker: workers[start]!,
     get calls() {
       return calls;
@@ -138,7 +148,7 @@ async function fixture() {
     async close() {
       await scope.release();
       await adapter.close();
-      await server.close();
+      await peer.close();
       expect(workers.slice(start).every((worker) => worker.stopped)).toBe(true);
     },
   };
@@ -325,152 +335,3 @@ test('failed schema preparation closes its candidate before returning and preser
     await f.close();
   }
 }, 10000);
-
-async function taskFixture() {
-  const start = workers.length;
-  const [client, server] = InMemoryTransport.createLinkedPair();
-  let description = 'original',
-    duplicate = false,
-    invalidSchema = false,
-    calls = 0;
-  server.onmessage = (message) => {
-    if (!('method' in message) || !('id' in message)) return;
-    let result: Record<string, unknown>;
-    const task = {
-      taskId: 'original-task',
-      status: 'working',
-      ttl: 60000,
-      createdAt: '2026-01-01T00:00:00Z',
-      lastUpdatedAt: '2026-01-01T00:00:00Z',
-    };
-    if (message.method === 'initialize')
-      result = {
-        protocolVersion: '2025-11-25',
-        capabilities: { tools: {}, tasks: { requests: { tools: { call: {} } }, cancel: {} } },
-        serverInfo: { name: 'task-publication', version: '1' },
-      };
-    else if (message.method === 'tools/list') {
-      const tool = {
-        name: 'effect',
-        description,
-        execution: { taskSupport: 'required' },
-        inputSchema: {
-          type: 'object',
-          ...(invalidSchema ? { properties: { value: { type: 'invalid' } } } : {}),
-        },
-      };
-      result = { tools: duplicate ? [tool, tool] : [tool] };
-    } else if (message.method === 'tools/call') {
-      calls++;
-      result = { task };
-    } else if (message.method === 'tasks/cancel') result = { ...task, status: 'cancelled' };
-    else throw Error('unexpected_task_rpc');
-    void server.send({ jsonrpc: '2.0', id: message.id!, result });
-  };
-  await server.start();
-  const adapter = createMcpAdapter({
-    id: 'tasks',
-    tasks: true,
-    transport: { type: 'http', url: 'http://unused.invalid/mcp' },
-    createTransport: async () => client,
-  });
-  const scope = adapter.scope('original');
-  await scope.snapshotTools();
-  return {
-    adapter,
-    scope,
-    start,
-    oldWorker: workers[start]!,
-    get calls() {
-      return calls;
-    },
-    set description(value: string) {
-      description = value;
-    },
-    set duplicate(value: boolean) {
-      duplicate = value;
-    },
-    set invalidSchema(value: boolean) {
-      invalidSchema = value;
-    },
-    async executePublishedTask() {
-      let jobInput: Json | undefined;
-      const toolContext = {
-        executionId: 'original-tool',
-        sessionId: 'original',
-        signal: new AbortController().signal,
-        getExecution: async () => ({ originStoreId: 'original-store' }),
-        operations: {
-          ensure: async (input: { request: { input: Json } }) => {
-            jobInput = input.request.input;
-            return { executionId: 'original-job' };
-          },
-        },
-      } as unknown as ToolContext;
-      expect((await scope.getCachedTools()[0]!.execute({}, toolContext)).outcome).toBe('succeeded');
-      const job = scope.getCachedJobs()[0]!;
-      const jobContext: JobContext = {
-        sessionId: 'original',
-        executionId: 'original-job',
-        signal: new AbortController().signal,
-      };
-      const handle = await job.start(jobInput!, jobContext);
-      try {
-        expect(await job.cancel(handle)).toEqual({ status: 'stopped' });
-      } finally {
-        await job.dispose(handle);
-      }
-    },
-    async close() {
-      await scope.release();
-      await adapter.close();
-      await server.close();
-      expect(workers.slice(start).every((worker) => worker.stopped)).toBe(true);
-    },
-  };
-}
-
-test('same-scope concurrent required-task candidates publish matching Tool and Job ticket closures', async () => {
-  const f = await taskFixture(),
-    gate = barrier();
-  try {
-    const generation = f.adapter.getCatalogue().generation;
-    f.description = 'new candidate';
-    f.oldWorker.beforeStop = gate.hold;
-    const first = f.scope.captureRefresh(generation).execute(context());
-    await gate.entered;
-    const second = f.scope.captureRefresh(generation).execute(context());
-    await until(() => workers.length >= f.start + 3 && workers[f.start + 2]!.responses > 0);
-    gate.release();
-    expect((await Promise.all([first, second])).map((result) => result.outcome).sort()).toEqual([
-      'outcome_unknown',
-      'succeeded',
-    ]);
-    await f.executePublishedTask();
-    expect(f.calls).toBe(1);
-  } finally {
-    gate.release();
-    await f.close();
-  }
-}, 10000);
-
-for (const failure of ['binding', 'preparation'] as const)
-  test(`candidate ${failure} failure cannot replace the published required-task Job closure`, async () => {
-    const f = await taskFixture();
-    try {
-      const originalJob = f.scope.getCachedJobs()[0]!;
-      const generation = f.adapter.getCatalogue().generation;
-      f.description = 'rejected candidate';
-      if (failure === 'binding') f.duplicate = true;
-      else f.invalidSchema = true;
-      expect(await f.scope.captureRefresh(generation).execute(context())).toMatchObject({
-        outcome: 'outcome_unknown',
-      });
-      expect(f.scope.getCachedJobs()[0]).toBe(originalJob);
-      expect(f.adapter.getCatalogue()).toMatchObject({ available: true, generation });
-      await f.executePublishedTask();
-      expect(f.calls).toBe(1);
-    } finally {
-      await f.close();
-    }
-  }, 10000);

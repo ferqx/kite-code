@@ -775,6 +775,11 @@ try {
     return rects;
   };
   const verifyEvenSplit = async (order: readonly string[]) => {
+    // The dock registers its new pane constraints before balancing on the next frame.
+    // Capture the split and native viewport together after that layout commit.
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
     const panels = await verifySplit(order);
     const heights = panels.map(({ height }) => height);
     assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(panels));

@@ -16,6 +16,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startDevelopmentWeb } from '../../src/development-web';
 import { startService } from '../../src/index';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function failure(read: Promise<unknown> | (() => Promise<unknown>)) {
@@ -384,7 +385,6 @@ test('default paired main exposes actual Model logs and complete original >64KiB
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      agent: { model: 'local:fixed' },
       providers: {
         local: {
           type: 'openai-compatible',
@@ -456,6 +456,7 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
       content: original,
     });
     const view = await until(

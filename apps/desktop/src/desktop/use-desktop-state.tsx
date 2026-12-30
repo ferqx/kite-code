@@ -467,7 +467,6 @@ export function useDesktopState(
         consumedCommand?: string;
         restoredPlain?: { snapshot: { content: string }; reading: boolean };
         uncertain?: string;
-        messageQuotesAsText?: boolean;
         managed?: boolean;
       }
     >(),

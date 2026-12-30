@@ -8,6 +8,7 @@ import type { ProfileBackup } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import {
   localModelConfiguration,
@@ -27,6 +28,8 @@ test.skipIf(process.platform !== 'darwin')(
       workspace = join(home, 'workspace'),
       prefix = join(root, 'installed'),
       content = '问答后的原任务已完成',
+      awaiting = '两道题已发出，等待回答。',
+      firstSaved = '已收到第一题的回答。',
       answers = { q1: '原 PC 界面', q2: '  原 PC 界面🙂é\n保留 空格  ' },
       questions = [
         {
@@ -169,13 +172,16 @@ test.skipIf(process.platform !== 'darwin')(
           }
         });
       let originalQuestion: Awaited<ReturnType<typeof readQuestion>> | undefined;
+      let published: { questionId: string; interactionId: string }[] = [];
+      const providerReplies: string[] = [];
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
         async fetch(request, server) {
           const path = new URL(request.url).pathname;
           if (path === '/count') return new Response(String(requests));
-          if (path === '/facts') return Response.json({ content, questions, answers });
+          if (path === '/facts')
+            return Response.json({ content, awaiting, firstSaved, questions, answers });
           if (path === '/unlocked') {
             unlocked();
             return Response.json({ unlocked: true });
@@ -216,18 +222,53 @@ test.skipIf(process.platform !== 'darwin')(
             messages: { role: string; content?: string }[];
           };
           requests++;
-          if (requests === 1)
+          expect(requests).toBeLessThanOrEqual(4);
+          const replies = body.messages.filter(
+            (message) => message.role === 'user' && askUserReply(message.content),
+          );
+          if (requests === 1) {
             expect(body.tools?.some((tool) => tool.function.name === 'ask_user')).toBe(true);
-          if (requests === 2)
-            expect(
-              JSON.parse(body.messages.find((message) => message.role === 'tool')!.content!)
-                .answers,
-            ).toEqual(answers);
+            expect(replies).toEqual([]);
+          } else if (requests === 2) {
+            expect(replies).toEqual([]);
+            const receipt = JSON.parse(
+              body.messages.find((message) => message.role === 'tool')!.content!,
+            );
+            published = receipt.questions;
+            expect(receipt).toEqual({
+              status: 'pending',
+              questions: [
+                { questionId: 'q1', interactionId: expect.any(String) },
+                { questionId: 'q2', interactionId: expect.any(String) },
+              ],
+            });
+            expect(new Set(published.map((entry) => entry.interactionId)).size).toBe(2);
+          } else {
+            const index = requests - 3;
+            expect(replies).toHaveLength(index + 1);
+            const raw = replies[index]!.content!;
+            expect(askUserReply(raw)).toEqual({
+              kind: 'ask_user.reply',
+              originRunId: expect.any(String),
+              status: 'answered',
+              interactionId: published[index]!.interactionId,
+              questions: [
+                {
+                  questionId: published[index]!.questionId,
+                  question: questions[index]!.question,
+                  answer: index === 0 ? answers.q1 : { text: answers.q2 },
+                },
+              ],
+            });
+            providerReplies.push(raw);
+            expect(replies.map((message) => message.content)).toEqual(providerReplies);
+          }
           const call = requests === 1;
+          const reply = requests === 2 ? awaiting : requests === 3 ? firstSaved : content;
           const frame = (delta: unknown, finishReason: string | null) =>
             `data: ${JSON.stringify({ id: 'original-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
-            `${frame(call ? { tool_calls: [{ index: 0, id: 'original-ask-call', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ questions }) } }] } : { content }, null)}${frame({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+            `${frame(call ? { tool_calls: [{ index: 0, id: 'original-ask-call', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ questions }) } }] } : { content: reply }, null)}${frame({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
             {
               headers: { 'content-type': 'text/event-stream' },
             },
@@ -279,7 +320,8 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(timer);
         clearTimeout(force);
       }
-      expect(requests).toBe(2);
+      expect(requests).toBe(4);
+      expect(providerReplies).toHaveLength(2);
       expect(restores).toBe(1);
       expect(originalQuestion).toBeDefined();
       expect(await readQuestion(currentStoreId, originalQuestion!.id)).toEqual(originalQuestion!);

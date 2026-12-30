@@ -287,7 +287,6 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
           transport: server.transport,
           limits: server.limits,
           initializeTimeoutMs: startupTimeout,
-          tasks: true,
           pluginDiscovery: !!source?.managedPublicationSource,
           skillDiscovery: true,
           ...(source?.loginAfterToolFailure

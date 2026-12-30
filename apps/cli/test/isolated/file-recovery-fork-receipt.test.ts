@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { lookupManagementOutcome, submitManagement } from '../../src/session-management';
 import { fileRecoveryProvider } from '../fixtures/file-recovery-provider';
@@ -41,7 +42,6 @@ test('actual default Files rebuild Fork false receipt is applied and cold origin
         },
       },
       agent: {
-        model: 'fixed:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
     }),
@@ -90,6 +90,7 @@ test('actual default Files rebuild Fork false receipt is applied and cold origin
       ifRevision: trust.revision,
     });
     await client.startRun('s', {
+      modelId: routeId('fixed', 'fixed'),
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',

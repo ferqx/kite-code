@@ -57,8 +57,6 @@ export type NativeAnswerQuery =
   | { target: { storeId: string; interactionId: string; revision: string } }
   | { observation: { storeId?: string; sessionId?: string } }
   | { pendingPlanExits: true };
-/** Production SQL applies this filter before decoding payloads. The same predicate
- * keeps legacy/in-memory implementations scoped if they return an audit list. */
 export function matchesAnswerQuery(row: NativeAnswerRecord, query: NativeAnswerQuery): boolean {
   const { intent } = row;
   if ('commandId' in query) return intent.request.commandId === query.commandId;
@@ -430,7 +428,9 @@ export class NativeAnswerJournal {
   records(query?: NativeAnswerQuery) {
     const records = this.data.answers(query);
     assertAnswerRecords(records);
-    return query ? records.filter((row) => matchesAnswerQuery(row, query)) : records;
+    if (query && records.some((row) => !matchesAnswerQuery(row, query)))
+      throw Error('answer_storage_unavailable');
+    return records;
   }
   byCommand(commandId: string) {
     return this.records({ commandId })[0];

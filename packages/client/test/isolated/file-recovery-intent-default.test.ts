@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -19,7 +19,9 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { routeId } from '../../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../../apps/service/test/fixtures/user-configuration-fixture';
+import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { presentedFileRead } from '../../../agent/test/fixtures/presented-file-read';
 import { createClient, type ExtensionCommandRequest, type ForkSessionRequest } from '../../src';
@@ -44,9 +46,18 @@ async function until<T>(read: () => Promise<T>, match: (value: T) => boolean) {
   }
 }
 
+const root = realpathSync(temporaryDirectory('kite-sdk-file-recovery-'));
+let built: Awaited<ReturnType<typeof testTerminalBundle>>;
+beforeAll(async () => {
+  // Measure the real candidate build separately from the bounded SDK workload.
+  // Artifact admission pins both the candidate parent and its own parent.
+  const artifactParent = join(root, 'artifacts');
+  privateDirectory(artifactParent);
+  built = await testTerminalBundle(root, join(artifactParent, 'candidate'));
+}, 60000);
+
 test('actual packaged default SDK three scopes seal durable raw digests, independent Ask and lost accepted replies with cold GET-only partial recovery', async () => {
-  const root = realpathSync(temporaryDirectory('kite-sdk-file-recovery-')),
-    workspace = join(root, 'workspace');
+  const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const original = Buffer.from(`\uFEFF${'完整原文件 😀 é\r\n'.repeat(14000)}`),
     originalHash = hash(original);
@@ -153,35 +164,10 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
         },
       },
       agent: {
-        model: 'fixed:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
     }),
   );
-  const { buildTerminalBundle } = (await import(
-    pathToFileURL(join(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')).href
-  )) as {
-    buildTerminalBundle(input: {
-      destination: string;
-      repositoryRoot: string;
-      bunExecutable: string;
-    }): Promise<{
-      buildId: string;
-      artifact: {
-        entrypoint: string;
-        executable: string;
-        runtimeProtection: Parameters<typeof launchPairedService>[0]['runtimeProtection'];
-      };
-    }>;
-  };
-  // Artifact admission pins and checks both the candidate parent and its own parent.
-  const artifactParent = join(root, 'artifacts');
-  privateDirectory(artifactParent);
-  const built = await buildTerminalBundle({
-    destination: join(artifactParent, 'candidate'),
-    repositoryRoot: realpathSync(join(import.meta.dir, '../../../..')),
-    bunExecutable: process.execPath,
-  });
   const launch = (p: ReturnType<typeof selectProfile>, instanceId: string) =>
     launchPairedService({
       spawnChild: userConfiguration.spawnChild,
@@ -405,6 +391,7 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
         await client.startRun(s, {
           expectedStoreId: storeId,
           commandId: id,
+          modelId: routeId('fixed', 'fixed'),
           kind: 'run.start',
           // Each independent checkpoint-producing round owns its own business work.
           content: `${round === 'SECOND' ? 'New task: ' : ''}${s}_${round}: actual read/write/create`,

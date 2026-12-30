@@ -328,7 +328,6 @@ function shellJob(
       required: ['command'],
       additionalProperties: false,
     },
-    resources: { slot: 'process' },
     async start(input: Json, context: JobContext): Promise<JobHandle> {
       const { command, supervisor, bun, shell, workdir, asset } = (() => {
         try {

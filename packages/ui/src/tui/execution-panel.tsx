@@ -4,6 +4,7 @@ import { TuiChildSessionPanel } from './child-session-panel';
 import { TuiOverlayFrame } from './chrome';
 import { type TuiController, terminalText } from './controller';
 import { inkToolArguments } from './execution-projection';
+import { TuiPanelViewport } from './panel-viewport';
 import { TuiText as Text, useTuiPresentation } from './presentation';
 import { TuiResult } from './result';
 
@@ -150,35 +151,6 @@ export function TuiExecutionPanel({
         </Text>
       )}
       {!jobs.length && <Text>{t('No verified execution in the current snapshot')}</Text>}
-      {job?.kind === 'tool' &&
-        state.snapshot &&
-        inkToolArguments(job, state.snapshot, state.loadedOutputBodies) && (
-          <Box flexDirection="column">
-            <Text bold>{t('Recorded tool arguments')}</Text>
-            <TuiResult
-              value={
-                inkToolArguments(
-                  job,
-                  state.snapshot,
-                  state.loadedOutputBodies,
-                )! as import('@kite-ai/client').Execution['result']
-              }
-            />
-          </Box>
-        )}
-      {job && (
-        <Box flexDirection="column">
-          <Text bold>{t('Recorded execution result')}</Text>
-          <TuiResult value={job.result} />
-        </Box>
-      )}
-      {job?.kind === 'tool' && (
-        <Text dimColor>
-          {t(
-            'Tool result is read only; background output and child navigation require an exact Job',
-          )}
-        </Text>
-      )}
       {confirm && (
         <Text bold>
           {t('Confirm stop original Job')} {testDiagnostics && <>[{terminalText(confirm)}]</>}
@@ -210,41 +182,77 @@ export function TuiExecutionPanel({
           {reading.error ? ` · ${terminalText(reading.error)}` : ''}
         </Text>
       )}
-      {reading?.output && (
-        <Box flexDirection="column">
-          <Text>
-            {testDiagnostics ? (
-              <>
-                {t('Recorded output through')} {reading.output.highWaterSeq}
-              </>
-            ) : (
-              t('Verified recorded output')
-            )}
-            {t('; gaps remain unavailable')}
-          </Text>
-          {reading.output.items.map((item, i) => (
-            <Box key={i} flexDirection="column">
+      {job && (
+        <TuiPanelViewport
+          identity={JSON.stringify([state.sessionId, job.id, !!reading?.output])}
+          rows={Math.max(3, (stdout.rows || 24) - Math.min(jobs.length, page) - 10)}
+        >
+          {reading?.output && (
+            <Box flexDirection="column">
               <Text>
-                {item.stream}
-                {testDiagnostics && (
+                {testDiagnostics ? (
                   <>
-                    {' '}
-                    · {item.seq}…{item.throughSeq}
+                    {t('Recorded output through')} {reading.output.highWaterSeq}
                   </>
+                ) : (
+                  t('Verified recorded output')
                 )}
-                {item.droppedBytes === null
-                  ? t(' · dropped bytes unavailable')
-                  : item.droppedBytes !== '0'
-                    ? ` · ${t('dropped')} ${item.droppedBytes} ${t('bytes')}`
-                    : ''}
+                {t('; gaps remain unavailable')}
               </Text>
-              {item.content !== '' && <Text>{terminalText(item.content)}</Text>}
+              {reading.output.items.map((item, i) => (
+                <Box key={i} flexDirection="column">
+                  <Text>
+                    {item.stream}
+                    {testDiagnostics && (
+                      <>
+                        {' '}
+                        · {item.seq}…{item.throughSeq}
+                      </>
+                    )}
+                    {item.droppedBytes === null
+                      ? t(' · dropped bytes unavailable')
+                      : item.droppedBytes !== '0'
+                        ? ` · ${t('dropped')} ${item.droppedBytes} ${t('bytes')}`
+                        : ''}
+                  </Text>
+                  {item.content !== '' && <Text>{terminalText(item.content)}</Text>}
+                </Box>
+              ))}
             </Box>
-          ))}
-        </Box>
-      )}
-      {reading?.child && (
-        <Text dimColor>{t('Child conversation')} · read-only history · C reopens the reader</Text>
+          )}
+          {reading?.child && (
+            <Text dimColor>
+              {t('Child conversation')} · read-only history · C reopens the reader
+            </Text>
+          )}
+          {job.kind === 'tool' &&
+            state.snapshot &&
+            inkToolArguments(job, state.snapshot, state.loadedOutputBodies) && (
+              <Box flexDirection="column">
+                <Text bold>{t('Recorded tool arguments')}</Text>
+                <TuiResult
+                  value={
+                    inkToolArguments(
+                      job,
+                      state.snapshot,
+                      state.loadedOutputBodies,
+                    )! as import('@kite-ai/client').Execution['result']
+                  }
+                />
+              </Box>
+            )}
+          <Box flexDirection="column">
+            <Text bold>{t('Recorded execution result')}</Text>
+            <TuiResult value={job.result} />
+          </Box>
+          {job.kind === 'tool' && (
+            <Text dimColor>
+              {t(
+                'Tool result is read only; background output and child navigation require an exact Job',
+              )}
+            </Text>
+          )}
+        </TuiPanelViewport>
       )}
     </TuiOverlayFrame>
   );

@@ -45,7 +45,7 @@ import { NativeInteractionHistory } from '../native-interaction-history';
 import { NativeJobOutputPanel } from '../native-job-output-panel';
 import { nativeMcpLoginQuestionCopy } from '../native-mcp-auth-status';
 import { nativeMcpRegistrationQuestionCopy } from '../native-mcp-registration-question';
-import { desktopMessages, desktopUserText } from '../native-presentation';
+import { desktopMessages } from '../native-presentation';
 import {
   isProjectlessWorkspace,
   preparationWorkspaceId,
@@ -527,7 +527,7 @@ export function useTranscript(
     const rows = retained.some((row) => row.id === source.id)
       ? retained
       : [...retained, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
-    const prefix = visibleEditPrefix(rows, source.id, desktopUserText(text));
+    const prefix = visibleEditPrefix(rows, source.id, text);
     return groupNativeToolMessages(
       prefix.map((row) =>
         row.id === source.id ? { ...row, presentationKey: editCommandId } : row,
@@ -643,8 +643,7 @@ export function useTranscript(
           (c) =>
             c.referenceSpan &&
             c.scope.sessionId === message?.sessionId &&
-            c.request.commandId ===
-              (message?.humanInput?.publicCommandId ?? message?.originCommandId),
+            c.request.commandId === message?.originCommandId,
         )?.referenceSpan;
       const copyText = referenceCopyText(row.text, span);
       return copyText === undefined ? row : { ...row, copyText };

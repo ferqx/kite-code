@@ -12,6 +12,143 @@ import { fixture, pendingChildDirectoryFixture } from './native-background/fixtu
 registerDirectoryTests();
 
 test.each([
+  'unparented',
+  'carrier',
+] as const)('a short child history restores the owner interruption from the original model trace: %s', async (mode) => {
+  const f = pendingChildDirectoryFixture();
+  const carrier = f.item.execution.id;
+  const run = {
+    ...f.item.childRun!,
+    ...(mode === 'carrier' && { carrierExecutionId: carrier }),
+    status: 'completed' as const,
+    isActive: false,
+    finishedAt: 2,
+  };
+  const first: Execution = {
+    ...f.item.execution,
+    id: 'first-model',
+    sessionId: 'child',
+    runId: run.id,
+    parentExecutionId: mode === 'carrier' ? carrier : null,
+    kind: 'model',
+    definitionId: 'model',
+    status: 'failed',
+    result: { code: 'model_attempt_interrupted', incomplete: true, content: 'old fragment' },
+  };
+  const next: Execution = { ...first, id: 'resumed-model', status: 'succeeded', result: null };
+  const prefix: Message = {
+    ...f.rows[1]!,
+    id: `partial_${first.id}`,
+    sourceIds: [first.id],
+    content: 'old fragment',
+  };
+  const answer: Message = {
+    ...prefix,
+    id: 'confirmed',
+    seq: '3',
+    status: 'complete',
+    content: 'confirmed reply',
+    sourceIds: [next.id],
+  };
+  f.port.serverInfo!.capabilities.push('trajectory');
+  f.port.getView = async () =>
+    ({
+      storeId: 'store',
+      session: { ...f.item.childSession!, nextSeq: '3' },
+      runs: [run],
+      executions: [
+        first,
+        { ...first, id: 'approval', parentExecutionId: 'nested-tool' },
+        { ...first, id: 'wrong-work', parentExecutionId: carrier, rootWorkSeq: '2' },
+        next,
+      ],
+    }) as never;
+  f.port.listMessages = async () => [f.rows[0]!, prefix, answer];
+  const getExecution = f.port.getExecution;
+  const reads: string[] = [];
+  f.port.getExecution = async (id, options) => {
+    if (id === first.id || id === next.id) {
+      reads.push(id);
+      return id === first.id ? first : next;
+    }
+    return getExecution(id, options);
+  };
+  const target = { storeId: 'store', sessionId: 'child', eventKinds: ['model' as const] };
+  const trace: string[] = [];
+  f.port.openTrajectory = async (scope) => {
+    expect(scope).toEqual(target);
+    trace.push('open');
+    return { ...scope, upperCursor: '2' } as never;
+  };
+  f.port.readTrajectoryEvents = async (query) => {
+    expect(query).toEqual({ ...target, afterCursor: '0', upperCursor: '2', limit: 200 });
+    trace.push('events');
+    const event = {
+      kind: 'model',
+      executionOriginStoreId: 'store',
+      runId: run.id,
+      runOriginStoreId: 'store',
+      sessionId: 'child',
+      workspaceId: 'w',
+      phase: 'completed',
+      attributes: {
+        previousExecutionId: first.id,
+        previousExecutionOriginStoreId: 'store',
+        retryAttempt: 2,
+        maxAttempts: null,
+      },
+    };
+    return {
+      ...query,
+      scannedThrough: '2',
+      events: [
+        {
+          ...event,
+          executionId: 'approval',
+          parentExecutionId: 'nested-tool',
+          parentExecutionOriginStoreId: 'store',
+        },
+        {
+          ...event,
+          executionId: next.id,
+          ...(mode === 'carrier' && {
+            parentExecutionId: carrier,
+            parentExecutionOriginStoreId: 'store',
+          }),
+        },
+      ],
+    } as never;
+  };
+  try {
+    const directory = await f.environment.open('child-retry');
+    f.environment.close(directory.readId);
+    const body = await f.oldChild(directory.observationId);
+    expect(trace).toEqual(['open', 'events']);
+    expect(reads).toEqual([first.id, next.id]);
+    expect(body.messages).toEqual([f.rows[0]!, prefix, answer]);
+    expect(body.presentation!.executions.map((e) => e.id)).toEqual([first.id, next.id]);
+    expect(body.presentation!.executions).toMatchObject([
+      {
+        id: first.id,
+        parentExecutionId: first.parentExecutionId,
+        rootWorkCommandId: first.rootWorkCommandId,
+        rootWorkSeq: first.rootWorkSeq,
+        result: { code: 'model_attempt_interrupted', incomplete: true },
+      },
+      {
+        id: next.id,
+        parentExecutionId: next.parentExecutionId,
+        modelRetry: { previousExecutionId: first.id, attempt: 2, maxAttempts: null },
+      },
+    ]);
+    expect(body.presentation!.executions[0]!.result).not.toHaveProperty('content');
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
+test.each([
   'legacy',
   'complete output window',
   'scoped output window',

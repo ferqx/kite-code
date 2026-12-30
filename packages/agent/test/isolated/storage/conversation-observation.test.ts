@@ -77,7 +77,7 @@ test('child detail checks mail provenance before reading the exact artifact and 
       return ref;
     },
     async readConversationWindow() {
-      return { messages: [message], humanInputModels: [], tools: [], deferredTools: [] };
+      return { messages: [message], tools: [], deferredTools: [] };
     },
     async listMessageChanges() {
       return { messages: [message] };

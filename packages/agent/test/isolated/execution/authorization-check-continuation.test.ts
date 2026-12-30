@@ -15,7 +15,6 @@ const finish = {
 } as const;
 const marker = 'PRIVATE_ENCRYPTED_REVIEW_CONTINUATION';
 const reviewRequest = { task: 'review the exact harmless tool' };
-const checkerIdentity = { id: 'checker', version: '1', modelId: 'other-review-binding' };
 const semanticData = '{"continuation":"ordinary tool data must remain visible"}';
 
 for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const)
@@ -71,7 +70,6 @@ for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const
       artifacts,
       model: ordinary,
       modelId: 'original-model',
-      authorizationCheck: { ...checkerIdentity, model: checker },
       permissions: {
         async authorize(request) {
           return request.definitionId === 'fixture.effect'

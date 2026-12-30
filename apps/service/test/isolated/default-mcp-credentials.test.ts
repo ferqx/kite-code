@@ -74,20 +74,12 @@ async function fixture() {
       return;
     }
     let result: unknown;
-    if (rpc.method === 'server/discover') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        }),
-      );
-      return;
-    }
-    if (rpc.method === 'initialize')
+    if (rpc.method === 'server/discover')
       result = {
-        protocolVersion: '2024-11-05',
-        serverInfo: { name: 'local', version: '1' },
+        resultType: 'complete',
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2026-07-28'],
         capabilities: { tools: {} },
       };
     else if (rpc.method === 'tools/list')
@@ -104,9 +96,18 @@ async function fixture() {
       result = { content: [{ type: 'text', text: 'physical request completed' }] };
     }
     if (!res.destroyed)
-      res
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...(result as object),
+          },
+        }),
+      );
   });
   server.on('connection', (socket) => {
     sockets.add(socket);
@@ -191,7 +192,6 @@ async function fixture() {
         },
       },
       agent: {
-        model: 'local:local',
         tools: { mode: 'all' },
         mcp: { mode: 'selected', include: ['local'] },
       },

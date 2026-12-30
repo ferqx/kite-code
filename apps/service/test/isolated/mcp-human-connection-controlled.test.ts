@@ -52,19 +52,26 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
             if (!('method' in frame) || !('id' in frame)) return;
             wire.push(frame.method);
             switch (frame.method) {
-              case 'initialize':
+              case 'server/discover':
                 transport.onmessage?.({
                   jsonrpc: '2.0',
                   id: frame.id,
                   result: {
-                    protocolVersion: '2024-11-05',
+                    resultType: 'complete',
+                    ttlMs: 0,
+                    cacheScope: 'private',
+                    supportedVersions: ['2026-07-28'],
                     capabilities: { tools: {} },
                     serverInfo: { name: 'in-memory-only', version: '1' },
                   },
                 });
                 break;
               case 'tools/list':
-                transport.onmessage?.({ jsonrpc: '2.0', id: frame.id, result: { tools: [] } });
+                transport.onmessage?.({
+                  jsonrpc: '2.0',
+                  id: frame.id,
+                  result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', tools: [] },
+                });
                 break;
               default:
                 transport.onmessage?.({
@@ -129,7 +136,6 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
               models: { local: {} },
             },
           },
-          agent: { model: 'fixture:local' },
         }),
       );
       const inert = join(root, 'inert-fixture');
@@ -335,7 +341,7 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
           (e) => e.rootWorkCommandId === work.originCommandId,
         );
         if (scenario === 'approve') {
-          expect(wire).toEqual(['server/discover', 'initialize', 'tools/list']);
+          expect(wire).toEqual(['server/discover', 'tools/list']);
           expect(sameRun.find((e) => e.definitionId === 'mcp.connect')?.status).toBe('succeeded');
           const job = sameRun.find((e) => e.id === transportCalls[0]);
           expect(job?.authorization?.policy).toMatchObject({

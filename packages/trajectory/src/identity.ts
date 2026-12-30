@@ -1,7 +1,6 @@
 import { type Decimal64, decimal64Schema } from './cursor';
 
 export const TRAJECTORY_EVENT_ID_DOMAIN = 'kite.trajectory.event@1';
-export const TRAJECTORY_LEGACY_ID_DOMAIN = 'kite.trajectory.legacy-local@1';
 export type CanonicalJson =
   | null
   | boolean
@@ -30,26 +29,14 @@ export interface TrajectoryOrigin {
   cursor: Decimal64;
 }
 /** The caller may hash these bytes synchronously at a storage commit boundary. */
-export function trajectoryIdentityPayload(
-  origin: TrajectoryOrigin,
-  legacyNamespace?: string,
-): string {
+export function trajectoryIdentityPayload(origin: TrajectoryOrigin): string {
   decimal64Schema.parse(origin.cursor);
   if (typeof origin.storeId !== 'string' || !origin.storeId.length)
     throw new TypeError('invalid_origin');
-  if (legacyNamespace !== undefined && !legacyNamespace.length)
-    throw new TypeError('invalid_legacy_namespace');
-  return canonicalSerialize(
-    legacyNamespace === undefined
-      ? [TRAJECTORY_EVENT_ID_DOMAIN, origin.storeId, origin.cursor]
-      : [TRAJECTORY_LEGACY_ID_DOMAIN, legacyNamespace, origin.storeId, origin.cursor],
-  );
+  return canonicalSerialize([TRAJECTORY_EVENT_ID_DOMAIN, origin.storeId, origin.cursor]);
 }
-export async function createTrajectoryEventId(
-  origin: TrajectoryOrigin,
-  legacyNamespace?: string,
-): Promise<string> {
-  const bytes = new TextEncoder().encode(trajectoryIdentityPayload(origin, legacyNamespace));
+export async function createTrajectoryEventId(origin: TrajectoryOrigin): Promise<string> {
+  const bytes = new TextEncoder().encode(trajectoryIdentityPayload(origin));
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return `te_${Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }

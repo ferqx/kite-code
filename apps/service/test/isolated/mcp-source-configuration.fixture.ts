@@ -196,10 +196,12 @@ export async function fixture(
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'owned', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {}, resources: {}, prompts: {} },
             }
           : rpc.method === 'tools/list'
@@ -224,7 +226,11 @@ export async function fixture(
                 : rpc.method === 'prompts/list'
                   ? { prompts: [] }
                   : {};
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     },
   });
   const pluginEndpoint = `https://owned.fixture.invalid:${network.port}/mcp`;

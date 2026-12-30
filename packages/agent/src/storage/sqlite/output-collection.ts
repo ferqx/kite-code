@@ -16,7 +16,6 @@ import type {
   OutputScope,
 } from '../../output-files';
 import { outputCollectionLimits } from '../../output-files';
-import { isSessionOutputPath } from '../../tools/session-output-path';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
 import { artifactReferenceInTransaction, assertArtifactSessionScope } from './artifact-operations';
@@ -61,16 +60,9 @@ export function listOutputLibrary(
         CAST(json_extract(r.json,'$.name') AS TEXT) AS name,
         lower(COALESCE(json_extract(r.json,'$.mediaType'),json_extract(r.json,'$.snapshot.mediaType'),'')) AS mime
       FROM readable s JOIN extension_record r ON r.scope_id=s.id
-      WHERE r.extension_id='builtin.files' AND r.scope_kind='session' AND (
-        (r.key>='delivery/' AND r.key<'delivery0' AND r.content_type='builtin.files.delivery' AND r.fork_provenance_json IS NULL)
-        OR (r.key>='output-operation/' AND r.key<'output-operation0' AND json_extract(r.json,'$.state')='saved'
-          AND NOT EXISTS (
-            SELECT 1 FROM execution e JOIN run run ON run.id=e.run_id JOIN command c ON c.id=run.origin_command_id
-            JOIN extension_record d ON d.extension_id=r.extension_id AND d.scope_kind=r.scope_kind
-              AND d.scope_id=r.scope_id AND d.key GLOB 'delivery/' || printf('%020d', c.seq) || '/' || e.id || '/*'
-            WHERE e.id=json_extract(r.json,'$.executionId') AND e.session_id=s.id
-          ))
-        OR (r.key>='output-inherited/' AND r.key<'output-inherited0' AND r.fork_provenance_json IS NOT NULL))
+      WHERE r.extension_id='builtin.files' AND r.scope_kind='session'
+        AND r.key>='delivery/' AND r.key<'delivery0' AND r.content_type='builtin.files.delivery'
+        AND r.fork_provenance_json IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM extension_record hidden
           WHERE hidden.extension_id=? AND hidden.scope_kind='library'
@@ -110,15 +102,7 @@ export function listOutputLibrary(
   for (const row of rows.slice(0, 50)) {
     const sessionId = String(row.session_id);
     const key = String(row.key);
-    const scoped = { ...input, sessionId };
-    const value = JSON.parse(String(row.json));
-    const inherited = key.startsWith('output-inherited/');
-    const delivery = key.startsWith('delivery/');
-    const record: OutputFileRecord | null = delivery
-      ? value
-      : inherited
-        ? legacyInherited(db, scoped, key)
-        : legacyOutput(db, scoped, value.executionId);
+    const record = JSON.parse(String(row.json)) as OutputFileRecord;
     if (!record?.sourceRunId) continue;
     items.push({
       storeId: input.expectedStoreId,
@@ -126,11 +110,7 @@ export function listOutputLibrary(
       rootSessionId: String(row.root_id),
       sessionTitle: String(row.title),
       fileId: record.fileId,
-      locator: delivery
-        ? { kind: 'delivery', key }
-        : inherited
-          ? { kind: 'legacy-inherited', key }
-          : { kind: 'legacy-operation', executionId: record.sourceExecutionId },
+      locator: { kind: 'delivery', key },
       ownerRunId: record.sourceRunId,
       name: record.name,
       mediaType: record.mediaType,
@@ -173,10 +153,8 @@ function get(db: SqliteOperations, sessionId: string, key: string) {
   );
 }
 function outputPathKey(
-  db: SqliteOperations,
   input: OutputFilesQuery,
   output: OutputFileRecord,
-  inheritedKey?: string,
 ): Pick<OutputFileSummary, 'pathKey'> {
   if (!input.includePathKey) return {};
   const scope = [input.expectedStoreId, input.sessionId];
@@ -188,32 +166,15 @@ function outputPathKey(
     return { pathKey: hash([...scope, 'collection', output.relativePath]) };
   }
 
-  const row = get(
-    db,
-    input.sessionId,
-    inheritedKey ?? `output-operation/${output.sourceExecutionId}`,
-  );
-  if (!row) return {};
-  const record = JSON.parse(String(row.json));
-  if (
-    record.state !== (inheritedKey ? 'inherited' : 'saved') ||
-    record.executionId !== output.sourceExecutionId ||
-    record.snapshot?.id !== output.reference.id ||
-    !isSessionOutputPath(record.path) ||
-    record.path.split('/').at(-1) !== output.name
-  )
-    return {};
-  return { pathKey: hash([...scope, 'managed-file', record.path]) };
+  return {};
 }
 function outputDisplayKeys(
-  db: SqliteOperations,
   input: OutputFilesQuery,
   output: OutputFileRecord,
-  inheritedKey?: string,
 ): Pick<OutputFileSummary, 'pathKey' | 'contentHash'> {
   const contentHash = output.reference?.hash;
   return {
-    ...outputPathKey(db, input, output, inheritedKey),
+    ...outputPathKey(input, output),
     ...(input.includeContentHash && contentHash && /^[a-f0-9]{64}$/.test(contentHash)
       ? { contentHash }
       : {}),
@@ -351,24 +312,10 @@ function resolveOutputRecord(
   input: Parameters<Store['resolveOutputFile']>[0],
 ): OutputFileRecord {
   const t = input.target;
-  if (t.locator?.kind === 'legacy-inherited') {
-    if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
-      throw new AgentError('output_target_invalid');
-    const legacy = legacyInherited(db, input, t.locator.key);
-    if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
-    return legacy;
-  }
-  if (t.locator?.kind === 'legacy-operation') {
-    if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
-      throw new AgentError('output_target_invalid');
-    const legacy = legacyOutput(db, input, t.locator.executionId);
-    if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
-    return legacy;
-  }
   if (
     t.storeId !== input.expectedStoreId ||
     t.sessionId !== input.sessionId ||
-    t.locator.kind !== 'delivery' ||
+    t.locator?.kind !== 'delivery' ||
     !/^delivery\/[0-9]{20}\/[A-Za-z0-9_.:-]+\/[a-f0-9]{64}$/.test(t.locator.key)
   )
     throw new AgentError('output_target_invalid');
@@ -454,43 +401,8 @@ function deliverySummary(
     ...(input.includeReplyKeys && input.runId === record.sourceRunId && record.replyKeys
       ? { replyKeys: record.replyKeys }
       : {}),
-    ...outputDisplayKeys(db, input, record),
+    ...outputDisplayKeys(input, record),
   };
-}
-
-function appendLegacyRunOutputs(
-  db: SqliteOperations,
-  input: OutputFilesQuery & { runId: string },
-  prefix: string,
-  after: string,
-  limit: number,
-  items: OutputFileSummary[],
-) {
-  const executions = db.rows(
-    "SELECT e.id FROM execution e WHERE e.session_id=? AND e.run_id=? AND e.id>? AND e.kind='tool' AND e.state='succeeded' AND e.adapter_id IN('files.write','files.edit') ORDER BY e.id LIMIT 51",
-    input.sessionId,
-    input.runId,
-    after,
-  );
-  const cursor = (id: string) => `legacy-run/${input.runId}/${id}`;
-  let last = after;
-  for (const execution of executions.slice(0, 50)) {
-    if (items.length >= limit) return cursor(last);
-    last = String(execution.id);
-    const record = legacyOutput(db, input, last);
-    if (
-      !record ||
-      get(db, input.sessionId, `${prefix}${record.sourceExecutionId}/${record.fileId}`) ||
-      items.some((item) => item.fileId === record.fileId)
-    )
-      continue;
-    items.push({
-      ...deliverySummary(db, input, '', record),
-      locator: { kind: 'legacy-operation', executionId: last },
-    });
-  }
-  if (executions.length > 50) return cursor(last);
-  return undefined;
 }
 
 /** File metadata in the caller's transaction. Collection controls and bytes use their own routes. */
@@ -527,16 +439,7 @@ export function readOpeningOutputPage(
     if (record.sourceRunId !== input.runId) return;
     items.push(deliverySummary(db, query, key, record));
   }
-  let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
-  if (
-    !nextCursor &&
-    db.row(
-      "SELECT 1 FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key>='output-operation/' AND key<'output-operation0' LIMIT 1",
-      namespace,
-      input.sessionId,
-    )
-  )
-    nextCursor = appendLegacyRunOutputs(db, query, prefix, '', limit, items);
+  const nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
   return { items, ...(nextCursor ? { nextCursor } : {}) };
 }
 
@@ -853,11 +756,7 @@ export function outputCollectionOperation(
       scope(db, { ...input, sessionId: String(root.id) });
       resolveOutputRecord(db, input);
       const { locator } = input.target;
-      const recordKey =
-        locator.kind === 'legacy-operation'
-          ? `output-operation/${locator.executionId}`
-          : locator.key;
-      const key = `${input.sessionId}/${recordKey}`;
+      const key = `${input.sessionId}/${locator.key}`;
       if (
         !db.row(
           "SELECT 1 FROM extension_record WHERE extension_id=? AND scope_kind='library' AND scope_id=? AND key=?",
@@ -898,51 +797,28 @@ export function outputCollectionOperation(
       const limit = input.limit ?? 50;
       if (!Number.isInteger(limit) || limit < 1 || limit > 50)
         throw new AgentError('output_page_invalid');
-      const runLegacyPrefix = `legacy-run/${input.runId}/`;
-      const legacyRunPage = !!input.beforeKey?.startsWith('legacy-run/');
-      if (
-        legacyRunPage &&
-        (!input.runId ||
-          !input.beforeKey!.startsWith(runLegacyPrefix) ||
-          !/^[A-Za-z0-9_.:-]*$/.test(input.beforeKey!.slice(runLegacyPrefix.length)))
-      )
-        throw new AgentError('output_cursor_invalid');
-      const legacyPage = !!input.beforeKey?.startsWith('legacy/');
-      if (input.generatedImagesOnly && (legacyPage || legacyRunPage || input.collectionBeforeKey))
-        throw new AgentError('output_cursor_invalid');
-      if (
-        legacyPage &&
-        (input.runId ||
-          !/^legacy\/(?:output(?:-inherited)?\/[a-f0-9]{64})?$/.test(input.beforeKey!))
-      )
-        throw new AgentError('output_cursor_invalid');
-      if (input.beforeKey && !legacyPage && !legacyRunPage && !input.beforeKey.startsWith(prefix))
+      if (input.generatedImagesOnly && input.collectionBeforeKey)
         throw new AgentError('output_cursor_invalid');
       if (
         input.beforeKey &&
-        !legacyPage &&
-        !legacyRunPage &&
-        !get(db, input.sessionId, input.beforeKey)
+        (!input.beforeKey.startsWith(prefix) || !get(db, input.sessionId, input.beforeKey))
       )
         throw new AgentError('output_cursor_invalid');
       // Only after the owning turn ends, collapse a proven serial successor. A later plan alone is not a version:
       // overlapping producers remain independent, and collector completion order is irrelevant.
       // Filter before pagination; immutable delivery targets still resolve their original bytes.
-      const rows =
-        legacyPage || legacyRunPage
-          ? []
-          : readOutputFileIndex(
-              db,
-              input.sessionId,
-              prefix,
-              input.beforeKey,
-              limit + 1,
-              input.generatedImagesOnly,
-            );
+      const rows = readOutputFileIndex(
+        db,
+        input.sessionId,
+        prefix,
+        input.beforeKey,
+        limit + 1,
+        input.generatedImagesOnly,
+      );
       const items = rows
         .slice(0, limit)
         .map((row) => deliverySummary(db, input, String(row.key), JSON.parse(String(row.json))));
-      let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
+      const nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
       if (input.generatedImagesOnly) {
         return {
           scope: { storeId: input.expectedStoreId, sessionId: input.sessionId },
@@ -951,70 +827,6 @@ export function outputCollectionOperation(
           collections: [],
           ...(nextCursor ? { nextCursor } : {}),
         } satisfies OutputFilesPage;
-      }
-      if (input.runId && !nextCursor) {
-        const after = legacyRunPage ? input.beforeKey!.slice(runLegacyPrefix.length) : '';
-        nextCursor = appendLegacyRunOutputs(
-          db,
-          { ...input, runId: input.runId },
-          prefix,
-          after,
-          limit,
-          items,
-        );
-      }
-      if (!input.runId && !nextCursor) {
-        const after = legacyPage ? input.beforeKey!.slice('legacy/'.length) : '';
-        const heads = db.rows(
-          "SELECT key,json FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key>? AND ((key>='output/' AND key<'output0') OR (key>='output-inherited/' AND key<'output-inherited0')) ORDER BY key LIMIT 51",
-          namespace,
-          input.sessionId,
-          after,
-        );
-        let last = after;
-        for (const row of heads.slice(0, 50)) {
-          if (items.length >= limit) {
-            nextCursor = `legacy/${last}`;
-            break;
-          }
-          last = String(row.key);
-          const inherited = String(row.key).startsWith('output-inherited/');
-          const v = JSON.parse(String(row.json));
-          const r = inherited
-            ? legacyInherited(db, input, String(row.key))
-            : legacyOutput(db, input, v.executionId);
-          if (!r || items.some((item) => item.fileId === r.fileId)) continue;
-          if (!inherited) {
-            const run = db.row(
-              'SELECT c.seq FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=?',
-              r.sourceRunId,
-            );
-            if (
-              run &&
-              get(
-                db,
-                input.sessionId,
-                `delivery/${seq(String(run.seq))}/${r.sourceExecutionId}/${r.fileId}`,
-              )
-            )
-              continue;
-          }
-          (items as OutputFileSummary[]).push({
-            storeId: input.expectedStoreId,
-            sessionId: input.sessionId,
-            fileId: r.fileId,
-            locator: inherited
-              ? { kind: 'legacy-inherited', key: String(row.key) }
-              : { kind: 'legacy-operation', executionId: r.sourceExecutionId },
-            ...outputDisplayKeys(db, input, r, inherited ? String(row.key) : undefined),
-            ownerRunId: r.sourceRunId,
-            name: r.name,
-            mediaType: r.mediaType,
-            size: r.size,
-            publishedAt: r.publishedAt,
-          });
-        }
-        if (!nextCursor && heads.length > 50) nextCursor = `legacy/${last}`;
       }
       const cp = `collection/${suffix}`;
       if (
@@ -1435,60 +1247,6 @@ export function outputArtifactForExecution(
   );
 }
 
-function legacyOutput(
-  db: SqliteOperations,
-  input: OutputScope,
-  executionId: string,
-): OutputFileRecord | null {
-  const row = get(db, input.sessionId, `output-operation/${executionId}`);
-  if (!row || row.fork_provenance_json) return null;
-  const value = JSON.parse(String(row.json));
-  const e = db.row(
-    'SELECT * FROM execution WHERE id=? AND session_id=?',
-    executionId,
-    input.sessionId,
-  );
-  if (
-    e?.kind !== 'tool' ||
-    e.state !== 'succeeded' ||
-    !['files.write', 'files.edit'].includes(String(e.adapter_id)) ||
-    value.state !== 'saved' ||
-    value.executionId !== e.id
-  )
-    return null;
-  const result = JSON.parse(String(e.result_json));
-  const ref = value.snapshot;
-  if (ref?.scope?.kind !== 'execution' || ref.scope.id !== executionId) return null;
-  if (
-    !ref ||
-    json(result.details?.fileOutput?.snapshot) !== json(ref) ||
-    !result.artifactRefs?.some((r: unknown) => json(r) === json(ref))
-  )
-    return null;
-  const actual = artifactReferenceInTransaction(db, { ...input, refId: ref.id, scope: ref.scope });
-  // Tool results carry the compact ArtifactRef, not the storage-only identity/hash.
-  // Resolve that reference under the original scope and verify every supplied field.
-  if (
-    !actual ||
-    json({ id: actual.id, scope: actual.scope, mediaType: actual.mediaType, size: actual.size }) !==
-      json({ id: ref.id, scope: ref.scope, mediaType: ref.mediaType, size: ref.size }) ||
-    json({ ...actual, ...ref }) !== json(actual)
-  )
-    return null;
-  const fileId = hash([input.expectedStoreId, input.sessionId, executionId, ref.id]);
-  return {
-    fileId,
-    collectionId: null,
-    sourceRunId: String(e.run_id),
-    sourceExecutionId: executionId,
-    name: value.name,
-    relativePath: value.name,
-    mediaType: ref.mediaType,
-    size: ref.size,
-    reference: actual,
-    publishedAt: '',
-  };
-}
 function generatedImageOutput(
   db: SqliteOperations,
   input: OutputScope,
@@ -1563,7 +1321,7 @@ export function registerToolOutputAtTerminal(db: SqliteOperations, executionId: 
     e?.kind !== 'tool' ||
     e.state !== 'succeeded' ||
     e.run_id === null ||
-    !['files.write', 'files.edit', imageGenerationToolId].includes(String(e.adapter_id))
+    e.adapter_id !== imageGenerationToolId
   )
     return;
   const input = {
@@ -1571,10 +1329,7 @@ export function registerToolOutputAtTerminal(db: SqliteOperations, executionId: 
     sessionId: String(e.session_id),
     subjectId: String(e.subject_id),
   };
-  const r =
-    e.adapter_id === imageGenerationToolId
-      ? generatedImageOutput(db, input, executionId)
-      : legacyOutput(db, input, executionId);
+  const r = generatedImageOutput(db, input, executionId);
   if (!r) return;
   const run = db.row(
     'SELECT c.seq FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=?',
@@ -1591,38 +1346,6 @@ export function registerToolOutputAtTerminal(db: SqliteOperations, executionId: 
       { ...r, publishedAt: new Date().toISOString() },
       input.expectedStoreId,
     );
-}
-
-function legacyInherited(
-  db: SqliteOperations,
-  input: OutputScope,
-  key: string,
-): OutputFileRecord | null {
-  if (!/^output-inherited\/[a-f0-9]{64}$/.test(key)) throw new AgentError('output_target_invalid');
-  const row = get(db, input.sessionId, key);
-  if (!row?.fork_provenance_json) return null;
-  const value = JSON.parse(String(row.json));
-  if (value.state !== 'inherited') return null;
-  const proof = forkSourceProjection(db, { ...input, extensionId: namespace, localKey: key });
-  const source = proof.proof.sources.find(
-    (source) =>
-      source.executionId === value.executionId &&
-      source.artifactRefs.some((ref) => json(ref) === json(value.snapshot)),
-  );
-  if (!source) return null;
-  const ref = value.snapshot;
-  return {
-    fileId: hash([input.expectedStoreId, input.sessionId, value.executionId, ref.id]),
-    collectionId: null,
-    sourceRunId: source.runId ?? '',
-    sourceExecutionId: value.executionId,
-    name: value.name,
-    relativePath: value.name,
-    mediaType: ref.mediaType,
-    size: ref.size,
-    reference: ref,
-    publishedAt: '',
-  };
 }
 
 /** Exact host collection intake, valid before the short Action is planned.

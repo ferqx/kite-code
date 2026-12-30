@@ -378,7 +378,7 @@ export function fixture(
             storeId: 'store',
             canWrite: false,
             errors: [],
-            defaultModelId: 'model',
+
             models: [
               {
                 id: 'model',
@@ -828,7 +828,7 @@ export function fixture(
         for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
       });
     },
-    release: () => act(async () => releaseHeld?.()),
+    release: () => act(async () => releaseHeld!()),
     async close() {
       await act(async () => root.unmount());
       for (const release of metadataReleases) release();

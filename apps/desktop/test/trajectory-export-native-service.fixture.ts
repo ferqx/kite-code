@@ -38,7 +38,7 @@ await runServiceProcess({
             scope: input.scope,
             ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
             readSet: null,
-            defaultModelId: 'fixed',
+
             models: [
               {
                 id: 'fixed',

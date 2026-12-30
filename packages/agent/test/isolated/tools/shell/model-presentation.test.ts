@@ -101,9 +101,41 @@ function fixture(status: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown
   return { execution: starter, starter, operation, result, details, observed, ref };
 }
 function render(f: ReturnType<typeof fixture>) {
-  f.result.content = canonicalJson(f.details);
-  f.execution.result = f.result;
-  return formatShellResult(f);
+  const { stdout, stderr, output, ...details } = f.details;
+  const page =
+    ['shell.execute', 'shell.read'].includes(f.execution.definitionId) && !details.accepted;
+  const preview = shellOutputPreview(
+    {
+      output: output ?? {
+        items: [
+          {
+            executionId: f.operation.id,
+            stream: 'stdout',
+            content: [stdout, stderr].filter(Boolean).join('\n'),
+          },
+        ],
+      },
+    },
+    f.operation.id,
+    undefined,
+  );
+  if (!preview) return;
+  const result = {
+    ...f.result,
+    content: page ? preview.text : canonicalJson(details),
+    details: page
+      ? {
+          ...details,
+          outputFormat: 'model-preview',
+          outputLimited: preview.limited,
+          outputGaps: preview.gaps,
+          ...(f.execution.definitionId === 'shell.read'
+            ? { next_cursor: details.next_cursor ?? 'end', caught_up: true, terminal: true }
+            : {}),
+        }
+      : details,
+  };
+  return formatShellResult({ ...f, result: result as Record<string, Json> });
 }
 function lifecycle(
   f: ReturnType<typeof fixture>,
@@ -311,7 +343,7 @@ for (const name of ['shell.execute', 'shell.read', 'shell.wait', 'shell.stop'] a
     const f = fixture();
     if (name !== 'shell.execute') lifecycle(f, name);
     const before = structuredClone(f);
-    const body = formatShellResult(f)!;
+    const body = render(f)!;
     expect(body).toContain(`execution_id: ${JSON.stringify(modelExecutionId(f.starter.id))}`);
     expect(body).not.toContain(`execution_id: ${JSON.stringify(modelExecutionId(f.operation.id))}`);
     if (f.execution !== f.starter)
@@ -319,7 +351,9 @@ for (const name of ['shell.execute', 'shell.read', 'shell.wait', 'shell.stop'] a
         `execution_id: ${JSON.stringify(modelExecutionId(f.execution.id))}`,
       );
     expect(body).toContain(`shell_id: ${JSON.stringify(f.ref.key)}`);
-    expect(body).toContain(`\n\n${f.details.stdout}`);
+    if (name === 'shell.read' || name === 'shell.execute')
+      expect(body).toContain(String(f.details.stdout));
+    else expect(body).not.toContain(String(f.details.stdout));
     expect(body).not.toContain('stdout:\n');
     expect(body).not.toContain('stderr:');
     expect(f).toEqual(before);
@@ -337,7 +371,7 @@ test('completed command preserves original Unicode streams and usable handle wit
   f.details.stderr = '程序原文：警告，不等于失败\n';
   f.result.content = canonicalJson(f.details);
   const before = structuredClone(f);
-  const body = formatShellResult(f)!;
+  const body = render(f)!;
   expect(body).toEndWith(`\n\n${f.details.stdout}\n${f.details.stderr}`);
   expect(body).not.toMatch(/^(stdout|stderr):$/m);
   expect(body).toContain(`shell_id: ${JSON.stringify(f.ref.key)}`);

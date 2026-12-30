@@ -19,6 +19,7 @@ import {
   privateDirectory,
   temporarySocketDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { runSelectedCLI } from '../../host';
 import { runSelectedDaemon } from '../../host/daemon';
 import { run } from '../../src';
@@ -30,6 +31,7 @@ import {
 } from '../fixtures/original-tool-results';
 
 const supportsDaemonFixture = process.platform === 'darwin';
+const modelId = routeId('configured', 'fixture');
 const nativeTest = supportsDaemonFixture ? test : test.skip;
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let root: string, entry: string;
@@ -256,7 +258,6 @@ async function fixture() {
           },
         },
         agent: {
-          model: 'configured:fixture',
           tools: { mode: 'selected', include: ['skills.load'] },
         },
         skillSources: skills.map((id) => ({ id, path: `skills/${id}` })),
@@ -381,6 +382,7 @@ async function fixture() {
     ) {
       return {
         kind: 'run.start' as const,
+        modelId,
         expectedStoreId: storeId,
         commandId,
         content,
@@ -565,6 +567,7 @@ nativeTest(
           await runSelectedCLI({
             arguments: {
               kind,
+              model: modelId,
               task: 'New task: CLI ordinary',
               thread: 'cli',
               server: f.endpoint.socket,

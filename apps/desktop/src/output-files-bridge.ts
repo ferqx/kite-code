@@ -360,15 +360,13 @@ export function isOutputFileTarget(value: unknown): value is OutputFileTarget {
   if (!item.locator || typeof item.locator !== 'object' || Array.isArray(item.locator))
     return false;
   const locator = item.locator as Record<string, unknown>;
-  return locator.kind === 'legacy-operation'
-    ? Object.keys(locator).sort().join(',') === 'executionId,kind' &&
-        typeof locator.executionId === 'string' &&
-        /^[A-Za-z0-9_-]{1,128}$/.test(locator.executionId)
-    : (locator.kind === 'delivery' || locator.kind === 'legacy-inherited') &&
-        Object.keys(locator).sort().join(',') === 'key,kind' &&
-        typeof locator.key === 'string' &&
-        locator.key.length > 0 &&
-        locator.key.length <= 1024;
+  return (
+    locator.kind === 'delivery' &&
+    Object.keys(locator).sort().join(',') === 'key,kind' &&
+    typeof locator.key === 'string' &&
+    locator.key.length > 0 &&
+    locator.key.length <= 1024
+  );
 }
 
 export type OutputDraftFile = {
@@ -378,10 +376,7 @@ export type OutputDraftFile = {
   target: OutputFileTarget;
   context?: OfficeEditContext;
 };
-export function readOutputDraftFiles(
-  value: unknown,
-  options: { allowLegacyExcelRanges?: boolean } = {},
-): readonly OutputDraftFile[] {
+export function readOutputDraftFiles(value: unknown): readonly OutputDraftFile[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 128) throw Error('output_draft_invalid');
   for (const entry of value)
@@ -403,51 +398,12 @@ export function readOutputDraftFiles(
         (typeof entry.ownerRunId !== 'string' ||
           !/^[A-Za-z0-9_-]{1,128}$/.test(entry.ownerRunId))) ||
       !isOutputFileTarget(entry.target) ||
-      (entry.context !== undefined &&
-        !isOfficeEditContext(entry.context) &&
-        !(options.allowLegacyExcelRanges && isLegacyExcelDraftContext(entry.context)))
+      (entry.context !== undefined && !isOfficeEditContext(entry.context))
     )
       throw Error('output_draft_invalid');
   if (new Set(value.map((entry) => entry.id)).size !== value.length)
     throw Error('output_draft_invalid');
   return value;
-}
-
-/** Read compatibility only. Never permits importing or submitting an old sparse scope. */
-function isLegacyExcelDraftContext(value: unknown): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const context = value as Record<string, unknown>;
-  if (!isOfficeEditContext({ ...context, selection: undefined })) return false;
-  const q = context.selection as Record<string, unknown>;
-  const str = (x: unknown, n: number) =>
-    typeof x === 'string' && x.length <= n && !x.includes(String.fromCharCode(0));
-  // Historical budget was UTF-16 length, not bytes. Preserve only this bounded old shape.
-  return (
-    !!q &&
-    typeof q === 'object' &&
-    !Array.isArray(q) &&
-    JSON.stringify(q).length <= 32768 &&
-    q.kind === 'excel' &&
-    Object.keys(q).sort().join(',') === 'cells,kind,range,sheet' &&
-    str(q.sheet, 128) &&
-    typeof q.range === 'string' &&
-    /^[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?$/.test(q.range) &&
-    Array.isArray(q.cells) &&
-    q.cells.length <= 256 &&
-    q.cells.every(
-      (c) =>
-        c &&
-        typeof c === 'object' &&
-        !Array.isArray(c) &&
-        Object.keys(c).every((k) => ['path', 'address', 'value', 'formula'].includes(k)) &&
-        str(c.path, 512) &&
-        c.path.startsWith('/') &&
-        typeof c.address === 'string' &&
-        /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(c.address) &&
-        str(c.value, 4096) &&
-        (c.formula === undefined || str(c.formula, 4096)),
-    )
-  );
 }
 
 /** Locations are bounded, untrusted document context, never executable host commands. */
@@ -649,9 +605,6 @@ export function outputDraftLabel(
             : displayText('activity', 'historicalFile'),
         ]),
     location,
-    file.context && !isOfficeEditContext(file.context) && isLegacyExcelDraftContext(file.context)
-      ? displayText('activity', 'selectRangeAgain')
-      : '',
   ]
     .filter(Boolean)
     .join(' · ');

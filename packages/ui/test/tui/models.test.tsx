@@ -19,7 +19,6 @@ const observed = (_workspaceId = 'w'): ModelSettingsView => ({
     explicitDigest: 'c'.repeat(64),
     effectiveDigest: 'd'.repeat(64),
   },
-  defaultModelId: 'one',
   models: [
     {
       id: 'one',
@@ -174,7 +173,7 @@ test('models freeze read set, unknown blocks a second write, lookup only queries
   await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(1);
   expect(f.sent[0]!.request.expectedReadSet).toEqual(facts.readSet!);
-  expect(f.controller.state.models!.defaultModelId).toBe('one');
+  expect(f.controller.state.models).not.toHaveProperty('defaultModelId');
   await f.controller.chooseModel({ kind: 'enabled', modelId: 'one', enabled: false });
   expect(f.sent).toHaveLength(1);
   let queried: TuiModelIntent | undefined;
@@ -185,7 +184,7 @@ test('models freeze read set, unknown blocks a second write, lookup only queries
   await f.controller.lookupModel();
   expect(queried).toEqual(f.sent[0]);
   expect(f.sent).toHaveLength(1);
-  expect(f.controller.state.models!.defaultModelId).toBe('one');
+  expect(f.controller.state.models).not.toHaveProperty('defaultModelId');
   expect(f.controller.state.error).toBe('model_settings_save_failed');
   f.controller.dispose();
 });

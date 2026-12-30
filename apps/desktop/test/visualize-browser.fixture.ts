@@ -621,9 +621,25 @@ export async function verifyVisualize(browser: Browser, url: URL, artifact: stri
   try {
     await page.goto(new URL('/?visualize', url).href);
     await preview.waitFor();
+    await page.waitForFunction(
+      () => document.querySelector<HTMLTextAreaElement>('.prompt-editor')?.value === '已写的草稿',
+    );
+    await editor.fill('已写的草稿。');
     await page.waitForFunction(() =>
       window.sessionShellFixture.requests.some(
-        (input) => input.method === 'draft.write' && input.sessionId === 'a',
+        (input) =>
+          input.method === 'draft.write' &&
+          input.sessionId === 'a' &&
+          input.content === '已写的草稿。',
+      ),
+    );
+    await editor.fill('已写的草稿');
+    await page.waitForFunction(() =>
+      window.sessionShellFixture.requests.some(
+        (input) =>
+          input.method === 'draft.write' &&
+          input.sessionId === 'a' &&
+          input.content === '已写的草稿',
       ),
     );
     const restored = await page.evaluate(() =>

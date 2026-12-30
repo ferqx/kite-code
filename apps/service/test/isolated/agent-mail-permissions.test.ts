@@ -58,7 +58,6 @@ for (const mode of ['accept_edits', 'auto'] as const) {
           },
         },
         agent: {
-          model: 'local:fixture',
           tools: { mode: 'selected', include: ['task.spawn', 'task.message', 'task.follow_up'] },
         },
       }),
@@ -73,24 +72,6 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       localCodex: false,
       browser: false,
       credentialBackend: createTemporaryCredentialBackend(),
-      authorizationCheck: {
-        id: 'mail-boundary-review',
-        version: '1',
-        modelId: 'fixture',
-        model: {
-          async *stream(request) {
-            reviews.push(request);
-            yield {
-              type: 'text_delta',
-              text: JSON.stringify({
-                decision: 'approve_once',
-                reason: 'Owned continuation review',
-              }),
-            };
-            yield finish('stop');
-          },
-        },
-      },
     });
     const store = await openSqliteStore(profile);
     const identity = {

@@ -705,8 +705,8 @@ export class NativeHistory {
           }
         }
       }
-      const largeLegacy = this.presentRecent && !scope.window && BigInt(upperSeq) > 512n;
-      let canPreparePage = largeLegacy;
+      const largeBaseline = this.presentRecent && !scope.window && BigInt(upperSeq) > 512n;
+      let canPreparePage = largeBaseline;
       let batchStart = 0;
       for (;;) {
         const page = await nativeReadDeadline(
@@ -794,7 +794,7 @@ export class NativeHistory {
         // Fast local reads can finish before the next paint. Give navigation
         // and the visible suffix a frame between large batches of input.
         if (
-          largeLegacy &&
+          largeBaseline &&
           this.observation === 'recent' &&
           baselineRows.length - batchStart >= 800 &&
           typeof window !== 'undefined'

@@ -4,11 +4,15 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'no
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
 import { ClientError, createClient, createServiceLifecycleClient } from '@kite-ai/client';
 import { bootstrapSchema, selectDaemonEndpoint } from '@kite-ai/service/daemon';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 
@@ -35,11 +39,6 @@ for (const mode of ['paired', 'shared'] as const)
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
     const userConfiguration = ownedUserConfiguration(root);
     privateDirectory(profile.profilePath);
-    // This fixture asserts English labels independently of the host device locale.
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     let calls = 0;
     let releasePage!: () => void;
     const pageHeld = new Promise<void>((resolve) => {
@@ -88,16 +87,9 @@ for (const mode of ['paired', 'shared'] as const)
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        skills,
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ...localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed' }),
+        ui: { language: 'en-US' },
+        skillSources: skills,
       }),
       { mode: 0o600 },
     );
@@ -292,6 +284,7 @@ for (const mode of ['paired', 'shared'] as const)
             root,
             workspace,
             databasePath: profile.databasePath,
+            skillIds: [...skills, ...createBuiltinSkillSources()].map(({ id }) => id).sort(),
             ledger,
             runner,
             settings,

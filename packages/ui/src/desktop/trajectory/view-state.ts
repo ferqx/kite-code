@@ -1,19 +1,17 @@
 import { canonicalSerialize, type Decimal64, type TrajectorySnapshot } from '@kite-ai/trajectory';
 import type { WorkbenchFilters } from './workbench';
 
-export type TrajectoryDetailTab =
-  | 'overview'
-  | 'preview'
-  | 'parameters'
-  | 'result'
-  /** Old saved selections migrate to the selected stage's first supported tab. */
-  | 'raw'
-  | 'system_prompt'
-  | 'tools'
-  | 'content'
-  | 'thinking'
-  /** Obsolete node tab; requests now use their independent inspector. */
-  | 'request_info';
+export const trajectoryDetailTabIds = [
+  'overview',
+  'preview',
+  'parameters',
+  'result',
+  'system_prompt',
+  'tools',
+  'content',
+  'thinking',
+] as const;
+export type TrajectoryDetailTab = (typeof trajectoryDetailTabIds)[number];
 
 /** Serializable values only. Handles, callbacks, caches and authorization never live here. */
 export interface TrajectoryViewState {

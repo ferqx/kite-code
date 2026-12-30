@@ -41,7 +41,7 @@ async function latestDelivery(
       if (!other || other === origin) return false;
     }
     beforeKey = page.nextCursor;
-  } while (beforeKey && !beforeKey.startsWith('legacy/'));
+  } while (beforeKey);
   return false;
 }
 

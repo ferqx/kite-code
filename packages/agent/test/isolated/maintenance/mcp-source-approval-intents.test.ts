@@ -103,7 +103,7 @@ function write(path: string, records: unknown[], padding = 0) {
 }
 const proof = (bytes: Uint8Array) => ({ sha256: hash(bytes), byteLength: String(bytes.length) });
 
-test('public v10 create/inspect/restore preserves whole original A intent bytes, hashes and identities without rewriting to Store B', async () => {
+test('public v21 create/inspect/restore preserves whole original A intent bytes, hashes and identities without rewriting to Store B', async () => {
   const f = await fixture();
   try {
     const original = [
@@ -152,7 +152,7 @@ test('public v10 create/inspect/restore preserves whole original A intent bytes,
     );
     const backup = await createProfileBackup(f);
     unchangedCore();
-    expect(backup.manifest.version).toBe(10);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.mcpSourceApprovalIntents).toMatchObject({
       path: 'ui/mcp-source-approval-intents.json',
       present: true,
@@ -338,7 +338,7 @@ test('exact 128 unknown/16MiB raw bytes accepted; excess, private mode and linke
     verifyMcpSourceApprovalIntentsDocument(f.path);
     expect(readFileSync(f.path)).toEqual(bytes);
     const boundedBackup = await createProfileBackup(f);
-    expect(boundedBackup.manifest.version).toBe(10);
+    expect(boundedBackup.manifest.version).toBe(21);
     expect(
       readFileSync(join(boundedBackup.directory, 'ui/mcp-source-approval-intents.json')),
     ).toEqual(bytes);
@@ -366,12 +366,12 @@ test('exact 128 unknown/16MiB raw bytes accepted; excess, private mode and linke
     f.close();
   }
 });
-test('absent new asset retains old version; v9 physical whitelist and corrupt v10 restore reject even matching outer proof', async () => {
+test('absence retains v21 metadata; v9 physical whitelist and corrupt v21 restore reject even matching outer proof', async () => {
   const f = await fixture();
   try {
     const old = await createProfileBackup(f);
-    expect(old.manifest.version).toBe(5);
-    expect(old.manifest.assets.mcpSourceApprovalIntents).toBeUndefined();
+    expect(old.manifest.version).toBe(21);
+    expect(old.manifest.assets.mcpSourceApprovalIntents).toMatchObject({ present: false });
     const badSource = row(f.storeId);
     badSource.bodySha256 = 'a'.repeat(64);
     const invalidSourceBytes = write(f.path, [badSource]);

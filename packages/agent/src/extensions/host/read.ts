@@ -4,7 +4,7 @@ import type { ToolScope } from '../../execution';
 import { readExecutionToolOwner } from '../../execution/definition-owner';
 import { canonicalJson, semanticDigest } from '../../json';
 import { imageArchiveSummaryText } from '../../model-body/image-delivery';
-import { renderedToolProgress } from '../../runtime/run-tool-progress';
+import { coveredToolProgress } from '../../runtime/run-tool-progress';
 import {
   AgentError,
   type CommandRecord,
@@ -650,19 +650,11 @@ export async function readCompactedDecisionEvidence(
     if (!output.output.complete || output.output.toolCalls.length) continue;
     const archiveDirectory =
       (summary.decisionSource as Record<string, Json> | null)?.imageArchiveDirectory === true;
-    // Read old sealed requests without changing their exact source text.
-    const rendered =
-      output.output.content +
-      (await renderedToolProgress(checkpoint, summary, output.output.content, (id) =>
-        store.getExecution(id),
-      ));
-    const expected = new Set([
-      imageArchiveSummaryText(rendered, archiveDirectory),
-      imageArchiveSummaryText(rendered, archiveDirectory, false),
-    ]);
+    const rendered = output.output.content + coveredToolProgress(checkpoint, summary);
+    const expected = imageArchiveSummaryText(rendered, archiveDirectory);
     if (
       summaries.some(
-        (message) => message.sourceIds![0] === compressionId && expected.has(message.content),
+        (message) => message.sourceIds![0] === compressionId && expected === message.content,
       )
     ) {
       compacted = true;

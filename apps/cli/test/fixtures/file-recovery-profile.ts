@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from './daemon-host-build';
@@ -39,14 +40,11 @@ export async function fileRecoveryProfile(input: { secondMutation?: boolean } = 
   writeFileSync(file, 'original bytes\r\n');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   const provider = fileRecoveryProvider(input.secondMutation);
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
+      ui: { language: 'en-US' },
       providers: {
         fixed: {
           type: 'openai-compatible',
@@ -55,7 +53,6 @@ export async function fileRecoveryProfile(input: { secondMutation?: boolean } = 
         },
       },
       agent: {
-        model: 'fixed:fixed',
         tools: { mode: 'selected', include: ['files.read', 'files.write'] },
       },
     }),
@@ -115,6 +112,7 @@ export async function fileRecoveryProfile(input: { secondMutation?: boolean } = 
       ifRevision: trust.revision,
     });
     await client.startRun('s', {
+      modelId: routeId('fixed', 'fixed'),
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',

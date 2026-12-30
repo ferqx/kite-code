@@ -137,17 +137,13 @@ async function fixture(
           },
         });
       }
-      if (rpc.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'fixture', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {}, resources: {}, prompts: {} },
             }
           : rpc.method === 'tools/list'
@@ -197,7 +193,11 @@ async function fixture(
                         },
                       ],
                     };
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     },
   });
   const ledger = join(root, 'stdio-ledger');
@@ -523,7 +523,6 @@ async function fixture(
         },
       },
       agent: {
-        model: 'local:local',
         ...(flow === 'selected-resources' || flow === 'selected-prompts'
           ? {}
           : {
@@ -758,14 +757,13 @@ for (const transport of ['http', 'stdio'] as const) {
         ).toBe(true);
         expect(f.wire.map((rpc) => rpc.method)).toEqual([
           'server/discover',
-          'initialize',
           'tools/list',
           'resources/list',
           'resources/read',
           'prompts/list',
           'prompts/get',
         ]);
-        expect(f.wire.at(-1)!.params).toEqual({
+        expect(f.wire.at(-1)!.params).toMatchObject({
           name: 'guidance',
           arguments: { subject: 'exact subject' },
         });
@@ -881,7 +879,7 @@ test('default independent resource/prompt permissions, durable Ask and wrong sco
       });
       expect((await action).execution.status).toBe('succeeded');
       if (id === 'mcp.prompts.get')
-        expect(f.wire.at(-1)!.params).toEqual({
+        expect(f.wire.at(-1)!.params).toMatchObject({
           name: 'guidance',
           arguments: { subject: 'exact subject' },
         });
@@ -1167,7 +1165,7 @@ test('filtered prompt reference retains original nonzero index without sending u
     expect(
       view.executions.find((row) => row.definitionId === 'mcp.prompts.get')?.result,
     ).toMatchObject({ outcome: 'succeeded' });
-    expect(f.wire.filter((row) => row.method === 'prompts/get')).toEqual([
+    expect(f.wire.filter((row) => row.method === 'prompts/get')).toMatchObject([
       {
         method: 'prompts/get',
         params: { name: 'guidance', arguments: { subject: 'exact subject' } },

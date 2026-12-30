@@ -5,7 +5,6 @@ export type ScheduledTaskSchedule = {
   weekday?: number;
   timeZone: string;
   fixedTimeZone?: string;
-  missed?: 'skip';
 };
 export type ScheduledTaskInput = {
   id?: string;
@@ -41,7 +40,7 @@ export function validWorktreeBranch(value: unknown): value is string {
 }
 /** Only the host resolves system time. Explicit IANA zones survive a host zone change. */
 export type ScheduledTaskSaveInput = Omit<ScheduledTaskInput, 'schedule'> & {
-  schedule: Omit<ScheduledTaskSchedule, 'timeZone' | 'missed'>;
+  schedule: Omit<ScheduledTaskSchedule, 'timeZone'>;
 };
 export type ScheduledTask = Omit<ScheduledTaskInput, 'id'> & {
   id: string;
@@ -65,7 +64,7 @@ export type ScheduledTaskRun = {
   task: ScheduledTask;
   occurrenceAt: number;
   sessionId: string;
-  /** Workspaces shared by new projectless runs. Older runs retain their per-session binding. */
+  /** Shared workspace identity for projectless runs. */
   workspaceId?: string;
   createCommandId: string;
   startCommandId: string;

@@ -203,7 +203,6 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
     case 'getArtifactReference':
     case 'getModelBodyParts':
     case 'listWebSearchEvidenceReferences':
-    case 'getLegacyReviewArtifactReference':
       return callArtifact(this, method, args, this.requestId);
     case 'registerInputFileImport':
       return registerInputFileImport(
@@ -514,7 +513,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return this.rows(
         `SELECT s.* FROM session s WHERE s.id>? AND s.delete_requested=0 AND s.parent_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM command c
-              WHERE c.session_id=s.id AND c.kind='session.create' AND NOT ${publishedSessionCreation(this)})
+              WHERE c.session_id=s.id AND c.kind='session.create' AND NOT ${publishedSessionCreation()})
             ORDER BY s.id LIMIT ?`,
         input?.afterId ?? '',
         limit(input?.limit),
@@ -559,18 +558,14 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
            FROM targets t CROSS JOIN session s ON s.id=t.session_id
            CROSS JOIN command c ON c.session_id=s.id AND c.kind='session.create'
            WHERE s.id>? AND s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0
-             AND c.subject_id=? AND c.origin_store_id=? AND (${publishedSessionCreation(this)}
-               ${
-                 this.hasStartupWorktrees
-                   ? `OR EXISTS (
+             AND c.subject_id=? AND c.origin_store_id=? AND (${publishedSessionCreation()}
+               OR EXISTS (
                  SELECT 1 FROM startup_worktree a JOIN command queued_input ON queued_input.session_id=a.session_id
                  WHERE a.session_id=s.id AND a.creation_command_id=c.id AND a.state='accepted'
                    AND a.origin_store_id=c.origin_store_id AND a.subject_id=c.subject_id
                    AND queued_input.origin_store_id=a.origin_store_id AND queued_input.subject_id=a.subject_id
                    AND queued_input.kind='run.start' AND queued_input.status='accepted'
-               )`
-                   : ''
-})
+               ))
            ORDER BY s.id LIMIT ?`,
         expectedStoreId,
         expectedStoreId,

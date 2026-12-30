@@ -170,6 +170,7 @@ export function registerTabsTests() {
       );
       f.hold();
       await f.open();
+      await until(() => !!f.heldId());
       expect(
         f.requests.filter((request) => request.method === 'background.child.open'),
       ).toHaveLength(1);
@@ -178,6 +179,11 @@ export function registerTabsTests() {
         'Live child',
       );
       await f.release();
+      await until(() =>
+        f.requests.some(
+          (request) => request.method === 'background.child.close' && request.readId === f.heldId(),
+        ),
+      );
       await f.waitForText('First child record');
       expect(f.host.textContent).toContain('First child record');
       expect(f.host.querySelector('.conversation-loading')).toBeNull();

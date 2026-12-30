@@ -9,7 +9,6 @@ import {
   isBrowserOrchestrator,
 } from '@kite-ai/agent/browser';
 import type {
-  AcceptedInformation,
   ExtensionRecord,
   JobContext,
   Json,
@@ -17,18 +16,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 
-type Host = Pick<
-  AgentRuntime,
-  | 'getExecution'
-  | 'getRun'
-  | 'getCommand'
-  | 'getInteraction'
-  | 'readRunExtensionRecord'
-  | 'getSession'
-  | 'listMessages'
-  | 'beginSessionExport'
-  | 'readSessionExportPage'
->;
+type Host = Pick<AgentRuntime, 'getExecution' | 'getRun' | 'getCommand' | 'readRunExtensionRecord'>;
 type Intent = BrowserOpenIntent;
 type Proposal = {
   requestId: string;
@@ -42,7 +30,6 @@ type DispatchProof = {
   digest: string;
   inputDigest: string;
   revision: string;
-  policyDigest?: string;
 };
 type Saved = {
   newPage?: true;
@@ -59,19 +46,14 @@ type Saved = {
   /** This exact new dispatch may only rebind the retained Main page. */
   requireExisting?: true;
   existingPage?: BrowserSharedPageIdentity;
-  state: 'preparing' | 'asking' | 'committing' | 'ready' | 'denied' | 'cancelled' | 'unknown';
+  state: 'preparing' | 'committing' | 'ready' | 'denied' | 'cancelled' | 'unknown';
   failure?: string;
   cause?: string;
-  question?: Json;
-  questionCommandCursor?: string;
-  questionRootSessionId?: string;
-  rootWorkCommandId?: string;
-  rootWorkSeq?: string;
-  subjectId?: string;
-  accepted?: AcceptedInformation;
+  rootWorkCommandId: string;
+  rootWorkSeq: string;
+  subjectId: string;
   resolution?: 'allowed' | 'failed';
-  receipt?: { interactionId: string; decisionRevision: string };
-  dispatch?: DispatchProof;
+  dispatch: DispatchProof;
 };
 /** Time-bound private Main request identity; persisted once and never refreshed on retry. */
 export function createBrowserGrantRequestId() {
@@ -96,18 +78,6 @@ type WorkMarker = Work & {
   taskRunId?: string;
   attempt: number;
   grantId: string;
-};
-type Refusal = Work & {
-  phase?: 'refused';
-  executionId: string;
-  runId: string | null;
-  /** Actual owning Run for the bounded browser.execute -> runless browser.open path. */
-  taskRunId?: string;
-  attempt: number;
-  upperSeq: string;
-  boundarySessionId: string;
-  answerCommandId: string;
-  accepted: AcceptedInformation;
 };
 const workDigest = (work: Omit<Work, 'subjectId'>) =>
   createHash('sha256')
@@ -148,17 +118,8 @@ const commitFailures = new Set([
   'browser_page_existing_missing',
   'browser_page_existing_mismatch',
 ]);
-const keyFor = (executionId: string, work?: Omit<Work, 'subjectId'>) =>
-  work ? `${grantPrefix(work)}${executionId}` : `grant/${executionId}`;
-const savedKey = (saved: Saved) =>
-  saved.rootWorkCommandId && saved.rootWorkSeq
-    ? keyFor(saved.executionId, {
-        originStoreId: saved.storeId,
-        sessionId: saved.sessionId,
-        rootWorkCommandId: saved.rootWorkCommandId,
-        rootWorkSeq: saved.rootWorkSeq,
-      })
-    : keyFor(saved.executionId);
+const keyFor = (executionId: string, work: Omit<Work, 'subjectId'>) =>
+  `${grantPrefix(work)}${executionId}`;
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 function pageIdentity(value: unknown): value is BrowserSharedPageIdentity {
@@ -262,17 +223,27 @@ function readSaved(record: ExtensionRecord | null): Saved | null {
     (value.existingPage !== undefined &&
       (value.requireExisting !== true || !pageIdentity(value.existingPage))) ||
     typeof value.attempt !== 'number' ||
-    (value.dispatch !== undefined &&
-      (!object(value.dispatch) ||
-        Object.keys(value.dispatch).some(
-          (key) => !['digest', 'inputDigest', 'revision', 'policyDigest'].includes(key),
-        ) ||
-        !/^[a-f0-9]{64}$/.test(String(value.dispatch.digest)) ||
-        !/^[a-f0-9]{64}$/.test(String(value.dispatch.inputDigest)) ||
-        typeof value.dispatch.revision !== 'string' ||
-        !value.dispatch.revision ||
-        (value.dispatch.policyDigest !== undefined &&
-          !/^[a-f0-9]{64}$/.test(String(value.dispatch.policyDigest)))))
+    typeof value.rootWorkCommandId !== 'string' ||
+    !decimal(value.rootWorkSeq) ||
+    typeof value.subjectId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      String(value.requestId),
+    ) ||
+    !['preparing', 'committing', 'ready', 'denied', 'cancelled', 'unknown'].includes(
+      String(value.state),
+    ) ||
+    ['question', 'questionCommandCursor', 'questionRootSessionId', 'accepted', 'receipt'].some(
+      (key) => Object.hasOwn(value, key),
+    ) ||
+    (value.requireExisting === true && !value.existingPage && value.state !== 'denied') ||
+    !object(value.dispatch) ||
+    Object.keys(value.dispatch).some(
+      (key) => !['digest', 'inputDigest', 'revision'].includes(key),
+    ) ||
+    !/^[a-f0-9]{64}$/.test(String(value.dispatch.digest)) ||
+    !/^[a-f0-9]{64}$/.test(String(value.dispatch.inputDigest)) ||
+    typeof value.dispatch.revision !== 'string' ||
+    !value.dispatch.revision
   )
     throw Error('browser_page_grant_record_invalid');
   return value as unknown as Saved;
@@ -404,193 +375,6 @@ export function createDesktopBrowserAuthorization(options: {
       revision: authorization.revision,
     };
   }
-  async function validateRefusal(
-    record: ExtensionRecord,
-    work: Work,
-    control = 'deny',
-  ): Promise<Refusal> {
-    const value = record.value;
-    if (
-      record.contentType !== refusalType ||
-      record.contentVersion !== 1 ||
-      record.forkProvenance ||
-      record.originStoreId !== work.originStoreId ||
-      record.sessionId !== work.sessionId ||
-      record.extensionId !== browserExtensionId ||
-      !object(value) ||
-      !sameWork(value as unknown as Work, work) ||
-      value.subjectId !== work.subjectId ||
-      !decimal(value.upperSeq) ||
-      typeof value.boundarySessionId !== 'string' ||
-      typeof value.answerCommandId !== 'string' ||
-      typeof value.executionId !== 'string' ||
-      (typeof value.runId !== 'string' && value.runId !== null) ||
-      (value.taskRunId !== undefined && typeof value.taskRunId !== 'string') ||
-      typeof value.attempt !== 'number' ||
-      !object(value.accepted)
-    )
-      throw Error('browser_page_grant_refusal_unconfirmed');
-    const refusal = value as unknown as Refusal,
-      host = options.runtime();
-    const original = await host.getExecution(refusal.executionId);
-    const taskRunId = original ? await executionRunId(original) : null;
-    const run = taskRunId ? await host.getRun(taskRunId) : null;
-    const accepted = refusal.accepted;
-    const answer = await host.getCommand(refusal.answerCommandId);
-    const interaction = await host.getInteraction({
-      expectedStoreId: work.originStoreId,
-      sessionId: work.sessionId,
-      interactionId: accepted.interactionId,
-    });
-    if (
-      original?.kind !== 'tool' ||
-      original.definitionId !== 'browser.open' ||
-      original.definitionVersion !== '1' ||
-      !sameWork(original, work) ||
-      original.runId !== refusal.runId ||
-      taskRunId !== (refusal.taskRunId ?? refusal.runId) ||
-      original.attempt !== refusal.attempt ||
-      !run ||
-      !sameWork(run, work) ||
-      !validReceipt(
-        accepted,
-        {
-          executionId: original.id,
-          sessionId: work.sessionId,
-          storeId: work.originStoreId,
-          runId: refusal.runId,
-          attempt: refusal.attempt,
-        } as Saved,
-        accepted.request,
-      ) ||
-      !validAnswerCommand(answer, refusal, accepted) ||
-      accepted.answer.kind !== 'question' ||
-      !object(accepted.answer.answers) ||
-      accepted.answer.answers.control !== control ||
-      !interaction ||
-      interaction.kind !== 'question' ||
-      interaction.state !== 'answered' ||
-      interaction.originStoreId !== work.originStoreId ||
-      interaction.sessionId !== work.sessionId ||
-      interaction.subjectId !== work.subjectId ||
-      interaction.presentationSessionId !== refusal.boundarySessionId ||
-      interaction.runId !== refusal.runId ||
-      interaction.executionId !== original.id ||
-      interaction.attempt !== refusal.attempt ||
-      interaction.definitionId !== 'browser.open' ||
-      interaction.definitionVersion !== '1' ||
-      interaction.acceptedDecisionRevision !== accepted.decisionRevision ||
-      canonical(interaction.request) !== canonical(accepted.request) ||
-      canonical(interaction.answer) !== canonical(accepted.answer)
-    )
-      throw Error('browser_page_grant_refusal_unconfirmed');
-    return refusal;
-  }
-  async function newHumanBusiness(work: Work, refusal: Refusal) {
-    const host = options.runtime(),
-      session = await host.getSession(work.sessionId);
-    if (
-      !session ||
-      session.id !== work.sessionId ||
-      !decimal(session.nextSeq) ||
-      BigInt(session.nextSeq) < BigInt(refusal.upperSeq)
-    )
-      throw Error('browser_page_grant_refusal_unconfirmed');
-    if (session.id !== refusal.boundarySessionId) return false;
-    let afterSeq = refusal.upperSeq;
-    for (let page = 0; page < 4; page++) {
-      const messages = await host.listMessages(work.sessionId, {
-        afterSeq,
-        upperSeq: session.nextSeq,
-        limit: 200,
-      });
-      for (const message of messages) {
-        if (
-          !decimal(message.seq) ||
-          BigInt(message.seq) <= BigInt(afterSeq) ||
-          BigInt(message.seq) > BigInt(session.nextSeq) ||
-          message.sessionId !== work.sessionId
-        )
-          throw Error('browser_page_grant_refusal_unconfirmed');
-        afterSeq = message.seq;
-        if (
-          message.role !== 'user' ||
-          !['input.steer', 'input.follow_up'].includes(message.inputKind ?? '') ||
-          !message.originCommandId ||
-          !message.runId ||
-          message.status !== 'complete' ||
-          message.sourceIds?.length !== 1 ||
-          message.sourceIds[0] !== message.originCommandId
-        )
-          continue;
-        const command = await host.getCommand(message.originCommandId),
-          run = await host.getRun(message.runId);
-        if (
-          !command ||
-          !sameWork(command, work) ||
-          command.subjectId !== work.subjectId ||
-          command.status !== 'applied' ||
-          command.cancelRequestedAt !== null ||
-          command.kind !== message.inputKind ||
-          !decimal(command.seq) ||
-          BigInt(command.seq) <= BigInt(refusal.upperSeq) ||
-          !object(command.receipt) ||
-          command.receipt.outcome !== 'input_applied' ||
-          command.receipt.messageId !== message.id ||
-          command.receipt.runId !== message.runId ||
-          command.receipt.contextSelectionId !== message.contextSelectionId ||
-          !object(command.request) ||
-          command.request.kind !== message.inputKind ||
-          command.request.contextSelectionId !== message.contextSelectionId ||
-          (command.kind === 'input.steer' && command.request.targetRunId !== message.runId) ||
-          !run ||
-          !sameWork(run, work) ||
-          run.contextSelectionId !== message.contextSelectionId
-        )
-          continue;
-        const inputId = command.receipt.humanInputCommandId;
-        if (typeof inputId === 'string') {
-          const human = await host.getCommand(inputId);
-          const decisionId = command.receipt.decisionCommandId;
-          const decision =
-            typeof decisionId === 'string' ? await host.getCommand(decisionId) : null;
-          if (
-            human?.kind !== 'human.input' ||
-            human.originStoreId !== work.originStoreId ||
-            human.sessionId !== work.sessionId ||
-            human.subjectId !== work.subjectId ||
-            !decimal(human.seq) ||
-            BigInt(human.seq) <= BigInt(refusal.upperSeq) ||
-            human.cancelRequestedAt !== null ||
-            !object(human.receipt) ||
-            human.receipt.applicationState !== 'applied' ||
-            human.receipt.businessCommandId !== command.id ||
-            human.receipt.messageId !== message.id ||
-            human.receipt.runId !== message.runId ||
-            !decision ||
-            decision.kind !== 'human.input.decision' ||
-            decision.status !== 'applied' ||
-            !sameWork(decision, work) ||
-            decision.subjectId !== work.subjectId ||
-            !object(decision.request) ||
-            decision.request.inputCommandId !== human.id ||
-            decision.request.inputDigest !== human.requestDigest ||
-            !object(decision.receipt) ||
-            decision.receipt.businessCommandId !== command.id ||
-            !['work', 'continue', 'replace'].includes(String(decision.receipt.purpose))
-          )
-            continue;
-          return true;
-        }
-        // Current ordinary input bypasses the retired interpreter. Core accepts
-        // direct human input at group roots; operation-derived steers only target
-        // owned child Sessions, and Agent mail is projected as a system message.
-        if (session.parentSessionId === null && session.rootSessionId === session.id) return true;
-      }
-      if (messages.length < 200 || afterSeq === session.nextSeq) return false;
-    }
-    throw Error('browser_page_grant_refusal_unconfirmed');
-  }
   function markerValue(record: ExtensionRecord, work: Work) {
     const value = record.value;
     if (
@@ -602,7 +386,8 @@ export function createDesktopBrowserAuthorization(options: {
       record.extensionId !== browserExtensionId ||
       !object(value) ||
       !sameWork(value as unknown as Work, work) ||
-      value.subjectId !== work.subjectId
+      value.subjectId !== work.subjectId ||
+      (value.phase !== 'pending' && value.phase !== 'resolved')
     )
       throw Error('browser_page_grant_refusal_unconfirmed');
     return value;
@@ -617,9 +402,7 @@ export function createDesktopBrowserAuthorization(options: {
     )
       throw Error('browser_page_grant_refusal_unconfirmed');
     const original = await options.runtime().getExecution(marker.executionId);
-    const record =
-      (await context.records.get(keyFor(marker.executionId, work))) ??
-      (await context.records.get(keyFor(marker.executionId)));
+    const record = await context.records.get(keyFor(marker.executionId, work));
     const saved = readSaved(record);
     if (
       original?.kind !== 'tool' ||
@@ -649,49 +432,9 @@ export function createDesktopBrowserAuthorization(options: {
   const resolved = (saved: Saved) =>
     (saved.state === 'ready' && saved.resolution === 'allowed') ||
     (['denied', 'cancelled'].includes(saved.state) && saved.resolution === 'failed');
-  async function pendingBlock(
-    work: Work,
-    saved: Saved,
-    original: Awaited<ReturnType<Host['getExecution']>> & {},
-    record: ExtensionRecord,
-  ) {
+  function pendingBlock(saved: Saved, original: Awaited<ReturnType<Host['getExecution']>> & {}) {
     if (resolved(saved)) return undefined;
-    if (saved.accepted && saved.question) {
-      const accepted = saved.accepted;
-      const answer = await refusalAnswer(
-        { ...original, taskRunId: await executionRunId(original), subjectId: work.subjectId },
-        accepted,
-        saved,
-      );
-      const proof: Refusal = {
-        ...work,
-        executionId: original.id,
-        runId: saved.runId,
-        ...(saved.taskRunId ? { taskRunId: saved.taskRunId } : {}),
-        attempt: saved.attempt,
-        upperSeq: answer.seq,
-        boundarySessionId: answer.sessionId,
-        answerCommandId: answer.id,
-        accepted,
-      };
-      const choice =
-        accepted.answer.kind === 'question' && object(accepted.answer.answers)
-          ? accepted.answer.answers.control
-          : null;
-      if (choice !== 'allow' && choice !== 'deny')
-        throw Error('browser_page_grant_refusal_unconfirmed');
-      await validateRefusal(
-        { ...record, contentType: refusalType, value: json(proof) },
-        work,
-        choice,
-      );
-      if (await newHumanBusiness(work, proof)) return undefined;
-    }
-    if (
-      ['dispatching', 'running'].includes(original.status) &&
-      ['preparing', 'asking'].includes(saved.state) &&
-      !saved.accepted
-    )
+    if (['dispatching', 'running'].includes(original.status) && saved.state === 'preparing')
       return result('browser_page_grant_pending');
     return saved.failure === 'browser_page_grant_cancel_unconfirmed'
       ? result(saved.failure, true, saved.cause)
@@ -702,14 +445,8 @@ export function createDesktopBrowserAuthorization(options: {
       const record = await context.records.get(refusalKey(work));
       if (record) {
         const value = markerValue(record, work);
-        if (value.phase === 'pending' || value.phase === 'resolved') {
-          const source = await markerSource(context, work, value);
-          return pendingBlock(work, source.saved, source.original, source.record);
-        }
-        const refusal = await validateRefusal(record, work);
-        return (await newHumanBusiness(work, refusal))
-          ? undefined
-          : result('browser_page_grant_denied');
+        const source = await markerSource(context, work, value);
+        return pendingBlock(source.saved, source.original);
       }
       // Only this work's indexed original intents are relevant. Unrelated
       // Session history never creates a new browser history limit.
@@ -741,7 +478,7 @@ export function createDesktopBrowserAuthorization(options: {
             attempt: saved.attempt,
             grantId: saved.requestId,
           });
-          const blocked = await pendingBlock(work, saved, source.original, prior);
+          const blocked = pendingBlock(saved, source.original);
           if (blocked) return blocked;
         }
         if (records.length < 200) return undefined;
@@ -760,15 +497,9 @@ export function createDesktopBrowserAuthorization(options: {
       prior = await context.records.get(key);
     if (prior) {
       const priorValue = markerValue(prior, own);
-      if (priorValue.phase === 'pending' || priorValue.phase === 'resolved') {
-        const source = await markerSource(context, own, priorValue);
-        if (await pendingBlock(own, source.saved, source.original, source.record))
-          throw Error('browser_page_grant_refusal_unconfirmed');
-      } else {
-        const refusal = await validateRefusal(prior, own);
-        if (!(await newHumanBusiness(own, refusal)))
-          throw Error('browser_page_grant_refusal_unconfirmed');
-      }
+      const source = await markerSource(context, own, priorValue);
+      if (pendingBlock(source.saved, source.original))
+        throw Error('browser_page_grant_refusal_unconfirmed');
     }
     const value: WorkMarker = {
       phase: 'pending',
@@ -842,86 +573,6 @@ export function createDesktopBrowserAuthorization(options: {
         throw Error('browser_page_grant_refusal_unconfirmed');
     }
   }
-  function validAnswerCommand(
-    command: Awaited<ReturnType<Host['getCommand']>>,
-    refusal: Pick<
-      Refusal,
-      | 'originStoreId'
-      | 'rootWorkCommandId'
-      | 'rootWorkSeq'
-      | 'subjectId'
-      | 'boundarySessionId'
-      | 'upperSeq'
-    >,
-    accepted: AcceptedInformation,
-  ) {
-    return (
-      !!command &&
-      command.kind === 'interaction.answer' &&
-      command.status === 'applied' &&
-      command.originStoreId === refusal.originStoreId &&
-      command.subjectId === refusal.subjectId &&
-      command.rootWorkCommandId === refusal.rootWorkCommandId &&
-      command.rootWorkSeq === refusal.rootWorkSeq &&
-      command.sessionId === refusal.boundarySessionId &&
-      command.seq === refusal.upperSeq &&
-      command.cancelRequestedAt === null &&
-      object(command.request) &&
-      command.request.kind === 'interaction.answer' &&
-      command.request.interactionId === accepted.interactionId &&
-      canonical(command.request.answer) === canonical(accepted.answer) &&
-      object(command.receipt) &&
-      command.receipt.interactionId === accepted.interactionId &&
-      command.receipt.decisionRevision === accepted.decisionRevision &&
-      command.receipt.outcome === 'answer_saved' &&
-      command.receipt.cancelled === false
-    );
-  }
-  async function refusalAnswer(
-    own: Awaited<ReturnType<typeof ownScope>>,
-    accepted: AcceptedInformation,
-    saved: Saved,
-  ) {
-    if (!saved.questionRootSessionId || !decimal(saved.questionCommandCursor))
-      throw Error('browser_page_grant_refusal_unconfirmed');
-    const host = options.runtime();
-    const scope = {
-      expectedStoreId: own.originStoreId,
-      sessionId: saved.questionRootSessionId,
-      subjectId: own.subjectId,
-    };
-    for (let retry = 0; retry < 3; retry++) {
-      try {
-        const manifest = await host.beginSessionExport(scope);
-        if (manifest.storeId !== own.originStoreId || manifest.rootSessionId !== scope.sessionId)
-          throw Error('browser_page_grant_refusal_unconfirmed');
-        let afterSeq = saved.questionCommandCursor;
-        for (let page = 0; page < 4; page++) {
-          const entries = await host.readSessionExportPage({
-            ...scope,
-            manifest,
-            section: 'commands',
-            afterSeq,
-            limit: 200,
-          });
-          for (const entry of entries.records) {
-            if (!object(entry.record) || entry.record.kind !== 'interaction.answer') continue;
-            const command = await host.getCommand(entry.id);
-            if (!command || !decimal(command.seq)) continue;
-            const boundary = { ...own, boundarySessionId: scope.sessionId, upperSeq: command.seq };
-            if (validAnswerCommand(command, boundary, accepted)) return command;
-          }
-          if (!entries.nextAfterSeq) break;
-          afterSeq = entries.nextAfterSeq;
-        }
-        throw Error('browser_page_grant_refusal_unconfirmed');
-      } catch (error) {
-        if (!(error instanceof Error) || !('code' in error) || error.code !== 'export_changed')
-          throw error;
-      }
-    }
-    throw Error('browser_page_grant_refusal_unconfirmed');
-  }
   async function cancel(requestId: string) {
     const reply = await options.call({ op: 'cancelGrant', requestId });
     if (!object(reply) || reply.requestId !== requestId)
@@ -936,10 +587,8 @@ export function createDesktopBrowserAuthorization(options: {
         return undefined;
       }
       const original = await options.runtime().getExecution(context.executionId);
-      const saved = readSaved(
-        (await context.records.get(keyFor(context.executionId, original ?? undefined))) ??
-          (await context.records.get(keyFor(context.executionId))),
-      );
+      if (!original) return result('browser_page_grant_cancel_unconfirmed', true);
+      const saved = readSaved(await context.records.get(keyFor(context.executionId, original)));
       if (
         saved &&
         saved.executionId === context.executionId &&
@@ -965,9 +614,10 @@ export function createDesktopBrowserAuthorization(options: {
         void cancelPromise.catch(() => {});
       }
     };
+    let grantKey: string;
     const write = async () => {
       record = await context.records.write({
-        key: saved ? savedKey(saved) : keyFor(context.executionId),
+        key: grantKey,
         expectedRevision: record?.revision ?? null,
         contentType: recordType,
         contentVersion: 1,
@@ -985,9 +635,8 @@ export function createDesktopBrowserAuthorization(options: {
       const authorized = await dispatchProof(context, own);
       const blocked = await refused(context, own);
       if (blocked) return blocked;
-      record =
-        (await context.records.get(keyFor(own.id, own))) ??
-        (await context.records.get(keyFor(own.id)));
+      grantKey = keyFor(own.id, own);
+      record = await context.records.get(grantKey);
       saved = readSaved(record);
       if (
         saved &&
@@ -1003,19 +652,10 @@ export function createDesktopBrowserAuthorization(options: {
           saved.url !== intent.url ||
           saved.newPage !== intent.newPage ||
           (intent.existingPage && !samePageIdentity(saved.existingPage, intent.existingPage)) ||
-          (saved.dispatch !== undefined && !sameDispatch(saved.dispatch, authorized)))
+          !sameDispatch(saved.dispatch, authorized))
       )
         return result('browser_page_grant_intent_conflict');
-      // Historical consent/unknown records are observations, never a fresh grant.
-      // A new browser request uses only its own exact live dispatch proof.
-      if (
-        saved &&
-        (!saved.dispatch ||
-          saved.state === 'asking' ||
-          saved.state === 'unknown' ||
-          saved.question !== undefined ||
-          saved.accepted !== undefined)
-      )
+      if (saved?.state === 'unknown')
         return result(saved.failure ?? 'browser_page_grant_unconfirmed', true, saved.cause);
       const first = saved === null;
       remoteIntentPossible = !first;
@@ -1147,7 +787,6 @@ export function createDesktopBrowserAuthorization(options: {
       }
       if (saved.state !== 'preparing') return result('browser_page_grant_unconfirmed', true);
       // Site consent precedes this distinct, exact Main page reservation.
-      if (!saved.dispatch) return result('browser_page_grant_unconfirmed', true);
       saved.state = 'committing';
       await write();
       if (!sameDispatch(await dispatchProof(context, await ownScope(context, intent)), authorized))
@@ -1225,12 +864,11 @@ export function createDesktopBrowserAuthorization(options: {
       }
       if (
         saved &&
-        (saved.state === 'asking' ||
-          (error instanceof Error &&
-            [
-              'browser_page_grant_scope_invalid',
-              'browser_page_dispatch_authorization_unavailable',
-            ].includes(error.message)))
+        error instanceof Error &&
+        [
+          'browser_page_grant_scope_invalid',
+          'browser_page_dispatch_authorization_unavailable',
+        ].includes(error.message)
       ) {
         try {
           await cancel(saved.requestId);
@@ -1310,19 +948,12 @@ export function createDesktopBrowserAuthorization(options: {
       run.rootWorkSeq !== parent.rootWorkSeq
     )
       throw Error('browser_page_grant_scope_invalid');
-    const record =
-      (await host.readRunExtensionRecord({
-        sessionId: parent.sessionId,
-        runId: taskRunId,
-        extensionId: browserExtensionId,
-        key: keyFor(parent.id, parent),
-      })) ??
-      (await host.readRunExtensionRecord({
-        sessionId: parent.sessionId,
-        runId: taskRunId,
-        extensionId: browserExtensionId,
-        key: keyFor(parent.id),
-      }));
+    const record = await host.readRunExtensionRecord({
+      sessionId: parent.sessionId,
+      runId: taskRunId,
+      extensionId: browserExtensionId,
+      key: keyFor(parent.id, parent),
+    });
     const saved = readSaved(record);
     if (
       !saved ||
@@ -1337,9 +968,8 @@ export function createDesktopBrowserAuthorization(options: {
       saved.attempt !== parent.attempt ||
       saved.key !== browserId ||
       saved.url !== job.input.url ||
-      (saved.dispatch !== undefined &&
-        saved.dispatch.inputDigest !==
-          createHash('sha256').update(canonical(parent.input)).digest('hex'))
+      saved.dispatch.inputDigest !==
+        createHash('sha256').update(canonical(parent.input)).digest('hex')
     )
       throw Error('browser_page_explicit_grant_required');
     context.signal.throwIfAborted();
@@ -1350,15 +980,4 @@ export function createDesktopBrowserAuthorization(options: {
     return { grantId: saved.requestId, grantExecutionId: parent.id };
   }
   return { prepareOpen, grantForJob, cancelOpen };
-}
-function validReceipt(accepted: AcceptedInformation, saved: Saved, request: Json) {
-  return (
-    accepted.executionId === saved.executionId &&
-    accepted.sessionId === saved.sessionId &&
-    accepted.originStoreId === saved.storeId &&
-    accepted.runId === saved.runId &&
-    accepted.attempt === saved.attempt &&
-    accepted.decisionRevision.length > 0 &&
-    canonical(accepted.request) === canonical(request)
-  );
 }

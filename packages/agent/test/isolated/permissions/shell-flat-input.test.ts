@@ -147,9 +147,11 @@ test.skipIf(process.platform !== 'darwin')(
             revision: 'shell-chain',
             hardAllowed: described?.hardAllowed === true,
           }),
-          readCheckContext: () => {
-            reviewContexts++;
-            return { task: 'search', plan: null, rejectionReasons: [] };
+          ...{
+            readCheckContext: () => {
+              reviewContexts++;
+              return { task: 'search', plan: null, rejectionReasons: [] };
+            },
           },
         });
         const before = reviewContexts;

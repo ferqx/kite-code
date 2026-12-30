@@ -10,6 +10,7 @@ import {
   advanceAnswerRecord,
   answerIntentIdentity,
   assertAnswerRecords,
+  matchesAnswerQuery,
   type NativeAnswerRecord,
   validateAnswerRecord,
 } from '../electron/answer-journal';
@@ -37,7 +38,7 @@ import {
   parseNativeQueueRecord,
 } from '../electron/native-input-queue-journal';
 import type { DraftScope, PrivateData } from '../electron/private-data';
-import { createScheduledTaskData } from '../electron/scheduled-tasks';
+import { createScheduledTaskData, scheduledTaskSchemas } from '../electron/scheduled-tasks';
 import {
   parseWorkspaceRemovalIntent,
   type WorkspaceRemovalIntent,
@@ -51,7 +52,7 @@ import type {
 /** Explicit unit port. Production main always opens the Node private file. */
 export function memoryPrivateData(): PrivateData {
   const schedules = new Database(':memory:');
-  schedules.exec('PRAGMA user_version=7');
+  for (const schema of scheduledTaskSchemas) schedules.exec(schema);
   const files = new Map<string, FileRecoveryIntent>();
   const inputQueue = new Map<string, NativeQueueRecord>();
   const removals = new Map<string, WorkspaceRemovalIntent>();
@@ -159,7 +160,10 @@ export function memoryPrivateData(): PrivateData {
     rememberModelRoute: (storeId, sessionId, modelId) => {
       routes.set(JSON.stringify([storeId, sessionId]), modelId);
     },
-    answers: () => [...answers.values()].map((row) => structuredClone(row)),
+    answers: (query) =>
+      [...answers.values()]
+        .filter((row) => !query || matchesAnswerQuery(row, query))
+        .map((row) => structuredClone(row)),
     beginAnswer(raw) {
       const value = validateAnswerRecord(raw),
         old = answers.get(value.intent.request.commandId);

@@ -249,7 +249,7 @@ test('public message updates aggregate one row, retain exact revisions and do no
   await all();
   expect(document.querySelectorAll('[data-trajectory-node="message:reply"]')).toHaveLength(1);
   expect(h.state().selectedObservationId).toBe(prefix.eventId);
-  await h.setState({ ...h.state(), workbenchTab: 'raw' });
+  await h.setState({ ...h.state(), workbenchTab: 'content' });
   expect(tabLabels()).toEqual(['内容']);
   expect(detail().textContent).toContain('original prefix');
   expect(detail().textContent).not.toContain('final public reply');
@@ -591,16 +591,8 @@ test('full event rows sharing one administrative owner keep independent observat
   expect(h.opened).toHaveLength(0);
 });
 
-test('legacy and future unknown records stay distinct, expose original safe metadata and never invent tool tabs', async () => {
+test('future unknown records expose original safe metadata and never invent tool tabs', async () => {
   const f = facts();
-  const legacy = trajectoryEventSchema.parse({
-    ...f.unknown,
-    sequence: '20',
-    eventId: `te_${'e'.repeat(64)}`,
-    identityConfidence: 'legacy_local',
-    sourceEventType: 'execution.planned',
-    attributes: { reason: 'legacy_fields_missing' },
-  });
   const future = trajectoryEventSchema.parse({
     ...f.unknown,
     sequence: '21',
@@ -608,15 +600,9 @@ test('legacy and future unknown records stay distinct, expose original safe meta
     sourceEventType: 'future.tool_event',
     attributes: { reason: 'unrecognized_source_type' },
   });
-  const h = harness([...f.events, legacy, future]);
+  const h = harness([...f.events, future]);
   await h.render();
   await all();
-  await select(`event:${legacy.eventId}`);
-  assertCleanDetailChrome();
-  expect(node(`event:${legacy.eventId}`).textContent).toContain('旧记录 · execution.planned');
-  expect(tabLabels()).toEqual(['概述']);
-  expect(node(`event:${legacy.eventId}`).textContent).toContain('旧记录');
-  expect(h.state().selectedObservationId).toBe(legacy.eventId);
   await select(`event:${future.eventId}`);
   assertCleanDetailChrome();
   expect(node(`event:${future.eventId}`).textContent).toContain('未识别事件 · future.tool_event');

@@ -42,6 +42,8 @@ bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/conf
 
 ## 行为变更与现有测试
 
+当前输入按[原命令与引导](isolated/unified-agent/client-inputs.test.ts)、[取消](isolated/unified-agent/client-cancellation.test.ts)和[原交互身份](isolated/unified-agent/client-interactions.test.ts)验证。丢失回执后按原 ID 查询，冷重开与报告不重派的保障由[CLI](../apps/cli/test/isolated/recovery-report-host.test.ts)和[真实 PTY](../apps/cli/test/isolated/tui-recovery-host.test.ts)核对。[正式入口](isolated/unified-agent/formal-terminal-entrypoints.test.ts)覆盖同会话的 CLI、TUI 与 Web。已退役的输入解释器、工作选择和显式暂停命令不作为当前执行入口。
+
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。
 
 配套桌面的执行与读队列隔离复用会话历史、子详情恢复、真实 Native 权限及工具回执测试。[独立执行回归](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)核对父 Run 悬置时子 Run 完成，以及保存的模型请求、续接、已恢复回执、取消和批次清理。[存档回归](../packages/agent/test/isolated/artifacts/stream.test.ts)核对 Worker 读写字节、原 Store 作用域和登记，以及只读队列校验原主体和拒绝跨主体引用。实窗分别阻塞父 Renderer、SQLite 历史查询及父轮的文件发布，记录子正文的实际 SQLite 提交、可见帧、分组、一次点击、展开状态和消息锚点。环境、测量范围及结果由 [Desktop owner](../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)维护。
@@ -341,6 +343,8 @@ Owner-local tests 可读自己非公开源码；root integration 使用公开 pa
 
 ## 默认执行与隔离
 
+[独占清单](../scripts/unified-test-plan.ts)在其余任务排空后按文件串行执行。正式 Terminal、真实浏览器布局与交互、桌面安装副本、多会话负载和 MCP 原审批 PTY 共用本机进程、磁盘及图形资源。原生地址建议和 Office 只读宿主的键盘导航依赖前台窗口焦点。并发打包期间，计划审核的完整 DOM 操作和大输出 Job 的准备也曾超过原时限。隔离调度不改变用例、超时、工作量和断言，[计划测试](integration/scripts/unified-default-plan.test.ts)核对完整清单和单次归属。
+
 [Windows 普通 Files 专项](../packages/agent/test/isolated/files/windows.test.ts)按同一默认计划发现完整文件，actual win32 必须执行六工具、真实 Core 大正文、binary 恢复和 Windows 路径保护，无 backend availability skip；本机 macOS 四例平台 skip 不计资格。共享原完整 Files 文件及正式 default／assets／Fork／恢复后新 Store 作业已按原独立进程验证；完整断言／预算不变，范围和保留失败见[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10windows-普通-files-与检查点恢复源码)。这些本机证据不代证 Windows syscall／installed caller，也不把 file flush当POSIX目录fsync。
 
 [Windows 物理依赖闭包](isolated/unified-agent/terminal-dependency-materialization.test.ts)、[PE 固定字段](isolated/unified-agent/windows-terminal-launcher.test.ts)和 [安装失败收尾](isolated/unified-agent/windows-terminal-installation.test.ts)按原默认 isolated 发现完整文件：真实 Bun 搬迁解析核版本/peer/alias/资源/同版本循环与不能展开的遮蔽循环；独立 PE 字节核只修改新副本既存字段；三个 subprocess mock 只核 selection、原 DELETE acquire-unknown 和 artifact 准入失败不提前交锁。原 [Windows scope](../packages/agent/test/isolated/artifact-access/windows-scope.test.ts)保 native cases及平台 skips，新 close-only mock 核原 HANDLE/region 与重试，不把 macOS 控制流结果计 Windows syscall。
@@ -363,7 +367,7 @@ Windows 完整 installed 链另有显式 `bun run tests/fixtures/unified-agent/w
 
 ## 子 Agent 协作 V1.1 验证
 
-2026-10-22 范围调整：用户确认移除独立输入归属判定，新消息直接进入普通主 Agent。当前断言归[普通输入 Runtime](../packages/agent/test/isolated/business/task/human-work-runtime.test.ts)、[当前配置热冷续轮](../packages/agent/test/isolated/business/task/collaboration-config-continuation.test.ts)、[旧记录 SIGKILL 后拒绝恢复](../packages/agent/test/isolated/recovery/human-input-processing-crash.test.ts)、[实际 Service](../apps/service/test/isolated/human-input-processing-recovery.test.ts)、[CLI HTTP](../apps/cli/test/ordinary-command-http.test.ts)及[真实 Electron](../apps/desktop/test/isolated/native-human-input-electron.test.ts)。分类专用竞争／继续场景退役，由普通输入、队列、准确取消、结果事务和历史兼容断言接替；旧 paid C04 入口显式拒绝启动。原方案编号和先前运行数保留为历史证据，不构成退役机制的当前要求，也不表示本次重跑过完整发布组合。
+2026-10-22 范围调整：用户确认移除独立输入归属判定，新消息直接进入普通主 Agent。当前断言归[普通输入 Runtime](../packages/agent/test/isolated/business/task/human-work-runtime.test.ts)、[当前配置热冷续轮](../packages/agent/test/isolated/business/task/collaboration-config-continuation.test.ts)、[旧输入与续轮拒绝](../packages/agent/test/isolated/storage/preflight.test.ts)、[实际 Service](../apps/service/test/isolated/human-input-processing-recovery.test.ts)、[CLI HTTP](../apps/cli/test/ordinary-command-http.test.ts)及[真实 Electron](../apps/desktop/test/isolated/native-human-input-electron.test.ts)。分类专用竞争／继续场景退役，由普通输入、队列、准确取消、结果事务和旧格式拒绝断言接替；旧 paid C04 入口显式拒绝启动。原方案编号和先前运行数保留为历史证据，不构成退役机制的当前要求，也不表示本次重跑过完整发布组合。
 
 本次验证环境为 macOS arm64、Bun 1.4.2，代码为 7b579cfbcc5eca76d286a3f84facdb321d6e0360 加本次未提交改动。协作／权限／历史兼容组合实际 197 项、3165 断言通过（58.36 秒），原 Run 冷恢复组合 66 项、914 断言通过；HTTP／模型选择／附件／标题／授权／双宿主生命周期组合 66 项、1114 断言通过。197 项的实际命令为：
 
@@ -391,9 +395,9 @@ bun test packages/agent/test/isolated/business/task packages/agent/test/isolated
 | --- | --- |
 | 1–5、13–19、23–24、34、58–63、67、71–72 | [六工具真实协作](../packages/agent/test/isolated/business/task/collaboration-surface.test.ts)、[分页/父压缩/冷目录及邮箱缺口](../packages/agent/test/isolated/business/task/collaboration-observation.test.ts)、[旧 mailbox/adoption](../packages/agent/test/isolated/business/task/mail-adoption.test.ts)：唯一调用回执、active/queued/idle pin、后续父轮次管理已有直接child与idle复用、职责全文、稳定锚点分页/Decimal64、错误accepted三态及自身邮箱缺口/水位。原invocation重试和相同正文新调用分开。 |
 | 6–12、20–21、35–38、46、54–57、61、64 | [通知](../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)、[实际SQL故障/丢响应](../packages/agent/test/isolated/business/task/collaboration-report-transactions.test.ts)、[冷恢复丢响应与问题去重](../packages/agent/test/isolated/business/task/collaboration-cold-report.test.ts)：active/idle唯一Source/ack、多结果同R、普通队列优先、ack后stop保原target、trigger全回滚、返回丢失原Run继续；on*全缺及同一永不settle observer真实队列溢出仍可靠。 |
-| 27–29、37–38、48–53、61、68、72 | [普通输入](../packages/agent/test/isolated/business/task/human-work-runtime.test.ts)核直接执行、无额外解释回复、引导/队列、撤回、同文重交与迟到 child 结果；[历史 SQL](../packages/agent/test/isolated/storage/human-work-control.test.ts)保旧决定及呈现证明。[CLI HTTP](../apps/cli/test/ordinary-command-http.test.ts)核实际回复与冷读取零重发。 |
-| 26、50–51 | [热冷当前配置](../packages/agent/test/isolated/business/task/collaboration-config-continuation.test.ts)核新轮次使用当前模型/权限、旧历史保留而原 Run 不复活；[旧 processing SIGKILL](../packages/agent/test/isolated/recovery/human-input-processing-crash.test.ts)及[实际 Service](../apps/service/test/isolated/human-input-processing-recovery.test.ts)核分类不可恢复。 |
-| 29、53、68 | 普通正文不再预解析 pause/continue；[历史控制](../packages/agent/test/isolated/storage/human-work-control.test.ts)保准确旧控制、停止、unknown。新的取消／停止经原精确工具与 UI 协议。 |
+| 27–29、37–38、48–53、61、68、72 | [普通输入](../packages/agent/test/isolated/business/task/human-work-runtime.test.ts)核直接执行、无额外解释回复、引导/队列、撤回、同文重交与迟到 child 结果；[旧输入拒绝](../packages/agent/test/isolated/storage/preflight.test.ts)核原文件保留。[CLI HTTP](../apps/cli/test/ordinary-command-http.test.ts)核实际回复与冷读取零重发。 |
+| 26、50–51 | [热冷当前配置](../packages/agent/test/isolated/business/task/collaboration-config-continuation.test.ts)核新轮次使用当前模型/权限、旧历史保留而原 Run 不复活；[存储预检](../packages/agent/test/isolated/storage/preflight.test.ts)及[实际 Service](../apps/service/test/isolated/human-input-processing-recovery.test.ts)核分类不可恢复。 |
+| 29、53、68 | 普通正文不再预解析 pause/continue；新的取消／停止经原精确工具与 UI 协议。 |
 | 30、69–71、74 | [父子问答闭环](../packages/agent/test/isolated/business/task/question-loop.test.ts)：child有限观察后如实待决，父真实ask_user回答后stable child追问，on*关闭；实际通用摘要Model发布压缩后同Session继续，准确来源；双mail水位、结果携带问题只关联、R1不改投R2、失败/丢响应/双消费者不复制。 |
 | 31–33 | [真实Files协作](../packages/agent/test/isolated/business/task/collaboration-files.test.ts)：两个真实child的分页完整基线、未选行变化、同mtime/同内容换inode、失败者新读取保双方修改；X成功Y冲突、外部直写、实际发布后确认失败unknown及原重试零重放。Files CAS不承诺Shell直写原子性或整批回滚。 |
 | 39–46、75–80 | [实时权限](../packages/agent/test/isolated/execution/live-permission-mode.test.ts)、[queued/idle/丢响应/策略失败组合](../packages/agent/test/isolated/execution/mode-collaboration.test.ts)、[真实SIGKILL待批](../packages/agent/test/isolated/recovery/live-approval-crash.test.ts)、[批准/审核](../packages/agent/test/isolated/execution/authorization-check.test.ts)：双向当前根模式、直接子 Agent 的可信策略注入、其他根/硬只读隔离、旧grant/review/资源等待/明确拒绝、冷读与准确显式恢复。策略与synthetic effect证据、原生工具和窗口分别陈述。 |

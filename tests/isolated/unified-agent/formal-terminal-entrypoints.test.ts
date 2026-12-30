@@ -14,11 +14,14 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyTerminalBundle } from '../../../apps/cli/host/terminal-artifact';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { userConfigurationPath } from '../../../apps/service/src/user-configuration-path';
+import { localModelConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { sourceServerArguments } from '../../../scripts/development/ensure-web';
 import { sourceTerminalRoot } from '../../../scripts/release/source-terminal';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
+import { observeTerminalWeb } from '../../fixtures/formal-optional-capabilities/terminal-web';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -364,11 +367,7 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
   try {
     const buildOrigin = performance.now();
     timing.phase('candidate_build', 'begin');
-    const built = await buildTerminalBundle({
-      destination: candidate,
-      repositoryRoot,
-      bunExecutable: process.execPath,
-    });
+    const built = await testTerminalBundle(root, candidate);
     timing.phase('candidate_build', 'end', {
       durationMs: Math.round(performance.now() - buildOrigin),
     });
@@ -415,23 +414,11 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
     expect(prepared.code).toBe(0);
     const profile = JSON.parse(prepared.stdout) as { profilePath: string; databasePath: string };
     databasePath = profile.databasePath;
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     writeFileSync(
       userConfigurationPath(home),
       JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
+        ...localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed', tools: [] }),
+        ui: { language: 'en-US' },
       }),
       { mode: 0o600 },
     );
@@ -444,6 +431,8 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
         'formal-session',
         '--task',
         'formal source task',
+        '--model',
+        routeId('fixed', 'fixed'),
         '--workspace',
         workspace,
         '--trust-workspace',
@@ -732,6 +721,38 @@ try{
       });
     expect(calls).toBe(2);
     expect(titleCalls).toBe(1);
+
+    const footprint = () => {
+      const db = new Database(databasePath, { readonly: true });
+      try {
+        return {
+          commands: db.query('SELECT * FROM command ORDER BY id').all(),
+          executions: db.query('SELECT * FROM execution ORDER BY id').all(),
+          runs: db.query('SELECT * FROM run ORDER BY id').all(),
+          messages: db.query('SELECT * FROM message ORDER BY session_id,seq').all(),
+          providerCalls: calls,
+          titleCalls,
+        };
+      } finally {
+        db.close(true);
+      }
+    };
+    expect(
+      facts.messages.map((message: { role: string; content: string }) => [
+        message.role,
+        message.content,
+      ]),
+    ).toEqual([
+      ['user', 'formal source task'],
+      ['assistant', 'FORMAL CLI COMPLETE'],
+      ['user', 'New task: formal TUI task'],
+      ['assistant', 'FORMAL TUI COMPLETE'],
+    ]);
+    const beforeWeb = footprint();
+    timing.phase('web_observation', 'begin');
+    await observeTerminalWeb(root, webURL.origin, facts.messages);
+    expect(footprint()).toEqual(beforeWeb);
+    timing.phase('web_observation', 'end');
 
     expect(readFileSync(join(candidate, 'terminal-manifest.json'))).toEqual(manifest);
     const verifyOrigin = performance.now();

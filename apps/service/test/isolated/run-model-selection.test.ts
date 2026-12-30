@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -52,7 +52,7 @@ async function fixture(
   childResponses = false,
   childSettings: { role?: string; configuredEffort?: 'absent' | 'low' | 'high' } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-run-model-selection-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-run-model-selection-')));
   const workspace = readUserConfiguration ? root : join(root, 'workspace');
   if (!readUserConfiguration) mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
@@ -199,7 +199,6 @@ async function fixture(
   const document = (
     rows: Array<Omit<(typeof models)[number], 'options'> & { options?: object }>,
   ) => ({
-    agent: { model: 'compatible:actual-compatible' },
     providers: Object.fromEntries(
       rows.map((m) => [
         m.provider,
@@ -380,9 +379,9 @@ async function fixture(
         },
         timeoutMs,
       );
-      const receipt = completed.command!.receipt as { runId: string; businessCommandId?: string };
+      const receipt = completed.command!.receipt as { runId: string };
       const commandRun = completed.view.runs.find((run) => run.id === receipt.runId)!;
-      expect(commandRun.originCommandId).toBe(receipt.businessCommandId ?? commandId);
+      expect(commandRun.originCommandId).toBe(commandId);
       return { ...completed.view, commandRun };
     },
     async close() {
@@ -409,7 +408,6 @@ test('existing user configuration drives the catalog, saved selection and actual
             models: { 'user-first': {}, 'user-second': {} },
           },
         },
-        agent: { model: 'custom:user-first' },
       }),
     );
     writeFileSync(
@@ -451,18 +449,7 @@ test('existing user configuration drives the catalog, saved selection and actual
     });
     expect(f.requests.at(-1)!.body.model).toBe('user-first');
     expect(f.requests.at(-1)!.authorization).toBe('Bearer fixture');
-    const denied = await manager
-      .updateModels({
-        scope: 'user',
-        expectedStoreId: f.base.expectedStoreId,
-        subjectId: 'user',
-        commandId: 'user-default-second',
-        expectedReadSet: read.readSet!,
-        operation: { kind: 'default', modelId: read.models[1]!.id },
-      })
-      .catch((error: unknown) => error);
-    expect(denied).toMatchObject({ code: 'model_settings_default_removed' });
-    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('custom:user-first');
+    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent?.model).toBeUndefined();
     await f.submit('user-second', {
       kind: 'run.start',
       modelId: read.models[1]!.id,
@@ -1143,10 +1130,6 @@ test('removing a provider during a held model call preserves the tool continuati
       f.file,
       JSON.stringify({
         ...f.document(f.config.models),
-        agent: {
-          model: 'openai:actual-openai',
-          modelRoles: { fast: { model: 'openai:actual-openai' } },
-        },
       }),
     );
     f.holdNextResponse(held.promise);

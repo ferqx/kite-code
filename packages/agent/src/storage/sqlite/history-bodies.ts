@@ -103,7 +103,7 @@ export function restoreEvidence(db: Database, cursor: string, fields: unknown, m
   }
 }
 
-// A private prefix outside canonical JSON distinguishes these envelopes from legacy user data.
+// A private prefix outside canonical JSON distinguishes these envelopes from ordinary JSON values.
 // Whitespace keeps the other fields directly queryable with json_extract.
 const prefix = ' {"$kiteChild":';
 export function childEnvelope(digest: string, fields: Record<string, Json>) {

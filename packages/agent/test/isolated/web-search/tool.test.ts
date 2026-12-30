@@ -241,8 +241,8 @@ test('concurrent reservations recheck Store revisions, and an uncertain original
       return empty.search(input, c);
     },
   };
-  const durable = records();
-  await durable.write({
+  const retired = records();
+  await retired.write({
     key: 'budget/run',
     expectedRevision: null,
     contentType: 'web-search-budget',
@@ -250,6 +250,18 @@ test('concurrent reservations recheck Store revisions, and an uncertain original
     value: ['old-1', 'old-2', 'old-3', 'old-4', 'old-5', 'old-6'],
   });
   const tool = create(port);
+  await expect(tool.execute({ query: 'q' }, context('old-6', retired))).rejects.toThrow(
+    'web_search_budget_invalid',
+  );
+  expect(sends).toBe(0);
+  const durable = records();
+  await durable.write({
+    key: 'dispatch/old-6',
+    expectedRevision: null,
+    contentType: 'web-search-budget',
+    contentVersion: 1,
+    value: ['old-6'],
+  });
   const outcomes = await Promise.all(
     [...Array.from({ length: 12 }, (_, i) => String(i)), '0'].map((id) =>
       tool.execute({ query: 'q' }, context(id, durable)),

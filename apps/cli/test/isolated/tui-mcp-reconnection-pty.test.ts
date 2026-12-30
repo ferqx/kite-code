@@ -167,19 +167,27 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
         const body = (await request.json()) as { id?: number | string; method: string };
         if (body.id === undefined) return new Response(null, { status: 202 });
         rpc.push(body.method);
-        if (!['initialize', 'tools/list'].includes(body.method))
+        if (!['server/discover', 'tools/list'].includes(body.method))
           throw Error('owned_reconnection_tool_rpc_forbidden');
         return Response.json({
           jsonrpc: '2.0',
           id: body.id,
           result:
-            body.method === 'initialize'
+            body.method === 'server/discover'
               ? {
-                  protocolVersion: '2024-11-05',
+                  resultType: 'complete',
+                  ttlMs: 0,
+                  cacheScope: 'private',
+                  supportedVersions: ['2026-07-28'],
                   serverInfo: { name: 'owned', version: '1' },
                   capabilities: { tools: {} },
                 }
-              : { tools: [{ name: 'original', inputSchema: { type: 'object' } }] },
+              : {
+                  resultType: 'complete',
+                  ttlMs: 0,
+                  cacheScope: 'private',
+                  tools: [{ name: 'original', inputSchema: { type: 'object' } }],
+                },
         });
       },
     });
@@ -225,19 +233,17 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
     };
     const engine = initializeSqliteEngine(engineSelection);
     expect(engine.version).toBe(candidate.manifest.sqlite.version);
-    if (process.platform === 'darwin') expect(engine.version).toBe('3.51.3');
-    else {
-      assertSqliteReleaseIdentity(
-        {
-          driver: candidate.manifest.sqlite.driver,
-          linkage: candidate.manifest.sqlite.linkage,
-          version: candidate.manifest.sqlite.version,
-          sourceId: candidate.manifest.sqlite.sourceId,
-        },
-        engine,
-      );
-      expect(candidate.manifest.sqlite.linkage).toBe('builtin');
-    }
+    const {
+      driver: sqliteDriver,
+      linkage,
+      version,
+      sourceId: sqliteSourceId,
+    } = candidate.manifest.sqlite;
+    assertSqliteReleaseIdentity(
+      { driver: sqliteDriver, linkage, version, sourceId: sqliteSourceId },
+      engine,
+    );
+    if (process.platform !== 'darwin') expect(linkage).toBe('builtin');
     expect(engine.sourceId).toBe(candidate.manifest.sqlite.sourceId);
     expect(engine.selection).toEqual(engineSelection);
     expect(getLoadedSqliteEngine()).toEqual(engine);
@@ -309,21 +315,20 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
       { mode: 0o600 },
     );
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'forbidden',
-        models: [
-          {
-            id: 'forbidden',
-            provider: 'compatible',
-            model: 'forbidden',
+        providers: {
+          forbidden: {
+            type: 'openai-compatible',
             baseURL: `${model.url.href}v1`,
+            models: { forbidden: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -359,7 +364,7 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
     sourceId = directory.items[0]!.id;
     expect(directory.items[0]!.admitted).toBe(true);
     const config = JSON.parse(readFileSync(join(profile.profilePath, 'config.jsonc'), 'utf8'));
-    config.mcp = [{ id: sourceId, enabled: true }];
+    config.agent = { mcp: { mode: 'selected', include: ['target'] } };
     writeFileSync(join(profile.profilePath, 'config.jsonc'), JSON.stringify(config), {
       mode: 0o600,
     });
@@ -742,7 +747,7 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
             expect(fact.newOperationRef!.commandId).toBe(fact.newConnection!.originCommandId);
             expect(fact.newOperationRef!.executionId).toBe(child.executionId);
             expect(fact.newConnection!.parentExecutionId).toBe(executionId);
-            expect(rpc.slice(baseline)).toEqual(['initialize', 'tools/list']);
+            expect(rpc.slice(baseline)).toEqual(['server/discover', 'tools/list']);
             readyOriginal = { commandId: command.id, executionId, key: input.key, fact };
           } else {
             expect(fact.ready).toBeNull();
@@ -815,7 +820,7 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
             signal: closing.signal,
           });
           closing.signal.throwIfAborted();
-          expect(backup.manifest.version).toBe(11);
+          expect(backup.manifest.version).toBe(21);
           expect(backup.manifest.assets.mcpReconnectionIntents).toMatchObject({
             present: true,
             path: 'ui/mcp-reconnection-intents.json',
@@ -952,7 +957,7 @@ test('80x24 forced warm reconnect targets original warm carrier, independently r
     expect(new Set(posts().map((row) => row.body!.commandId)).size).toBe(4);
     expect(wire().filter((row) => row.phase !== 'warm' && row.method === 'POST')).toHaveLength(0);
     expect(modelCalls).toBe(0);
-    expect(rpc).toEqual(['initialize', 'tools/list', 'initialize', 'tools/list']);
+    expect(rpc).toEqual(['server/discover', 'tools/list', 'server/discover', 'tools/list']);
     expect(ledger('credentials.jsonl')).toHaveLength(0);
     const ptyExits = JSON.parse(readFileSync(join(evidence, 'pty-exits.json'), 'utf8')) as {
       normalComplete: boolean;

@@ -286,7 +286,6 @@ export function createLifecycle(
           version: String(catalogue.generation),
           apiMajor: 1,
           tools,
-          jobs: entry.scope.getCachedJobs(),
         });
         toolIds.push(...tools.map((tool) => tool.id));
         facts.push({

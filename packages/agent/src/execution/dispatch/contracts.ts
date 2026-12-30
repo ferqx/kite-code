@@ -170,7 +170,6 @@ export interface ExecutionScope {
   /** Durable bounded hint only: the selected archive remains discoverable after compaction. */
   imageArchiveDirectory?: true;
   /** Core-owned interpretation of one durable human input, never a business grant. */
-  humanInputInterpretation?: { inputCommandId: string; inputDigest: string };
   toolAdmission?: ToolDispatchAdmission;
   fileMutationBatch?: import('../../runtime/file-mutation-batch').FileMutationBatch;
   fileEditBatch?: FileEditBatchPlan;

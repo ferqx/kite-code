@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { runStableCrashSeries } from '../../../scripts/runtime/unified-soak';
 import { sameNativeProcess } from '../../../scripts/runtime/unified-soak-native';
 import { runProbe } from '../../../scripts/runtime/unified-soak-probe';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 test.skipIf(process.platform === 'win32')(
@@ -40,7 +40,7 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const root = mkdtempSync(join(tmpdir(), 'kite-soak-nine-kills-'));
     try {
-      const candidate = await buildTerminalBundle({ destination: join(root, 'candidate') });
+      const candidate = await testTerminalBundle(root, join(root, 'candidate'));
       symlinkSync(join(candidate.root, 'node_modules'), join(root, 'node_modules'), 'dir');
       const built = await Bun.build({
         entrypoints: [resolve(import.meta.dir, '../../../scripts/runtime/unified-soak-probe.ts')],

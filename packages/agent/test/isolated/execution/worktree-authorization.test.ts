@@ -540,25 +540,6 @@ async function fixture(
           ],
         }
       : {}),
-    authorizationCheck: {
-      id: 'generic',
-      version: '1',
-      modelId: 'reviewer',
-      timeoutMs: 5000,
-      model: {
-        async *stream() {
-          checks++;
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify({
-              decision: 'approve_once',
-              reason: 'The exact inert business action is authorized.',
-            }),
-          };
-          yield finish;
-        },
-      },
-    },
   });
   await runtime.createWorkspace({
     expectedStoreId,

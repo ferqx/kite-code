@@ -110,6 +110,11 @@ try {
       database.close();
     }
   }
+  if (!completedCaller) {
+    await wait('Choose an existing model or configure a provider');
+    await wait('› fixed');
+    await key('\r');
+  }
   await wait(input.cold ? 'Session caller' : 'New Run');
   servicePid = Number(readFileSync(input.servicePidPath, 'utf8'));
   assert.ok(Number.isSafeInteger(servicePid) && servicePid > 0);

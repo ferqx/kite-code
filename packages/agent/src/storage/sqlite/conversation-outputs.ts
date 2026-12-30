@@ -45,8 +45,7 @@ export function readConversationOutputs(
       `SELECT 1 FROM session s JOIN extension_record d ON d.scope_id=s.id
        WHERE s.root_id=? AND s.id<>? AND s.delete_requested=0
          AND d.extension_id='builtin.files' AND d.scope_kind='session'
-         AND ((d.key>='delivery/' AND d.key<'delivery0') OR
-              (d.key>='output-operation/' AND d.key<'output-operation0')) LIMIT 1`,
+         AND d.key>='delivery/' AND d.key<'delivery0' LIMIT 1`,
       session.id,
       session.id,
     )

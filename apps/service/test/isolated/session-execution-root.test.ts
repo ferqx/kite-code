@@ -49,7 +49,6 @@ import {
 } from '../../src/session-execution-root';
 import { routeId } from '../../src/user-configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
-import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { nativeWithDefaultHome } from './worktree-home.fixture';
 
@@ -168,7 +167,6 @@ async function exerciseRootSwitch(
   const source = join(root, 'source');
   let target = join(root, 'target');
   const sibling = join(root, 'sibling');
-  const unregistered = join(root, 'unregistered');
   mkdirSync(source);
   git(source, 'init', '-b', 'main');
   git(source, 'config', 'user.name', 'Root fixture');
@@ -199,21 +197,7 @@ async function exerciseRootSwitch(
     mkdirSync(join(source, 'source-subdir'));
   }
   if (onWindows) {
-    mkdirSync(unregistered);
     writeFileSync(join(source, 'ledger.ts'), 'export const root = "source,17";\n');
-  } else if (!autoCreate) {
-    git(source, 'worktree', 'add', '--detach', target, 'HEAD');
-    writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
-    writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
-    // Both roots contain the same real overwrite target. A new output alone
-    // cannot exercise authorization for loss of existing user data.
-    if (mode === 'auto') {
-      for (const checkout of [source, target])
-        writeFileSync(join(checkout, 'inspection.txt'), 'prior');
-    }
-    // Identical link counts at epoch one and after exit must not change read policy.
-    for (const checkout of [source, target])
-      linkSync(join(checkout, 'where.txt'), join(checkout, 'where-copy.txt'));
   }
   // launchd control sockets require a short path; code worktrees remain durable.
   const hostRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-root-host-')));
@@ -266,7 +250,7 @@ async function exerciseRootSwitch(
             ]
         : background
           ? [
-              ['git_worktree', { action: 'use', path: target }],
+              ['git_worktree', { action: 'create', path: target, filesystem: 'full_access' }],
               [
                 'exec_command',
                 {
@@ -280,9 +264,6 @@ async function exerciseRootSwitch(
           : onWindows
             ? [
                 ['git_worktree', { action: 'create', path: target, filesystem: 'full_access' }],
-                ['git_worktree', { action: 'list' }],
-                ['git_worktree', { action: 'use', path: unregistered }],
-                ['git_worktree', { action: 'use' }],
                 ['read_file', { path: 'ledger.ts' }],
                 ['read_file', { path: 'brief.pdf' }],
                 ['read_file', { path: 'ledger.csv' }],
@@ -303,20 +284,11 @@ async function exerciseRootSwitch(
                 ['read_file', { path: 'ledger.ts' }],
               ]
             : [
-                ['git_worktree', { action: 'use', path: target }],
+                ['git_worktree', { action: 'create', path: target, filesystem: 'full_access' }],
                 ['read_file', { path: 'where.txt' }],
                 [
                   'exec_command',
                   { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
-                ],
-                ['git_worktree', { action: 'list' }],
-                [
-                  'git_worktree',
-                  {
-                    action: 'create',
-                    path: join(root, 'created-from-target'),
-                    filesystem: 'full_access',
-                  },
                 ],
                 ['git_worktree', { action: 'exit' }],
                 ['read_file', { path: 'where.txt' }],
@@ -325,6 +297,7 @@ async function exerciseRootSwitch(
                   { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
                 ],
               ];
+  if (protectProfile) calls.splice(1);
   let index = 0;
   let searched = false;
   const reviews: Record<string, unknown>[] = [];
@@ -434,16 +407,23 @@ async function exerciseRootSwitch(
         const details = (created?.result as { details?: { path?: string } })?.details;
         if (details?.path) target = details.path;
       }
-      if (onWindows && call?.[1].action === 'use' && call[1].path === undefined) {
+      if (!autoCreate && call && index === 2) {
         const create = (await store!.listExecutions('s')).find(
           (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
         );
         const receipt = create?.result as { details?: { path?: string } } | undefined;
         expect(receipt?.details?.path, JSON.stringify(create?.result)).toBe(target);
-        call[1].path = receipt!.details!.path!;
-        // Auto reviews overwrites of existing files, not new output paths.
-        writeFileSync(join(target, 'inspection.txt'), 'prior');
-        writeFileSync(join(target, 'render.json'), '{}');
+        if (onWindows) {
+          writeFileSync(join(target, 'inspection.txt'), 'prior');
+          writeFileSync(join(target, 'render.json'), '{}');
+        } else {
+          writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
+          writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
+          for (const checkout of [source, target]) {
+            if (mode === 'auto') writeFileSync(join(checkout, 'inspection.txt'), 'prior');
+            linkSync(join(checkout, 'where.txt'), join(checkout, 'where-copy.txt'));
+          }
+        }
       }
       if (onWindows && call?.[0] === 'view_images') {
         const rendered = readdirSync(target).filter((name) => name.startsWith('kite-pdf-pages-'));
@@ -453,12 +433,12 @@ async function exerciseRootSwitch(
       if (background && call?.[0] === 'git_worktree' && call[1].action === 'exit') {
         const deadline = Date.now() + 10000;
         let originalJob = (await store!.listExecutions('s')).find(
-          (row) => row.definitionId === 'shell.command',
+          (row) => row.definitionId === 'shell.command' && row.status === 'running',
         );
         while (originalJob?.status !== 'running' && Date.now() < deadline) {
           await Bun.sleep(20);
           originalJob = (await store!.listExecutions('s')).find(
-            (row) => row.definitionId === 'shell.command',
+            (row) => row.definitionId === 'shell.command' && row.status === 'running',
           );
         }
         expect(originalJob?.status, JSON.stringify(originalJob?.result)).toBe('running');
@@ -466,7 +446,7 @@ async function exerciseRootSwitch(
       }
       if (background && call?.[0] === 'poll_command') {
         const originalJob = (await store!.listExecutions('s')).find(
-          (row) => row.definitionId === 'shell.command',
+          (row) => row.definitionId === 'shell.command' && row.status === 'running',
         );
         expect(originalJob).toMatchObject({
           status: 'running',
@@ -559,7 +539,6 @@ async function exerciseRootSwitch(
           },
         },
         agent: {
-          model: 'fixture:fixed',
           tools: {
             mode: 'selected',
             include: [
@@ -646,9 +625,6 @@ async function exerciseRootSwitch(
       const freshRuntime = createRuntime({
         ...host,
         workspaceSerialLocks: locks,
-        resolveRunConfiguration: autoCreate
-          ? host.resolveRunConfiguration!
-          : legacyWorktreeModel(host.resolveRunConfiguration!),
         permissions: host.permissions!,
         store: freshStore,
         artifacts: createArtifactStore({ profile, store: freshStore }),
@@ -711,7 +687,7 @@ async function exerciseRootSwitch(
               ? onWindows
                 ? windowsTask
                 : overwriteTask
-              : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
+              : 'Create and inspect the target worktree, then exit and inspect the original workspace.',
       },
     });
     const receipt = await runtime.waitForCommand('switch-run', {
@@ -1056,23 +1032,22 @@ async function exerciseRootSwitch(
       expect(existsSync(target)).toBe(false);
       return;
     }
+    if (protectProfile) {
+      expect(tools).toHaveLength(1);
+      expect(tools[0]!.result).toMatchObject({
+        outcome: 'failed',
+        details: { code: 'git_permission_denied', mutation: 'not_started' },
+      });
+      expect(existsSync(target)).toBe(false);
+      expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
+      return;
+    }
     expect(
       tools.map((row) => row.status),
       JSON.stringify(tools.filter((row) => row.status !== 'succeeded').map((row) => row.result)),
     ).toEqual(
-      calls.map(([, input], index) =>
-        (protectProfile && index === 4) ||
-        input.path === unregistered ||
-        (onWindows && input.path === 'brief.pdf')
-          ? 'failed'
-          : 'succeeded',
-      ),
+      calls.map(([, input]) => (onWindows && input.path === 'brief.pdf' ? 'failed' : 'succeeded')),
     );
-    if (protectProfile)
-      expect(tools[4]!.result).toMatchObject({
-        outcome: 'failed',
-        details: { code: 'git_permission_denied', mutation: 'not_started' },
-      });
     expect(new Set(rows.filter((row) => row.runId).map((row) => row.runId)).size).toBe(1);
     expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe(
       autoCreate === 'activation-unconfirmed' ? '1' : '2',
@@ -1142,42 +1117,33 @@ async function exerciseRootSwitch(
         const source = decisionSource as { executionRoot?: { epoch?: string } } | undefined;
         return source?.executionRoot?.epoch;
       });
-      expect(epochs).toEqual(['0', '0', '0', '0', '1', '1', '1', '1', '1', '1', '1', '2']);
-      expect(tools[0]!.result).toMatchObject({ details: { path: target, cwdChanged: false } });
-      const list = tools[1]!.result as {
-        details: { cwdChanged: boolean; worktrees: { path: string }[] };
-      };
-      expect(list.details.cwdChanged).toBe(false);
-      expect(list.details.worktrees.map(({ path }) => resolve(path))).toEqual([source, target]);
-      expect(tools[2]!.result).toMatchObject({
-        details: { code: 'not_linked_worktree', adapterAttempted: false, dispatchCommitted: false },
-      });
-      expect(tools[3]!.result).toMatchObject({ details: { action: 'use', cwdChanged: true } });
-      expect(tools[4]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
-      expect(tools[5]!.result).toMatchObject({ details: { code: 'unsupported_file_type' } });
-      expect(tools[6]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
-      for (const index of [5, 6]) {
+      expect(epochs).toEqual(['0', '1', '1', '1', '1', '1', '1', '1', '2']);
+      expect(tools[0]!.result).toMatchObject({ details: { path: target, cwdChanged: true } });
+      expect(tools[1]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
+      expect(tools[2]!.result).toMatchObject({ details: { code: 'unsupported_file_type' } });
+      expect(tools[3]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
+      for (const index of [2, 3]) {
         expect((tools[index]!.result as { modelImages?: unknown[] }).modelImages).toBeUndefined();
       }
-      const textReply = JSON.stringify(requests[8]);
+      const textReply = JSON.stringify(requests[5]);
       expect(textReply).toContain('Hello PDF');
       expect(textReply).toContain('linked,42');
-      expect(JSON.stringify(requests.slice(0, 10))).not.toContain('data:image/png;base64,');
-      expect(JSON.stringify(requests[10])).toContain('data:image/png;base64,');
-      expect(tools[9]!.result).toMatchObject({ modelImages: [{ mediaType: 'image/png' }] });
-      expect(tools[10]!.result).toMatchObject({ details: { action: 'exit', cwdChanged: true } });
-      expect(tools[11]!.result).toMatchObject({ content: expect.stringContaining('source,17') });
+      expect(JSON.stringify(requests.slice(0, 7))).not.toContain('data:image/png;base64,');
+      expect(JSON.stringify(requests[7])).toContain('data:image/png;base64,');
+      expect(tools[6]!.result).toMatchObject({ modelImages: [{ mediaType: 'image/png' }] });
+      expect(tools[7]!.result).toMatchObject({ details: { action: 'exit', cwdChanged: true } });
+      expect(tools[8]!.result).toMatchObject({ content: expect.stringContaining('source,17') });
       const shellReviews = reviews.filter((review) => review.purpose === 'dangerous_shell');
       expect(shellReviews).toHaveLength(2);
       for (const [index, review] of shellReviews.entries()) {
         expect(review).toMatchObject({
-          command: calls[7 + index]![1].cmd,
+          command: calls[4 + index]![1].cmd,
           workdir: target,
           reasons: ['data_loss'],
           context: [{ source: 'user', text: windowsTask }],
         });
       }
-      const shell = tools.slice(7, 9);
+      const shell = tools.slice(4, 6);
       expect(receipt.receipt).toMatchObject({ runId: shell[0]!.runId });
       expect(shell[1]!.runId).toBe(shell[0]!.runId);
       expect(shell.every((tool) => tool.authorization?.dispatched)).toBe(true);
@@ -1200,7 +1166,7 @@ async function exerciseRootSwitch(
       return;
     }
     if (background) {
-      const jobs = rows.filter((row) => row.definitionId === 'shell.command');
+      const jobs = rows.filter((row) => row.parentExecutionId === tools[1]!.id);
       expect(jobs).toHaveLength(1);
       expect(jobs[0]).toMatchObject({
         status: 'succeeded',
@@ -1218,8 +1184,8 @@ async function exerciseRootSwitch(
     }
     expect(JSON.stringify(tools[1]!.result)).toContain('target-root-content');
     expect(JSON.stringify(tools[2]!.result)).toContain(target);
-    expect(JSON.stringify(tools[6]!.result)).toContain('source-root-content');
-    expect(JSON.stringify(tools[7]!.result)).toContain(source);
+    expect(JSON.stringify(tools[4]!.result)).toContain('source-root-content');
+    expect(JSON.stringify(tools[5]!.result)).toContain(source);
     const systems = requests.map((request) => request.messages.filter((m) => m.role === 'system'));
     for (const system of systems) expect(system).toEqual(systems[0]!);
     expect(JSON.stringify(systems[0])).toContain('SOURCE_ROOT_ONLY_MARKER');
@@ -1251,8 +1217,8 @@ async function exerciseRootSwitch(
       expect(readFileSync(join(source, 'inspection.txt'), 'utf8')).toBe('root-inspected');
     }
     expect(existsSync(target)).toBe(true);
-    expect(existsSync(join(root, 'created-from-target', '.git'))).toBe(!protectProfile);
-    expect(JSON.stringify(tools[3]!.result)).toContain(target);
+    expect(tools[0]!.result).toMatchObject({ details: { path: target, cwdChanged: true } });
+    expect(tools[3]!.result).toMatchObject({ details: { action: 'exit', cwdChanged: true } });
     expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('target-root-content\n');
   } catch (error) {
     console.error(error);
@@ -1332,7 +1298,7 @@ native(
 );
 
 native(
-  'same Run explicitly uses and exits a worktree with Files, Shell and project sources at one epoch',
+  'same Run creates, enters and exits a worktree with Files, Shell and project sources at one epoch',
   () => exerciseRootSwitch(),
   60000,
 );
@@ -1355,7 +1321,7 @@ native(
 );
 
 native(
-  'an explicit protected root still denies Git filesystem inspection after switching even in Full mode',
+  'an explicit protected root denies Git filesystem inspection before entry even in Full mode',
   () => exerciseRootSwitch(true),
   60000,
 );

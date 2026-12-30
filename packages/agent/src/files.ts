@@ -48,7 +48,6 @@ export {
 } from './tools/images/generation';
 export { imageAssets } from './tools/images/processor';
 export { createImageFileReads } from './tools/images/reader';
-export { createReinspectImagesTool } from './tools/images/reinspect';
 export { createViewImagesTool } from './tools/images/tool';
 export { withInputFileReads } from './tools/input-files';
 export { createWorkingInputFiles } from './tools/input-working-files';
@@ -58,11 +57,6 @@ export {
   isSessionOutputName,
   isSessionOutputPath,
 } from './tools/session-output-path';
-export {
-  type SessionOutput,
-  withSessionOutputHistory,
-} from './tools/session-outputs';
-
 export function filePreimageId(storeId: string, sessionId: string, executionId: string) {
   return executionArtifactId(
     storeId,

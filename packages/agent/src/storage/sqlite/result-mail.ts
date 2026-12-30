@@ -29,7 +29,7 @@ export function dispatchHasBatchStatusSql(command: string): string {
 /** Granted grouped mail stays with its original work. Queue-only mail can reach an ordinary Run. */
 export function resultFitsActiveRunSql(c: string, e: string, run: string): string {
   const reportTurn = `SELECT 1 FROM command anchor WHERE anchor.id=${run}.origin_command_id
-    AND anchor.kind IN('job.report','job.report.continue')`;
+    AND anchor.kind ='job.report'`;
   return `(${run}.id=${parentRun(c)} OR EXISTS(${reportTurn} AND ${parentRun('anchor')}=${parentRun(c)})
     OR ${linkedReportFitsActiveRunSql(c, e, run)}
     OR (NOT (COALESCE(${dispatchHasBatchStatusSql(c)},0) AND ${idleWakeGrantSql(c, e)})
@@ -64,13 +64,13 @@ export function separateResultRunSql(c: string, e: string): string {
 
 /** This marker selects a protocol, never supplies result admission authority. */
 export function resultMailMarker(c = 'c'): string {
-  return `(${c}.kind IN('job.report','job.report.continue') AND COALESCE(json_extract(CASE WHEN json_valid(${c}.request_json) THEN ${c}.request_json ELSE '{}' END,'$.mailboxVersion')=1,0))`;
+  return `(${c}.kind ='job.report' AND COALESCE(json_extract(CASE WHEN json_valid(${c}.request_json) THEN ${c}.request_json ELSE '{}' END,'$.mailboxVersion')=1,0))`;
 }
 
 /** Damaged or unsupported result mail cannot downgrade into the historical report protocol. */
 export function resultMailEnvelope(c = 'c'): string {
   const request = `CASE WHEN json_valid(${c}.request_json) THEN ${c}.request_json ELSE '{}' END`;
-  return `(${c}.kind IN('job.report','job.report.continue') AND (
+  return `(${c}.kind ='job.report' AND (
     json_type(${request},'$.mailboxVersion') IS NOT NULL
     OR ${c}.agent_source_execution_id IS NOT NULL OR ${c}.mail_target_session_id IS NOT NULL
     OR ${c}.mail_selection_id IS NOT NULL OR ${c}.mail_confirmed<>0
@@ -101,15 +101,13 @@ export function resultMailPredicate(c = 'c', e = 'e'): string {
       AND origin.session_id=${e}.session_id AND origin.origin_store_id=${e}.origin_store_id))`;
 }
 
-export function pendingResultDeliverySql(c: string, e: string): string {
+export function pendingResultDeliverySql(e: string): string {
   return `((${e}.state IN('succeeded','failed','cancelled') AND ${e}.cancel_requested=0 AND ${e}.delivery='pending')
     OR (${e}.state='cancelled' AND ${e}.delivery='suppressed' AND ${e}.delivery_reason='execution_cancel')
-    OR (${c}.kind='job.report.continue' AND ${e}.state IN('succeeded','failed','cancelled')
-      AND ${e}.cancel_requested=0 AND ${e}.delivery='suppressed'
-      AND ${e}.delivery_reason IN('work_paused','continuation_required')))`;
+    )`;
 }
 
-/** Called in the carrier terminal/continuation transaction, before any observer can see it. */
+/** Called in the carrier terminal transaction, before any observer can see it. */
 export function sealResultMail(db: SqliteOperations, commandId: string, execution: Row): void {
   db.run(
     'UPDATE command SET agent_source_execution_id=?,mail_target_session_id=?,mail_selection_id=?,mail_confirmed=1 WHERE id=?',

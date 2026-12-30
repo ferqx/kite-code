@@ -161,7 +161,9 @@ test('system catalogue and load_skill use the same directory, preserve capabilit
     expect(result.content).toContain('Use absolute paths with read_file');
     const version = (result.details as { version: string }).version;
     const reference = join(directory, 'FORMS.md');
-    expect((await assembly.readSkillFile(reference)).body).toBe(readFileSync(reference, 'utf8'));
+    const originalForms = readFileSync(reference, 'utf8');
+    expect(originalForms.length).toBeGreaterThan(0);
+    expect((await assembly.readSkillFile(reference)).body).toBe(originalForms);
     await expect(
       assembly.readSkillFile(`skill-resource:office.pdf/${version}/FORMS.md`),
     ).rejects.toThrow('skill_resource_denied');
@@ -171,7 +173,7 @@ test('system catalogue and load_skill use the same directory, preserve capabilit
       systemSkills.resource(join(directory, '../skill-installer/scripts/main.ts')),
     ).toBeUndefined();
     await expect(assembly.readSkillFile(join(directory, '../xlsx/verify-sum.ts'))).rejects.toThrow(
-      'skill_not_discovered',
+      'skill_resource_denied',
     );
     const files = withSkillFileReads({
       tools: assembly.extensions.flatMap((x) => x.tools ?? []),
@@ -224,7 +226,7 @@ test('system catalogue and load_skill use the same directory, preserve capabilit
     const repaired = await initializeSystemSkills(f.home);
     const clean = repaired.directory(id, version);
     expect(clean).toBe(directory);
-    expect(readFileSync(join(clean, 'FORMS.md'), 'utf8')).toContain('NX-4827');
+    expect(readFileSync(join(clean, 'FORMS.md'), 'utf8')).toBe(originalForms);
     expect((await initializeSystemSkills(f.home)).directory(id, version)).toBe(clean);
     unlinkSync(join(clean, 'SKILL.md'));
     const recovered = await initializeSystemSkills(f.home);

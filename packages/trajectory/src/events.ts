@@ -150,7 +150,7 @@ export const trajectoryAttributesSchemas = {
     method: z.enum(['business_reconciliation', 'required_check', 'test_evidence']),
   }),
   unknown: z.strictObject({
-    reason: z.enum(['unrecognized_source_type', 'legacy_fields_missing', 'unsupported_version']),
+    reason: z.enum(['unrecognized_source_type', 'unsupported_version']),
   }),
 };
 export const trajectoryEnvelopeShape = {
@@ -179,7 +179,7 @@ export const trajectoryEnvelopeShape = {
   phase: trajectoryPhaseSchema,
   recordedStatus: z.string().max(128).nullable(),
   occurredAt: z.number().finite().nullable(),
-  identityConfidence: z.enum(['verified_origin', 'legacy_local']),
+  identityConfidence: z.literal('verified_origin', { error: 'trajectory_identity_unsupported' }),
   evidenceRefs: z.array(evidenceRefSchema),
 };
 export const trajectoryEventSchema = z.discriminatedUnion('kind', [

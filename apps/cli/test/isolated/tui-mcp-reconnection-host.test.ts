@@ -20,7 +20,7 @@ const signal = () => new AbortController().signal;
 // These definitions exercise the public Host/Service/Client assembly when Root runs this
 // isolated file. Author-time transpilation is not business or platform qualification.
 test(
-  'warm B targets original A; two forced replacements stop the exact holder before initialize',
+  'warm B targets original A; two forced replacements stop the exact holder before server/discover',
   async () => {
     const f = await reconnectionHostFixture(false, true);
     try {
@@ -32,7 +32,7 @@ test(
       expect(readyB.fact?.created).toBe(false);
       expect(readyB.fact?.connection?.id).toBe(readyA.fact?.connection?.id);
       expect(readyB.fact?.operationRef).toEqual(readyA.fact?.operationRef);
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
 
       const metadata = f.management();
       const snapshots = await metadata.readToolsSnapshots!('s', signal());
@@ -48,7 +48,7 @@ test(
         signal(),
       );
       expect(descriptor.description).toBe(f.description);
-      expect(descriptor.annotations).toMatchObject({ title: '原始完整标题' });
+      expect(descriptor).toMatchObject({ title: '原始完整标题' });
 
       const observed = await f.port().observe(carrier(b.intent), signal());
       expect(observed.target.carrierKey).toBe(b.intent.request.input.key);
@@ -73,7 +73,7 @@ test(
         .counts()
         .wire.find(
           (row) =>
-            row.method === 'initialize' &&
+            row.method === 'server/discover' &&
             row.oldExecutionId === observed.target.connectionExecutionId,
         )!;
       expect(newInitialize.oldTerminal).toBe(true);
@@ -83,7 +83,12 @@ test(
       const readyC = await f.connectionReady(c.intent);
       expect(readyC.fact?.created).toBe(false);
       expect(readyC.fact?.connection?.id).toBe(readyR1.fact?.newConnection?.id);
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list', 'initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual([
+        'server/discover',
+        'tools/list',
+        'server/discover',
+        'tools/list',
+      ]);
       const second = await f.port().observe(carrier(r1), signal());
       const r2 = reconnect(second, 'forced_R2');
       expect(r2.targetRequest).toEqual(r1.request);
@@ -98,7 +103,7 @@ test(
           .counts()
           .wire.find(
             (row) =>
-              row.method === 'initialize' &&
+              row.method === 'server/discover' &&
               row.oldExecutionId === second.target.connectionExecutionId,
           ),
       ).toMatchObject({ oldTerminal: true, oldTransportStopped: true });
@@ -150,11 +155,11 @@ test(
       f.expectOld(readyA.fact!.connection!.id);
       await f.port().submit(intent, observed);
       const action = await f.approval(intent.request.commandId, 'builtin.mcp/mcp.reconnect');
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
       expect((await f.store.getExecution(readyA.fact!.connection!.id))?.status).toBe('running');
       await f.answer(action, 'approve');
       const replacement = await f.approval(intent.request.commandId, 'mcp.source.connection');
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
       const old = await f.store.getExecution(readyA.fact!.connection!.id);
       expect(old?.status).toBe('cancelled');
       expect(old?.result).toMatchObject({ details: { transportStopped: true } });
@@ -165,7 +170,7 @@ test(
       });
       expect(refused.fact?.oldStop.confirmed).toBe(true);
       expect(refused.fact?.ready).toBeNull();
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual(['server/discover', 'tools/list']);
       const fresh = await f.ordinary('after_denial');
       await f.answer(
         await f.approval(fresh.intent.request.commandId, 'builtin.mcp/mcp.connect'),
@@ -176,7 +181,12 @@ test(
         'approve',
       );
       expect((await f.connectionReady(fresh.intent)).fact?.created).toBe(true);
-      expect(f.counts().rpc).toEqual(['initialize', 'tools/list', 'initialize', 'tools/list']);
+      expect(f.counts().rpc).toEqual([
+        'server/discover',
+        'tools/list',
+        'server/discover',
+        'tools/list',
+      ]);
       expect(f.counts()).toMatchObject({ models: 0, vault: 0, effects: 0 });
     } finally {
       await f.close();

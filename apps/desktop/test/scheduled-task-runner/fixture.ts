@@ -9,12 +9,12 @@ import {
   type Run,
 } from '@kite-ai/client';
 import type { ScheduledTaskClock } from '../../electron/scheduled-task-runner';
-import { createScheduledTaskData } from '../../electron/scheduled-tasks';
+import { createScheduledTaskData, scheduledTaskSchemas } from '../../electron/scheduled-tasks';
 import type { NativeCreation } from '../../src/native-bridge';
 
 export function fixture(storeId = 'store') {
   const db = new Database(':memory:');
-  db.exec('PRAGMA user_version=9');
+  for (const schema of scheduledTaskSchemas) db.exec(schema);
   const data = createScheduledTaskData(() => db as unknown as DatabaseSync);
   const creations = new Map<string, NativeCreation>();
   const port = {
@@ -76,6 +76,18 @@ export function fakeClient(f: ReturnType<typeof fixture>) {
     runs = new Map<string, Run>();
   const client = {
     serverInfo: { storeId: 'store' },
+    async getPermissionMode(sessionId: string) {
+      return {
+        storeId: 'store',
+        sessionId,
+        scopeSessionId: sessionId,
+        revision: '1',
+        defaultRevision: '1',
+      };
+    },
+    async setPermissionMode() {
+      return { state: 'applied' };
+    },
     async createSession(input: NativeCreation['input']) {
       expect(
         f.data.scheduledTaskRuns().find((run) => run.createCommandId === input.commandId)!.status,

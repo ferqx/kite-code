@@ -21,6 +21,7 @@ import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
 import { skillFilePath } from '../../src/skill-file-reads';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -242,6 +243,7 @@ async function run(f: Awaited<ReturnType<typeof setup>>, files?: StartCommandReq
   await f.handle.client.startRun('session', {
     commandId: 'run',
     kind: 'run.start',
+    modelId: routeId('local', 'local'),
     content: 'Harmless scoped operation',
     expectedStoreId: f.storeId,
     ...(files ? { files } : {}),
@@ -420,6 +422,7 @@ test.each([
     await f.handle.client.startRun('session', {
       commandId: 'run',
       kind: 'run.start',
+      modelId: routeId('local', 'local'),
       content:
         host === 'ordinary'
           ? '请推荐前端技能'
@@ -571,6 +574,7 @@ test('a fresh session discovers and loads a project skill without configuration'
     await client.startRun('fresh', {
       commandId: 'load-installed',
       kind: 'run.start',
+      modelId: routeId('local', 'local'),
       content: '读取项目发布检查清单。',
       expectedStoreId,
     });
@@ -610,6 +614,7 @@ test('the packaged skill creator loads on demand before the run writes a project
     await f.handle.client.startRun('session', {
       commandId: 'run',
       kind: 'run.start',
+      modelId: routeId('local', 'local'),
       content: '用 @skill-creator 创建一个按用户影响整理发布说明的项目技能。',
       expectedStoreId: f.storeId,
     });

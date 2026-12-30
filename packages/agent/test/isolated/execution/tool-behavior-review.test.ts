@@ -26,7 +26,6 @@ for (const scenario of [
   'incomplete-output',
 ] as const)
   test(`non-builtin review format: ${scenario}`, async () => {
-    const large = scenario === 'artifact';
     const rejected = !['inline', 'artifact'].includes(scenario);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-behavior-review-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'new' };
@@ -142,22 +141,6 @@ for (const scenario of [
         ],
         [stop],
       ]),
-      authorizationCheck: {
-        id: 'checker',
-        version: 'fixture',
-        modelId: 'reviewer',
-        timeoutMs: 5000,
-        model: {
-          async *stream(request) {
-            reviews++;
-            expect(request.tools).toEqual([]);
-            expect(request.messages[0]!.content).toBe('Return PASS:paint only.');
-            expect(JSON.parse(request.messages[1]!.content)).toEqual({ paint: { color: 'blue' } });
-            yield { type: 'text_delta', text: `PASS:paint${large ? 'x'.repeat(70 * 1024) : ''}` };
-            yield { ...stop, reason: scenario === 'incomplete-output' ? 'length' : 'stop' };
-          },
-        },
-      },
     });
     try {
       await runtime.createWorkspace({
@@ -234,17 +217,6 @@ for (const scenario of [
             },
           },
         ],
-        authorizationCheck: {
-          id: 'checker',
-          version: 'fixture',
-          modelId: 'reviewer',
-          model: {
-            async *stream() {
-              yield stop;
-              throw new Error('cold Provider forbidden');
-            },
-          },
-        },
       });
       expect((await store.getExecution(effect.id))!.status).toBe(effect.status);
       expect(effects).toBe(rejected ? 0 : 1);

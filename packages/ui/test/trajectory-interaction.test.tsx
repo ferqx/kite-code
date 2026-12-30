@@ -143,7 +143,7 @@ test('approval decisions, exact option labels and feedback remain readable witho
   page.window.close();
 });
 
-test('saved legacy answer arrays stay readable, including scalar false and zero', () => {
+test('retired answer arrays report an unsupported format without exposing their contents', () => {
   const page = render({
     request: { question: '原请求' },
     answer: {
@@ -156,8 +156,9 @@ test('saved legacy answer arrays stay readable, including scalar false and zero'
     },
   });
   const text = page.window.document.body.textContent!;
+  expect(text).toContain('此版本的输出记录格式无法识别');
   for (const value of ['旧题甲', '旧答案', '旧题乙', 'false', '旧题丙', '0'])
-    expect(text).toContain(value);
+    expect(text).not.toContain(value);
   expect(page.window.document.querySelectorAll('pre')).toHaveLength(0);
   page.window.close();
 });

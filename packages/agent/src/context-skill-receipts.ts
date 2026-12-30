@@ -48,13 +48,9 @@ export async function readSkillReceipts(
     ...(cached ? { afterSeq: String(cached.upperSeq) } : {}),
   })) {
     if (root !== undefined && canonicalJson(executionRoot) !== root) continue;
-    const { skillId, path, catalogueDigest } = receipt;
+    const { skillId, path } = receipt;
     const sourceId = skillKnowledgeSourceId(skillId, path);
-    const legacyResource =
-      path !== undefined &&
-      catalogueDigest === undefined &&
-      recordedSourceId === `skill.resource:${skillId}:${path}`;
-    if (recordedSourceId === sourceId || legacyResource) receipts.push({ ...receipt, sourceId });
+    if (recordedSourceId === sourceId) receipts.push({ ...receipt, sourceId });
   }
   if (cursor && upper !== undefined) {
     cursor.scope = scope;

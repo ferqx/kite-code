@@ -14,6 +14,7 @@ import {
   commitCompression,
   getCompressionOrigin,
   resetCompression,
+  resetCompressionBody,
   verifyCompressionModel,
 } from '../compression-operations';
 import { applyMessageEdit, callContextSelection } from '../context-selection-operations';
@@ -27,17 +28,7 @@ import {
 } from '../fork-readonly-sources';
 import { readForkRecordSources } from '../fork-record-sources';
 import { verifyHostControlDispatch, verifyHostControlReads } from '../host-control-dispatch';
-import {
-  beginHumanInputProcessing,
-  decideHumanInput,
-  humanInputInterpretation,
-  readHumanWorkEligibility,
-  readHumanWorkState,
-  recordHumanCommandRejection,
-  registerHumanCommand,
-  registerHumanInput,
-} from '../human-work-control';
-import { handoffHumanRun } from '../human-work-handoff';
+import { readHumanWorkEligibility, readHumanWorkState } from '../human-work-control';
 import { applyInput, assertInputBoundary, listPendingInputs } from '../input-operations';
 import { callInteraction, verifyInteractionDispatch } from '../interaction-operations';
 import { callJobReconciliation } from '../job-reconcile-operations';
@@ -56,11 +47,12 @@ import {
 } from '../mutation-operations';
 import {
   assertManualCompressionHistoryReady,
+  blockedOwnerAction,
   hasUnknownOwnerEffects,
   independentOwnerInput,
   listPendingOutputCollectionCommands,
   ordinaryOwnerInput,
-  pendingOutputCollectionCommand,
+  verifyLifecycleOrigin,
 } from '../owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from '../pending-input-queue';
 import { callPermissionGrant, verifyPermissionGrantDispatch } from '../permission-grants';
@@ -89,19 +81,6 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       return this.tx(() =>
         this.acceptCommandInTransaction(input, args[1] as Parameters<Store['acceptCommand']>[1]),
       );
-    case 'registerHumanInput':
-      return registerHumanInput(this, args[0] as Parameters<Store['registerHumanInput']>[0]);
-    case 'registerHumanCommand':
-      return registerHumanCommand(this, args[0] as Parameters<Store['registerHumanCommand']>[0]);
-    case 'beginHumanInputProcessing':
-      return beginHumanInputProcessing(
-        this,
-        args[0] as Parameters<Store['beginHumanInputProcessing']>[0],
-      );
-    case 'handoffHumanRun':
-      return handoffHumanRun(this, args[0] as Parameters<Store['handoffHumanRun']>[0]);
-    case 'decideHumanInput':
-      return decideHumanInput(this, args[0] as Parameters<Store['decideHumanInput']>[0]);
     case 'readHumanWorkState':
       return readHumanWorkState(this, args[0] as Parameters<Store['readHumanWorkState']>[0]);
     case 'readHumanWorkEligibility':
@@ -111,19 +90,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       );
     case 'getCommand': {
       const row = this.row('SELECT * FROM command WHERE id=?', String(args[0]));
-      // An existing owner may still supervise live work while unknown effects
-      // exclude new actions. Waiting cannot depend on another acquisition attempt.
-      if (
-        args[1] === 'wait' &&
-        row?.status === 'accepted' &&
-        row.kind === 'extension.invoke' &&
-        !row.cancelled &&
-        row.cancel_requested_at === null &&
-        this.row('SELECT id FROM session WHERE id=? AND root_id=id', row.session_id!) &&
-        !this.row('SELECT id FROM execution WHERE origin_command_id=? LIMIT 1', row.id!) &&
-        hasUnknownOwnerEffects(this, String(row.session_id), this.metadata().storeId) &&
-        !pendingOutputCollectionCommand(this, row)
-      )
+      if (args[1] === 'wait' && row && blockedOwnerAction(this, row))
         throw new AgentError('recovery_required');
       return row ? this.command(row) : null;
     }
@@ -172,6 +139,11 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         const command = this.row('SELECT * FROM command WHERE id=?', input.commandId);
         if (!command) throw new AgentError('command_not_found');
         this.owner(input.owner, String(command.session_id));
+        if (
+          command.status !== 'accepted' ||
+          (!input.hostRevocation && blockedOwnerAction(this, command))
+        )
+          return this.command(command);
         this.run(
           "UPDATE command SET status=?,receipt_json=? WHERE id=? AND session_id=? AND status='accepted'",
           input.needsReview ? 'needs_review' : 'rejected',
@@ -179,7 +151,6 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           input.commandId,
           String(command.session_id),
         );
-        recordHumanCommandRejection(this, command, input.reason, input.needsReview === true);
         this.event(
           String(command.session_id),
           input.commandId,
@@ -191,12 +162,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       return this.tx(() => {
         this.identity(input.expectedStoreId);
         const command = this.active(input.owner, input.commandId);
-        if (
-          ['human_input_pending', 'human_input_queued', 'human_input_unresolved'].includes(
-            String((parse(command.receipt_json) as Record<string, Json> | null)?.outcome),
-          )
-        )
-          throw new AgentError('input_pending');
+        if (command.target_command_id !== null) throw new AgentError('input_processing_removed');
         if (command.status === 'applied') {
           const row = this.row('SELECT * FROM run WHERE origin_command_id=?', input.commandId);
           if (!row) throw new AgentError('command_already_applied');
@@ -235,7 +201,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           throw new AgentError('session_busy');
         if (
           this.row(
-            "SELECT id FROM command WHERE session_id=? AND kind='input.follow_up' AND status='accepted' AND cancelled=0 AND COALESCE(json_extract(receipt_json,'$.outcome'),'') NOT IN('human_input_pending','human_input_queued','human_input_unresolved') AND COALESCE(pending_order,seq)<? LIMIT 1",
+            "SELECT id FROM command WHERE session_id=? AND kind='input.follow_up' AND status='accepted' AND cancelled=0 AND COALESCE(pending_order,seq)<? LIMIT 1",
             String(command.session_id),
             command.pending_order ?? command.seq!,
           )
@@ -289,6 +255,18 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
             this.appendMessage(sessionId, id, userMessage, 'user');
         }
         this.event(String(command.session_id), id, 'run.started');
+        if (
+          command.kind === 'context.compression.reset' &&
+          request.expectedCompressionId === null
+        ) {
+          resetCompressionBody(this, {
+            expectedStoreId: input.expectedStoreId,
+            owner: input.owner,
+            runId: id,
+            expectedContextSelectionId: String(request.expectedContextSelectionId),
+            expectedCompressionId: null,
+          });
+        }
         return this.runRecord(this.row('SELECT * FROM run WHERE id=?', id)!);
       });
     case 'readLatestBusinessModelPreference':
@@ -738,7 +716,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           throw new AgentError('invalid_runless_execution');
         assertCurrentExecutionPurpose(this, execution);
         assertNoExecutionGroupFence(this, String(execution.session_id), String(execution.id));
-        this.active(
+        const originalCommand = this.active(
           input.owner,
           String(execution.origin_command_id),
           execution.run_id === null ? null : String(execution.run_id),
@@ -783,7 +761,6 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           assertInputBoundary(
             this,
             String(execution.run_id),
-            humanInputInterpretation(this, execution) ?? undefined,
             // A completion decision is outside the Model's foreground batch;
             // accepted input must win before this stale decision dispatches.
             execution.kind === 'tool' &&
@@ -808,6 +785,26 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         verifyPermissionGrantDispatch(this, input);
         verifyInteractionDispatch(this, execution, input);
         verifyHostControlDispatch(this, execution, input);
+        // A previously planned action can still be blocked while awaiting authorization.
+        if (
+          execution.kind === 'job' &&
+          execution.run_id === null &&
+          decisionSource &&
+          typeof decisionSource === 'object' &&
+          !Array.isArray(decisionSource) &&
+          decisionSource.kind === 'action_decision' &&
+          // Direct child Actions inherit their carrier, unlike private nested Tool Actions.
+          (execution.parent_execution_id === null ||
+            this.childCarrier(originalCommand)?.id === execution.parent_execution_id) &&
+          !verifyLifecycleOrigin(this, input.owner, originalCommand, decisionSource) &&
+          !(
+            decisionSource.hostRevocation === true &&
+            input.authorization.snapshot?.namespace === 'agent.host-revocation' &&
+            input.authorization.revision === 'builtin-browser-host-revocation'
+          ) &&
+          blockedOwnerAction(this, originalCommand, true)
+        )
+          throw new AgentError('recovery_required');
         verifyAuthorizationCheckDispatch(this, input);
         const shellPolicy = verifyShellReview(this, execution, input);
         assertDispatchReadSet(this, execution, input);

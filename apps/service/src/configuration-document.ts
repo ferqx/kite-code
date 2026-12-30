@@ -20,8 +20,6 @@ const key = text.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
 const count = z.int().positive();
 const selector = z.custom<ResourceSelector>(isResourceSelector);
 const effort = z.enum(reasoningEfforts);
-const route = text.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}:.+$/);
-const target = z.strictObject({ model: route, reasoningEffort: effort.optional() });
 const model = z
   .strictObject({
     enabled: z.boolean().optional(),
@@ -79,7 +77,6 @@ const providers = z
   );
 const workspaceAgent = z.strictObject({
   compression: z.strictObject({ thresholdTokens: count.optional() }).optional(),
-  autoApproval: z.strictObject({ timeoutMs: count.max(2147483647).optional() }).optional(),
   tools: selector.optional(),
   skills: selector.optional(),
   mcp: selector
@@ -131,19 +128,7 @@ const user = workspace.extend({
     .optional(),
   agent: workspaceAgent
     .extend({
-      model: route.optional(),
       maxSubagents: count.optional(),
-      modelRoles: z
-        .strictObject({
-          fast: target
-            .extend({
-              purposes: z
-                .strictObject({ sessionTitle: target.optional(), autoApproval: target.optional() })
-                .optional(),
-            })
-            .optional(),
-        })
-        .optional(),
       webSearch: z
         .union([
           z.strictObject({ mode: z.enum(['auto', 'disabled']) }),
@@ -191,12 +176,11 @@ export interface ConfigurationLayer {
 }
 
 export function projectDocument(raw: JsonObject): ConfigurationLayer {
-  const { compression, autoApproval, ...resources } = projectSettings(raw);
+  const { compression, ...resources } = projectSettings(raw);
   return {
     resources,
     value: {
       ...(compression?.thresholdTokens !== undefined && { compression }),
-      ...(autoApproval?.timeoutMs !== undefined && { autoApproval }),
       ...(raw.skillSources && { skills: raw.skillSources }),
     },
   };

@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -40,10 +40,6 @@ export async function callerJobProfile() {
   );
   const userConfiguration = ownedUserConfiguration(join(root, 'home'));
   mkdirSync(workspace);
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   let calls = 0;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -82,9 +78,13 @@ export async function callerJobProfile() {
   });
   writeFileSync(
     userConfiguration.path,
-    JSON.stringify(
-      localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed', tools: ['shell.execute'] }),
-    ),
+    JSON.stringify({
+      ...localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: ['shell.execute'],
+      }),
+      ui: { language: 'en-US' },
+    }),
   );
   const artifact = join(root, 'artifact');
   await buildOwnedDaemon(artifact);
@@ -140,6 +140,7 @@ export async function callerJobProfile() {
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('fixed', 'fixed'),
       content: 'two owned jobs',
     });
     await untilRecovery(async () => {

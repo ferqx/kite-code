@@ -18,6 +18,32 @@ registerAgentsTests();
 registerFilesTests();
 registerContextTests();
 
+test('unavailable model tools show one name and a localized reason', () => {
+  const row = desktopToolMessage(
+    { definitionId: 'exec_command', definitionVersion: 'unavailable', status: 'failed' },
+    'id',
+    'tool_not_available',
+  );
+  expect(row.title).toBe('exec_command');
+  expect(row.target).toBeUndefined();
+  expect(row.text).toBe('工具不可用');
+});
+
+test('an unrecognized failed tool does not repeat its name as a target', () => {
+  const row = desktopToolMessage(
+    {
+      definitionId: 'exec_command',
+      definitionVersion: '1',
+      status: 'failed',
+      target: 'exec_command',
+    },
+    'id',
+    'tool_not_available',
+  );
+  expect(row.title).toBe('exec_command');
+  expect(row.target).toBeUndefined();
+});
+
 test('only a verified page operation can restore a browser card from a settled local turn', () => {
   const f = fixture();
   f.add('browser', 'succeeded', 'run', 'browser.execute');

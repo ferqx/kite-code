@@ -214,7 +214,6 @@ function fixture() {
               },
             },
           },
-          agent: { model: 'deepseek:first' },
           ui: { theme: 'dark' },
         },
         null,
@@ -298,9 +297,6 @@ for (const metadata of [
         ...metadata,
       });
       expect(original).toContain('1048576');
-      const legacy = JSON.parse(readFileSync(f.path, 'utf8'));
-      legacy.agent = { ...legacy.agent, model: 'deepseek:first' };
-      writeFileSync(f.path, JSON.stringify(legacy));
       const refreshed = f.source.read();
       f.source.update({
         ifMatch: refreshed.etag,
@@ -332,9 +328,6 @@ test('renaming a configured model preserves visual capability and alias while ed
       contextWindowTokens: 128000,
       imageInput: true,
     };
-    raw.agent.modelRoles = {
-      fast: { model: 'deepseek:first', purposes: { autoApproval: { model: 'deepseek:first' } } },
-    };
     writeFileSync(f.path, JSON.stringify(raw), { mode: 0o600 });
     const before = f.source.read();
     const rows = before.value.models as JsonObject[];
@@ -356,13 +349,6 @@ test('renaming a configured model preserves visual capability and alias while ed
       alias: 'Vision',
       contextWindowTokens: 64000,
       imageInput: false,
-    });
-    expect(saved.agent).toMatchObject({
-      modelRoles: {
-        fast: {
-          model: 'deepseek:renamed',
-        },
-      },
     });
     const selected = (f.source.read().value.models as JsonObject[]).find(
       (row) => row.id === renamed.id,
@@ -388,61 +374,28 @@ test('renaming a configured model preserves visual capability and alias while ed
   }
 });
 
-test('atomic catalogue removal honors explicit default and role selections without silently detaching invalid choices', () => {
+test('retired model settings reject reads and writes without changing the original document', () => {
   const f = fixture();
   try {
-    const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    raw.agent.modelRoles = { fast: { model: 'deepseek:first' } };
-    writeFileSync(f.path, JSON.stringify(raw), { mode: 0o600 });
     const before = f.source.read();
-    const models = before.value.models as JsonObject[];
-    const first = models.find((row) => row.model === 'first')!;
-    const second = models.find((row) => row.model === 'second')!;
-    const other = models.find((row) => row.model === 'other')!;
-    const remaining = models.filter((row) => row.id !== first.id);
     const original = readFileSync(f.path, 'utf8');
-    expect(() =>
-      f.source.update({
-        ifMatch: before.etag,
-        operations: [
-          { kind: 'set', path: ['models'], value: remaining },
-          { kind: 'set', path: ['modelId'], value: first.id! },
-        ],
-      }),
-    ).toThrow('model_settings_default_removed');
-    expect(readFileSync(f.path, 'utf8')).toBe(original);
-    expect(() =>
-      f.source.update({
-        ifMatch: before.etag,
-        operations: [
-          { kind: 'set', path: ['models'], value: remaining },
-          {
-            kind: 'set',
-            path: ['modelRoles'],
-            value: { fast: { model: first.id!, purposes: { sessionTitle: { model: other.id! } } } },
-          },
-        ],
-      }),
-    ).toThrow('invalid_user_model_role');
-    expect(readFileSync(f.path, 'utf8')).toBe(original);
-    f.source.update({
-      ifMatch: before.etag,
-      operations: [
-        { kind: 'set', path: ['models'], value: remaining },
-        {
-          kind: 'set',
-          path: ['modelRoles'],
-          value: { fast: { model: second.id!, purposes: { sessionTitle: { model: other.id! } } } },
-        },
-      ],
-    });
-    const saved = JSON.parse(readFileSync(f.path, 'utf8'));
-    expect(saved.providers.deepseek.models.first).toBeUndefined();
-    expect(saved.agent).toMatchObject({
-      modelRoles: {
-        fast: { model: 'deepseek:second', purposes: { sessionTitle: { model: 'qwen:other' } } },
-      },
-    });
+    const raw = JSON.parse(original.slice(original.indexOf('{')));
+    for (const agent of [
+      { model: 'deepseek:first' },
+      { modelRoles: { fast: { model: 'deepseek:first' } } },
+      { autoApproval: { timeoutMs: 1000 } },
+    ]) {
+      const saved = JSON.stringify({ ...raw, agent });
+      writeFileSync(f.path, saved);
+      expect(() => f.source.read()).toThrow('invalid_configuration');
+      expect(() =>
+        f.source.update({
+          ifMatch: before.etag,
+          operations: [{ kind: 'set', path: ['ui', 'theme'], value: 'light' }],
+        }),
+      ).toThrow();
+      expect(readFileSync(f.path, 'utf8')).toBe(saved);
+    }
   } finally {
     f.close();
   }
@@ -661,7 +614,7 @@ test('actual default paired Services share the host user file across Profiles wi
         });
         try {
           const settings = await handle.client.getModelSettings('user', { storeId: handle.bootstrap.storeId });
-          console.log(JSON.stringify({ name, scope: settings.scope, models: settings.models.map(m => m.model), defaultModelId: settings.defaultModelId }));
+          console.log(JSON.stringify({ name, scope: settings.scope, models: settings.models.map(m => m.model) }));
         } finally { await handle.close(); }
       }
     `;
@@ -689,7 +642,7 @@ test('actual default paired Services share the host user file across Profiles wi
       ['default', 'user', ['first', 'second', 'other']],
       ['development', 'user', ['first', 'second', 'other']],
     ]);
-    expect(facts[0].defaultModelId).toBe(facts[1].defaultModelId);
+    expect(facts[0]).not.toHaveProperty('defaultModelId');
     expect(stdout).not.toContain('OWNED_');
     expect(readFileSync(f.path, 'utf8')).toBe(original);
   } finally {
@@ -718,102 +671,6 @@ test('provider protocol round-trips through normalized edits without changing si
     expect(saved.providers.qwen.protocol).toBe('chat-completions');
     expect(saved.providers.qwen.credentialRef).toBe(qwenKey);
     expect(saved.providers.deepseek).toEqual(raw.providers.deepseek);
-  } finally {
-    f.close();
-  }
-});
-
-test('provider-form model roles resolve routes, effort and purpose overrides to model IDs', () => {
-  const f = fixture();
-  try {
-    const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    raw.agent.modelRoles = {
-      fast: {
-        model: 'deepseek:second',
-        reasoningEffort: 'low',
-        purposes: {
-          sessionTitle: { model: 'deepseek:first' },
-          autoApproval: { model: 'qwen:other', reasoningEffort: 'high' },
-        },
-      },
-    };
-    writeFileSync(f.path, `// keep user comment\n${JSON.stringify(raw, null, 2)}`, {
-      mode: 0o600,
-    });
-    const view = f.source.read().value;
-    const models = view.models as JsonObject[];
-    const firstId = String(models[0]!.id);
-    const secondId = String(models[1]!.id);
-    expect(view.modelRoles).toEqual({
-      fast: {
-        model: secondId,
-        reasoningEffort: 'low',
-        purposes: {
-          sessionTitle: { model: firstId },
-        },
-      },
-    });
-    expect(createConfigurationSnapshot(view).configuration.modelRoles).toEqual(
-      view.modelRoles as never,
-    );
-    raw.agent.modelRoles = { fast: { model: 'deepseek:second', reasoningEffort: 'low' } };
-    raw.providers.deepseek.efforts = ['medium'];
-    writeFileSync(f.path, `// keep user comment\n${JSON.stringify(raw, null, 2)}`, {
-      mode: 0o600,
-    });
-    expect(() => f.source.read()).toThrow('invalid_user_model_role');
-  } finally {
-    f.close();
-  }
-});
-
-test('provider-form role edits write raw route references while reads remain normalized IDs', () => {
-  const f = fixture();
-  try {
-    const before = f.source.read();
-    const models = before.value.models as JsonObject[];
-    const firstId = String(models[1]!.id);
-    const otherId = String(models[2]!.id);
-    const updated = f.source.update({
-      ifMatch: before.etag,
-      operations: [
-        {
-          kind: 'set',
-          path: ['modelRoles'],
-          value: {
-            fast: {
-              model: firstId,
-              reasoningEffort: 'low',
-              purposes: { sessionTitle: { model: otherId } },
-            },
-          },
-        },
-      ],
-    });
-    const saved = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
-    expect(saved.agent.modelRoles).toEqual({
-      fast: {
-        model: 'deepseek:second',
-        reasoningEffort: 'low',
-        purposes: { sessionTitle: { model: 'qwen:other' } },
-      },
-    });
-    expect(updated.value.modelRoles).toEqual({
-      fast: {
-        model: firstId,
-        reasoningEffort: 'low',
-        purposes: { sessionTitle: { model: otherId } },
-      },
-    });
-    const cleared = f.source.update({
-      ifMatch: updated.etag,
-      operations: [{ kind: 'remove', path: ['modelRoles'] }],
-    });
-    expect(cleared.value.modelRoles).toBeUndefined();
-    expect(
-      JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', '')).agent
-        .modelRoles,
-    ).toBeUndefined();
   } finally {
     f.close();
   }

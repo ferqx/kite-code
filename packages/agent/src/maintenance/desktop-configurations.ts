@@ -130,9 +130,9 @@ function validate(raw: unknown, commandId: string): void {
     if (readSet.workspaceEtag !== null || !validUserModelSetting(operation)) throw Error();
   } else if (
     !modelId(operation.modelId) ||
-    (operation.kind === 'enabled'
-      ? Object.keys(operation).length !== 3 || typeof operation.enabled !== 'boolean'
-      : operation.kind !== 'default' || Object.keys(operation).length !== 2)
+    operation.kind !== 'enabled' ||
+    Object.keys(operation).length !== 3 ||
+    typeof operation.enabled !== 'boolean'
   )
     throw Error();
   const state = object(

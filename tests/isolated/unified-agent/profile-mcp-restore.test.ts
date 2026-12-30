@@ -287,7 +287,6 @@ test(
       writeFileSync(
         join(home, '.kite-code', 'kite-code.jsonc'),
         JSON.stringify({
-          agent: { model: 'fixed:fixed' },
           providers: {
             fixed: {
               type: 'openai-compatible',
@@ -384,7 +383,7 @@ test(
           home,
         )
       ).backup;
-      expect(backup.manifest.version).toBe(16);
+      expect(backup.manifest.version).toBe(21);
       expect(backup.manifest.assets.desktopUi.present).toBe(false);
       expect(backup.manifest.source.storeId).toBe(storeA);
       const originalQuestions = questions(join(backup.directory, 'core.db'), [
@@ -540,7 +539,7 @@ test(
       expect((await completed(child.client, 'B-connect-user')).status).toBe('succeeded');
       const connected = await completed(child.client, 'B-connect-user');
       const rpc = readFileSync(ledger, 'utf8');
-      expect(rpc).toContain('initialize');
+      expect(rpc).toContain('server/discover');
       expect(rpc).toContain('tools/list');
       expect(existsSync(`${ledger}.effects`)).toBe(false);
       const owned = JSON.parse(readFileSync(`${ledger}.pid`, 'utf8')) as {

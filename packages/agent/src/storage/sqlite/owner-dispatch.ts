@@ -1,3 +1,5 @@
+import { lifecycleActionCommandId } from '../../extensions/lifecycle';
+import type { Json, OwnerRef } from '../types';
 import { AgentError } from '../types';
 import { verifiedJobProofPredicate } from './job-reconcile-operations';
 import { runnableCommandPredicate } from './job-report-operations';
@@ -33,6 +35,63 @@ export function pendingOutputCollectionCommand(db: SqliteOperations, command: Ro
     return false;
   const collection = outputCollectionCommandEffect(db, command);
   return collection?.state === 'pending' && collection.collectorExecutionId === null;
+}
+
+// Only an explicit input already under supervision can trigger its lifecycle actions.
+export function verifyLifecycleOrigin(
+  db: SqliteOperations,
+  owner: OwnerRef,
+  command: Row,
+  source: Record<string, Json>,
+) {
+  const link = source.lifecycle;
+  if (link === undefined) return false;
+  if (
+    !link ||
+    typeof link !== 'object' ||
+    Array.isArray(link) ||
+    typeof source.extensionId !== 'string' ||
+    typeof link.originCommandId !== 'string' ||
+    (link.hook !== 'beforeRun' && link.hook !== 'beforeRunComplete') ||
+    (link.hook === 'beforeRun'
+      ? link.runId !== null
+      : typeof link.runId !== 'string' || !link.runId) ||
+    lifecycleActionCommandId(link.hook, link.originCommandId, source.extensionId) !== command.id
+  )
+    throw new AgentError('action_source_conflict');
+  const origin = db.active(owner, link.originCommandId, link.runId as string | null);
+  if (
+    origin.session_id !== command.session_id ||
+    origin.subject_id !== command.subject_id ||
+    (origin.kind !== 'run.start' && origin.kind !== 'input.follow_up') ||
+    origin.status !== (link.hook === 'beforeRun' ? 'accepted' : 'applied')
+  )
+    throw new AgentError('action_source_conflict');
+  return true;
+}
+
+// A queue/wait observation never grants dispatch authority. Check the same
+// root's effects again before planning and before entering the adapter.
+export function blockedOwnerAction(db: SqliteOperations, command: Row, planned = false) {
+  if (
+    command.kind !== 'extension.invoke' ||
+    command.status !== (planned ? 'applied' : 'accepted') ||
+    command.cancelled ||
+    command.cancel_requested_at !== null
+  )
+    return false;
+  // A private nested Action is admitted by its live Tool, not by the public queue.
+  if (!planned && JSON.parse(String(command.receipt_json)).kind === 'nested_action') return false;
+  const session = db.row('SELECT root_id FROM session WHERE id=?', command.session_id!);
+  return (
+    !!session &&
+    (planned ||
+      !db.row('SELECT id FROM execution WHERE origin_command_id=? LIMIT 1', command.id!)) &&
+    hasUnknownOwnerEffects(db, String(session.root_id), db.metadata().storeId) &&
+    !(planned
+      ? outputCollectionCommandEffect(db, command)
+      : pendingOutputCollectionCommand(db, command))
+  );
 }
 
 /** The prefix narrows the query. Only the original successful producer and allocation prove intake. */

@@ -24,18 +24,10 @@ export function TrajectoryAttachments({ data }: { data: unknown }) {
 
   const body = object(data);
   if (!body) return null;
-  const entries: unknown[] = [];
-  let malformed = false;
-  const append = (value: unknown) => {
-    if (value === undefined) return;
-    if (Array.isArray(value)) for (const entry of value) entries.push(entry);
-    else malformed = true;
-  };
-  if (Object.hasOwn(body, 'attachments')) append(body.attachments);
-  else {
-    append(body.images);
-    append(body.files);
-  }
+  const entries = Array.isArray(body.attachments) ? body.attachments : [];
+  const malformed = Object.hasOwn(body, 'attachments')
+    ? !Array.isArray(body.attachments)
+    : Object.hasOwn(body, 'images') || Object.hasOwn(body, 'files');
   if (!entries.length && !malformed) return null;
   return (
     <section className="trajectory-attachments" aria-label={localize('savedAttachments')}>

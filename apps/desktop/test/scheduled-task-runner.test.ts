@@ -12,6 +12,7 @@ import { createTaskExtension } from '@kite-ai/agent/task';
 import { createFixedModel } from '@kite-ai/ai';
 import { ClientError, type Command, createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
+import { createPermissionManagement } from '../../service/src/permission-management';
 import { ScheduledTaskRunner } from '../electron/scheduled-task-runner';
 import { registerExecutionTests } from './scheduled-task-runner/execution.cases';
 import { fakeClient, fixture } from './scheduled-task-runner/fixture';
@@ -99,7 +100,7 @@ test('list bounds actual escaped JSON bytes for maximal control-character run er
   }
 });
 
-test('edits preserve legacy skip while new tasks catch up only the latest occurrence', async () => {
+test('edited and new tasks catch up only the latest occurrence', async () => {
   const f = fixture(),
     c = fakeClient(f);
   Object.assign(c.client, {
@@ -112,16 +113,14 @@ test('edits preserve legacy skip while new tasks catch up only the latest occurr
   });
   const { nextRunAt, createdAt: _created, updatedAt: _updated, ...input } = f.task;
   try {
-    f.data.saveScheduledTask(
-      { ...input, schedule: { ...input.schedule, missed: 'skip' } },
-      f.clock.now(),
-    );
     const draft = { ...input, schedule: { frequency: 'daily' as const, time: '09:00' } };
     await runner.save({ ...draft, name: 'Renamed' }, 'update');
     await runner.save({ ...draft, id: 'new-task' }, 'create');
     const day = 24 * 60 * 60 * 1000;
     f.advance(2 * day + 3 * 60_000);
-    expect(f.data.claimScheduledTask('task', f.clock.now())).toBeNull();
+    expect(f.data.claimScheduledTask('task', f.clock.now())?.occurrenceAt).toBe(
+      nextRunAt! + 2 * day,
+    );
     expect(f.data.claimScheduledTask('new-task', f.clock.now())?.occurrenceAt).toBe(
       nextRunAt! + 2 * day,
     );
@@ -361,6 +360,10 @@ test('actual Runtime unknown tool outcome keeps a completed scheduled Run blocke
   const service = await startService({
     runtime,
     profile,
+    permissionManagement: createPermissionManagement({
+      runtime,
+      profile: resolveProfile({ dataRoot, profile: 'test' }),
+    }),
     buildId: 'scheduled-unknown',
     subjectId: 'owner',
   });
@@ -547,6 +550,10 @@ test('actual detached child remains a scheduling gate after the original foregro
   const service = await startService({
     runtime,
     profile,
+    permissionManagement: createPermissionManagement({
+      runtime,
+      profile: resolveProfile({ dataRoot, profile: 'test' }),
+    }),
     buildId: 'scheduled-child',
     subjectId: 'owner',
   });
@@ -626,116 +633,26 @@ test('actual detached child remains a scheduling gate after the original foregro
   }
 }, 20000);
 
-test('older unverified failed history cannot hide behind a later completed Run across restart or read failure', async () => {
+test('unverified terminal history blocks reads and dispatch without changing the journal', async () => {
   const f = fixture(),
     c = fakeClient(f);
-  let runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
+  const runner = new ScheduledTaskRunner(c.client, f.data, {
+    clock: f.clock,
+    timeZone: () => 'UTC',
+  });
   try {
     runner.start();
     await runner.tick();
-    for (let i = 0; i < 2; i++) {
-      await runner.runNow('task');
-      const run = f.data.scheduledTaskRuns().find((item) => item.settlementVersion !== 1)!;
-      Object.assign(c.runs.get(run.serviceRunId!)!, {
-        status: i ? 'completed' : 'failed',
-        isActive: false,
-      });
-      await runner.tick();
-      f.advance(1);
-    }
-    const history = f.data.scheduledTaskRuns().sort((a, b) => a.createdAt - b.createdAt);
-    f.db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.settlementVersion')");
-    const oldBytes = f.db
-      .query('SELECT state FROM scheduled_task_runs WHERE id=?')
-      .get(history[0]!.id);
-    const originalView = c.client.getView.bind(c.client);
-    let unreadable = false;
-    c.client.getView = async (id) => {
-      if (unreadable) throw Error('unavailable');
-      const view = await originalView(id);
-      if (id === history[0]!.sessionId)
-        view.executions = [
-          {
-            sessionId: id,
-            originStoreId: 'store',
-            rootWorkCommandId: history[0]!.startCommandId,
-            runId: history[0]!.serviceRunId,
-            status: 'outcome_unknown',
-          },
-        ] as never;
-      return view;
-    };
-    const due = f.data.scheduledTasks()[0]!.nextRunAt;
-    f.advance(60000);
-    await runner.tick();
-    expect(f.data.scheduledTasks()[0]!.nextRunAt).toBe(due);
-    expect(
-      f.data.scheduledTaskRuns().find((item) => item.id === history[1]!.id)!.settlementVersion,
-    ).toBe(1);
-    expect(
-      f.db.query('SELECT state FROM scheduled_task_runs WHERE id=?').get(history[0]!.id),
-    ).toEqual(oldBytes);
-    expect(runner.list().runs.find((item) => item.id === history[0]!.id)!.status).toBe('unknown');
-    expect(() => runner.delete('task')).toThrow('scheduled_task_active');
-    await expect(runner.runNow('task')).rejects.toThrow('scheduled_task_history_unverified');
-    await runner.stop();
-    unreadable = true;
-    runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
-    runner.start();
-    await runner.tick();
-    await expect(runner.runNow('task')).rejects.toThrow('scheduled_task_history_unverified');
-    expect(c.posts).toHaveLength(4);
-    expect(f.data.scheduledTasks()[0]!.nextRunAt).toBe(due);
-    expect(f.data.scheduledTaskRuns()).toHaveLength(2);
-    expect(
-      f.db.query('SELECT state FROM scheduled_task_runs WHERE id=?').get(history[0]!.id),
-    ).toEqual(oldBytes);
-    unreadable = false;
-    c.client.getView = originalView;
     await runner.runNow('task');
-    expect(c.posts).toHaveLength(6);
-    expect(
-      f.data.scheduledTaskRuns().find((item) => item.id === history[0]!.id)!.settlementVersion,
-    ).toBe(1);
-  } finally {
-    await runner.stop();
-    f.db.close();
-  }
-});
-
-test('legacy settlement checks use a global four-record batch without consuming the pending due occurrence', async () => {
-  const f = fixture(),
-    c = fakeClient(f),
-    runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
-  try {
-    runner.start();
+    const run = f.data.scheduledTaskRuns()[0]!;
+    Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
     await runner.tick();
-    for (let i = 0; i < 6; i++) {
-      await runner.runNow('task');
-      const run = f.data.scheduledTaskRuns().find((item) => item.settlementVersion !== 1)!;
-      Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
-      await runner.tick();
-      f.advance(1);
-    }
     f.db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.settlementVersion')");
-    let checks = 0;
-    const get = c.client.getCommand.bind(c.client);
-    c.client.getCommand = async (id, options) => {
-      checks++;
-      return get(id, options);
-    };
-    const due = f.data.scheduledTasks()[0]!.nextRunAt;
-    f.advance(60000);
-    await runner.tick();
-    expect(checks).toBe(4);
-    expect(c.posts).toHaveLength(12);
-    expect(f.data.scheduledTasks()[0]!.nextRunAt).toBe(due);
-    expect(f.data.scheduledTaskRuns().filter((run) => run.settlementVersion === 1)).toHaveLength(4);
-    await runner.tick();
-    expect(checks).toBe(6);
-    expect(c.posts).toHaveLength(14);
-    expect(f.data.scheduledTaskRuns().filter((run) => run.settlementVersion === 1)).toHaveLength(6);
-    expect(f.data.scheduledTasks()[0]!.nextRunAt).toBeGreaterThan(due!);
+    const before = f.db.query('SELECT * FROM scheduled_task_runs').all();
+    expect(() => runner.list()).toThrow('scheduled_task_invalid');
+    await expect(runner.runNow('task')).rejects.toThrow('scheduled_task_invalid');
+    expect(c.posts).toEqual(['create', 'start']);
+    expect(f.db.query('SELECT * FROM scheduled_task_runs').all()).toEqual(before);
   } finally {
     await runner.stop();
     f.db.close();
@@ -949,6 +866,10 @@ test('actual after-turn report admission and its active Run block scheduling unt
   const service = await startService({
     runtime,
     profile,
+    permissionManagement: createPermissionManagement({
+      runtime,
+      profile: resolveProfile({ dataRoot, profile: 'test' }),
+    }),
     buildId: 'review-after-turn',
     subjectId: 'owner',
   });
@@ -1042,56 +963,6 @@ test('actual after-turn report admission and its active Run block scheduling unt
     rmSync(root, { recursive: true, force: true });
   }
 }, 20000);
-
-test('stop drains manual legacy verification before private storage closes and never starts another run', async () => {
-  const f = fixture(),
-    c = fakeClient(f),
-    runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
-  let release!: () => void;
-  try {
-    runner.start();
-    await runner.tick();
-    await runner.runNow('task');
-    const run = f.data.scheduledTaskRuns()[0]!;
-    Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
-    await runner.tick();
-    f.db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.settlementVersion')");
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const getCommand = c.client.getCommand.bind(c.client);
-    c.client.getCommand = async (...args) => {
-      entered();
-      await gate;
-      return getCommand(...args);
-    };
-    const manual = runner.runNow('task').catch((cause: unknown) => cause);
-    await ready;
-    let stopped = false;
-    const stopping = runner.stop().then(() => {
-      stopped = true;
-    });
-    await Bun.sleep(0);
-    expect(stopped).toBe(false);
-    release();
-    expect(await manual).toMatchObject({ message: 'scheduled_runner_stopped' });
-    await stopping;
-    expect(stopped).toBe(true);
-    expect(c.posts).toEqual(['create', 'start']);
-    expect(f.timers.size).toBe(0);
-    const settled = JSON.stringify(f.data.scheduledTaskRuns());
-    await Bun.sleep(0);
-    expect(JSON.stringify(f.data.scheduledTaskRuns())).toBe(settled);
-  } finally {
-    release?.();
-    await runner.stop();
-    f.db.close();
-  }
-});
 
 test('an identical create retry across its due time preserves persisted scheduling bytes and rejects changed identity', async () => {
   const f = fixture(),
@@ -1241,6 +1112,10 @@ test('a queued human turn cannot settle unfinished scheduled Tool work or admit 
   const service = await startService({
     runtime,
     profile,
+    permissionManagement: createPermissionManagement({
+      runtime,
+      profile: resolveProfile({ dataRoot, profile: 'test' }),
+    }),
     buildId: 'scheduled-queued-human',
     subjectId: 'owner',
   });

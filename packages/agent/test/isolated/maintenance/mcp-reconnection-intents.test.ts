@@ -140,7 +140,7 @@ function write(path: string, records: unknown[], padding = 0) {
   return bytes;
 }
 
-test('public v11 create/inspect/restore retains original source/static and previous reconnect bytes and identities across Store replacement', async () => {
+test('public v21 create/inspect/restore retains original source/static and previous reconnect bytes and identities across Store replacement', async () => {
   const f = await fixture();
   try {
     const source = row(f.storeId);
@@ -159,7 +159,7 @@ test('public v11 create/inspect/restore retains original source/static and previ
     const original = [source, staticRow, next];
     const bytes = write(f.path, original);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(11);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.assets.mcpReconnectionIntents).toMatchObject({
       path: 'ui/mcp-reconnection-intents.json',
       present: true,
@@ -419,7 +419,7 @@ test('128 original unknown rows and exact 16MiB accepted; excess, unsafe permiss
     expect(bytes.length).toBe(16 * 1024 * 1024);
     verifyMcpReconnectionIntentsDocument(f.path);
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(11);
+    expect(backup.manifest.version).toBe(21);
     expect(readFileSync(join(backup.directory, 'ui/mcp-reconnection-intents.json'))).toEqual(bytes);
     expect(
       (await inspectProfileBackup(backup)).manifest.assets.mcpReconnectionIntents?.proof,
@@ -446,12 +446,12 @@ test('128 original unknown rows and exact 16MiB accepted; excess, unsafe permiss
   }
 }, 30000);
 
-test('absent reconnect asset keeps old version; old v2-v10 physical whitelist and rehashed invalid v11 restore remain closed', async () => {
+test('absent reconnect asset keeps v21 metadata; old v2-v10 physical whitelist and rehashed invalid v21 restore remain closed', async () => {
   const f = await fixture();
   try {
     const old = await createProfileBackup(f);
-    expect(old.manifest.version).toBe(5);
-    expect(old.manifest.assets.mcpReconnectionIntents).toBeUndefined();
+    expect(old.manifest.version).toBe(21);
+    expect(old.manifest.assets.mcpReconnectionIntents).toMatchObject({ present: false });
     const invalidSource = row(f.storeId);
     invalidSource.bodySha256 = '0'.repeat(64);
     const invalidSourceBytes = write(f.path, [invalidSource]);
@@ -472,14 +472,14 @@ test('absent reconnect asset keeps old version; old v2-v10 physical whitelist an
       if (version < 4) delete disguised.assets.callerIntents;
       if (version < 3) delete disguised.assets.tuiRecovery;
       writeFileSync(ready, JSON.stringify(disguised));
-      expect(parseManifest(disguised).version).toBe(version);
+      expect(() => parseManifest(disguised)).toThrow('backup_invalid_manifest');
       let error: unknown;
       try {
         await inspectProfileBackup(backup);
       } catch (caught) {
         error = caught;
       }
-      expect(error).toMatchObject({ code: 'backup_unexpected_asset' });
+      expect(error).toMatchObject({ code: 'backup_invalid_manifest' });
     }
     for (const mutation of [
       (m: typeof manifest) => {

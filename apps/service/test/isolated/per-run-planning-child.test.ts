@@ -154,7 +154,6 @@ async function fixture(
       },
     },
     agent: {
-      model: 'local:parent',
       tools: {
         mode: 'selected',
         include: [
@@ -800,13 +799,13 @@ test('original parent head/proof drift during custom child task-review refuses d
     await f.submit('next');
     const run = await f.done();
     const next = (await f.store.getCommand('next'))!;
-    const receipt = next.receipt as { businessCommandId?: string; runId: string };
+    const receipt = next.receipt as { runId: string };
     expect(next).toMatchObject({
       status: 'applied',
       request: { content: 'New task: next' },
     });
     expect(run.id).toBe(receipt.runId);
-    expect(run.originCommandId).toBe(receipt.businessCommandId ?? next.id);
+    expect(run.originCommandId).toBe(next.id);
     expect(run.rootWorkCommandId).toBe('next');
     expect(run).toMatchObject({
       status: 'failed',

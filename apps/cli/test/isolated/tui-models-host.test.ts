@@ -85,7 +85,7 @@ for (const mode of ['paired', 'shared'] as const)
               models: { one: {}, two: {} },
             },
           },
-          agent: { model: 'fixture:two' },
+          agent: {},
         }),
         { mode: 0o600 },
       );
@@ -454,7 +454,6 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
     storeId: 'store',
     scope: 'user' as const,
     readSet,
-    defaultModelId: null,
     models: ['one', 'two'].map((id) => ({ id, enabled: true, configured: true, diagnostics: [] })),
     errors: [],
   };
@@ -542,7 +541,7 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
     await controller.lookupModel();
     expect(gets).toBe(1);
     expect(controller.state.modelOutcome?.status).toBe('outcome_unknown');
-    expect(controller.state.models?.defaultModelId).toBeNull();
+    expect(controller.state.models).not.toHaveProperty('defaultModelId');
     await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(1);
     wrong = false;
@@ -552,7 +551,7 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
     await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(2);
     expect(controller.state.modelOutcome?.status).toBe('failed');
-    expect(controller.state.models?.defaultModelId).toBeNull();
+    expect(controller.state.models).not.toHaveProperty('defaultModelId');
     expect(controller.state.error).toBe('model_settings_save_failed');
     await controller.openModels();
     expect(writes).toBe(2);

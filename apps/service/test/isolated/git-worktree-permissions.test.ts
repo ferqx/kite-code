@@ -31,7 +31,6 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
 import { routeId } from '../../src/user-configuration';
 import { assignmentReply, historyReview } from '../fixtures/history-review';
-import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 import { nativeWithDefaultHome } from './worktree-home.fixture';
@@ -134,7 +133,6 @@ async function fixture(
   let store!: Awaited<ReturnType<typeof openSqliteStore>>;
   let runtime!: ReturnType<typeof createRuntime>;
   const reviewObservations: { rootExists: boolean; jobs: number }[] = [];
-  let defaultTarget: string | undefined;
   const steps = new Map<string, number>();
   const seen: string[] = [];
   const calls = (scenario: string): Call[] => {
@@ -154,7 +152,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'create',
-
             new_branch: scenario,
             ...(scenario === 'default-create-workspace'
               ? { filesystem: 'workspace_write' }
@@ -162,20 +159,6 @@ async function fixture(
           },
         },
       ];
-    if (scenario.startsWith('default-remove')) {
-      if (!defaultTarget) throw Error('default_worktree_receipt_missing');
-      return [
-        {
-          name: 'git_worktree',
-          arguments: {
-            action: 'remove',
-
-            path: defaultTarget,
-            ...(scenario.endsWith('-workspace') ? { filesystem: 'workspace_write' } : writeScope),
-          },
-        },
-      ];
-    }
     if (scenario === 'parent-worker-auto' || scenario === 'parent-worker-manual')
       return [
         {
@@ -190,7 +173,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'create',
-
             path: target,
             ...writeScope,
           },
@@ -202,7 +184,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'remove',
-
             path: target,
             ...(scenario === 'workspace-remove' ? { filesystem: 'workspace_write' } : writeScope),
           },
@@ -221,7 +202,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'create',
-
             path:
               scenario === 'overlap-create'
                 ? join(source, 'nested-worktree')
@@ -248,7 +228,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'create',
-
             path: join(root, `${scenario}-target`),
             ...writeScope,
           },
@@ -257,7 +236,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'remove',
-
             path: target,
             ...writeScope,
           },
@@ -270,7 +248,6 @@ async function fixture(
           name: 'git_worktree',
           arguments: {
             action: 'create',
-
             path: target,
             ...writeScope,
           },
@@ -335,42 +312,22 @@ async function fixture(
         const step = steps.get(scenario) ?? 0;
         steps.set(scenario, step + 1);
         if (writable && step < 2) {
-          if (defaultRootCase && step === 1) {
-            const parentSession = `parent-worker-${writable}`;
-            const carrier = (await store.listExecutions(parentSession)).find(
-              (row) => row.definitionId === 'agent/general',
-            );
-            const created = carrier?.childSessionId
-              ? (await store.listExecutions(carrier.childSessionId)).find(
-                  (row) => row.definitionId === 'git.worktree',
-                )
-              : undefined;
-            const details = receipt(created?.result)?.details as Record<string, Json> | undefined;
-            if (
-              receipt(created?.result)?.outcome !== 'succeeded' ||
-              typeof details?.path !== 'string'
-            )
-              throw Error(
-                'default_child_worktree_receipt_missing:' +
-                  JSON.stringify(created?.result ?? null).slice(0, 600),
-              );
-            defaultTarget = details.path;
-          }
           script = [
             {
               name: 'git_worktree',
-              arguments: {
-                action: step === 0 ? 'create' : 'remove',
-                ...(defaultRootCase
-                  ? step === 1
-                    ? { path: defaultTarget }
-                    : {}
-                  : { path: target }),
-                filesystem: 'full_access',
-                ...(step === 0 ? { new_branch: `${scenario}-branch` } : {}),
-              },
+              arguments:
+                step === 0
+                  ? {
+                      action: 'create',
+                      ...(defaultRootCase ? {} : { path: target }),
+                      filesystem: 'full_access',
+                      new_branch: `${scenario}-branch`,
+                    }
+                  : { action: 'exit' },
             },
           ];
+        } else if (scenario.startsWith('default-create') && step === 1) {
+          script = [{ name: 'git_worktree', arguments: { action: 'exit' } }];
         } else if (scenario === 'repeat-create' && step === 1) {
           script = [
             {
@@ -460,11 +417,10 @@ async function fixture(
     store = await openSqliteStore(profile);
     runtime = createRuntime({
       ...host,
-      resolveRunConfiguration: legacyWorktreeModel(async (input) => {
+      async resolveRunConfiguration(input) {
         const binding = await host.resolveRunConfiguration!(input);
         return history?.select(binding) ?? binding;
-      }),
-      resolveChildRunConfiguration: legacyWorktreeModel(host.resolveChildRunConfiguration!),
+      },
       permissions: host.permissions!,
       store: moveBase
         ? new Proxy(store, {
@@ -498,15 +454,6 @@ async function fixture(
       name: 'source',
     });
     async function run(scenario: string, mode: 'accept_edits' | 'auto' | 'full') {
-      if (scenario.startsWith('default-remove')) {
-        const created = (await store.listExecutions(scenario.replace('remove', 'create'))).find(
-          (row) => row.definitionId === 'git.worktree',
-        );
-        const details = receipt(created?.result)?.details as Record<string, Json> | undefined;
-        if (receipt(created?.result)?.outcome !== 'succeeded' || typeof details?.path !== 'string')
-          throw Error('default_worktree_receipt_missing');
-        defaultTarget = details.path;
-      }
       const base = { expectedStoreId, subjectId: 'owner', sessionId: scenario };
       await runtime.createSession({
         ...base,
@@ -559,14 +506,7 @@ async function fixture(
                   expect.objectContaining({ kind: 'scope', ruleId: 'builtin.worktree.action' }),
                 ]),
               });
-            if (defaultRootCase) {
-              expect(existsSync(defaultRoot)).toBe(scenario.startsWith('default-remove'));
-              if (scenario.startsWith('default-remove'))
-                expect(existsSync(defaultTarget!)).toBe(true);
-            } else
-              expect(existsSync(target)).toBe(
-                scenario === 'auto-remove' || scenario === 'external-use',
-              );
+            expect(existsSync(defaultRootCase ? defaultRoot : target)).toBe(false);
             await runtime.answerInteraction({
               expectedStoreId,
               commandId: `answer-${scenario}-${card.id}`,
@@ -661,17 +601,8 @@ async function fixture(
               status: 'planned',
               authorization: { dispatched: false },
             });
-            const removing = (execution.input as { action: string }).action === 'remove';
-            if (!defaultRootCase && scenario === 'auto-create')
-              expect(card.request).toMatchObject({
-                options: expect.arrayContaining([
-                  expect.objectContaining({ kind: 'scope', ruleId: 'builtin.worktree.action' }),
-                ]),
-              });
-            if (defaultRootCase) {
-              expect(existsSync(defaultRoot)).toBe(removing);
-              if (removing) expect(existsSync(defaultTarget!)).toBe(true);
-            } else expect(existsSync(target)).toBe(removing);
+            expect(execution.input).toMatchObject({ action: 'create' });
+            expect(existsSync(defaultRootCase ? defaultRoot : target)).toBe(false);
             await runtime.answerInteraction({
               expectedStoreId,
               commandId: `answer-${card.id}`,
@@ -819,7 +750,7 @@ native(
 );
 
 native(
-  'Auto reviews an explicit worktree creation once and its fixed Shell Jobs never repeat it',
+  'Auto reviews explicit creation once and rejects retired list and remove before dispatch',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -828,14 +759,8 @@ native(
       expect(list.command.status).toBe('applied');
       expect(
         list.executions.find((row) => row.definitionId === 'git.worktree')?.result,
-      ).toMatchObject({ outcome: 'succeeded' });
-      const listJobs = list.executions.filter((row) => row.definitionId === 'shell.command');
-      expect(listJobs).toHaveLength(1);
-      expect(listJobs[0]!.input).toMatchObject({
-        permissions: { filesystem: 'workspace_write', network: 'none' },
-      });
-      expect(listJobs[0]!.authorization?.check).toBeUndefined();
-      expect(listJobs[0]!.authorization?.human).toBeUndefined();
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
+      expect(list.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(0);
       expect(list.approvals).toHaveLength(0);
       expect(f.checks).toHaveLength(0);
       const created = await f.run('auto-create', 'auto');
@@ -848,41 +773,36 @@ native(
       expect(removed.command.status).toBe('applied');
       expect(
         removed.executions.find((row) => row.definitionId === 'git.worktree')?.result,
-      ).toMatchObject({ outcome: 'succeeded', details: { mutation: 'completed' } });
-      expect(existsSync(f.target)).toBe(false);
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
+      expect(removed.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(
+        0,
+      );
+      expect(removed.approvals).toHaveLength(0);
+      expect(existsSync(f.target)).toBe(true);
       expect(f.checks).toHaveLength(1);
-      expect(
-        [...created.executions, ...removed.executions].filter(
-          (row) => row.definitionId === 'shell.command',
-        ),
-      ).toHaveLength(4);
-      for (const operation of [created, removed]) {
-        const tool = operation.executions.find((row) => row.definitionId === 'git.worktree')!;
-        expect(tool.authorization).toMatchObject({
+      expect(created.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(
+        2,
+      );
+      const tool = created.executions.find((row) => row.definitionId === 'git.worktree')!;
+      expect(tool.authorization?.dispatched).toBeTrue();
+      expect(tool.authorization?.check?.decision).toBe('approve_once');
+      expect(tool.authorization?.human).toBeUndefined();
+      for (const job of created.executions.filter((row) => row.definitionId === 'shell.command')) {
+        expect(job.authorization).toMatchObject({
           dispatched: true,
+          policy: {
+            reason: 'parent_review',
+            sourceExecutionId: tool.id,
+            effectiveScope: { filesystem: 'full_access', network: 'none' },
+          },
         });
-        if (operation === created) expect(tool.authorization?.check?.decision).toBe('approve_once');
-        else expect(tool.authorization?.check).toBeUndefined();
-        expect(tool.authorization?.human).toBeUndefined();
-        for (const job of operation.executions.filter(
-          (row) => row.definitionId === 'shell.command',
-        )) {
-          expect(job.authorization).toMatchObject({
-            dispatched: true,
-            policy: {
-              reason: 'parent_review',
-              sourceExecutionId: tool.id,
-              effectiveScope: { filesystem: 'full_access', network: 'none' },
-            },
-          });
-          expect(job.input).toMatchObject({
-            permissions: { filesystem: 'full_access', network: 'none' },
-          });
-          expect(job.authorization?.check).toBeUndefined();
-          expect(job.authorization?.human).toBeUndefined();
-        }
-        expect(operation.approvals).toHaveLength(0);
+        expect(job.input).toMatchObject({
+          permissions: { filesystem: 'full_access', network: 'none' },
+        });
+        expect(job.authorization?.check).toBeUndefined();
+        expect(job.authorization?.human).toBeUndefined();
       }
+      expect(created.approvals).toHaveLength(0);
     } catch (error) {
       bodyError = error;
     } finally {
@@ -938,28 +858,32 @@ native(
       const tools = result.executions.filter((row) => row.definitionId === 'git.worktree');
       const jobs = result.executions.filter((row) => row.definitionId === 'shell.command');
       expect(tools).toHaveLength(2);
-      expect(jobs, JSON.stringify(tools.map((row) => row.result))).toHaveLength(4);
-      for (const tool of tools) {
-        expect(tool.result).toMatchObject({
-          outcome: 'succeeded',
-          details: { mutation: 'completed', cwdChanged: false },
+      expect(jobs, JSON.stringify(tools.map((row) => row.result))).toHaveLength(2);
+      expect(tools[1]!.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { action: 'exit', cwdChanged: true, previousWorktreePath: f.target },
+      });
+      expect(tools[1]!.sessionId).toBe(result.carrier.childSessionId!);
+      const tool = tools[0]!;
+      expect(tool.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { mutation: 'completed', cwdChanged: true },
+      });
+      expect(tool.sessionId).toBe(result.carrier.childSessionId!);
+      expect(tool.authorization?.check?.decision).toBe('approve_once');
+      expect(tool.authorization?.human).toBeUndefined();
+      expect(tools[1]!.authorization?.check).toBeUndefined();
+      expect(tools[1]!.authorization?.human).toBeUndefined();
+      for (const job of jobs.filter((row) => row.parentExecutionId === tool.id)) {
+        expect(job.authorization?.policy).toMatchObject({
+          reason: 'parent_review',
+          sourceExecutionId: tool.id,
+          effectiveScope: { filesystem: 'full_access', network: 'none' },
         });
-        expect(tool.sessionId).toBe(result.carrier.childSessionId!);
-        expect(tool.authorization?.check?.decision).toBe(
-          tool === tools[0] ? 'approve_once' : undefined,
-        );
-        expect(tool.authorization?.human).toBeUndefined();
-        for (const job of jobs.filter((row) => row.parentExecutionId === tool.id)) {
-          expect(job.authorization?.policy).toMatchObject({
-            reason: 'parent_review',
-            sourceExecutionId: tool.id,
-            effectiveScope: { filesystem: 'full_access', network: 'none' },
-          });
-          expect(job.authorization?.check).toBeUndefined();
-          expect(job.authorization?.human).toBeUndefined();
-        }
+        expect(job.authorization?.check).toBeUndefined();
+        expect(job.authorization?.human).toBeUndefined();
       }
-      expect(existsSync(f.target)).toBe(false);
+      expect(existsSync(f.target)).toBe(true);
     } catch (error) {
       bodyError = error;
     } finally {
@@ -1028,7 +952,7 @@ native(
 );
 
 native(
-  'Auto approval retains dirty, registered workspace, overlap and requested write-scope protections',
+  'Auto creation retains overlap and write-scope checks and retired removal never changes a checkout',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -1075,12 +999,9 @@ native(
       const outside = await f.run('workspace-remove', 'auto');
       expect(
         outside.executions.find((row) => row.definitionId === 'git.worktree')?.result,
-      ).toMatchObject({
-        outcome: 'failed',
-        details: { code: 'worktree_permission_denied', mutation: 'not_started' },
-      });
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
       expect(outside.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(
-        1,
+        0,
       );
       expect(f.git('worktree', 'list', '--porcelain')).toBe(registeredBefore);
       expect(readFileSync(tracked)).toEqual(checkedOut);
@@ -1088,10 +1009,10 @@ native(
       const dirty = await f.run('dirty-remove', 'auto');
       expect(
         dirty.executions.find((row) => row.definitionId === 'git.worktree')?.result,
-      ).toMatchObject({
-        outcome: 'failed',
-        details: { code: 'worktree_dirty', mutation: 'not_started' },
-      });
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
+      expect(dirty.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(
+        0,
+      );
       expect(readFileSync(tracked, 'utf8')).toBe('local dirty contents\n');
       writeFileSync(tracked, checkedOut);
       await f.runtime.createWorkspace({
@@ -1103,10 +1024,10 @@ native(
       const registered = await f.run('registered-remove', 'auto');
       expect(
         registered.executions.find((row) => row.definitionId === 'git.worktree')?.result,
-      ).toMatchObject({
-        outcome: 'failed',
-        details: { code: 'worktree_registered_workspace', mutation: 'not_started' },
-      });
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
+      expect(
+        registered.executions.filter((row) => row.definitionId === 'shell.command'),
+      ).toHaveLength(0);
       expect(existsSync(f.target)).toBe(true);
       expect(f.git('rev-parse', 'HEAD')).toBe(head);
       expect(f.checks.map((c) => c.operation)).toEqual([
@@ -1135,33 +1056,28 @@ native(
       const created = await f.run('auto-create', 'accept_edits');
       expect(created.command.status).toBe('applied');
       expect(existsSync(f.target)).toBe(true);
-      const removed = await f.run('auto-remove', 'accept_edits');
-      expect(removed.command.status).toBe('applied');
-      expect(existsSync(f.target)).toBe(false);
       expect(f.checks).toHaveLength(0);
-      for (const operation of [created, removed]) {
-        expect(operation.approvals).toHaveLength(1);
-        const tool = operation.executions.find((row) => row.definitionId === 'git.worktree')!;
-        expect(tool.result).toMatchObject({
-          outcome: 'succeeded',
-          details: { mutation: 'completed', cwdChanged: false },
-        });
-        expect(tool.authorization).toMatchObject({
+      expect(created.approvals).toHaveLength(1);
+      const tool = created.executions.find((row) => row.definitionId === 'git.worktree')!;
+      expect(tool.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { mutation: 'completed', cwdChanged: true },
+      });
+      expect(tool.authorization).toMatchObject({
+        dispatched: true,
+        human: { state: 'answered', decision: 'approve' },
+      });
+      const jobs = created.executions.filter((row) => row.definitionId === 'shell.command');
+      expect(jobs).toHaveLength(2);
+      for (const job of jobs)
+        expect(job.authorization).toMatchObject({
           dispatched: true,
-          human: { state: 'answered', decision: 'approve' },
+          policy: {
+            reason: 'parent_review',
+            sourceExecutionId: tool.id,
+            effectiveScope: { filesystem: 'full_access', network: 'none' },
+          },
         });
-        const jobs = operation.executions.filter((row) => row.definitionId === 'shell.command');
-        expect(jobs).toHaveLength(2);
-        for (const job of jobs)
-          expect(job.authorization).toMatchObject({
-            dispatched: true,
-            policy: {
-              reason: 'parent_review',
-              sourceExecutionId: tool.id,
-              effectiveScope: { filesystem: 'full_access', network: 'none' },
-            },
-          });
-      }
     } catch (error) {
       bodyError = error;
     } finally {
@@ -1190,7 +1106,7 @@ for (const mode of ['accept_edits', 'auto'] as const)
           details: {
             action: 'create',
             mutation: 'completed',
-            cwdChanged: false,
+            cwdChanged: true,
             head: sourceHead,
             branch: 'refs/heads/default-create',
             detached: false,
@@ -1216,47 +1132,39 @@ for (const mode of ['accept_edits', 'auto'] as const)
           sourceCwd: f.source,
         });
         if (mode === 'auto') expect(f.reviewObservations).toHaveLength(0);
-        const removed = await f.run('default-remove', mode);
-        const remove = removed.executions.find((row) => row.definitionId === 'git.worktree')!;
-        expect(remove.input).toMatchObject({ action: 'remove', path });
-        expect(remove.result).toMatchObject({
+        const exit = created.executions.filter((row) => row.definitionId === 'git.worktree')[1]!;
+        expect(exit.input).toEqual({ action: 'exit' });
+        expect(exit.result).toMatchObject({
           outcome: 'succeeded',
-          details: {
-            action: 'remove',
-            path,
-            mutation: 'completed',
-            cwdChanged: false,
-          },
+          details: { action: 'exit', cwdChanged: true, previousWorktreePath: path },
         });
-        expect(existsSync(path)).toBe(false);
+        expect(existsSync(path)).toBe(true);
         expect(f.git('rev-parse', 'refs/heads/default-create')).toBe(sourceHead);
         expect(f.git('symbolic-ref', 'HEAD')).toBe('refs/heads/main');
         expect(f.git('rev-parse', 'HEAD')).toBe(sourceHead);
         expect(readFileSync(join(f.source, 'tracked.txt'), 'utf8')).toBe(sourceContent);
         expect(readFileSync(f.config, 'utf8')).toBe(configBefore);
         expect(f.checks).toHaveLength(0);
-        for (const operation of [created, removed]) {
-          expect(operation.command.status).toBe('applied');
-          expect(operation.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
-          const owner = operation.executions.find((row) => row.definitionId === 'git.worktree')!;
-          const jobs = operation.executions.filter((row) => row.definitionId === 'shell.command');
-          expect(jobs).toHaveLength(2);
-          for (const job of jobs) {
-            expect(job.parentExecutionId).toBe(owner.id);
-            expect(job.status).toBe('succeeded');
-            expect(job.authorization).toMatchObject({
-              dispatched: true,
-              policy: {
-                reason: 'parent_review',
-                sourceExecutionId: owner.id,
-                effectiveScope: { filesystem: 'full_access', network: 'none' },
-              },
-            });
-            expect(job.authorization?.check).toBeUndefined();
-            expect(job.authorization?.human).toBeUndefined();
-          }
-          expect((await f.store.getSession(owner.sessionId))?.workspaceId).toBe('source');
+        expect(created.command.status).toBe('applied');
+        expect(created.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
+        const owner = created.executions.find((row) => row.definitionId === 'git.worktree')!;
+        const jobs = created.executions.filter((row) => row.definitionId === 'shell.command');
+        expect(jobs).toHaveLength(2);
+        for (const job of jobs) {
+          expect(job.parentExecutionId).toBe(owner.id);
+          expect(job.status).toBe('succeeded');
+          expect(job.authorization).toMatchObject({
+            dispatched: true,
+            policy: {
+              reason: 'parent_review',
+              sourceExecutionId: owner.id,
+              effectiveScope: { filesystem: 'full_access', network: 'none' },
+            },
+          });
+          expect(job.authorization?.check).toBeUndefined();
+          expect(job.authorization?.human).toBeUndefined();
         }
+        expect((await f.store.getSession(owner.sessionId))?.workspaceId).toBe('source');
       } catch (error) {
         bodyError = error;
       } finally {
@@ -1268,16 +1176,19 @@ for (const mode of ['accept_edits', 'auto'] as const)
 
 nativeWithDefaultHome(
   import.meta.path,
-  'an existing same-repository checkout needs its first approval and a matching name grants no ownership',
+  'the retired use action cannot take over a checkout and a matching name grants no ownership',
   async () => {
     const f = await fixture(false, true);
     let bodyError: unknown;
     try {
       f.git('worktree', 'add', '--detach', f.target, 'HEAD');
       const result = await f.run('external-use', 'accept_edits');
-      expect(result.approvals).toHaveLength(1);
-      expect(result.executions.find((x) => x.definitionId === 'git.worktree')?.status).toBe(
-        'succeeded',
+      expect(result.approvals).toHaveLength(0);
+      expect(
+        result.executions.find((row) => row.definitionId === 'git.worktree')?.result,
+      ).toMatchObject({ outcome: 'failed', details: { code: 'invalid_tool_arguments' } });
+      expect((await f.runtime.getSessionExecutionRoot({ sessionId: 'external-use' })).epoch).toBe(
+        '0',
       );
       const path = join(f.defaultRoot, 'worktree-' + 'a'.repeat(64));
       f.git('worktree', 'add', '--detach', path, 'HEAD');
@@ -1313,7 +1224,7 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
         const tool = result.executions.find((row) => row.definitionId === 'git.worktree')!;
         expect(tool.result).toMatchObject({
           outcome: 'succeeded',
-          details: { mutation: 'completed', cwdChanged: false },
+          details: { mutation: 'completed', cwdChanged: true },
         });
         const path = (receipt(tool.result)!.details as Record<string, Json>).path as string;
         expect(dirname(path)).toBe(f.defaultRoot);
@@ -1347,22 +1258,12 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
             identity: { ...proof.identity, ino: '0' },
           }),
         ).toBe(false);
-        const removed = await f.run('default-remove-workspace', mode);
-        expect(removed.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
-        const toolResult = removed.executions.find((row) => row.definitionId === 'git.worktree');
-        expect(toolResult?.result).toMatchObject({
+        const exit = result.executions.filter((row) => row.definitionId === 'git.worktree')[1]!;
+        expect(exit.result).toMatchObject({
           outcome: 'succeeded',
-          details: { action: 'remove', path, mutation: 'completed' },
+          details: { action: 'exit', cwdChanged: true, previousWorktreePath: path },
         });
-        expect(existsSync(path)).toBe(false);
-        const removalJobs = removed.executions.filter(
-          (row) => row.definitionId === 'shell.command',
-        );
-        expect(removalJobs).toHaveLength(2);
-        for (const job of removalJobs)
-          expect(job.input).toMatchObject({
-            permissions: { filesystem: 'workspace_write', network: 'none' },
-          });
+        expect(existsSync(path)).toBe(true);
         expect(f.git('rev-parse', 'refs/heads/default-create-workspace')).toBe(sourceHead);
         expect(f.checks).toHaveLength(0);
       } catch (error) {
@@ -1398,42 +1299,45 @@ for (const mode of ['accept_edits', 'auto'] as const)
           .path as string;
         expect(tools[0]!.input).not.toHaveProperty('path');
         expect(dirname(createdPath)).toBe(f.defaultRoot);
-        expect(tools[1]!.input).toMatchObject({ path: createdPath });
-        expect(existsSync(createdPath)).toBe(false);
-        expect(jobs, JSON.stringify(tools.map((row) => row.result))).toHaveLength(4);
-        expect(result.approvals).toHaveLength(mode === 'auto' ? 0 : 2);
+        expect(tools[1]!.input).toEqual({ action: 'exit' });
+        expect(tools[1]!.result).toMatchObject({
+          outcome: 'succeeded',
+          details: { action: 'exit', cwdChanged: true, previousWorktreePath: createdPath },
+        });
+        expect(existsSync(createdPath)).toBe(true);
+        expect(jobs, JSON.stringify(tools.map((row) => row.result))).toHaveLength(2);
+        expect(result.approvals).toHaveLength(mode === 'auto' ? 0 : 1);
         expect(f.checks).toHaveLength(0);
-        for (const tool of tools) {
-          expect(tool.result).toMatchObject({
-            outcome: 'succeeded',
-            details: { mutation: 'completed', cwdChanged: false },
+        const tool = tools[0]!;
+        expect(tool.result).toMatchObject({
+          outcome: 'succeeded',
+          details: { mutation: 'completed', cwdChanged: true },
+        });
+        expect(tool.sessionId).toBe(result.carrier.childSessionId!);
+        if (mode === 'auto') expect(tool.authorization?.check).toBeUndefined();
+        else
+          expect(tool.authorization?.human).toMatchObject({
+            accepted: true,
+            decision: 'approve',
+            optionId: 'once',
           });
-          expect(tool.sessionId).toBe(result.carrier.childSessionId!);
-          if (mode === 'auto') expect(tool.authorization?.check).toBeUndefined();
-          else
-            expect(tool.authorization?.human).toMatchObject({
-              accepted: true,
-              decision: 'approve',
-              optionId: 'once',
-            });
-          const internal = jobs.filter((job) => job.parentExecutionId === tool.id);
-          expect(internal).toHaveLength(2);
-          for (const job of internal) {
-            expect(job.status).toBe('succeeded');
-            expect(job.authorization).toMatchObject({
-              dispatched: true,
-              policy: {
-                reason: 'parent_review',
-                sourceExecutionId: tool.id,
-                effectiveScope: { filesystem: 'full_access', network: 'none' },
-              },
-            });
-            expect(job.authorization?.human).toBeUndefined();
-            expect(job.authorization?.check).toBeUndefined();
-            expect(job.authorization?.policy?.checkExecutionId).toBe(
-              mode === 'auto' ? tool.authorization?.check?.executionId : undefined,
-            );
-          }
+        const internal = jobs.filter((job) => job.parentExecutionId === tool.id);
+        expect(internal).toHaveLength(2);
+        for (const job of internal) {
+          expect(job.status).toBe('succeeded');
+          expect(job.authorization).toMatchObject({
+            dispatched: true,
+            policy: {
+              reason: 'parent_review',
+              sourceExecutionId: tool.id,
+              effectiveScope: { filesystem: 'full_access', network: 'none' },
+            },
+          });
+          expect(job.authorization?.human).toBeUndefined();
+          expect(job.authorization?.check).toBeUndefined();
+          expect(job.authorization?.policy?.checkExecutionId).toBe(
+            mode === 'auto' ? tool.authorization?.check?.executionId : undefined,
+          );
         }
         expect(existsSync(f.target)).toBe(false);
         expect(
@@ -1449,7 +1353,7 @@ for (const mode of ['accept_edits', 'auto'] as const)
   );
 
 native(
-  'real explore child retains list and rejects create/remove even under inherited Full',
+  'real explore child rejects retired list/remove and cannot create under inherited Full',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -1473,9 +1377,13 @@ native(
           .filter((row) => row.definitionId === 'git.worktree')
           .map((row) => row.result);
         expect(results, JSON.stringify({ role, results, seen: f.seen })).toHaveLength(3);
-        expect(results[0]).toMatchObject({ outcome: 'succeeded', details: { action: 'list' } });
-        for (const result of results.slice(1)) expect(result).toMatchObject({ outcome: 'failed' });
-        expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(1);
+        for (const result of [results[0], results[2]])
+          expect(result).toMatchObject({
+            outcome: 'failed',
+            details: { code: 'invalid_tool_arguments' },
+          });
+        expect(results[1]).toMatchObject({ outcome: 'failed' });
+        expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(0);
         expect(existsSync(join(f.root, `child-${role}-target`))).toBe(false);
         expect(existsSync(f.target)).toBe(false);
       }
@@ -1526,7 +1434,7 @@ test('read-only Service child selection binds exact builtin.shell/git.worktree/1
 });
 
 native(
-  'required planning permits exact list but does not dispatch a worktree mutation before plan approval',
+  'required planning rejects retired list and does not dispatch a worktree mutation before approval',
   async () => {
     const f = await fixture(true);
     let bodyError: unknown;
@@ -1534,11 +1442,14 @@ native(
       const result = await f.run('planning', 'full');
       const tools = result.executions.filter((row) => row.definitionId === 'git.worktree');
       expect(tools).toHaveLength(2);
-      expect(tools[0]!.result).toMatchObject({ outcome: 'succeeded' });
+      expect(tools[0]!.result).toMatchObject({
+        outcome: 'failed',
+        details: { code: 'invalid_tool_arguments' },
+      });
       expect(tools[1]!.result).toMatchObject({ outcome: 'failed' });
       expect(JSON.stringify(tools[1]!.result)).toContain('plan_approval_required');
       expect(result.executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(
-        1,
+        0,
       );
       expect(existsSync(f.target)).toBe(false);
       const required = await f.store.getExtensionRecord({
@@ -1599,9 +1510,18 @@ for (const allowed of [true, false]) {
         const tool = result.executions.find((e) => e.definitionId === 'git.worktree');
         expect(tool?.authorization?.dispatched).toBe(allowed);
         expect(existsSync(f.target)).toBe(allowed);
-        if (allowed) await f.run('auto-remove', 'auto');
+        if (allowed) {
+          const removed = await f.run('auto-remove', 'auto');
+          expect(
+            removed.executions.find((e) => e.definitionId === 'git.worktree')?.result,
+          ).toMatchObject({
+            outcome: 'failed',
+            details: { code: 'invalid_tool_arguments' },
+          });
+          expect(removed.executions.some((e) => e.kind === 'job')).toBeFalse();
+        }
         expect(history.inputs).toHaveLength(1);
-        expect(existsSync(f.target)).toBeFalse();
+        expect(existsSync(f.target)).toBe(allowed);
       } catch (error) {
         failure = error;
       } finally {

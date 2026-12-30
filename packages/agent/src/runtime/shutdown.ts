@@ -238,11 +238,6 @@ export async function waitForCommand(
     if ('dispatchFailure' in command) throw new AgentError(command.dispatchFailure.code);
     if (command.status === 'rejected' || command.status === 'needs_review') return command;
     if (
-      command.status === 'applied' &&
-      (command.receipt as { outcome?: string } | null)?.outcome === 'human_input_observed'
-    )
-      return command;
-    if (
       (command.kind === 'input.steer' || command.kind === 'result.include') &&
       command.status === 'applied'
     )
@@ -253,7 +248,7 @@ export async function waitForCommand(
       if (run && !run.isActive) return command;
     }
     const executionId = (command.receipt as { executionId?: string } | null)?.executionId;
-    if (executionId && !['job.report', 'job.report.continue'].includes(command.kind)) {
+    if (executionId && command.kind !== 'job.report') {
       const execution = await this.options.store.getExecution(executionId);
       const pendingAttempt = (command.receipt as { preparingNextAttempt?: boolean } | null)
         ?.preparingNextAttempt;

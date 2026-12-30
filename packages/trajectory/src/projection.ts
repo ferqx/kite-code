@@ -78,7 +78,6 @@ export class TrajectoryProjector {
   private readonly stepIdentities = new Map<string, string>();
   private previous = -1n;
   private unknown = false;
-  private legacy = false;
   constructor(options: TrajectoryProjectionOptions) {
     this.options = structuredClone(options);
     this.at = parseDecimal64(options.atCursor);
@@ -95,7 +94,6 @@ export class TrajectoryProjector {
       this.sourceEventIds.push(event.eventId);
       this.eventIndex.push(event);
       this.unknown ||= event.kind === 'unknown';
-      this.legacy ||= event.identityConfidence === 'legacy_local';
       // Only explicit stored identity links observations. Similar names/times never merge attempts.
       const baseId =
         ['model', 'tool', 'job'].includes(event.kind) && event.executionId
@@ -298,11 +296,8 @@ export class TrajectoryProjector {
       integrity.facts = 'partial';
       if (!integrity.reasons.includes('unknown_event')) integrity.reasons.push('unknown_event');
     }
-    if (this.legacy) {
-      integrity.identityConfidence = 'legacy_local';
-      if (!integrity.reasons.includes('identity_unverified'))
-        integrity.reasons.push('identity_unverified');
-    }
+    if (integrity.identityConfidence !== 'verified_origin')
+      throw Error('trajectory_identity_unsupported');
     const values = [...this.steps.values()];
     return {
       projectorVersion: TRAJECTORY_PROJECTOR_VERSION,

@@ -57,8 +57,6 @@ import {
   shellCommand,
   shellCommandFailureTitle,
   shellResult,
-  shellSnapshot,
-  shellSnapshotLabel,
   shellTitle,
   ToolApproval,
   toolDetailText,
@@ -263,6 +261,7 @@ const ShellOutput = memo(function ShellOutput({
         )}
       </CodeBlockHeader>
       <ScrollArea
+        hidden={!visible.outputText && !visible.originalContent && !visible.metadataPending}
         className="shell-output-scroll"
         orientation="both"
         fade="y"
@@ -643,7 +642,6 @@ export function ToolActivity({
   const shell = !grouped && isShellMessage(message);
   const failureTitle = !grouped ? toolFailureTitle(message) : undefined;
   const shellFailureTitle = shell ? shellCommandFailureTitle(message) : undefined;
-  const managedShell = !grouped ? shellSnapshot(message) : undefined;
   const read =
     !resultAttachments &&
     !grouped &&
@@ -1219,18 +1217,6 @@ export function ToolActivity({
                     <p className="tool-detail-status" role="status">
                       {waitFailure ? message.text : status}
                     </p>
-                  )}
-                  {managedShell && !shell && !executionUnconfirmed(message) && (
-                    <span className="managed-shell-summary" role="status">
-                      {shellSnapshotLabel(managedShell)}
-                      {managedShell.shellId && <code>{managedShell.shellId}</code>}
-                      {managedShell.cursor !== undefined && (
-                        <span>
-                          {uiText('logCursor')}
-                          {managedShell.cursor}
-                        </span>
-                      )}
-                    </span>
                   )}
                   {ask && (
                     <div className="tool-ask-answers">

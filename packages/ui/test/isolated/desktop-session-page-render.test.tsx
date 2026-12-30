@@ -87,7 +87,7 @@ test('a new page presents its first message tree and composer together, includin
       hold?: 'frame',
       waiting = false,
     ) =>
-      act(async () =>
+      act(() =>
         root.render(
           <SessionPage
             workspaces={[]}
@@ -143,7 +143,7 @@ test('a new page presents its first message tree and composer together, includin
     });
     try {
       observer.observe(host, { subtree: true, childList: true, attributes: true });
-      await show('a');
+      show('a');
       expect(pending()).toBe(false);
       const composer = host.querySelector('.composer');
       if (retained)
@@ -152,23 +152,23 @@ test('a new page presents its first message tree and composer together, includin
         });
       if (retained) {
         for (const target of ['b', 'a', 'b', 'a']) {
-          await show(target, true, false, false, false, undefined, true);
+          show(target, true, false, false, false, undefined, true);
           expect(pending()).toBe(false);
           expect(host.textContent).toContain('Body a');
           expect(host.querySelector('.composer') === composer).toBe(true);
           expect(composer?.closest('[inert]') != null).toBe(true);
         }
-        await show('a');
+        show('a');
         expect(composer?.closest('[inert]')).toBeNull();
       }
-      await show('a', false, false, true);
-      await show('b', true, false, false, true);
+      show('a', false, false, true);
+      show('b', true, false, false, true);
       expect(pending()).toBe(true);
       expect(host.querySelector('.history-panel')?.hasAttribute('inert')).toBe(true);
       expect(host.querySelector('.conversation-footer')?.hasAttribute('inert')).toBe(true);
-      await show('b', false, true);
+      show('b', false, true);
       expect(pending()).toBe(true);
-      await show('b');
+      show('b');
       expect(pending()).toBe(false);
       expect(host.querySelector('.conversation-footer')?.hasAttribute('inert')).toBe(false);
       expect(host.textContent).toContain('Body b');
@@ -176,44 +176,44 @@ test('a new page presents its first message tree and composer together, includin
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 20));
         });
-      await show('b', false, false, true);
-      await show('a', true, false, false, retained);
+      show('b', false, false, true);
+      show('a', true, false, false, retained);
       expect(pending()).toBe(!retained);
       if (retained) {
-        await show('a', true, false, false, true, undefined, true);
-        await show('b', true, false, false, false, undefined, true);
+        show('a', true, false, false, true, undefined, true);
+        show('b', true, false, false, false, undefined, true);
         expect(pending()).toBe(false);
         expect(host.querySelector('.history-panel')?.textContent).toContain('Body a');
         expect(host.querySelector('.composer')?.closest('[inert]') != null).toBe(true);
       }
-      await show('a', false, true, false, retained);
+      show('a', false, true, false, retained);
       expect(pending()).toBe(!retained);
-      await show('a');
+      show('a');
       expect(pending()).toBe(false);
       expect(host.textContent).toContain('Body a');
       const currentComposer = host.querySelector('.composer');
       expect(currentComposer !== null).toBe(true);
-      await show('a', true);
+      show('a', true);
       expect(pending()).toBe(false);
       expect(host.querySelector('.composer') === currentComposer).toBe(true);
       expect(composer !== null).toBe(true);
 
-      await show('reply-ready', false, false, false, false, 'frame');
+      show('reply-ready', false, false, false, false, 'frame');
       expect(pending()).toBe(true);
       expect(host.textContent).toContain('Body reply-ready');
-      await show('reply-ready');
+      show('reply-ready');
       expect(pending()).toBe(false);
-      await show('reply-ready', false, false, false, false, 'frame');
+      show('reply-ready', false, false, false, false, 'frame');
       expect(pending()).toBe(false);
 
-      await show('reply-slow', false, false, false, false, 'frame');
+      show('reply-slow', false, false, false, false, 'frame');
       expect(pending()).toBe(true);
       await act(async () => {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       });
       expect(pending()).toBe(false);
 
-      await show('reply-warm', false, false, false, true, 'frame');
+      show('reply-warm', false, false, false, true, 'frame');
       expect(pending()).toBe(false);
       expect(frames.every((frame) => frame.history === frame.footer)).toBe(true);
     } finally {

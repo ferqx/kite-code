@@ -97,13 +97,66 @@ test('invalid profile manifests remain incompatible without changing the databas
   const value = await current();
   const database = bytes(value.databasePath);
   const manifest = join(value.profilePath, 'profile.json');
-  for (const contents of ['{', 'null', '[]', '{}', '{"formatMajor":2}', ' '.repeat(1025)]) {
+  const unknownField = JSON.stringify({
+    ...JSON.parse(readFileSync(manifest, 'utf8')),
+    extra: true,
+  });
+  for (const contents of [
+    '{',
+    'null',
+    '[]',
+    '{}',
+    '{"formatMajor":2}',
+    unknownField,
+    ' '.repeat(1025),
+  ]) {
     writeFileSync(manifest, contents);
     await rejected(value.options, 'store_incompatible');
     expect(bytes(value.databasePath)).toBe(database);
     expect(readFileSync(manifest, 'utf8')).toBe(contents);
   }
 });
+
+for (const kind of [
+  'human.input',
+  'human.input.decision',
+  'job.report.qualification',
+  'job.report.continue',
+]) {
+  test(`an unsupported ${kind} record refuses open and preserves the original profile`, async () => {
+    const value = await current();
+    const store = await openSqliteStore(value.options);
+    await store.createWorkspace({
+      expectedStoreId: value.storeId,
+      id: 'w',
+      rootUri: 'file:///fixture',
+      name: 'fixture',
+    });
+    await store.createSession({
+      expectedStoreId: value.storeId,
+      commandId: 'create',
+      subjectId: 'owner',
+      sessionId: 's',
+      workspaceId: 'w',
+      title: 'fixture',
+    });
+    await store.close();
+    const db = new Database(value.databasePath);
+    db.query("UPDATE command SET kind=? WHERE id='create'").run(kind);
+    db.close(true);
+    const database = bytes(value.databasePath);
+    const header = bytes(join(value.profilePath, 'profile.json'));
+    await rejected(value.options, 'store_incompatible');
+    for (const mode of ['readonly', 'readwrite'] as const) {
+      const result = await openSqliteStore({ ...value.options, mode }).catch(
+        (error: unknown) => error,
+      );
+      expect(result).toMatchObject({ code: 'store_incompatible' });
+    }
+    expect(bytes(value.databasePath)).toBe(database);
+    expect(bytes(join(value.profilePath, 'profile.json'))).toBe(header);
+  });
+}
 
 test('a forged current profile fingerprint cannot admit a same-major legacy database schema', async () => {
   const value = await current();

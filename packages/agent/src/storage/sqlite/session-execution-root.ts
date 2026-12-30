@@ -245,7 +245,7 @@ export function listSessionExecutionRoots(
     : db.db.prepare<{ id: string }, []>(`SELECT id FROM session`).iterate();
   for (const row of sessions)
     if (include(getSessionExecutionRoot(db, { sessionId: row.id }))) return result;
-  if (db.hasStartupWorktrees) {
+  {
     const reservations = db.rows(
       `SELECT a.session_id, a.workspace_id, a.target_uri, a.target_identity_json
        FROM startup_worktree a WHERE a.origin_store_id=? AND a.target_identity_json IS NOT NULL
@@ -316,13 +316,11 @@ export function assertNoExecutionRootRemoval(db: SqliteOperations, rootUri: stri
       AND json_extract(intent_json,'$.action')='remove'`,
     db.metadata().storeId,
   );
-  if (db.hasStartupWorktrees) {
-    for (const row of db.rows(
-      "SELECT target_uri FROM startup_worktree WHERE state='cleaning' AND origin_store_id=? AND target_uri IS NOT NULL",
-      db.metadata().storeId,
-    ))
-      pending.push({ target: fileURLToPath(String(row.target_uri)), startup: 1 });
-  }
+  for (const row of db.rows(
+    "SELECT target_uri FROM startup_worktree WHERE state='cleaning' AND origin_store_id=? AND target_uri IS NOT NULL",
+    db.metadata().storeId,
+  ))
+    pending.push({ target: fileURLToPath(String(row.target_uri)), startup: 1 });
   if (!pending.length) return;
   const selected = physical(fileURLToPath(rootUri));
   for (const { target, startup } of pending) {

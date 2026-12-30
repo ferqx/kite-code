@@ -513,8 +513,6 @@ const commandAdmissions = new Set<keyof Store>([
   'queueAgentMessage',
   'reconcileSession',
   'recoverSession',
-  'registerHumanCommand',
-  'registerHumanInput',
   'renameSession',
   'reorderPendingInputs',
   'selectContext',
@@ -1067,13 +1065,8 @@ async function connectSqliteStore(
     args: unknown[],
     beforeCancellationWrite?: () => Promise<void>,
   ): Promise<unknown> => {
-    const input = args[0] as { commandId?: string; decisionId?: string } | undefined;
-    const commandId =
-      method === 'decideHumanInput'
-        ? input?.decisionId
-        : commandAdmissions.has(method as keyof Store)
-          ? input?.commandId
-          : undefined;
+    const input = args[0] as { commandId?: string } | undefined;
+    const commandId = commandAdmissions.has(method as keyof Store) ? input?.commandId : undefined;
     if (typeof commandId !== 'string' || options.mode === 'readonly')
       return requestWorker(method, args);
 

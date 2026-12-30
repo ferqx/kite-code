@@ -19,7 +19,6 @@ import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createClient } from '@kite-ai/client';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
@@ -47,7 +46,6 @@ async function fixture(
   injectedToolDecision?: PermissionDecision,
   scenario?: 'readonly-auto-reject',
   options: {
-    customTaskReview?: true;
     forceConfirmation?: true;
     reviewDecision?: 'approve_once' | 'ask_user';
     ordinarySearch?: true;
@@ -205,28 +203,6 @@ async function fixture(
             searchQueries.push(JSON.parse(String(init?.body)).query);
             return Response.json({ results: [] });
           }) as typeof fetch,
-        }
-      : {}),
-    // These scenarios intentionally exercise the retained host policy contract.
-    ...(options.customTaskReview
-      ? {
-          authorizationCheck: {
-            id: 'fixture.custom-task-review',
-            version: '1',
-            modelId: 'local',
-            model: createSdkModelAdapter({
-              models: new Map([
-                [
-                  'local',
-                  createCompatibleModelBinding({
-                    name: 'compatible',
-                    baseURL: `http://127.0.0.1:${provider.port}/v1`,
-                    modelId: 'local',
-                  }),
-                ],
-              ]),
-            }),
-          },
         }
       : {}),
     ...(mode === null
@@ -422,9 +398,7 @@ async function fixture(
 }
 
 test('host policy keeps a rejected project placeholder write undispatched while the real SDK continues read-only to its answer', async () => {
-  const f = await fixture('auto', true, false, undefined, undefined, 'readonly-auto-reject', {
-    customTaskReview: true,
-  });
+  const f = await fixture('auto', true, false, undefined, undefined, 'readonly-auto-reject');
   try {
     await f.run('work', '了解下这个项目');
     const command = await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
@@ -639,7 +613,7 @@ test('host policy and trusted injected policies follow a live root mode change i
       undefined,
       undefined,
       undefined,
-      { customTaskReview: true, forceConfirmation: true },
+      { forceConfirmation: true },
     );
     try {
       if (injected === 'default') await setManaged(f, 'auto');
@@ -668,7 +642,6 @@ test('host policy and trusted injected policies follow a live root mode change i
 test('host policy Run keeps actual selected definitions across JSONC disable, while current programmatic policy narrowing blocks its old card', async () => {
   for (const revoke of [false, true]) {
     const f = await fixture('auto', true, false, undefined, undefined, undefined, {
-      customTaskReview: true,
       forceConfirmation: true,
     });
     try {
@@ -700,7 +673,7 @@ test('host policy Run keeps actual selected definitions across JSONC disable, wh
       });
       await f.run('new-work', 'New task: explicit file task');
       const command = await f.runtime.waitForCommand('new-work', { timeoutMs: 5000 });
-      const receipt = command.receipt as { businessCommandId?: string; runId: string };
+      const receipt = command.receipt as { runId: string };
       expect(command.status).toBe('applied');
       const request = f.requests.at(-1)!;
       const tools = request.tools as { type: string; function: { name: string } }[];
@@ -709,14 +682,14 @@ test('host policy Run keeps actual selected definitions across JSONC disable, wh
       const view = await f.client.getView('s'),
         newRun = (await f.store.getRun(receipt.runId))!;
       expect(newRun).toMatchObject({
-        originCommandId: receipt.businessCommandId ?? command.id,
+        originCommandId: command.id,
         rootWorkCommandId: command.id,
       });
       const model = (await f.store.listExecutions('s')).find(
         (execution) => execution.kind === 'model' && execution.runId === newRun.id,
       );
       expect(model).toMatchObject({
-        originCommandId: receipt.businessCommandId ?? command.id,
+        originCommandId: command.id,
         rootWorkCommandId: command.id,
       });
       expect(newRun.status).toBe('completed');
@@ -957,7 +930,6 @@ test('default Runtime freshly reads durable Accept Edits and actual trusted scop
 
 test('durable trust revocation invalidates host policy Auto host-required card while injected hosts retain user mode control', async () => {
   const f = await fixture(null, true, false, undefined, undefined, undefined, {
-    customTaskReview: true,
     forceConfirmation: true,
   });
   try {

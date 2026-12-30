@@ -145,7 +145,7 @@ export function trajectoryTypeBadge(row: WorkbenchRow): { label: string; tone: s
     tone: 'neutral',
   };
 }
-const tabLabels: Record<Exclude<TrajectoryDetailTab, 'raw'>, string> = {
+const tabLabels: Record<TrajectoryDetailTab, string> = {
   get overview() {
     return displayText('content', 'overview');
   },
@@ -169,9 +169,6 @@ const tabLabels: Record<Exclude<TrajectoryDetailTab, 'raw'>, string> = {
   },
   get thinking() {
     return displayText('content', 'reasoning');
-  },
-  get request_info() {
-    return displayText('content', 'requestInfo');
   },
 };
 function readableDuration(milliseconds: number): string {
@@ -920,9 +917,7 @@ function PublicMaterial({
           </Accordion>
         ) : content.length > 0 ? (
           <p>{localize('savedTextContainsOnlyWhitespace')}</p>
-        ) : ['attachments', 'images', 'files'].some(
-            (key) => Array.isArray(data?.[key]) && (data[key] as unknown[]).length > 0,
-          ) ? null : (
+        ) : Array.isArray(data?.attachments) && data.attachments.length > 0 ? null : (
           <p>{localize('savedMessageIsEmpty')}</p>
         )
       ) : content !== undefined ? (
@@ -1720,13 +1715,11 @@ export function TrajectoryDetails({
                   )}
                   {targets.length === 0 && (
                     <p role="status">
-                      {node.step?.identityConfidence === 'legacy_local'
-                        ? localize('noReadableLegacyMaterial')
-                        : value === 'parameters'
-                          ? localize('requestJSONNotArchived')
-                          : value === 'result'
-                            ? localize('toolResultNotSavedHere')
-                            : localize('noPublicMaterialSaved')}
+                      {value === 'parameters'
+                        ? localize('requestJSONNotArchived')
+                        : value === 'result'
+                          ? localize('toolResultNotSavedHere')
+                          : localize('noPublicMaterialSaved')}
                     </p>
                   )}
                   {targets.map(({ event, reference }) => {

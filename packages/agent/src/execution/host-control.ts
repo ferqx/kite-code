@@ -101,7 +101,23 @@ function freezeInput(input: Json): void {
  * reserved control capacity. This grants neither a page nor dispatch authority. */
 export function isBrowserRevocation(definition: ActionDefinition, input: Json): boolean {
   const kind = Object.isFrozen(definition) ? registrations.get(definition) : undefined;
-  if (!kind || !input || typeof input !== 'object' || Array.isArray(input)) return false;
+  return !!kind && validRevocationInput(kind, input);
+}
+
+export function matchesRevocationTarget(actionId: string, input: Json) {
+  const kind =
+    actionId === 'browser.respond_human'
+      ? 'human-stop'
+      : actionId === 'browser.handoff'
+        ? 'handoff'
+        : actionId === 'browser.close'
+          ? 'close'
+          : undefined;
+  return !!kind && validRevocationInput(kind, input);
+}
+
+function validRevocationInput(kind: Revocation, input: Json) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
   const keys =
     kind === 'human-stop'
       ? ['browserId', 'generation', 'requestId', 'expectedRevision', 'choice']

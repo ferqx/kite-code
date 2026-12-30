@@ -333,7 +333,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
       expect(originalBody).toEndWith(oldText);
 
       const legacy = { ...saved, path: binding.path };
-      expect(store.recoverSkills([legacy])[0]?.pluginSnapshotPath).toBeUndefined();
+      expect(() => store.recoverSkills([legacy])).toThrow('plugin_skill_snapshot_unavailable');
       expect(inheritEnabledPluginSkills(store.skills('w'), [saved])).toEqual([binding]);
       store.update(
         {

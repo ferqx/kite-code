@@ -165,6 +165,7 @@ def snapshot(key):
    b+=os.read(m,65536)
  raise RuntimeError('sample deadline')
 try:
+ wait(b'Choose an existing model or configure a provider');wait(b'fixed');os.write(m,b'\\r')
  wait(b'New Run');os.write(m,b'Owned soak terminal input');wait(b'Owned soak terminal input');os.write(m,b'\\r');wait(b'OWNED_SOAK_PTY_COMPLETE')
  for sequence in range(${cycles}):
   before=snapshot(str(sequence)+'-before');start=time.monotonic();b=b'';os.write(m,b'/rewind');wait(b'/rewind');b=b'';os.write(m,b'\\r');wait(b'Files recovery');wait(b'Reading state: ready');wait(b'Esc Close');b=b'';os.write(m,b'\\x1b');wait(b'New Run');after=snapshot(str(sequence)+'-after')

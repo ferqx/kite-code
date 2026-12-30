@@ -162,7 +162,7 @@ export function registerWorktreeTests() {
       if (input.method === 'input.models.read' && result && 'models' in result)
         return {
           ...result,
-          defaultModelId: 'other-default',
+
           models: [
             ...result.models,
             { ...result.models[0]!, id: 'other-default', model: 'Different Default' },
@@ -228,7 +228,7 @@ export function registerWorktreeTests() {
         'kind' in result &&
         result.kind === 'settings.models'
       )
-        return { ...result, defaultModelId: 'global-default', models };
+        return { ...result, models };
       if (input.method === 'submit')
         return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
       return result;

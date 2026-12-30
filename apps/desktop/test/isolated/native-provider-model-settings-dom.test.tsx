@@ -63,9 +63,7 @@ test('one settings surface assigns same-name same-endpoint connections by exact 
     expect(f.calls.filter((input) => input.method === 'settings.providers.read')).toHaveLength(1);
     expect(
       f.calls.some((input) =>
-        ['settings.providers.save', 'settings.models.default', 'settings.models.enabled'].includes(
-          input.method,
-        ),
+        ['settings.providers.save', 'settings.models.enabled'].includes(input.method),
       ),
     ).toBe(false);
   } finally {
@@ -317,7 +315,7 @@ test('an existing connection removes a model row through one exact upsert withou
   const connection = providers.providers[0]!.connections[0]!;
   connection.modelNames = ['alpha', 'beta'];
   connection.modelIds = ['a', 'b'];
-  connection.defaultModelIds = ['a'];
+
   providers.providers[0]!.connections = [connection];
   models.models = [
     {
@@ -404,7 +402,7 @@ test('a rejected model removal keeps the row and shows an actionable message', a
   const connection = providers.providers[0]!.connections[0]!;
   connection.modelNames = ['alpha', 'beta'];
   connection.modelIds = ['a', 'b'];
-  connection.defaultModelIds = ['a'];
+
   providers.providers[0]!.connections = [connection];
   models.models = [
     {
@@ -435,7 +433,7 @@ test('a rejected model removal keeps the row and shows an actionable message', a
         observationId: input.observationId,
         phase: 'failed',
         operation: input.operation,
-        error: 'provider_default_model_in_use',
+        error: 'provider_scheduled_model_in_use',
       };
     return null;
   });
@@ -448,7 +446,7 @@ test('a rejected model removal keeps the row and shows an actionable message', a
     expect(f.toggle('a')).toBeNull();
     expect(f.toggle('b')).not.toBeNull();
     expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
-      '该模型是当前默认模型，请先切换默认模型后再删除。',
+      '定时任务',
     );
     await f.click('取消');
     expect(f.toggle('a')).not.toBeNull();
@@ -702,12 +700,7 @@ test('the provider table edits an exact disabled route, coalesces checked levels
     await windowOption(f, '256K');
     expect(saves().at(-1)).toMatchObject({ modelId: 'b', contextWindowTokens: null });
     expect(page.isConnected).toBe(true);
-    expect(
-      f.calls.some(
-        (input) =>
-          input.method === 'settings.models.default' || input.method === 'settings.models.enabled',
-      ),
-    ).toBe(false);
+    expect(f.calls.some((input) => input.method === 'settings.models.enabled')).toBe(false);
   } finally {
     held.resolve();
     await f.close();
@@ -1715,11 +1708,7 @@ for (const terminal of ['applied', 'failed'] as const) {
       ]);
       expect(
         f.calls.some((call) =>
-          [
-            'settings.providers.save',
-            'settings.models.enabled',
-            'settings.models.default',
-          ].includes(call.method),
+          ['settings.providers.save', 'settings.models.enabled'].includes(call.method),
         ),
       ).toBe(false);
       expect(clock.pending).toBe(0);
@@ -1896,9 +1885,7 @@ test('a terminal Provider watcher survives a lost reply from the active automati
     expect(f.calls.filter((call) => call.method === 'settings.providers.lookup')).toHaveLength(1);
     expect(
       f.calls.some((call) =>
-        ['settings.providers.save', 'settings.models.enabled', 'settings.models.default'].includes(
-          call.method,
-        ),
+        ['settings.providers.save', 'settings.models.enabled'].includes(call.method),
       ),
     ).toBe(false);
     expect(clock.pending).toBe(0);

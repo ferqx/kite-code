@@ -23,11 +23,11 @@ const request = {
   tools: [],
 };
 
-test('output binding uses the applied preset, preserves legacy isolation and rejects malformed evidence', () => {
+test('output binding uses the applied preset, rejects missing bindings and rejects malformed evidence', () => {
   const legacy = { modelId, snapshot };
   const applied = { ...snapshot, modelBindingDigest: 'b'.repeat(64) };
   const changed = { ...applied, contextTokenModelBindingDigest: 'c'.repeat(64) };
-  expect(continuationBinding(legacy, modelId)).toBeDefined();
+  expect(continuationBinding(legacy, modelId)).toBeUndefined();
   expect(continuationBinding(legacy, modelId)).not.toEqual(
     continuationBinding({ modelId, snapshot: applied }, modelId),
   );

@@ -65,7 +65,7 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        agent: { model: 'local:fixed', tools: { mode: 'none' } },
+        agent: { tools: { mode: 'none' } },
         providers: {
           local: {
             type: 'openai-compatible',
@@ -213,6 +213,31 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
         commandId: 'create',
         title: 'Compression',
       });
+      await client.createSession({
+        expectedStoreId,
+        sessionId: 'empty',
+        workspaceId: 'w',
+        commandId: 'create-empty',
+        title: 'No model selection',
+      });
+      const empty = await client.getContext('empty', { storeId: expectedStoreId });
+      await client.resetCompressionContext('empty', {
+        expectedStoreId,
+        commandId: 'reset-empty',
+        expectedContextSelectionId: empty.selection.id,
+        expectedCompressionId: null,
+      });
+      const emptyReset = await runtime.waitForCommand('reset-empty', { timeoutMs: 5000 });
+      expect(emptyReset.status).toBe('applied');
+      const view = await client.getView('empty');
+      expect(view.runs).toHaveLength(1);
+      expect(view.runs[0]).toMatchObject({
+        originCommandId: emptyReset.id,
+        status: 'completed',
+        compressionReset: true,
+      });
+      expect(view.executions).toEqual([]);
+      expect(requests).toEqual([]);
       await client.startRun('s', {
         expectedStoreId,
         commandId: 'work',

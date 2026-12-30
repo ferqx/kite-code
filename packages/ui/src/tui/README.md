@@ -32,13 +32,15 @@ Host 从同 Scope 的公开 SessionView 取得原 owner，并提供当前已认�
 
 模型重试提示只消费同 Store／Session／Run／root work 的实际失败前驱与 `modelRetry` 元数据；`maxAttempts=null` 表示无本地次数上限，只显示实际 attempt，历史有限上界仍显示分母。没有消息正文的真实模型失败仍显示。活动思考的尾段在完整回答之前收束一次，原 Static 历史不因进度、输入或菜单刷新重复输出。已批准计划进度保留实际标题及步骤，真实 Files 效果和 Core CAS 收据才能完成步骤。
 
+[历史展示](TuiHistory.tsx)和桌面端共用[尝试关系判定](../model-retry.ts)。后继有正文且前驱关系连续时，历史跳过被替代的中断前缀。已写入终端的静态行不回写。未取得明确的前驱关系时保留片段。
+
 探索阶段仅在真实工具归属与 Thought 或连续工具调用模型均成立时消费过程旁白；独立问题、写操作和无 Thought 的单次读取保留原模型文字在交互／工具之前的顺序，未知或混合归属不能隐藏正文。待审批卡的命令与私人草稿使用原卡／revision 的独立 ComposerBuffer；打开 MCP、清理显示及刷新不回答、取消或重绑原审批。诊断模式只优先展示原结果已有的 Execution 身份及 toolsMetadata，完整字段不删减，普通结果展示不变。
 
 真实子任务属于某个 Model 不构成隐藏该 Model 正文的条件；思考在前、任务旁白和完整回复按原来源顺序保留。已由准确 carrier 展示的 Tool 协议结果仍独立去重，原完整输出读取不变。纯展示滚动夹具沿当前公开 work／parent／runless carrier 事实及实际 Delegating 活动测试，不能从这些画面推定 Runtime 执行或完整资源资格。
 
 无 Thinking 的单次只读调用保留原统计，阶段收束后补充普通工具卡结果；活动时保留原 StepRow，已有失败／取消卡不重复。卡片 node 与来源 version 使用同一个执行投影，不能只用 phase 摘要代替完整结果与引用版本。合法的 runless Shell carrier 只经唯一、准确的父 Tool 归到原 Run；同一调用来源用于消息顺序和结果去重，保留 Bash 后探索顺序，取消前驱的历史不会浮到后继输入之后。foreign 或多个 carrier 不推定归属，完整 Job 输出读取入口不变。MCP 原名称经同一 Scope／catalogue／definition／name hash 校验后同时提供运行预览和终态详情；已确认工具失败与传输后的未知效果分别保留，未知不自动续跑。
 
-已核实的完整附件与历史共用单一 Static 输出队列，关闭审批卡仍继续输出后续回复。 Static 宽度固定为当前终端列数，避免工具长单行把历史缓冲区撑宽，造成大正文输出延迟；后续正文按当前列数完整换行。调整列宽或配色时，已经写入的内容由终端保留，不重建 Static。偏好面板和活动尾段共用当前终端的有界行数。Host 测量标题和提示的实际行高，为主对话及 Plan／Question 保留小于终端总高度的动态区域，避免 Windows Ink 在满屏时逐帧清屏并重放全部 Static。Plan 只压缩重复留白，选项及完整说明保持；独立长管理面板和首次配置继续使用原展开边界。真实 producer 完成后，有界预览可按来源顺序封存；显式全文读取继续独立核 EOF、字节和原引用，后来完整正文变化沿原版本重建。Ctrl+L 不触发任何刷新或查询；当前会话未知回执沿原自动退避只读核对；恢复目录中的每个原申请按准确 Session 分别查回，不查询其他会话或正在提交的申请，也不重发任何申请。显式 `/clear` 清理当前显示。普通审批从原冻结 `options` 中默认选中 `kind:once`；上下切换到后续范围后，完整原 label/details 在有界阅读窗口中显示，长内容用 PgUp／PgDn 读取，选择行和私人草稿输入保持可见；切换选项回到该原展示顶部，Enter 提交该原 optionId。审批期间已显示的历史材料封入既有 Static 输出，详情展开不挤压或重播原卡。未知/旧格式选项不补造为批准，deny 不携带 optionId。
+[历史](TuiHistory.tsx)的页头保留打开会话时的模型信息，实时模型变化由底部状态显示。已核实的完整附件与历史共用单一 Static 输出队列，关闭审批卡仍继续输出后续回复。 Static 宽度固定为当前终端列数，避免工具长单行把历史缓冲区撑宽，造成大正文输出延迟；后续正文按当前列数完整换行。调整列宽或配色时，已经写入的内容由终端保留，不重建 Static。偏好面板和活动尾段共用当前终端的有界行数。Host 测量标题和提示的实际行高，为主对话及 Plan／Question 保留小于终端总高度的动态区域，避免 Windows Ink 在满屏时逐帧清屏并重放全部 Static。Plan 只压缩重复留白，选项及完整说明保持；独立长管理面板和首次配置继续使用原展开边界。真实 producer 完成后，有界预览可按来源顺序封存；显式全文读取继续独立核 EOF、字节和原引用，后来完整正文变化沿原版本重建。Ctrl+L 不触发任何刷新或查询；当前会话未知回执沿原自动退避只读核对；恢复目录中的每个原申请按准确 Session 分别查回，不查询其他会话或正在提交的申请，也不重发任何申请。显式 `/clear` 清理当前显示。普通审批从原冻结 `options` 中默认选中 `kind:once`；上下切换到后续范围后，完整原 label/details 在有界阅读窗口中显示，长内容用 PgUp／PgDn 读取，选择行和私人草稿输入保持可见；切换选项回到该原展示顶部，Enter 提交该原 optionId。审批期间已显示的历史材料封入既有 Static 输出，详情展开不挤压或重播原卡。未知/旧格式选项不补造为批准，deny 不携带 optionId。
 
 活动 Markdown 复用原增量解析缓存，由 [live-markdown](live-markdown.ts) 按原行偏移分出稳定段落和仍变化的尾段；稳定段落进入同一 Static 队列，完整来源变化才重建。增长中的长纯文本尾段先完整解析，再由 [plain-text-wrap](ink/plain-text-wrap.ts) 按真实列宽换行，最后仅向有限动态区域提供可见末行，避免 Ink 每帧遍历整段巨型文本后再裁剪。换行结果按原内容与列宽复用，计时、输入及仅行数变化不重算；原文、来源版本和完整读取缓存保持，稳定段及完成正文进入 Static 时不裁剪。小段、富样式、代码和表格保持原渲染，本项不宣称优化其所有大输入。已输出材料不因动态尾段暂时缩短而回放，reason-first 缓冲和真实工具归属仍决定正文顺序。Question 的完整材料保留原换行，输入窗口按实际内容列宽计算光标；只有 Question 明确使用完整宽度，其他 Overlay 的默认内边距保持。
 
@@ -48,7 +50,7 @@ Host 从同 Scope 的公开 SessionView 取得原 owner，并提供当前已认�
 
 [index](index.tsx)负责完整主屏消费。普通界面把完成内容一次写入终端原生历史，第一项仍变化的内容及其后续行留在动态区；会话、界面语言和已核实的原内容更正可替换展示代次，纯布局和配色变化保留已写入的滚屏。长问题的完整材料进入原生历史，底部保留有限选择和输入窗口；编辑和观察状态变化不重发材料。主 composer 使用原双横线、❯、ghost 补全、命令说明／别名和 40 行光标窗口。Tab／右键优先补到共同前缀，只补全不提交；Enter 按当前准确候选补全并提交一次，文件目录仍在读取时不提交。历史保留本范围最近 500 条，候选上下在边界停留，折叠粘贴 Esc 清输入；候选包括实际合格 Workflow 和当前完整 MCP prompt 目录。
 
-空闲会话 `run.start` 在同 Store／Workspace／Session 用原 Command ID 展示动态用户回显。回显保留独立草稿版本，原持久用户记录按 Command 或公开人类输入身份接管；相同文字的独立输入保持各自归属。提交反馈随原 Run 接管，未知结果附在原输入上，仅核原请求。已保存的完整正文优先于活动前缀，正文读取失败按原消息版本保留。普通静态标题展示所选模型，实际运行模型随动态底栏更新。普通主屏省略内部命名任务及其无 Run 的模型执行，保留执行详情及会话名称事实。见[普通入口真 PTY 回归](../../../../apps/cli/test/isolated/tui-ink-host.test.ts)。
+空闲会话 `run.start` 在同 Store／Workspace／Session 用原 Command ID 展示动态用户回显。回显保留独立草稿版本，原持久用户记录按原 Command 身份接管；相同文字的独立输入保持各自归属。提交反馈随原 Run 接管，未知结果附在原输入上，仅核原请求。已保存的完整正文优先于活动前缀，正文读取失败按原消息版本保留。普通静态标题展示所选模型，实际运行模型随动态底栏更新。普通主屏省略内部命名任务及其无 Run 的模型执行，保留执行详情及会话名称事实。见[普通入口真 PTY 回归](../../../../apps/cli/test/isolated/tui-ink-host.test.ts)。
 
 [execution projection](execution-projection.tsx)只把已有公共事实转成原 renderer model。MCP 资源卡按当前输入引用核实同一 Store 与 Session 的连接回执和目录回执。缺失或不匹配时不展示 URI，资源正文及内部引用不作为卡片摘要。Tool input 来自同 Store／Session 的实际执行，或同 Run 唯一 callId／准确结果 sourceIds；正式短 builtin ID 须由冻结 Run 的 extension／definition／version 证明后才使用友好名称。MCP 代理的运行、终态、重开历史、Thought 与子任务步骤共用“服务名 · 原工具名”：工具名只从同 Store／Session 的原 metadata snapshot／index 绑定与准确 definition/version 读取，再核 name hash；服务名只取原 Run 冻结来源且须匹配原 configDigest，不借今日目录重标历史；静态 programmatic Server 则只使用同 Run 唯一选中且摘要相符的原配置 ID，来源生成的 hash ID 不作名称回退。展示 sidecar 另核 Execution／Store／Session／Run／definition/version，重复或错身份不使用；缺少服务名证据时保留 MCP 加原工具名，工具元信息也缺失则保留原定义 ID，不从 search result 猜名。名称中的 Cc／Cf 控制及格式字符、换行和制表符显示为可读转义；调用参数及结果正文不进入这些 MCP 卡片或聚合，元信息待到和失败降级也不旁路隐私。主屏历史版本纳入全部相关标签，迟到、重复及失去证明均沿原历史重绘机制更新；子步骤只使用所属 child view 的标签，不继承父标签。已经组合的名称不再按旧 `mcp__` 模型名格式拆分，即使原服务名本身具有该前缀。只读聚合使用原冻结 `readOnlyDefinitions`；Shell 另需准确注册的 builtin/version、同 Scope／Run／原工作、唯一 carrier 和已保存终态结果中的呈现分类，不能从 UI 命令拼写或自定义 Tool 字段猜只读资格。分类由 Agent 的既有参数分析产生，只影响展示，不授文件或执行权限；取消、拒绝和未派发项不计已完成探索。并发使用同 Model 批次的 task／carrier 关系以及实际生命周期交叠。无证明者单列，失败、取消和 unknown 不折成成功。未知工具参数保留有界卡片预览及完整详情，Ctrl+E 可选中间卡片；准确 Job 才取得完整输出、child 阅读和停止入口。
 
@@ -68,7 +70,7 @@ Ctrl+P 在运行、审批及 Question 草稿中直接打开权限面板，不解
 
 [权限目录](permission-panel.tsx)将信任说明与原 grant 的规则、完整资源、消费工具和批准出处放入同一有界阅读窗口；PgUp／PgDn 只翻页，模式选项、数量、清除确认与原结果固定可见，避免单条完整 grant 已超出 80×24 时把操作挤出屏幕。[实际 Ink 回归](../../test/tui/ink-panels.test.tsx)核首尾和固定行。2026-11-06 macOS／Bun1.4.4 的隔离真实 80×24 PTY 逐步观察已覆盖：Auto 单次批准只执行一次且不建 grant；选择同命令范围后丢失答案回执，原卡保持 unknown，联网恢复只查原命令后退卡；下一调用不新增 reviewer 或人工卡；冷重开保留范围，分页读取原出处后确认清除，准确相同命令重新审核并出现新卡，Ctrl+C 取消后效果不增加，正常退出再重开也不重放。审批与目录的旧溢出帧和修复后完整过程均保留在本机隔离夹具证据中。本证据使用当前源码 TUI 与完整配对 Service 制品、固定 high 审核器和真实隔离命令，不代替真实模型分类、正式安装制品或其他平台资格。
 
-Ctrl+B 的待批卡目录独占当前动态阅读高度：打开时暂收起活动历史、计划与压缩进度，关闭后恢复；原 Static 输出、已读正文、来源身份与后台执行保持。这样私有诊断制品显示完整 Interaction／Session／Store／revision 时也不会被活动工具历史挤出 80×24。[真实协作 PTY](../../test/isolated/tui/collaboration.test.ts)在当前 VT 完整屏幕上核连续的选中标记、全 Interaction／Session／Store／revision，再进入准确原卡；不从旧 ANSI diff 推断可见。2026-11-07 当前源码完整验证准确 A、同 child 新 Run 的 A2 批准及 B 取消，效果只有 A、A2；连同 interaction-overlays、scrollback、ink-panels 和 approval-presentation 五文件22项／341断言通过。普通构建仍关闭诊断字段；该范围没有修复或取得独立 Job 阅读面板全部 Static 输出的显示资格，原 `executions` 基线失败仍保留。
+Ctrl+B 的待批卡目录、会话选择器和后台任务目录独占当前动态阅读高度：打开时暂收起活动历史、计划与压缩进度，关闭后恢复；原 Static 输出、已读正文、来源身份与后台执行保持。这样私有诊断制品显示完整 Interaction／Session／Store／revision 时也不会被活动工具历史挤出 80×24。[后台任务目录](execution-panel.tsx)固定当前选择和停止确认，工具参数、完整执行结果与原输出共用 PgUp／PgDn 阅读窗口。切换执行或打开输出时从顶部开始。[真实协作 PTY](../../test/isolated/tui/collaboration.test.ts)在当前 VT 完整屏幕上核连续的选中标记、全 Interaction／Session／Store／revision，再进入准确原卡；不从旧 ANSI diff 推断可见。2026-11-07 当前源码完整验证准确 A、同 child 新 Run 的 A2 批准及 B 取消，效果只有 A、A2；连同 interaction-overlays、scrollback、ink-panels 和 approval-presentation 五文件22项／341断言通过。普通构建仍关闭诊断字段；该范围没有修复或取得独立 Job 阅读面板全部 Static 输出的显示资格，原 `executions` 基线失败仍保留。
 
 Host 在 SSE ready、合法 `host_control.changed` 及首次／跨 Session 选择后重新读取准确权限，关闭面板时也更新状态显示。背景读取和面板保存使用独立读取身份及共同事实代次，不能让事件抢走在途原 POST／GET 的结果；晚回包不覆盖新 Session 或更新的事实。相同 controls 的刷新保留未提交确认，mode/default/trust 或 grants revision 真正变化才撤下原确认；读取失败移除不可核实的权限事实，后台成功或失败不覆盖其他操作的当前错误。事件只触发只读查询，不生成控制写入、Answer 或 Run。
 
@@ -142,6 +144,8 @@ Run 中的真实认证需要调用正式普通 Login Action，父 Tool 与 neste
 [Auth Ink](../../test/tui/mcp-auth.test.tsx)实际英文/中文Review/Confirm、冷第二ID→Check、语言切换零新增prepare/submit及原机器ID保真。[源码外80×24 Auth PTY](../../../../apps/cli/test/isolated/tui-mcp-auth-pty.test.ts)另核五次真实键盘Review/Confirm及Source/physical Workspace移除后的冷第二原ID→明确Check；普通Ask由observer SDK回答。Host、实际wire与资格范围归[CLI](../../../../apps/cli/README.md#tui-mcp-http-认证与原申请)，准确结果见[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。Ink和受控PTY不代替真实浏览器或OS Vault资格。
 
 ## MCP 强制重连与原申请
+
+冷重开时，原事件游标失效需要重建读取。启动观察复用已选会话，避免取消正在读取的基线。[打开 MCP 目录](controller/mcp-sources.ts)等待已经启动的执行与准入读取，期间切换会话或关闭面板会丢弃旧结果。断线或读取失败不赋予写入资格。
 
 [独立 DTO](mcp-reconnection.ts)、[state](mcp-reconnection-state.ts)与[panel](mcp-reconnection-panel.tsx)通过可选 `TuiMcpPort.reconnection`接线。准确原 connection/R有限fact确认live后，Review调用host重新观察完整target和当前replacement；确认页独立Enter才产生本次原Command/key。UI不持Core ticket、transport、文件、vault或热POST权，原Action和新Job仍分别使用普通审批。
 

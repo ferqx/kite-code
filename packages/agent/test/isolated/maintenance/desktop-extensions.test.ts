@@ -20,7 +20,7 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { nodeCallerAssets } from './desktop-callers-fixture';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-test('actual Node DB9 reuses complete original caller rows in v18 restore and never acquires cold or foreign POST authority', async () => {
+test('actual Node DB15 reuses complete original caller rows in v21 restore and never acquires cold or foreign POST authority', async () => {
   const root = realpathSync(temporaryDirectory('kite-desktop-extensions-'));
   const profile = { dataRoot: join(root, 'data'), profile: 'owned' };
   try {
@@ -61,7 +61,7 @@ try {
   const scope={storeId:input.storeId,sessionId:'original_session',workspaceId:'w'};
   data.beginCaller({intent:{scope,subjectId:'original_subject',request,target:callerTarget(scope,request),bodyDigest:callerDigest(request),requestDigest:callerTextDigest(canonicalCallerCommandRequest(request))},phase:'submitting'});
   data.finishCaller(request.commandId,'unknown');
-  const check=new (await import('node:sqlite')).DatabaseSync(input.profilePath+'/desktop-private/data.sqlite',{readOnly:true});try{if(check.prepare('PRAGMA user_version').get().user_version!==9)throw Error('guidance_did_not_select_current_caller_format');}finally{check.close();}
+  const check=new (await import('node:sqlite')).DatabaseSync(input.profilePath+'/desktop-private/data.sqlite',{readOnly:true});try{if(check.prepare('PRAGMA user_version').get().user_version!==15)throw Error('guidance_did_not_select_current_caller_format');}finally{check.close();}
   await journal.prepare('original_session',{kind:'extension.invoke',expectedStoreId:input.storeId,commandId:'original-extension',extensionId:'example.independent',actionId:'analyze',definitionVersion:'2026.10+preview',input:{body:'雪🙂\\r\\n'.repeat(30000)+'ORIGINAL_EXTENSION_TAIL',future:{arbitrary:[null,true,3.5]}}});
   journal.releaseFirst('original-extension');
 
@@ -145,8 +145,8 @@ try {
     );
     const original = readFileSync(path);
     const backup = await createProfileBackup({ profile, destinationRoot: join(root, 'backup') });
-    expect(backup.manifest.version).toBe(18);
-    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(9);
+    expect(backup.manifest.version).toBe(21);
+    expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(15);
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
     expect(readFileSync(path)).toEqual(original);
     expect(() => parseManifest({ ...backup.manifest, version: 17 })).toThrow();
@@ -171,13 +171,13 @@ try {
     expect(
       cold.records.find((row) => row.intent.request.commandId === 'original-extension')!.phase,
     ).toBe('unknown');
-    // Re-labeling this same row as old DB8 must not broaden its old closed caller grammar.
+    // Re-labeling this same row as old DB15 must not broaden its old closed caller grammar.
     const db = new Database(path);
     db.run('PRAGMA user_version=8');
     db.close(true);
     await expect(
       createProfileBackup({ profile, destinationRoot: join(root, 'relabel') }),
-    ).rejects.toMatchObject({ code: 'backup_ui_invalid' });
+    ).rejects.toMatchObject({ code: 'backup_ui_incompatible' });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -205,12 +205,11 @@ test('queued guidance linkage is retained only by the current Native caller gram
     },
     phase: 'unknown',
   };
-  expect(verifyCallerIntentRecords([record], false, true, true)).toBe(false);
-  expect(() => verifyCallerIntentRecords([record], false, true, false)).toThrow();
-  expect(() => verifyCallerIntentRecords([record])).toThrow();
+  expect(verifyCallerIntentRecords([record], 'desktop')).toBe(false);
+  expect(() => verifyCallerIntentRecords([record], 'terminal')).toThrow();
 });
 
-test('closed DB9 extension caller codec accepts public JSON cardinality and leaves old caller grammar closed', async () => {
+test('closed DB15 extension caller codec accepts public JSON cardinality and rejects extension records in the terminal grammar', async () => {
   const { verifyCallerIntentRecords } = await import('../../../src/maintenance/caller-intents');
   const { canonicalJson } = await import('../../../src/json');
   const request = {
@@ -236,8 +235,8 @@ test('closed DB9 extension caller codec accepts public JSON cardinality and leav
     },
     phase: 'unknown',
   };
-  expect(verifyCallerIntentRecords([row], false, true, true)).toBe(true);
-  expect(() => verifyCallerIntentRecords([row], false, true)).toThrow();
+  expect(verifyCallerIntentRecords([row], 'desktop')).toBe(true);
+  expect(() => verifyCallerIntentRecords([row], 'terminal')).toThrow();
   expect(() =>
     verifyCallerIntentRecords(
       [
@@ -249,12 +248,10 @@ test('closed DB9 extension caller codec accepts public JSON cardinality and leav
           },
         },
       ],
-      false,
-      true,
-      true,
+      'desktop',
     ),
   ).toThrow();
   const forged = structuredClone(row);
   forged.intent.requestDigest = 'a'.repeat(64);
-  expect(() => verifyCallerIntentRecords([forged], false, true, true)).toThrow();
+  expect(() => verifyCallerIntentRecords([forged], 'desktop')).toThrow();
 });

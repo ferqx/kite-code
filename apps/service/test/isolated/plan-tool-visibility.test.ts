@@ -30,7 +30,6 @@ for (const mode of ['ordinary', 'formal', 'restricted'] as const)
       path,
       JSON.stringify({
         agent: {
-          model: 'local:fixed',
           ...(mode === 'restricted'
             ? { tools: { mode: 'selected', include: ['files.read'] } }
             : {}),

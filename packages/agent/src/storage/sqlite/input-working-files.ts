@@ -36,7 +36,7 @@ function root(
   );
   if (!row || row.subject_id !== input.subjectId || row.delete_requested)
     throw new AgentError('input_file_scope_denied');
-  if (ops.hasStartupWorktrees) {
+  {
     const startup = input.startupWorktreeOwnerId !== undefined;
     const attempt = ops.row(
       `SELECT command_id,origin_store_id,owner_id,state,target_uri,target_identity_json,code,cancellation_command_id

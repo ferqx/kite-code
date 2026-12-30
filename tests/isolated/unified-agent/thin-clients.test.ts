@@ -137,7 +137,7 @@ test('CLI acceptance stays pending until real Run terminal; Ctrl+C targets origi
       f.client,
       await f.client.getCommand('accepted-not-completed'),
     );
-    expect(application?.observation).toBeNull();
+    expect(application).not.toHaveProperty('observation');
     expect(application?.run).toMatchObject({
       status: 'completed',
       rootWorkCommandId: 'accepted-not-completed',
@@ -240,7 +240,7 @@ test('Desktop selection generations reject old response; switching/network dispo
       f.client,
       await f.client.getCommand('desktop-active'),
     );
-    expect(application?.observation).toBeNull();
+    expect(application).not.toHaveProperty('observation');
     expect(application?.run).toMatchObject({
       id: active!.id,
       rootWorkCommandId: 'desktop-active',

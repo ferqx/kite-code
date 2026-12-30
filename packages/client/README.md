@@ -30,7 +30,7 @@
 
 生成类型与同源校验保留可选第一方 `display.outputPresence`；实际分页再经共享闭合 `verifyTrajectoryPage` 验证，不以生成 decoder 对未来字段的兼容代替规范事件校验。离线包保留准确存在性及其原引用，即使正文未包含也不当成空输出；旧事件无该字段仍有效。[离线／传输回归](test/trajectory-replay.test.ts)同时覆盖 Model、Message、错误字段／计数拒绝和缺正文，不新增材料读取权或升级版本。
 
-V1 bundle 保留新 `tool_input` 引用、有限压缩字段及缺少新字段的旧 V1 事件，不升级包版本；材料严格绑定原 event/ref/version，错误版本或原包未包含时不访问在线来源。未来 manifest 拒绝打开，包内事件和 ref 仍走闭合校验，未知未来事件当前以读取失败保留安全边界，不把未知 attributes 或正文透传给 renderer。新增字段兼容现读端不代表所有旧闭合读端透明理解新材料种类。[兼容回归](../../apps/service/test/isolated/trajectory-workbench-compat.test.ts)覆盖超安全整数游标、完整参数 JSON、新旧事实 round-trip、错版本与未来字段拒绝；不授予 Runtime 或联网能力。
+V1 bundle 要求可核实的原始身份，拒绝缺少来源证明的旧轨迹；材料严格绑定原 event/ref/version，错误版本或原包未包含时不访问在线来源。未来 manifest 拒绝打开，包内事件和 ref 仍走闭合校验，未知未来事件当前以读取失败保留安全边界，不把未知 attributes 或正文透传给 renderer。新增字段兼容现读端不代表所有旧闭合读端透明理解新材料种类。[兼容回归](../../apps/service/test/isolated/trajectory-workbench-compat.test.ts)覆盖超安全整数游标、完整参数 JSON、新旧事实 round-trip、错版本与未来字段拒绝；不授予 Runtime 或联网能力。
 
 `AgentClient.traceExtensions`提供有限安装／配置／独立 grant／enable／停用／更新／卸载、固定历史任务控制、DLQ 和凭据用途绑定；写入结果未知时不自动重试。`delivery()`单独读取可信 OTel 的持久适配与远端结果，Host ACK 不作为 Collector 接收。类型与 validators 均由 Service 同源 schema 生成； [真实 HTTP 联验](../../apps/service/test/isolated/trace-http.test.ts)核原 Runtime 水位和模型调用不变。
 
@@ -80,11 +80,7 @@ Client 用兼容请求头接收可选的首屏文件页。核对文件的 Store�
 
 公开 `Message.humanInput` 是只读呈现证明：`inputCommandId` 标识同一真实输入，可核实的 `publicCommandId` 关联原公开提交；`duplicateOfMessageId` 只在处理轮副本已有准确应用的业务消息时提供。字段由原 SQL 因果链生成，经同源 schema／validator 传递，不是调用者提交参数或执行授权。消费者须在本次读取内核对替代消息和原输入身份，缺项时保留原文；分页仍保原行数、序号和上界，不能按正文相同合并独立输入。实际生成与验证归 [输入 owner](../agent/src/storage/sqlite/inputs/README.md)。
 
-[readOrdinaryCommandApplication](src/ordinary-command.ts)只读解析原公开 Command。`human_input_applied` 沿相等的 `businessCommandId/sourceCommandId` 读取同 Store／Session／subject 的已应用业务 Command，并核其真实 Run；活动补充沿业务 steer 回执保留原 Run，新业务 Run 核实际 origin。公开 ID 不必等于 Run.originCommandId。`human_input_observed` 可在顶层 runId=null 时沿 observation 核真实 succeeded Model／Run，并返回已保存 answer／clarification；明确控制没有 Model 观察时不补造 Run 或答案。解析不提交意图、不授权派发。[纯边界测试](test/ordinary-command.test.ts)覆盖业务身份、活动补充、外来作用域、伪造关联和进度观察；实际 HTTP／SQLite 证据归 [CLI 测试](../../apps/cli/test/ordinary-command-http.test.ts)。
-
-公开输入仍为 `accepted`、但已封存 `human_input_unresolved` 观察时，同一 helper 可返回准确澄清；它要求原输入和决定 ID、空业务 Command/Run，以及可核实的成功 Model/所属 Run。这里返回的 Run 只证明解释出处，不表示业务已准入。尚未解释的 accepted 仍返回 null，缺失或外来观察拒绝；读取不把原命令改为 applied，也不创建 Interaction、取消或替代提交。
-
-真实人类输入即使由技术 `input.steer` 提交，也可能经决定成为独立工作。此时原 targetRunId 仍作为原始观察保留，实际新 Run 由已封存业务 Command 的应用回执核对；不要求它等于旧技术目标。没有这条人类决定链的旧直接 steer 仍必须核原 targetRunId，业务主体、Store、Session 和实际 origin 校验保持。
+[readOrdinaryCommandApplication](src/ordinary-command.ts) 只接受当前普通命令的直接回执。开始与后续输入需要一致的原命令、Store、Session 和 Run。引导需要与原目标 Run 一致。旧决定及观察回执在读取目标前拒绝。
 
 ## 图片输入
 
@@ -253,7 +249,7 @@ Native 配置管理以可选 `configuration_management` 能力开放 `getConfigu
 [配置 SDK 测试](test/isolated/configuration.test.ts) 验证诊断/能力门禁、原 lookup、scope/CAS/kind/receipt 漂移、隐藏权威及 unsafe property path、本地零额外写入。[真实管理 HTTP 测试](../../apps/service/test/isolated/configuration-management.test.ts) 覆盖私有原意图、跨进程回执、原 Store 查询、两种已提交但无有效回执的请求、comments/unknown 保留、显式 repair 和临时凭据；[Browser 回归](../../apps/service/test/isolated/development-web.test.ts) 保持 cookie-only 只读范围。
 
 
-Settings 模型操作使用 `getModelSettings(scope,{storeId,workspaceId?})` 与 `updateModelSettings(scope,{expectedStoreId,commandId,workspaceId?,expectedReadSet,operation})`。原安全观察的 readSet 不是权限；服务重算并核 CAS。`configured` 仅是 binding 配置合法性，不能当远端可用事实。readSet 为 null 时没有 Settings 写资格。SDK冻结原读取集合与单一操作，回执 `model_settings.update` 必须匹配原安全 marker；其 applied 可选 `receipt.postReadSet` 严格为完整四摘要、准确 scope 和与 etag 相等的 userEtag，只作原发布候选的后继证明，不授予自动重发。旧 applied 无证明仍兼容，其他 purpose 或 failed/unknown 携带证明均拒绝；坏 marker/丢响应为 unknown，唯一后续是原 `getHostMutation`。公开读取不提供文件路径/URL/opaque credentials；Browser 仍没有模型设置写入。`operation.kind:"effort"` 接受有限 `reasoningEffort` 或 null（清当前作用域），同样冻结原读取集合并核原 marker。目录的 `reasoningEffortSupport:"compatible_wire"` 只表示 adapter 可发送的词汇；缺元数据或 readonly reason 不得推导成可写，远端接受情况仍由实际执行决定。
+模型设置不返回空的默认模型字段，凭据状态只核对查询指定的模型。Settings 模型操作使用 `getModelSettings(scope,{storeId,workspaceId?})` 与 `updateModelSettings(scope,{expectedStoreId,commandId,workspaceId?,expectedReadSet,operation})`。原安全观察的 readSet 不是权限；服务重算并核 CAS。`configured` 仅是 binding 配置合法性，不能当远端可用事实。readSet 为 null 时没有 Settings 写资格。SDK冻结原读取集合与单一操作，回执 `model_settings.update` 必须匹配原安全 marker；其 applied 可选 `receipt.postReadSet` 严格为完整四摘要、准确 scope 和与 etag 相等的 userEtag，只作原发布候选的后继证明，不授予自动重发。旧 applied 无证明仍兼容，其他 purpose 或 failed/unknown 携带证明均拒绝；坏 marker/丢响应为 unknown，唯一后续是原 `getHostMutation`。公开读取不提供文件路径/URL/opaque credentials；Browser 仍没有模型设置写入。`operation.kind:"effort"` 接受有限 `reasoningEffort` 或 null（清当前作用域），同样冻结原读取集合并核原 marker。目录的 `reasoningEffortSupport:"compatible_wire"` 只表示 adapter 可发送的词汇；缺元数据或 readonly reason 不得推导成可写，远端接受情况仍由实际执行决定。
 
 用户级 `operation.kind = "contextWindow"` 按 `modelId` 更新正安全整数 `contextWindowTokens`。`operation.kind = "providerEfforts"` 按 `connectionId` 更新 `choices`，接受六档枚举的非空无重复子集。两者均用 null 清除覆盖。模型行分别提供实际上下文、原始长度和可编辑状态。连接的可选档位通过独立的 `providerEfforts` 返回，桌面对话根据连接身份取用。模型顶层 `reasoningEffortChoices` 仍表示可编码档位。客户端核对回执时匹配整个操作，包括目标身份和完整选择。
 

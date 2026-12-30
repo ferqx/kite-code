@@ -367,13 +367,9 @@ test('a changed account cannot silently inherit a saved preference or a frozen s
   expect((await binding.bind(args)).route.kind).toBe('none');
   const picked = await binding.bind({ ...args, selectedModelId: model.id });
   expect(picked.route).toMatchObject({ providerId: 'second', adapter: 'glm-search' });
-  const defaulted = config.normalize({
-    providers: { first, second, fallback },
-    agent: { model: 'second:b' },
-  });
-  expect(
-    (await binding.bind({ ...args, user: defaulted, model: modelFor(defaulted, 'second') })).route,
-  ).toEqual(picked.route);
+  expect((await binding.bind({ ...args, restore: { route: picked.route } })).route).toEqual(
+    picked.route,
+  );
   const rotated = config.normalize({
     providers: { first, second: { ...second, credentialRef: credential() }, fallback },
     agent: { webSearch: { mode: 'provider', providerId: two!.id } },

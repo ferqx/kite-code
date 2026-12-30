@@ -18,6 +18,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
@@ -60,13 +61,11 @@ test.skipIf(process.platform !== 'darwin')(
       | ((operation: 'put' | 'remove' | 'absence') => { freshAbsent?: boolean })
       | undefined;
     try {
-      const { buildTerminalBundle } = await import(
-        resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
+      const terminal = await testTerminalBundle(
+        root,
+        join(root, 'terminal-build'),
+        'native-mcp-loopback',
       );
-      const terminal = await buildTerminalBundle({
-        destination: join(root, 'terminal-build'),
-        processHostFixture: 'native-mcp-loopback',
-      });
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
@@ -172,7 +171,7 @@ else throw Error('owned_credential_operation_invalid');
       writeFileSync(join(home, 'stdio-effects'), '');
       writeFileSync(
         join(home, 'mcp-stdio'),
-        `#!/usr/bin/python3\n# coding: utf-8\nimport sys,json\nTOOLS=json.loads(${JSON.stringify(JSON.stringify(tools))})\nfor line in sys.stdin:\n try:\n  r=json.loads(line)\n  with open(${JSON.stringify(join(home, 'stdio-wire.jsonl'))},'a') as f: f.write(json.dumps(r)+'\\n')\n  if 'id' not in r: continue\n  m=r.get('method')\n  result={'protocolVersion':'2025-03-26','capabilities':{'tools':{}},'serverInfo':{'name':'owned-window-stdio','version':'1'}} if m=='initialize' else {'tools':TOOLS} if m=='tools/list' else {'content':[{'type':'text','text':'effect saved'}]} if m=='tools/call' else {}\n  if m=='tools/call':\n   with open(${JSON.stringify(join(home, 'stdio-effects'))},'a') as f: f.write(json.dumps(r)+'\\n')\n  print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)\n except Exception as e:\n  print(str(e),file=sys.stderr)\n`,
+        `#!/usr/bin/python3\n# coding: utf-8\nimport sys,json\nTOOLS=json.loads(${JSON.stringify(JSON.stringify(tools))})\nfor line in sys.stdin:\n try:\n  r=json.loads(line)\n  with open(${JSON.stringify(join(home, 'stdio-wire.jsonl'))},'a') as f: f.write(json.dumps(r)+'\\n')\n  if 'id' not in r: continue\n  m=r.get('method')\n  result={'supportedVersions':['2026-07-28'],'capabilities':{'tools':{}},'serverInfo':{'name':'owned-window-stdio','version':'1'}} if m=='server/discover' else {'tools':TOOLS} if m=='tools/list' else {'content':[{'type':'text','text':'effect saved'}]} if m=='tools/call' else {}\n  if m=='tools/call':\n   with open(${JSON.stringify(join(home, 'stdio-effects'))},'a') as f: f.write(json.dumps(r)+'\\n')\n  print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':{'resultType':'complete','ttlMs':0,'cacheScope':'private',**result}}),flush=True)\n except Exception as e:\n  print(str(e),file=sys.stderr)\n`,
         { mode: 0o700 },
       );
       server = Bun.serve({
@@ -227,9 +226,9 @@ else throw Error('owned_credential_operation_invalid');
           wire.push(row);
           if (!Object.hasOwn(row, 'id')) return new Response(null, { status: 202 });
           const result =
-            row.method === 'initialize'
+            row.method === 'server/discover'
               ? {
-                  protocolVersion: '2025-03-26',
+                  supportedVersions: ['2026-07-28'],
                   capabilities: { tools: {} },
                   serverInfo: { name: 'owned-window-http', version: '1' },
                 }
@@ -238,7 +237,11 @@ else throw Error('owned_credential_operation_invalid');
                 : row.method === 'tools/call'
                   ? { content: [{ type: 'text', text: 'owned effect' }] }
                   : {};
-          return Response.json({ jsonrpc: '2.0', id: row.id, result });
+          return Response.json({
+            jsonrpc: '2.0',
+            id: row.id,
+            result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+          });
         },
       });
       writeFileSync(userConfigurationPath(home), JSON.stringify({}));
@@ -378,7 +381,7 @@ else throw Error('owned_credential_operation_invalid');
       } finally {
         database.close();
       }
-      expect(report.persisted.version).toBe(7);
+      expect(report.persisted.version).toBe(15);
       expect(report.persisted.rows.length).toBeGreaterThan(0);
       for (const row of report.persisted.rows)
         expect(JSON.parse(row.state)).toMatchObject({ version: 2, scope: 'user' });
@@ -393,15 +396,15 @@ else throw Error('owned_credential_operation_invalid');
       ])
         expect(report.submissions.some((row) => row.operation.kind === kind)).toBe(true);
       expect(report.after.filter((row) => row.method === 'POST')).toHaveLength(0);
-      expect(wire.some((row) => row.method === 'initialize')).toBe(true);
+      expect(wire.some((row) => row.method === 'server/discover')).toBe(true);
       expect(wire.some((row) => row.kind === 'model' || row.method === 'tools/call')).toBe(false);
       const stdioWire = readFileSync(join(home, 'stdio-wire.jsonl'), 'utf8')
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line));
-      expect(stdioWire.filter((row) => row.method === 'initialize').length).toBeGreaterThanOrEqual(
-        2,
-      );
+      expect(
+        stdioWire.filter((row) => row.method === 'server/discover').length,
+      ).toBeGreaterThanOrEqual(2);
       expect(stdioWire.some((row) => row.method === 'tools/list')).toBe(true);
       expect(readFileSync(join(home, 'stdio-effects'), 'utf8')).toBe('');
       expect(

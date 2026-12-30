@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { projectTrajectory, trajectoryEventSchema } from '@kite-ai/trajectory';
+import {
+  projectTrajectory,
+  type TrajectoryEvent,
+  trajectoryEventSchema,
+} from '@kite-ai/trajectory';
 import { loopPartLabel, loopPartSnippet } from '../src/desktop/trajectory/loop-materials';
 import { buildTrajectoryTree } from '../src/desktop/trajectory/tree';
 import { buildTrajectoryWorkbenchIndex } from '../src/desktop/trajectory/workbench';
@@ -110,7 +114,7 @@ test('incomplete, legacy, foreign or unmarked context is preserved rather than g
   expect([...trajectoryRequestUserMessages(data, { event, complete: false })]).toEqual([message]);
   for (const other of [
     { ...event, sessionId: 'other-session' },
-    { ...event, identityConfidence: 'legacy_local' as const },
+    { ...event, identityConfidence: 'legacy_local' } as unknown as TrajectoryEvent,
   ])
     expect([...trajectoryRequestUserMessages(data, { event: other, complete: true })]).toEqual([
       message,
@@ -174,7 +178,7 @@ test('only the current captured Planning runtime occurrence is omitted; earlier 
   for (const other of [
     { ...event, runId: 'other-run' },
     { ...event, runId: undefined },
-    { ...event, identityConfidence: 'legacy_local' as const },
+    { ...event, identityConfidence: 'legacy_local' } as unknown as TrajectoryEvent,
   ])
     expect([...trajectoryRequestUserMessages(data, { event: other, complete: true })]).toEqual(
       data.request.messages,

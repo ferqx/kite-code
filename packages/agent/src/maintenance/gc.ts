@@ -10,7 +10,6 @@ import {
   WindowsGcArtifactAcquireUnknownError,
 } from '../platform/windows-artifact-files';
 import type { Database } from '../storage/sqlite/driver';
-import { hasModelBodyParts } from '../storage/sqlite/model-body-parts';
 import {
   checkpoint,
   closePrivate,
@@ -28,7 +27,12 @@ import {
 } from './files';
 import { collectHistory, planHistoryCollection } from './gc-history';
 import { collectOutputStaging } from './output-staging';
-import { capture, openBackupDatabase, openMaintenanceDatabase } from './sqlite';
+import {
+  capture,
+  openBackupDatabase,
+  openMaintenanceDatabase,
+  validateMaintenanceProfile,
+} from './sqlite';
 import { MaintenanceError } from './types';
 import { collectWorkingFiles } from './working-files';
 
@@ -173,7 +177,7 @@ async function collectArtifacts(
 ) {
   const referenced = db.query(
     `SELECT 1 FROM blob_ref WHERE blob_hash=? UNION ALL SELECT 1 FROM execution_output WHERE blob_hash=?
-    ${hasModelBodyParts(db) ? 'UNION ALL SELECT 1 FROM model_body_part WHERE part_hash=?2' : ''} LIMIT 1`,
+    UNION ALL SELECT 1 FROM model_body_part WHERE part_hash=?2 LIMIT 1`,
   );
   const root = join(profilePath, 'blobs');
   let removedBytes = 0n;
@@ -264,6 +268,7 @@ async function collectProfileGarbageOwned(
   retainMaintenanceLease(access.lock);
   try {
     privateDirectory(access.profilePath);
+    validateMaintenanceProfile(access.profilePath);
     if (existsSync(`${access.databasePath}-journal`))
       throw new MaintenanceError('backup_source_journal_present');
     const now = Date.now();

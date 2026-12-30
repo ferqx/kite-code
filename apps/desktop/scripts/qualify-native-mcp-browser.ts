@@ -36,7 +36,7 @@ const lifecycle = process.argv.includes('--workspace-lifecycle');
 if (lifecycle && process.env.KITE_RUN_LIVE_MCP_LIFECYCLE !== '1')
   throw Error('set_KITE_RUN_LIVE_MCP_LIFECYCLE_1_to_use_the_real_model');
 const electronDist = process.env.KITE_LIVE_ELECTRON_DIST;
-if (lifecycle && (!electronDist || !electronDist.startsWith('/')))
+if (lifecycle && !electronDist?.startsWith('/'))
   throw Error('set_KITE_LIVE_ELECTRON_DIST_to_an_absolute_unmodified_Electron_dist');
 const root = realpathSync(mkdtempSync('/private/tmp/kite-native-mcp-browser-')),
   home = join(root, 'home'),
@@ -314,14 +314,14 @@ try {
         const rpc = (await request.json()) as {
           id?: number;
           method: string;
-          params?: { protocolVersion?: string; arguments?: { value?: string }; name?: string };
+          params?: { arguments?: { value?: string }; name?: string };
         };
         if (rpc.id === undefined) return new Response(null, { status: 202 });
         let value: unknown;
-        if (rpc.method === 'initialize') {
+        if (rpc.method === 'server/discover') {
           counts.initialize++;
           value = {
-            protocolVersion: rpc.params?.protocolVersion,
+            supportedVersions: ['2026-07-28'],
             capabilities: { tools: {} },
             serverInfo: { name: 'owned-browser-mcp', version: '1' },
           };
@@ -369,7 +369,11 @@ try {
             ],
           };
         }
-        return Response.json({ jsonrpc: '2.0', id: rpc.id, result: value });
+        return Response.json({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(value as object) },
+        });
       } catch (error) {
         failures.push(String(error));
         return new Response('Owned fixture validation failed', { status: 422 });

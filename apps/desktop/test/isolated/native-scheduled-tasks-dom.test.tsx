@@ -179,7 +179,7 @@ function fixture(failedResult = false, scheduledRun?: Run) {
           observationId: 1,
           canWrite: false,
           errors: [],
-          defaultModelId: 'model',
+
           models: [
             {
               id: 'model',

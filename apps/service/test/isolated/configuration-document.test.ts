@@ -16,7 +16,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { resolveSettings } from '../../src/configuration/resolve-settings';
 import { projectSettings, readProject, userSettings } from '../../src/configuration-document';
-import { createUserConfiguration, routeId } from '../../src/user-configuration';
+import { createUserConfiguration } from '../../src/user-configuration';
 import {
   manualWebSearchConfiguration,
   webSearchPreference,
@@ -132,14 +132,12 @@ test('project overrides only policy leaves and cannot re-enable excluded resourc
     agent: {
       tools: { mode: 'all', exclude: ['computer.execute'] },
       compression: { thresholdTokens: 24000 },
-      autoApproval: { timeoutMs: 800 },
     },
   });
-  expect(user.value.modelId).toBe(routeId('local', 'one:8b'));
+  expect(user.value.modelId).toBeNull();
   const workspace: JsonObject = {
     agent: {
       compression: { thresholdTokens: 1234 },
-      autoApproval: {},
       tools: { mode: 'selected', include: ['computer.execute', 'files.read'] },
     },
   };
@@ -150,7 +148,6 @@ test('project overrides only policy leaves and cannot re-enable excluded resourc
     explicit: {},
   });
   expect(current.compression?.thresholdTokens).toBe(1234);
-  expect(current.autoApproval?.timeoutMs).toBe(800);
   expect(['files.read', 'files.write', 'computer.execute'].filter(allowedTool)).toEqual([
     'files.read',
   ]);
@@ -202,16 +199,19 @@ test('named search bindings resolve only the exact configured account', () => {
   expect(manualWebSearchConfiguration(user, 'missing').searchProviders).toEqual([]);
 });
 
-test('implicit routing skips unconfigured accounts and explicit routing keeps the selected identity', () => {
+test('the user document rejects retired model and approval settings', () => {
   const source = createUserConfiguration();
-  const providers = {
-    a: { type: 'deepseek', models: { chat: {} } },
-    b: { type: 'ollama', models: { local: {} } },
-  };
-  expect(source.normalize({ providers }).modelId).toBe(routeId('b', 'local'));
-  expect(source.normalize({ providers, agent: { model: 'a:chat' } }).modelId).toBe(
-    routeId('a', 'chat'),
-  );
+  const providers = { a: { type: 'deepseek', models: { chat: {} } } };
+  expect(source.normalize({ providers }).modelId).toBeNull();
+  const retired: JsonObject[] = [
+    { model: 'a:chat' },
+    { modelRoles: { fast: { model: 'a:chat' } } },
+    { autoApproval: { timeoutMs: 800 } },
+  ];
+  for (const agent of retired) {
+    expect(() => source.normalize({ providers, agent })).toThrow('invalid_configuration');
+    expect(() => projectSettings({ agent })).toThrow('invalid_configuration');
+  }
 });
 
 test('only a user can opt into registered tools and no narrower layer can reverse a denial', () => {

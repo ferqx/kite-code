@@ -170,7 +170,6 @@ function readMessageOrigin(
       : undefined;
   if (
     !provenance &&
-    db.hasStartupWorktrees &&
     actual.role === 'user' &&
     ['startup_pending', 'startup_withdrawn'].includes(String(actual.status)) &&
     actual.run_id === null &&

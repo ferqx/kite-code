@@ -721,12 +721,6 @@ for (const reviewSide of ['parent', 'child'] as const) {
           extra,
           {
             permissions: policy('child'),
-            authorizationCheck: {
-              id: 'child-reviewer',
-              version: '1',
-              modelId: 'review',
-              model: review,
-            },
           },
         ),
         extra,
@@ -965,12 +959,6 @@ for (const mode of [
     const f = await fixture(
       configuration(child, extra, {
         permissions: decisions('child'),
-        authorizationCheck: {
-          id: 'child-reviewer',
-          version: '1',
-          modelId: 'review',
-          model: review,
-        },
       }),
       extra,
       {

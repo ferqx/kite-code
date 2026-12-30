@@ -26,7 +26,7 @@ const settings = {
   hostBoundary: true,
   fileReads: true,
 } as const;
-const setup = () => fixture({ ...settings, commands: [] });
+const setup = () => fixture({ ...settings, filesOnly: true, commands: [] });
 type Fixture = Awaited<ReturnType<typeof setup>>;
 async function refs(f: Fixture) {
   const db = new Database(f.profile.databasePath, { readonly: true });

@@ -45,7 +45,7 @@ function desktopDatabaseState(path: string) {
       .query<{ user_version: number }, []>('PRAGMA user_version')
       .get()?.user_version;
     const deletedSessions =
-      version === 13
+      version === 15
         ? db.query('SELECT store_id, session_id FROM pending_attachment_deleted_sessions').all()
         : [];
     return { version, deletedSessions };
@@ -129,7 +129,7 @@ test.skipIf(process.platform !== 'darwin')(
               }),
               { desktopPrivate: true },
             );
-            expect(desktopUserVersion).toBe(12);
+            expect(desktopUserVersion).toBe(15);
             const backupResult = await maintenance(nativeCLI, [
               'backup',
               ...profileArguments,
@@ -565,7 +565,7 @@ test.skipIf(process.platform !== 'darwin')(
         { desktopPrivate: true },
       );
       // Removing the selected session records its attachment tombstone in DB13.
-      expect(desktopUserVersion).toBe(13);
+      expect(desktopUserVersion).toBe(15);
       expect(deletedSessions).toContainEqual({
         store_id: report.restoredStoreId,
         session_id: 'newer-root',

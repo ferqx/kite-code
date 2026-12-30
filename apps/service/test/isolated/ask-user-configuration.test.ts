@@ -132,7 +132,6 @@ async function fixture(
   const excludeQuestion = toolOverride?.enabled === false || toolOverride?.remove === true;
   const config = {
     agent: {
-      model: `local:${selectedModel}`,
       ...(excludeQuestion ? { tools: { mode: 'all', exclude: ['ask_user'] } } : {}),
     },
     providers: {

@@ -16,6 +16,7 @@ import { createDefaultProcessConfiguration } from '@kite-ai/service/configuratio
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import * as windowsArtifacts from '../../../../packages/agent/src/platform/windows-artifact-files';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../../service/test/fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { NativeCaller } from '../../electron/native-caller';
@@ -296,6 +297,7 @@ test('built preload and Main file IPC retry failed Artifact writes and preserve 
     bytes.fill(0);
     await bridge.request({ method: 'input.files.finish', generation, id: 'saved' });
     const intent = {
+      modelId: routeId('local', 'local'),
       kind: 'run.start' as const,
       expectedStoreId: storeId,
       commandId: 'native-file-input',

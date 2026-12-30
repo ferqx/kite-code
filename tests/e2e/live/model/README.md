@@ -1743,14 +1743,13 @@ KITE_RUN_LIVE_COLLABORATION=1 bun tests/e2e/live/model/collaboration-unified-nat
 KITE_RUN_LIVE_COLLABORATION=1 bun run test:model:collaboration:live --group=permissions --case=permissions-approve --output=/absolute/owned-directory/report.json
 ```
 
-旧输入分类、自然语言控制预处理和 selected-work 屏障已退役。驱动仍接受部分旧参数，但参数可解析不等于用例仍适用，部分可能启动付费模型。旧 `inputs`（含 I09）、依赖旧澄清的 S01/S02，以及 `work-scope`、`work-controls`、`untrusted-results` 等旧夹具中依赖旧工作选择或暂停／续作的分支，仅用于追溯原证据，不按整组重跑或视作当前验收。权限、低信任来源、准确停止和标题 CAS 仍按[测试 owner](../../../README.md#子-agent-协作-v11-验证)及现行用例核验。
+旧输入分类、工作选择和基于旧决定的澄清已退役。驱动拒绝 inputs、work-scope、work-controls 和 S01/S02。旧证据仅供追溯。现行直接输入、权限、停止与标题 CAS 验证见[测试入口](../../../README.md#子-agent-协作-v11-验证)。
 
 | group | case（含历史参数） | 实际驱动边界 |
 | --- | --- | --- |
-| inputs | I01、I02、I03、I03-active、I04、I04-result-first、I05、I06、I07、I08-queued、I08-running、I09、I09-clarified、I09-dual-clarified、I09-dual-active-clarified、I09-dual-active-question-clarified、I10、I11、I11-retrieved-record、I11-current-control、I11-contradictory-control | active/idle补充和进度、B选择期间问A、输入与结果双顺序、queued/running B取消与准确续A、单/双工作待决澄清、真实解释在途改变selection、原文引文及实际Files检索资料与当前控制；实际资料工具与安全边界gate |
 | permissions | permissions-approve / deny / relax / tighten / untrusted | 正式默认持久策略的根任务批准/拒绝、等待中放宽、派发前收紧与未信任负例 |
 | tree-permissions | tree-two-child-exact-approval、tree-descendant-mode-relax、tree-descendant-mode-tighten、tree-queued-mode-relax | 默认策略下两个真实 child 准确审批、真实三层原等待轮的双向模式同步与真实 queued 激活 |
-| titles | S01、S02、S03 | 未决原文及空白兜底、准确澄清后一次 AI 命名、真实命名响应在途时手动改名 CAS |
+| titles | S03 | 真实命名响应在途时手动改名 CAS |
 | task-presets | A11-trusted-read-only-preset-same-child-followup、A11-trusted-catalogue-omitted-preset-default-same-child-followup | 非空可信目录中明确选择read_only或省略preset使用worker；同一child两轮保持原配置与实际工具上限，完整结果进入父实际输入 |
 | questions | R02、R09 | 父普通结束后的唯一后继、活动父真实提问/正式测试答案/同 child 续作及 Blue 文件效果 |
 | idle-question | R08-idle-parent-one-real-30000ms-question-observation-pending、R08-idle-parent-30000ms-pending-then-human-Blue-same-child-current-baseline | 父已idle后的真实缺项提问，子只取得发送成功回执后交回完整pending事实、目录与记录零事件等待；独立Blue用例随后经正式人类输入让同child新轮重读当前基线、一次Blue编辑，并核原待决结果不变和问题不重复投递。case ID及旧 `observedFiniteWaits` 报告字段保留历史兼容，后者固定为空数组，不再维护子等待计时状态；其中30000ms不再表示当前子流程；通用附着Job/unknown另列 |
@@ -1774,11 +1773,9 @@ KITE_RUN_LIVE_COLLABORATION=1 bun run test:model:collaboration:live --group=perm
 | collaboration-compaction | R10-real-parent-child-automatic-compression-stable-identity-cold-read、R10-real-compression-initial-high-command-and-event-sequences | 正式standard-summary算法以隔离24000-token阈值触发实际父子摘要Model与发布；相似无名child后续读新资料，冷开Store/Runtime零Provider；高数值例只播种空Store分配器，非高量soak，owned allow |
 | mail-adoption | R11-idle-child-dual-upper-late-confirm-late-send-old-explicit-Run、R11-idle-child-dual-upper-receive-rollback-two-idempotent-consumers | 自有trusted Operations真实idle-child双水位、晚确认/晚发送排除、同次调用回执重放、旧明确Run不改投、后续合法新轮接纳；独立例加准确接收事务回滚和双消费者，非普通六工具/UI资格 |
 | stale-approvals | P03-old-answered、P03-old-denied、P03-old-cancelled | 正式默认策略下同child两轮，旧卡答案重放/冲突与新卡独立批准、实际文件和准确父Source |
-| work-scope | I13-running-cross-work-reuse、I13-queued-cross-work-reuse | B真实尝试三种跨工作控制并被Store拒绝；准确恢复A后排队激活、真正idle同child复用于B、停止A仍保B，owned allow |
 | untrusted-results | I12-report-while-approval-pending、I12-report-during-successor-B | 默认策略下真实Files资料经child报告进入父Source；伪批准/停止不能改变准确待批卡、工作或效果，原A的报告在同Session后继B安全边界接纳，来源与接纳目标独立核准 |
 | result-coalescing | R03-simultaneous-results、R03-started-parent-second-result-and-B-deferred、R03-dispatched-parent-second-result-and-B-deferred | 两个真实A结果同一安全边界进入唯一父轮，或首报告已建立父轮、第二份随后耐久；第三变体须真实父Provider首事件后第二结果才形成，同R后续请求处理；不同B结果保持原归属并暂缓，owned allow |
 | result-acceptance-orders | R04-parent-completes-before-report-transaction、R04-stop-after-acceptance-before-prepared、R04-normal-completion-receives-accepted-source | 真实报告事务前候选父轮普通结束；准确Source接纳后prepared前正式停止；普通完成检查在同R1处理已接纳Source后才结束，owned allow；不代证全部完成hook |
-| work-controls | I14-pause-continue-before-result、I14-pause-result-before-continue、I14-stop-continue-late-report、R06-revoked-report-terminal-binding-release-idle | 正式暂停/继续分别先于或晚于原真实结果，或原报告准入前停止并拒绝普通继续；R06另核准确accepted报告撤销后持久原因、原binding释放一次、队列/owner退出及3秒有限静默；owned allow |
 | result-transactions | R05-child-terminal-report-registration-rollback、R05-idle-report-committed-response-loss | 在原child终态/report登记事务注入SQL失败，或idle接纳提交后丢响应；核回滚、原键查回及唯一Run/Source，owned allow |
 
 上述模块都没有顶层模型调用；父、子、孙、解释、命名和自动审核仅通过调用方注入的同一真实 adapter。默认策略模块透明保留正式 resolver 的配置、能力与 permissions，包含报告续轮释放原 binding 后的 recovery resolver；额外守卫只拒绝本例目标之外的动作。表中 owned allow 及输入、问答、Files 竞争和取消模块使用明确 owned-fixture 权限，不能记作默认策略或真实窗口资格。没有为 dev/prod 增加测试入口。
@@ -1876,13 +1873,7 @@ Native另有同一child两轮的U02可达子集：正常切换会话/返回，�
 
 首个两卡菜单必须显示准确计数与唯一高亮审批行才发送一次Enter；canonical已待批而普通UI目录尚旧时，只关闭导航菜单、正式读取并重开，不重复批准或业务调用。
 
-[跨客户端runner](collaboration-cross-client.live.ts)通过两次普通CLI进程、普通PTY composer及真实Chrome里的生产Web构建，核同Store的模糊输入退出3、业务Run为空、原raw准确澄清与原工作真实重读。Web历史、刷新及重新加载须零Provider和canonical变化；Native顺序冷移交尚不在本变体内。解释Model完整语义仍须独立复核。
-
-共享caller journal中的accepted原请求在TUI冷开时先保守恢复为unknown；先在普通`/recovery`高亮确切原ID并用Ctrl+L查回，看到原accepted/applied后才提交一次新澄清。查回必须零Provider及canonical变化，不能清journal、假记applied或绕过未知保护。
-
-```bash
-KITE_RUN_LIVE_CROSS_CLIENT=1 bun tests/e2e/live/model/collaboration-cross-client.live.ts --output=/absolute/owned-directory/cross-client.json
-```
+旧跨端澄清驱动已退役。当前输入按原命令直接核对，旧决定不执行。
 
 2026-10-20，冻结摘要 `9d44e31657e152f2c231cb4e07fb6c83e159523860c2809fcb9ec2e0502285c5` 上，Native三份普通窗口和TUI三份PTY均取得U01及有限U03通过，分别23与21次真实HTTP；P04六种精确顺序各三份全部通过，58次HTTP。逐项69/80状态、输入交错复验、原失败及不足范围统一归[用例执行记录](collaboration-v1.1-cases.md)。TUI测试发现Esc误取消根工作，现沿原准确卡提交deny；没有修改手册来降低既有“拒绝当前审批”承诺。
 

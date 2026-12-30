@@ -73,13 +73,7 @@ export function userMcpMessageAllowed(binding: McpHostTransportBinding, value: u
   const message = value as Record<string, unknown>;
   return (
     typeof message.method !== 'string' ||
-    [
-      'initialize',
-      'notifications/initialized',
-      'tools/list',
-      'ping',
-      'notifications/cancelled',
-    ].includes(message.method)
+    ['server/discover', 'tools/list', 'ping', 'notifications/cancelled'].includes(message.method)
   );
 }
 export type McpTransportEvidenceBinding = ReturnType<typeof mcpTransportEvidenceBinding>;

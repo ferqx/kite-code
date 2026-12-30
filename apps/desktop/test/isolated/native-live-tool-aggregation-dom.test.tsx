@@ -181,7 +181,7 @@ function fixture() {
             scope: 'user',
             storeId: 'store',
             canWrite: false,
-            defaultModelId: null,
+
             errors: [],
             models: [],
           };

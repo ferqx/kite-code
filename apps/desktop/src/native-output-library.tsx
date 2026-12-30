@@ -52,7 +52,7 @@ function LibraryThumbnail({
   const key = thumbnailKey(file);
   const { storeId, sessionId, fileId, locator } = file;
   const kind = locator.kind;
-  const locatorId = locator.kind === 'legacy-operation' ? locator.executionId : locator.key;
+  const locatorId = locator.key;
   const [src, setSrc] = useState(() => cache.peek(key));
   useEffect(() => {
     const element = anchor.current;
@@ -77,10 +77,7 @@ function LibraryThumbnail({
               setSrc(cached);
               return;
             }
-            const locator: OutputFileTarget['locator'] =
-              kind === 'legacy-operation'
-                ? { kind, executionId: locatorId }
-                : { kind, key: locatorId };
+            const locator: OutputFileTarget['locator'] = { kind, key: locatorId };
             const result = await bridge.request({
               method: 'outputs.library.thumbnail',
               generation,

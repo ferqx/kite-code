@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
 import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
 import { agentWorkExecutionId } from '@kite-ai/agent/task';
 import { ClientError, type Execution, type Message, type Run } from '@kite-ai/client';
@@ -11,11 +10,7 @@ import {
   nativeMcpLoginFailureCopy,
   nativeMcpToolLoginReceipt,
 } from '../src/native-mcp-auth-status';
-import {
-  desktopShell,
-  desktopShellFailure,
-  shellJobDeniedBeforeStart,
-} from '../src/native-shell-receipt';
+import { desktopShellFailure, shellJobDeniedBeforeStart } from '../src/native-shell-receipt';
 import {
   mcpSnapshotLabel,
   type NativeShellInput,
@@ -37,7 +32,7 @@ import {
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeText } from './native-copy';
 import { numericShellStopReceipt } from './numeric-shell-stop-receipt';
-import { nativeLocalToolImageType, nativeMcpImageReceipt, receiptImages } from './tool-images';
+import { nativeMcpImageReceipt, receiptImages } from './tool-images';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -646,6 +641,119 @@ export function shellEnvironmentEvidence(cwd: string, result: Record<string, unk
   const checkoutIdentity = worktreeObservationIdentity(result);
   return { cwd, ...(checkoutIdentity && { checkoutIdentity }) };
 }
+function shellReceipt(
+  execution: Execution,
+  shell: NativeShellInput,
+  call: Record<string, unknown> | undefined,
+  details: Record<string, unknown>,
+  content: string,
+):
+  | {
+      shellId: string;
+      jobExecutionId?: string;
+      preview?: NativeToolMessageFact['shellOutputReceipt'];
+      display?: NativeToolMessageFact['shellDisplay'];
+    }
+  | undefined {
+  const ref = object(details.ref);
+  const shellId =
+    shell.shellId ??
+    (execution.definitionId === 'shell.execute' &&
+    call &&
+    !Object.hasOwn(call, 'key') &&
+    shell.command &&
+    typeof details.shell_id === 'string'
+      ? details.shell_id
+      : undefined);
+  const preview = details.outputFormat === 'model-preview';
+  if (
+    !shellId ||
+    ref?.key !== shellId ||
+    ref.extensionId !== 'builtin.shell' ||
+    ref.sessionId !== execution.sessionId ||
+    ref.originStoreId !== execution.originStoreId ||
+    typeof ref.commandId !== 'string' ||
+    !ref.commandId ||
+    typeof ref.executionId !== 'string' ||
+    !ref.executionId ||
+    ['stdout', 'stderr', 'output'].some((key) => details[key] !== undefined) ||
+    (!preview && !isDeepStrictEqual(JSON.parse(content), details))
+  )
+    return;
+  if (shell.operation === 'launch') {
+    if (
+      preview ||
+      execution.status !== 'succeeded' ||
+      details.accepted !== true ||
+      details.shellId !== shellId
+    )
+      return;
+    return { shellId, jobExecutionId: ref.executionId, display: { accepted: true } };
+  }
+  const job = object(details.execution);
+  const result = object(job?.result);
+  const saved = object(result?.details);
+  const status = job?.status as NonNullable<
+    NativeToolMessageFact['shellOutputReceipt']
+  >['jobStatus'];
+  const terminal = ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(String(status));
+  if (
+    (!terminal && !['planned', 'dispatching', 'running'].includes(String(status))) ||
+    job?.id !== ref.executionId ||
+    job.sessionId !== ref.sessionId ||
+    job.originStoreId !== ref.originStoreId ||
+    job.kind !== 'job' ||
+    job.definitionId !== 'shell.command' ||
+    job.definitionVersion !== '1' ||
+    (terminal && (result?.outcome !== status || typeof result?.content !== 'string')) ||
+    (shell.operation === 'execute' &&
+      (!terminal ||
+        execution.status !==
+          (details.timedOut === true && status === 'cancelled' ? 'failed' : status)))
+  )
+    return;
+  const receipt = {
+    jobStatus: status,
+    failureReason: desktopShellFailure(status, result),
+    ...(Number.isSafeInteger(saved?.exitCode) ? { exitCode: Number(saved?.exitCode) } : {}),
+    ...(typeof details.timedOut === 'boolean' ? { timedOut: details.timedOut } : {}),
+  };
+  if (preview) {
+    if (
+      typeof details.outputLimited !== 'boolean' ||
+      (shell.operation !== 'execute' &&
+        (shell.operation !== 'read' ||
+          typeof details.next_cursor !== 'string' ||
+          typeof details.caught_up !== 'boolean' ||
+          typeof details.terminal !== 'boolean'))
+    )
+      return;
+    return {
+      shellId,
+      preview: {
+        ...receipt,
+        outputComplete:
+          shell.operation === 'execute' && details.truncated === false && !details.outputLimited,
+      },
+    };
+  }
+  if (
+    shell.operation === 'read' ||
+    (shell.operation === 'execute' && details.cancellationObserved !== true)
+  )
+    return;
+  return {
+    shellId,
+    display: {
+      ...receipt,
+      ...(shell.operation === 'stop' && details.cancelRequested === true
+        ? { cancelRequested: true }
+        : {}),
+      outputComplete: false,
+    },
+  };
+}
+
 function numericShellReceipt(
   execution: Execution,
   shell: NativeShellInput,
@@ -762,19 +870,6 @@ function numericShellReceipt(
       outputComplete: terminal && !details.has_more && details.truncated !== true,
     },
   };
-}
-
-/** Accept only a host receipt produced by the exact numeric stop call. */
-export function nativeLegacyShellOutput(execution: Execution) {
-  const details = object(object(execution.result)?.details);
-  return (
-    execution.definitionVersion === '1' &&
-    ['shell.execute', 'shell.read'].includes(execution.definitionId) &&
-    !!details &&
-    details.outputFormat !== 'model-preview' &&
-    typeof details.session_id !== 'number' &&
-    (typeof details.stdout === 'string' || typeof details.stderr === 'string' || !!details.output)
-  );
 }
 
 function reconciledToolReceiptContent(
@@ -1477,130 +1572,55 @@ export function nativeToolMessageFact({
     }
   }
   let shell = shellInput(execution, call, commandOffset);
-  let shellResultVerified = false;
   let shellJobExecutionId: string | undefined;
   let shellSession: NativeToolMessageFact['shellSession'];
   let shellStop: NativeToolMessageFact['shellStop'];
   let shellOutputReceipt: NativeToolMessageFact['shellOutputReceipt'];
+  let shellDisplay: NativeToolMessageFact['shellDisplay'];
   let shellExecutionEnvironment: NativeToolMessageFact['shellExecutionEnvironment'];
-  if (shell && details && typeof details.session_id === 'number') {
+  if (shell && details) {
     try {
-      const stopped = numericShellStopReceipt(execution, shell, details, result.content);
-      if (stopped) {
-        shellStop = stopped.shellStop;
-        shellOutputReceipt = stopped.shellOutputReceipt;
-        shellResultVerified = true;
-      }
-      const numeric = numericShellReceipt(execution, shell, call, details, result.content);
-      if (numeric) {
-        shellSession = numeric.shellSession;
-        shellOutputReceipt = numeric.shellOutputReceipt;
-        if (!message.originMessage && execution.authorization?.dispatched === true)
-          shellExecutionEnvironment = numeric.shellExecutionEnvironment;
-        shellResultVerified = true;
-        if (
-          shellSession &&
-          shellSession.starterExecutionId === execution.id &&
-          !shellSession.terminal
-        )
-          shellJobExecutionId = shellSession.jobExecutionId;
+      if (typeof details.session_id === 'number') {
+        if (shell.operation === 'stop') {
+          const stopped = numericShellStopReceipt(execution, shell, details, result.content);
+          if (stopped) {
+            shellStop = stopped.shellStop;
+            shellOutputReceipt = stopped.shellOutputReceipt;
+            shellDisplay = { ...shellOutputReceipt, cancelRequested: true };
+          }
+        } else {
+          const numeric = numericShellReceipt(execution, shell, call, details, result.content);
+          if (numeric) {
+            shellSession = numeric.shellSession;
+            shellOutputReceipt = numeric.shellOutputReceipt;
+            if (!message.originMessage && execution.authorization?.dispatched === true)
+              shellExecutionEnvironment = numeric.shellExecutionEnvironment;
+            if (shellSession?.starterExecutionId === execution.id && !shellSession.terminal)
+              shellJobExecutionId = shellSession.jobExecutionId;
+            const output = details.output as string;
+            shellDisplay = {
+              ...shellOutputReceipt,
+              ...(output || !shellSession?.terminal ? { output } : {}),
+            };
+          }
+        }
+      } else {
+        const receipt = shellReceipt(execution, shell, call, details, result.content);
+        if (receipt) {
+          shell = { ...shell, shellId: receipt.shellId };
+          shellJobExecutionId = receipt.jobExecutionId;
+          shellOutputReceipt = receipt.preview;
+          shellDisplay = receipt.display;
+        }
       }
     } catch {
-      // Preserve the original result if the numeric receipt cannot be verified.
+      // A malformed envelope cannot establish a Job result.
     }
   }
-  if (shell && details && typeof details.session_id !== 'number') {
-    try {
-      const ref = object(details.ref);
-      // New calls do not supply a key. Only the exact saved builtin receipt can
-      // supply its returned handle; live inputs never invent the internal key.
-      const returnedShellId =
-        execution.definitionId === 'shell.execute' &&
-        call &&
-        !Object.hasOwn(call, 'key') &&
-        shell.command !== undefined &&
-        typeof details.shell_id === 'string'
-          ? details.shell_id
-          : undefined;
-      const shellId = shell.shellId ?? returnedShellId;
-      const savedPreview = details.outputFormat === 'model-preview';
-      shellResultVerified =
-        !!shellId &&
-        ref?.key === shellId &&
-        ref.extensionId === 'builtin.shell' &&
-        ref.sessionId === execution.sessionId &&
-        ref.originStoreId === execution.originStoreId &&
-        typeof ref.commandId === 'string' &&
-        !!ref.commandId &&
-        typeof ref.executionId === 'string' &&
-        !!ref.executionId &&
-        (savedPreview || isDeepStrictEqual(JSON.parse(result.content), details));
-      if (savedPreview && shellResultVerified) {
-        const job = object(details.execution);
-        const jobResult = object(job?.result);
-        const jobDetails = object(jobResult?.details);
-        const status = job?.status as NonNullable<
-          NativeToolMessageFact['shellOutputReceipt']
-        >['jobStatus'];
-        const isTerminal = ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(
-          String(status),
-        );
-        shellResultVerified =
-          ['execute', 'read'].includes(shell.operation) &&
-          [
-            'planned',
-            'dispatching',
-            'running',
-            'succeeded',
-            'failed',
-            'cancelled',
-            'outcome_unknown',
-          ].includes(String(status)) &&
-          job?.id === ref?.executionId &&
-          job?.sessionId === ref?.sessionId &&
-          job?.originStoreId === ref?.originStoreId &&
-          job?.kind === 'job' &&
-          job.definitionId === 'shell.command' &&
-          job.definitionVersion === '1' &&
-          (!isTerminal ||
-            (jobResult?.outcome === status && typeof jobResult?.content === 'string')) &&
-          typeof details.outputLimited === 'boolean' &&
-          ['stdout', 'stderr', 'output'].every((key) => details[key] === undefined) &&
-          (shell.operation === 'execute'
-            ? isTerminal &&
-              execution.status ===
-                (details.timedOut === true && status === 'cancelled' ? 'failed' : status)
-            : typeof details.next_cursor === 'string' &&
-              typeof details.caught_up === 'boolean' &&
-              typeof details.terminal === 'boolean');
-        if (shellResultVerified)
-          shellOutputReceipt = {
-            jobStatus: status,
-            failureReason: desktopShellFailure(status, jobResult),
-            ...(Number.isSafeInteger(jobDetails?.exitCode)
-              ? { exitCode: Number(jobDetails?.exitCode) }
-              : {}),
-            ...(typeof details.timedOut === 'boolean' ? { timedOut: details.timedOut } : {}),
-            outputComplete:
-              shell.operation === 'execute' &&
-              details.truncated === false &&
-              details.outputLimited === false,
-          };
-      }
-      if (shellResultVerified && !shell.shellId) shell = { ...shell, shellId };
-      if (
-        shellResultVerified &&
-        shell.operation === 'launch' &&
-        execution.status === 'succeeded' &&
-        details.accepted === true &&
-        details.shellId === shellId &&
-        typeof ref?.executionId === 'string'
-      )
-        shellJobExecutionId = ref.executionId;
-    } catch {
-      // Original non-JSON failures retain their existing body reader and error text.
-    }
-  }
+  const shellResultVerified = !!shellDisplay || !!shellOutputReceipt;
+  if (shellOutputReceipt && !shellDisplay && message.deferredText)
+    shellDisplay = { ...shellOutputReceipt, output: result.content };
+  if (commandOffset) shellDisplay = undefined;
   const decisionRefresh =
     execution.status === 'failed' &&
     execution.authorization?.dispatched === false &&
@@ -1610,14 +1630,6 @@ export function nativeToolMessageFact({
     result.content === details.code
       ? (details.code as 'context_refresh_required' | 'capability_refresh_required')
       : undefined;
-  const requestedTokens = (originalTaskInput ?? call)?.max_output_tokens;
-  const modelTokenLimit =
-    run?.id === execution.runId &&
-    run.sessionId === execution.sessionId &&
-    run.originStoreId === execution.originStoreId
-      ? frozenModelInputLimit(run.configuration)
-      : undefined;
-  const legacyShellOutput = shellResultVerified && nativeLegacyShellOutput(execution);
   const requestTarget = nativeToolRequestTarget(
     shell && ['execute', 'launch'].includes(shell.operation) && shell.command === undefined
       ? undefined
@@ -1672,12 +1684,6 @@ export function nativeToolMessageFact({
     details?.status === 'not_approved' &&
     details.decision === 'deny' &&
     object(result.control)?.kind === 'stop_work';
-  const reinspection =
-    execution.definitionId === 'files.reinspect_images' &&
-    execution.definitionVersion === '1' &&
-    execution.status === 'succeeded'
-      ? nativeImageReinspection(execution, result, call)
-      : undefined;
   const input = object(execution.toolInput);
   const failureAction = typeof input?.action === 'string' ? input.action : undefined;
   const worktreeAction =
@@ -1703,12 +1709,10 @@ export function nativeToolMessageFact({
             failureAction &&
             ['list', 'new', 'select', 'close'].includes(failureAction)
           ? failureAction
-          : execution.definitionId === 'files.reinspect_images' && input?.list === true
-            ? 'list'
-            : execution.definitionId === 'browser.structured.wait' &&
-                details?.code === 'browser_native_request_timeout'
-              ? 'timeout'
-              : undefined;
+          : execution.definitionId === 'browser.structured.wait' &&
+              details?.code === 'browser_native_request_timeout'
+            ? 'timeout'
+            : undefined;
   const browserTask = browserTaskReceipt(execution, details);
   const mutationPath = object(details?.fileChange)?.path ?? object(details?.fileOutput)?.path;
   const localMutation =
@@ -1776,7 +1780,6 @@ export function nativeToolMessageFact({
     (execution.definitionId === 'image.generate' && execution.status === 'succeeded')
       ? { images: receiptImages(execution) }
       : {}),
-    ...reinspection,
     ...(decisionRefresh ? { decisionRefresh } : {}),
     ...(fileEditBatchMember && execution.status === 'succeeded' && details.code === undefined
       ? { fileEditBatchAppliedMember: true }
@@ -1897,14 +1900,6 @@ export function nativeToolMessageFact({
     ...(shellSession ? { shellSession } : {}),
     ...(shellStop ? { shellStop } : {}),
     ...(shellOutputReceipt ? { shellOutputReceipt } : {}),
-    ...(legacyShellOutput
-      ? {
-          shellOutputLimit: {
-            ...(typeof requestedTokens === 'number' ? { requestedTokens } : {}),
-            ...(modelTokenLimit === undefined ? {} : { modelTokenLimit }),
-          },
-        }
-      : {}),
     ...(worktreeIssue ? { worktreeFailure: worktreeIssue } : {}),
     ...(!message.originMessage && execution.authorization
       ? { authorization: execution.authorization }
@@ -1915,72 +1910,11 @@ export function nativeToolMessageFact({
       ? { ask: ask(call, result.content, object(execution.toolInput)) }
       : {}),
   };
-  if (message.deferredText && shell && commandOffset === 0) {
-    const projected = desktopShell(fact, result.content);
-    if (
-      projected &&
-      (projected.output !== undefined || projected.jobStatus || projected.accepted)
-    ) {
-      fact.shellDisplay = {
-        output: projected.output ?? '',
-        failureReason: projected.failureReason,
-        jobStatus: projected.jobStatus,
-        exitCode: projected.exitCode,
-        timedOut: projected.timedOut,
-        outputComplete: projected.outputComplete,
-        accepted: projected.accepted,
-        cancelRequested: projected.cancelRequested,
-      };
-    } else if (
-      !shellResultVerified &&
-      execution.status !== 'succeeded' &&
-      !/^[\s\uFEFF]*[[{]/u.test(result.content)
-    ) {
-      fact.shellDisplay = { output: '', failureReason: result.content };
-    } else {
-      fact.shellOutputError = true;
-    }
+  if (shellDisplay) fact.shellDisplay = shellDisplay;
+  if (message.deferredText && shell && commandOffset === 0 && !shellResultVerified) {
+    if (execution.status !== 'succeeded' && !/^[\s\uFEFF]*[[{]/u.test(result.content))
+      fact.shellDisplay = { failureReason: result.content };
+    else fact.shellOutputError = true;
   }
   return fact;
-}
-
-/** These summary facts carry no image handles or preview authority. */
-function nativeImageReinspection(
-  execution: Execution,
-  result: Record<string, unknown>,
-  call: Record<string, unknown> | undefined,
-): Pick<NativeToolMessageFact, 'reinspectedImages' | 'imageSourcesListed'> | undefined {
-  let content: Record<string, unknown> | undefined;
-  try {
-    content = object(JSON.parse(String(result.content)));
-  } catch {
-    return;
-  }
-  if (
-    call?.list === true &&
-    Array.isArray(content?.sources) &&
-    (content.nextBeforeSeq === null || typeof content.nextBeforeSeq === 'string')
-  )
-    return { imageSourcesListed: true };
-  const images = result.modelImages;
-  if (
-    content?.kind === 'selected_original_images' &&
-    Array.isArray(content.ordinals) &&
-    Array.isArray(images) &&
-    images.length > 0 &&
-    images.length <= 4 &&
-    images.length === content.ordinals.length &&
-    isDeepStrictEqual(images, result.artifactRefs) &&
-    images.every((image) => {
-      const ref = object(image),
-        scope = object(ref?.scope);
-      return (
-        nativeLocalToolImageType(ref?.mediaType) !== undefined &&
-        scope?.kind === 'execution' &&
-        scope.id === execution.id
-      );
-    })
-  )
-    return { reinspectedImages: images.length };
-  return undefined;
 }

@@ -148,13 +148,6 @@ export function savedServiceSnapshot(configuration: Json | undefined) {
     saved &&
     typeof saved === 'object' &&
     !Array.isArray(saved) &&
-    saved.kind === 'human_input_processing'
-  )
-    saved = saved.originalConfiguration;
-  if (
-    saved &&
-    typeof saved === 'object' &&
-    !Array.isArray(saved) &&
     typeof saved.roleId === 'string'
   )
     saved = saved.configuration;

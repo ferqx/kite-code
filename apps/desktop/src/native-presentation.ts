@@ -4,7 +4,6 @@ import { currentLanguage, displayText } from '@kite-ai/ui/desktop/messages';
 import { nativeAskReplyRows, nativeAskReplyText } from './native-ask-reply-display';
 import type { NativeDirectory, NativeSelection, NativeState } from './native-bridge';
 import { isNativeAskUserQuestion, nativeAskUserInSelection } from './native-input';
-import { visualPlainText } from './visualize/legacy';
 
 type SessionSummary = WorkspaceSummary['sessions'][number];
 type WorktreeRows = NonNullable<NativeState['conversationWorktrees']>;
@@ -285,51 +284,6 @@ export class NativeDirectoryProjection {
   }
 }
 
-/** Keep one complete business message at the original input's position in this reading. */
-export function desktopConversationMessages(messages: readonly Message[]): Message[] {
-  if (!messages.some((message) => message.humanInput?.duplicateOfMessageId))
-    return messages.slice();
-  const byId = new Map(messages.map((message) => [message.id, message]));
-  const replacements = new Map<string, Message>();
-  const relocated = new Set<string>();
-  for (const message of messages) {
-    const input = message.humanInput;
-    if (
-      message.role !== 'user' ||
-      !input?.duplicateOfMessageId ||
-      input.duplicateOfMessageId === message.id
-    )
-      continue;
-    const replacement = byId.get(input.duplicateOfMessageId);
-    if (
-      replacement?.role === 'user' &&
-      replacement.sessionId === message.sessionId &&
-      replacement.originMessage?.storeId === message.originMessage?.storeId &&
-      replacement.originMessage?.sessionId === message.originMessage?.sessionId &&
-      replacement.humanInput?.inputCommandId === input.inputCommandId &&
-      replacement.humanInput.publicCommandId === input.publicCommandId &&
-      !replacement.humanInput.duplicateOfMessageId
-    ) {
-      replacements.set(message.id, replacement);
-      relocated.add(replacement.id);
-    }
-  }
-  const emitted = new Set<string>();
-  return messages.flatMap((message) => {
-    const replacement = replacements.get(message.id);
-    if (!replacement) return relocated.has(message.id) ? [] : [message];
-    if (emitted.has(replacement.id)) return [];
-    emitted.add(replacement.id);
-    // Keep the business identity, Run, seq and attachments. Display position and
-    // creation time belong to the original human input, including an unknown time.
-    return [
-      message.createdAt === replacement.createdAt
-        ? replacement
-        : { ...replacement, createdAt: message.createdAt },
-    ];
-  });
-}
-
 export function nativeReasoningSource(message: Message): string | undefined {
   if (
     message.role !== 'assistant' ||
@@ -350,11 +304,6 @@ export function nativeReasoningSource(message: Message): string | undefined {
 }
 
 const preparedHistoryMessages = new WeakMap<Message, DesktopMessage>();
-
-/** The queued, pending and stored representations must agree during handoff. */
-export function desktopUserText(content: string) {
-  return visualPlainText(content, 'history');
-}
 
 export function rememberDesktopHistoryMessages(
   messages: readonly Message[],
@@ -391,7 +340,6 @@ function isChildBatchSummaryMessage(message: Message) {
     !message.agentResult &&
     !message.compression &&
     !message.outputBody &&
-    !message.humanInput &&
     !message.inputKind &&
     summary.parentRunId.length > 0 &&
     summary.members.length >= 2 &&
@@ -486,11 +434,7 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
       message.outputBody?.readAvailability !== 'unsupported' &&
       message.content.length === 0 &&
       (!message.outputBody || message.outputBody.contentBytes === '0') &&
-      (message.firstOutput === 'reasoning' ||
-        (message.firstOutput === undefined &&
-          message.outputBody !== undefined &&
-          message.outputBody.reasoningBytes !== '0' &&
-          message.outputBody.toolCallCount === 0));
+      message.firstOutput === 'reasoning';
     // A streamed tool declaration can remain incomplete in history after its
     // tools are already visible in the View. It has no readable body and must
     // not split that activity until the history reader catches up. An empty
@@ -545,7 +489,7 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
           : message.role === 'user'
             ? askReply
               ? nativeAskReplyText(askReply)
-              : desktopUserText(message.content)
+              : message.content
             : message.content,
       ...((message.files?.length ?? 0) + (message.images?.length ?? 0) > 0
         ? { hasAttachments: true }

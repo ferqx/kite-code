@@ -193,6 +193,7 @@ try {
   const shellCommandId = 'default-shell';
   await client.startRun('s', {
     kind: 'run.start',
+    modelId: (await client.getModelSettings('user', { storeId })).models[0]!.id,
     expectedStoreId: storeId,
     commandId: shellCommandId,
     content: 'Selected default Shell.',

@@ -7,9 +7,12 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import {
+  collectProfileGarbage,
+  compactProfileModelBodies,
   createProfileBackup,
   inspectProfileBackup,
   inspectProfileRestore,
+  maintainApprovalInputArchive,
   reconcileProfileRestore,
   restoreProfileBackup,
 } from '../../../src/maintenance';
@@ -195,6 +198,80 @@ test.skipIf(process.platform === 'win32')(
   },
   60000,
 );
+test('maintenance rejects unsupported profile markers before reading or replacing the Store', async () => {
+  const f = await fixture();
+  try {
+    const marker = join(f.selected.profilePath, 'profile.json');
+    const original = readFileSync(f.selected.databasePath);
+    const scope = { profile: f.profile, expectedStoreId: f.storeId };
+    const destinationRoot = join(f.directory, 'incompatible');
+    const valid = JSON.parse(readFileSync(marker, 'utf8'));
+    for (const value of [
+      { ...valid, formatMajor: 2 },
+      { ...valid, extra: true },
+    ]) {
+      const bytes = JSON.stringify(value);
+      writeFileSync(marker, bytes);
+      await fails(
+        createProfileBackup({ profile: f.profile, destinationRoot }),
+        'backup_store_incompatible',
+      );
+      await fails(collectProfileGarbage(scope), 'backup_store_incompatible');
+      await fails(
+        compactProfileModelBodies({ ...scope, apply: true }),
+        'backup_store_incompatible',
+      );
+      if (process.platform === 'darwin')
+        await fails(
+          maintainApprovalInputArchive({ ...scope, mode: 'archive' }),
+          'backup_store_incompatible',
+        );
+      await fails(restoreProfileBackup(f.input), 'backup_store_incompatible');
+      expect(inspectProfileRestore({ profile: f.profile })).toBeNull();
+      expect(existsSync(destinationRoot)).toBe(false);
+      expect(readFileSync(f.selected.databasePath)).toEqual(original);
+      expect(readFileSync(marker, 'utf8')).toBe(bytes);
+    }
+    rmSync(marker);
+    const backup = await createProfileBackup({ profile: f.profile, destinationRoot });
+    expect(backup.manifest.source.storeId).toBe(f.storeId);
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    f.close();
+  }
+}, 30000);
+
+test('maintenance rejects unknown output index records before publishing or replacing the Store', async () => {
+  const f = await fixture();
+  try {
+    const db = new Database(f.selected.databasePath);
+    try {
+      db.run(
+        `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json)
+         VALUES('builtin.files','session','s','output-index/delivery/example',1,'builtin.files.output-index',99,?,'{}')`,
+        [f.storeId],
+      );
+    } finally {
+      db.close();
+    }
+    const original = readFileSync(f.selected.databasePath);
+    const destinationRoot = join(f.directory, 'unknown-output-index');
+    await fails(
+      createProfileBackup({ profile: f.profile, destinationRoot }),
+      'backup_store_incompatible',
+    );
+    await fails(
+      collectProfileGarbage({ profile: f.profile, expectedStoreId: f.storeId }),
+      'backup_store_incompatible',
+    );
+    await fails(restoreProfileBackup(f.input), 'backup_store_incompatible');
+    expect(inspectProfileRestore({ profile: f.profile })).toBeNull();
+    expect(readFileSync(f.selected.databasePath)).toEqual(original);
+  } finally {
+    f.close();
+  }
+}, 30000);
+
 test('a backup declaring unsupported Store format 2 is rejected without replacing or rewriting original data', async () => {
   const f = await fixture();
   try {

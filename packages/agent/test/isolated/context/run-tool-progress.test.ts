@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { modelExecutionId } from '../../../src/model-identifier';
-import { referencedFile } from '../../../src/runtime/covered-reads';
 import { coveredToolProgress, RunToolProgress } from '../../../src/runtime/run-tool-progress';
 import type { CompressionRecord, ExecutionRecord } from '../../../src/storage/types';
 
@@ -39,7 +38,7 @@ test('repeated directory sweeps keep distinct ranges, without counters or sequen
   expect(new RunToolProgress().restore(snap.raw, '20')).toBe(snap.text);
 });
 
-test('legacy ordered checkpoints render exactly, then migrate without tracking or body lookup', async () => {
+test('legacy ordered checkpoints are rejected without hydrating facts', () => {
   const legacy = {
     through: '4',
     commands: [],
@@ -73,24 +72,11 @@ test('legacy ordered checkpoints render exactly, then migrate without tracking o
     ],
   };
   const p = new RunToolProgress();
-  const rendered = p.restore(JSON.stringify(legacy), '4');
-  expect(rendered).toContain('Non-consecutive reads');
-  expect(rendered).toContain('"successfulReadCalls":4');
-  expect(rendered).toEndWith('"a.ts" lines 1-1/1 x3');
-  const next = p.seal('5')!;
-  expect(next.raw).not.toMatch(/"series"|"receipt"|"times"|"requested"/);
-  expect(next.text).toContain('"a.ts" lines 1-1/1');
-  expect(next.text).not.toContain(' x3');
-  const cold = new RunToolProgress();
-  expect(cold.restore(next.raw, '5')).toBe(next.text);
-  expect(
-    await cold.recall('a.ts', { originStoreId: 'o', sessionId: 's', runId: 'r' }, async () => {
-      throw Error('unexpected lookup');
-    }),
-  ).toBe('');
+  expect(p.restore(JSON.stringify(legacy), '4')).toBe('');
+  expect(p.seal('5')).toBeUndefined();
 });
 
-test('recall requires a referenced, complete, intact read from the same scope, excluding tail and edits', async () => {
+test('current checkpoints omit file bodies and old receipt references', () => {
   const p = new RunToolProgress();
   const text = '原始内容\n';
   const hash = createHash('sha256').update(text).digest('hex');
@@ -104,62 +90,14 @@ test('recall requires a referenced, complete, intact read from the same scope, e
     observation: { complete: true, windowComplete: true },
   };
   read(p, 1, v);
-  const scope = { originStoreId: 'store', sessionId: 'session', runId: 'run' };
-  const execution = {
-    ...scope,
-    id: 'r1',
-    kind: 'tool',
-    definitionId: 'files.read',
-    status: 'succeeded',
-    authorization: { dispatched: true },
-    result: { outcome: 'succeeded', content: JSON.stringify(v) },
-  } as unknown as ExecutionRecord;
   const cold = new RunToolProgress();
   const snap = p.seal('1')!;
   expect(snap.raw).not.toContain('原始内容');
   expect(snap.text).not.toContain('原始内容');
   expect(cold.restore(snap.raw, '1')).toBe(snap.text);
-  expect(await cold.recall('lib/file.ts', scope, async () => execution)).toBe('');
-  // Pre-ranking snapshots used the summary path to select an original execution.
-  const legacy = {
-    through: '1',
-    changes: [],
-    commands: [],
-    reads: [{ path: v.path, hash, from: 1, to: 1, total: 1, times: 1, receipt: 'r1' }],
-  };
-  expect(cold.restore(JSON.stringify(legacy), '1')).toContain('lib/file.ts');
-  const summary = 'Follow up on `lib/file.ts`.';
-  expect(await cold.recall(summary, scope, async () => execution)).toContain('原始内容');
-  for (const other of [
-    'other/lib/file.ts',
-    'lib/file.ts.bak',
-    '../lib/file.ts',
-    'file.ts',
-    'unrelated',
-  ]) {
-    expect(
-      await cold.recall(other, scope, async () => {
-        throw Error('unexpected lookup');
-      }),
-    ).toBe('');
-  }
-  for (const invalid of [
-    { sessionId: 'other' },
-    { originStoreId: 'other' },
-    { runId: 'other' },
-    { id: 'other' },
-    { status: 'failed' },
-    { authorization: { dispatched: false } },
-    { result: { outcome: 'succeeded', content: JSON.stringify({ ...v, content: 'changed' }) } },
-  ])
-    expect(
-      await cold.recall(
-        summary,
-        scope,
-        async () => ({ ...execution, ...invalid }) as ExecutionRecord,
-      ),
-    ).toBe('');
-  expect(referencedFile('/private/data', '/private/data')).toBe(false);
+  expect(cold.restore(JSON.stringify({ ...JSON.parse(snap.raw), rankedRecall: true }), '1')).toBe(
+    '',
+  );
   read(p, 2, { ...v, executionId: 'r2' });
   expect(p.seal('1')!.raw).not.toContain('"receipt"');
   expect(p.seal('2')!.raw).not.toContain('"receipt"');
@@ -208,11 +146,13 @@ test('only the original adopted summary can hydrate recorded tool progress', () 
     { originStoreId: 'other' },
     { runId: 'other' },
     { modelExecutionId: 'other' },
-    { coveredThroughSeq: '2' },
     { compression: { adopted: false } },
   ]) {
     expect(coveredToolProgress({ ...checkpoint, ...patch } as CompressionRecord, model)).toBe('');
   }
+  expect(() => coveredToolProgress({ ...checkpoint, coveredThroughSeq: '2' }, model)).toThrow(
+    'compression_unverifiable',
+  );
   expect(coveredToolProgress(checkpoint, { ...model, status: 'failed' })).toBe('');
   expect(
     coveredToolProgress(checkpoint, { ...model, decisionSource: { compressionId: 'c' } }),
@@ -357,8 +297,7 @@ test('command exits survive long paths, reduced budgets and exact cold recovery'
   delete old.orderedEvidence;
   for (const x of [...old.commands, ...old.changes]) delete x.seq;
   const original = new RunToolProgress().restore(JSON.stringify(old), '18');
-  expect(original).toContain('12.ts');
-  expect(original).not.toContain('Shell');
+  expect(original).toBe('');
   const reduced = p.sealForSummary('18', {
     originalFits: true,
     threshold: 500,
@@ -408,8 +347,8 @@ test('covered changes qualify earlier checks, and rereading a terminal job canno
   old.orderedEvidence = true;
   old.commands[0].changedAfter = '3';
   const legacy = new RunToolProgress();
-  expect(legacy.restore(JSON.stringify(old), '4')).toContain('"changedAfter":"3"');
-  expect(legacy.seal('4')).toEqual(second);
+  expect(legacy.restore(JSON.stringify(old), '4')).toBe('');
+  expect(legacy.seal('4')).toBeUndefined();
   const cold = new RunToolProgress();
   expect(cold.restore(second.raw, '4')).toEqual(second.text);
   cold.observeShell('recheck', '5', { ...exit, session_id: 9 });

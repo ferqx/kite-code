@@ -88,7 +88,9 @@ test('actual native private SQLite session log and cold observer preserve origin
 // The two new scripts must resolve the emitted public package graph, including
 // SQLite Worker/engine assets, rather than falling back to repository TypeScript.
 test('source-free runtime smokes use the candidate Bun and actual public SQLite assets', async () => {
-  const { buildTerminalBundle } = await import('../../../scripts/release/terminal-bundle');
+  const { testTerminalBundle } = await import(
+    '../../fixtures/formal-optional-capabilities/candidate'
+  );
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-smokes-built-')));
   const repository = resolve(import.meta.dir, '../../..');
   async function child(argv: string[], cwd: string, home: string, expectedCode = 0) {
@@ -116,10 +118,7 @@ test('source-free runtime smokes use the candidate Bun and actual public SQLite 
     }
   }
   try {
-    const candidate = await buildTerminalBundle({
-      destination: join(root, 'candidate'),
-      repositoryRoot: repository,
-    });
+    const candidate = await testTerminalBundle(root, join(root, 'candidate'));
     const app = join(root, 'app'),
       home = join(root, 'home');
     privateDirectory(app);

@@ -161,16 +161,22 @@ async function fixture(
       }
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       const result =
-        rpc.method === 'initialize'
+        rpc.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'controlled-global', version: '1' },
+              resultType: 'complete',
+              ttlMs: 0,
+              cacheScope: 'private',
+              supportedVersions: ['2026-07-28'],
               capabilities: { tools: {} },
             }
           : rpc.method === 'tools/list'
             ? { tools: descriptors }
             : {};
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+      });
     },
   });
   const path = join(profile.profilePath, 'mcp.json'),
@@ -408,9 +414,9 @@ test('custom HTTP headers and Bearer environment names reach the wire without pe
       serverId: source.id,
     });
     expect(connected.state).toBe('applied');
-    expect(f.wire.filter((row) => row.method === 'initialize')).toEqual([
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toEqual([
       {
-        method: 'initialize',
+        method: 'server/discover',
         authorization: 'Bearer synthetic-env-bearer',
         client: 'kite',
         key: null,
@@ -585,8 +591,7 @@ test('user owner initializes and reads full live metadata without any Session, W
         .catch((error: unknown) => error),
     ).toMatchObject({ code: 'mcp_tools_snapshot_stale' });
     expect(f.wire.map((row) => row.method)).toEqual([
-      'initialize',
-      'notifications/initialized',
+      'server/discover',
       'tools/list',
       'tools/list',
     ]);
@@ -741,7 +746,7 @@ test('GET invalidates metadata for changed same-name source and only explicit re
     expect(f.wire).toHaveLength(calls);
     expect((await f.mutate('replace', { kind: 'reconnect', serverId })).state).toBe('applied');
     expect((await f.manager().read(f.identity)).sources[0]!.connection.state).toBe('ready');
-    expect(f.wire.filter((row) => row.method === 'initialize')).toHaveLength(2);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(2);
   } finally {
     await f.close();
   }
@@ -867,7 +872,7 @@ test('independent disconnect cancels and joins only the original held connection
     expect(originalResult.state).toBe('failed');
     expect(originalResult.receipt.cancelled).toBe(true);
     expect((await f.manager().read(f.identity)).sources).toEqual([]);
-    expect(f.wire.filter((row) => row.method === 'initialize')).toHaveLength(1);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(1);
     hold.release();
   } finally {
     await f.close();
@@ -942,7 +947,7 @@ test('global bind publishes an original HostMutation grant shared by real user s
     );
     expect((await f.manager().read(f.identity)).sources[0]!.authentication.status).toBe('present');
     expect((await f.mutate('connect', { kind: 'connect', serverId })).state).toBe('applied');
-    expect(f.wire.filter((row) => row.method === 'initialize')[0]!.authorization).toBe(
+    expect(f.wire.filter((row) => row.method === 'server/discover')[0]!.authorization).toBe(
       'Bearer synthetic-manual-bearer',
     );
     expect(
@@ -1237,7 +1242,7 @@ for (const auth of ['credential', 'oauth'] as const)
         f.allowAgent(true);
         expect((await invoke('one', 'connect-one')).status).toBe('succeeded');
         expect((await invoke('two', 'connect-two')).status).toBe('succeeded');
-        const starts = f.wire.filter((row) => row.method === 'initialize');
+        const starts = f.wire.filter((row) => row.method === 'server/discover');
         expect(starts).toHaveLength(2);
         expect(starts.map((row) => row.authorization)).toEqual([
           `Bearer synthetic-${auth === 'credential' ? 'manual-bearer' : 'oauth-access'}`,

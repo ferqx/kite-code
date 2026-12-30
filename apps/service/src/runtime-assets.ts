@@ -101,12 +101,8 @@ export const macosDesktopRuntimeEntries = Object.freeze({
   runtime: 'runtime/bun',
   service: desktopServiceEntrypoint,
 } as const);
-const legacyWindowsDesktopRuntimeEntries = Object.freeze({
-  runtime: 'runtime/bun.exe',
-  service: 'node_modules/@kite-ai/service/main.js',
-} as const);
 export interface WindowsDesktopRuntimeManifest extends RuntimeBundleManifest {
-  readonly entries: typeof windowsDesktopRuntimeEntries | typeof legacyWindowsDesktopRuntimeEntries;
+  readonly entries: typeof windowsDesktopRuntimeEntries;
 }
 interface MacosDesktopRuntimeManifest extends RuntimeBundleManifest {
   readonly entries: typeof macosDesktopRuntimeEntries;
@@ -356,11 +352,7 @@ export function parseTerminalBundleManifest(
       runtime: electronExecutablePath(value.target.platform),
       service: desktopServiceEntrypoint,
     });
-  else if (value.target.platform === 'win32')
-    entries =
-      rawEntries.service === legacyWindowsDesktopRuntimeEntries.service
-        ? legacyWindowsDesktopRuntimeEntries
-        : windowsDesktopRuntimeEntries;
+  else if (value.target.platform === 'win32') entries = windowsDesktopRuntimeEntries;
   else if (value.target.platform === 'darwin' && value.target.arch === 'arm64')
     entries = macosDesktopRuntimeEntries;
   else fail('terminal_manifest_invalid');

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ModelAdapter } from '@kite-ai/ai';
 import { assessShellProposal } from '../../../src/execution/shell-review';
+import { invalidateAuthorizationCheck } from '../../../src/storage/sqlite/authorization-check';
 import { reviewFixture, type TurnInput } from './shell-review-history.fixture';
 
 const chosen = 'Push the topic branch and run its checks. Do not merge.';
@@ -13,6 +14,68 @@ const start = { text: 'Implement and validate the change.' };
 const proceed = { text: 'Continue.' };
 const restriction = { text: 'Stop pushing. Only local checks now.' };
 const user = (text: string) => ({ source: 'user', text });
+
+for (const state of ['pending', 'approve_once', 'reject', 'failed'] as const)
+  test(`a changed mode can retire only an unconsumed ${state} review and keeps its evidence private`, () => {
+    const f = reviewFixture([[start]]);
+    try {
+      const original = f.read();
+      f.db.run("UPDATE session SET next_seq=1 WHERE id='root'");
+      const result = { decision: 'approve_once' as const, reason: 'private review text' };
+      if (state !== 'pending') original.settle({ ...result, decision: state });
+      const prior = f.db.row("SELECT * FROM shell_review WHERE execution_id='proposal-1'")!;
+      const reads = (revision: string) => [
+        { kind: 'permission.mode' as const, scope: 'user', revision },
+      ];
+      const input = {
+        executionId: 'proposal-1',
+        expectedStoreId: 'store',
+        owner: { sessionId: 'root', instanceId: 'test', generation: '1' },
+        previousPolicyRevision: 'policy',
+        policyRevision: 'new-mode',
+        reviewControlReads: reads('0'),
+        controlReads: reads('1'),
+      };
+      expect(() => invalidateAuthorizationCheck(f.db, input)).toThrow('permission_control_changed');
+      f.db.run(
+        `INSERT INTO host_mutation(id,origin_store_id,subject_id,kind,scope,request_digest,safe_request_json,state)
+         VALUES('m','store','user','permission.mode','user','input','{"makeDefault":true,"mode":"full"}','applied')`,
+      );
+      expect(() =>
+        invalidateAuthorizationCheck(f.db, { ...input, reviewControlReads: reads('1') }),
+      ).toThrow('authorization_check_binding_changed');
+      if (state === 'reject' || state === 'failed') {
+        expect(() => invalidateAuthorizationCheck(f.db, input)).toThrow(
+          'shell_review_target_changed',
+        );
+        expect(f.db.row("SELECT * FROM shell_review WHERE execution_id='proposal-1'")).toEqual(
+          prior,
+        );
+        return;
+      }
+      invalidateAuthorizationCheck(f.db, input);
+      invalidateAuthorizationCheck(f.db, input);
+      const commands = f.db.rows(
+        "SELECT request_json,receipt_json FROM command WHERE kind='authorization.invalidate'",
+      );
+      expect(commands).toHaveLength(1);
+      expect(JSON.parse(String(commands[0]!.request_json)).review).toEqual({
+        ...prior,
+        attempt: String(prior.attempt),
+        started_at: String(prior.started_at),
+        ended_at: prior.ended_at === null ? null : String(prior.ended_at),
+      });
+      expect(JSON.parse(String(commands[0]!.receipt_json))).toEqual({
+        targetExecutionId: input.executionId,
+        policyRevision: input.policyRevision,
+        reason: 'permission_policy_changed',
+      });
+      expect(f.db.row("SELECT * FROM shell_review WHERE execution_id='proposal-1'")).toBeNull();
+      expect(() => original.settle(result)).toThrow('shell_review_unavailable');
+    } finally {
+      f.close();
+    }
+  });
 
 test('Shell review keeps verified prior answers and later instructions in applied turn order', () => {
   const f = reviewFixture([

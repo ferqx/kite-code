@@ -84,7 +84,7 @@ export function createRunInbox(
         ) {
           const { parentRunId } = command.request as { parentRunId: string };
           const dispatch = await runtime.options.store.getRun(parentRunId);
-          const retained = runtime.transferContinuedReportBinding(command);
+          const retained = runtime.reportBindings.get(command.id);
           const authorization = dispatch
             ? await runtime.authorizeJobReport(
                 command,
@@ -99,7 +99,6 @@ export function createRunInbox(
             getRun().id,
           );
         }
-        runtime.transferContinuedReportBinding(received.command);
         if (received.command.status === 'accepted') runtime.watchDeferredReport(received.command);
         else await runtime.releaseReportBinding(mail.id);
         receivedAny ||= received.command.status === 'applied';

@@ -43,10 +43,10 @@ await source.close();
 const backupRoot = join(data, 'backups');
 privateDirectory(backupRoot);
 const backup = await createProfileBackup({ profile, destinationRoot: backupRoot });
-assert.equal(backup.manifest.engine.version, '3.51.3');
+assert.equal(backup.manifest.engine.version, '3.53.4');
 assert.equal(
   backup.manifest.engine.sourceId,
-  '2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618',
+  '2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc',
 );
 await restoreProfileBackup({
   profile,

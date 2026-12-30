@@ -12,8 +12,8 @@ import {
   requiresInteractionAttachment,
 } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
-
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import type { CLIServiceArtifact } from '../../host';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
 import { openTuiDraftFile } from '../../host/tui-drafts';
@@ -158,7 +158,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
       projectPath = join(workspace, '.kite-code', 'kite-code.jsonc');
     writeFileSync(
       configPath,
-      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { fixed: { type: 'openai-compatible', baseURL: `${provider.url.href}v1`, models: { fixed: {} } } } })}\n`,
+      `// USER COMMENT\n${JSON.stringify({ ui: { language: 'en-US' }, agent: { tools: { mode: 'selected', include: ['files.write'] }, mcp: { mode: 'none' } }, providers: { fixed: { type: 'openai-compatible', baseURL: `${provider.url.href}v1`, models: { fixed: {} } } } })}\n`,
       { mode: 0o600 },
     );
     writeFileSync(
@@ -212,6 +212,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
       await seed.client.startRun('a', {
         expectedStoreId: storeId,
         commandId: 'original-history',
+        modelId: routeId('fixed', 'fixed'),
         kind: 'run.start',
         content: 'complete original history',
       });
@@ -424,8 +425,7 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
               const command = await client.getCommand(commandId);
               if (command.status !== 'applied') return undefined;
               const application = await readOrdinaryCommandApplication(client, command);
-              if (!application?.run || application.observation)
-                throw Error('second_pending_work_has_no_business_run');
+              if (!application?.run) throw Error('second_pending_work_has_no_business_run');
               if (application.run.status !== 'waiting_interaction') return undefined;
               return { view: await client.getView('a'), application, command };
             });

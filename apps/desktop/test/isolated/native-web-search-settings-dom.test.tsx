@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type { SearchDraft, SearchView } from '../../src/web-search-settings-model';
-import { searchDraftIssue } from '../../src/web-search-settings-model';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 const bootstrap = new JSDOM('<div></div>');
@@ -23,7 +22,6 @@ bootstrap.window.close();
 const view: SearchView = {
   revision: 'rev1',
   canWrite: true,
-  accounts: [],
   bindingChoices: [
     { id: `bind-${'1'.repeat(64)}`, name: '我的 DeepSeek' },
     { id: `bind-${'2'.repeat(64)}`, name: '团队 DeepSeek' },
@@ -32,7 +30,7 @@ const view: SearchView = {
   derivedDeepSeek: { status: 'configured', label: '我的 DeepSeek' },
   route: { available: true, label: '自动（待核实）' },
 };
-test('one provider selector uses only Service choices and reconciles pending, stale, failed, disabled and legacy settings without probing', async () => {
+test('one provider selector uses only Service choices and reconciles pending, stale, failed, disabled and read-only settings without probing', async () => {
   const dom = new JSDOM('<!DOCTYPE html><div class="kite-client"><div id="root"></div></div>', {
     pretendToBeVisual: true,
   });
@@ -64,8 +62,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
         reads++;
         return read();
       },
-      save: async (_revision: string, draft: SearchDraft, credentials: readonly unknown[]) => {
-        expect(credentials).toEqual([]);
+      save: async (_revision: string, draft: SearchDraft) => {
         writes.push(draft);
         return save(draft);
       },
@@ -168,10 +165,9 @@ test('one provider selector uses only Service choices and reconciles pending, st
     }));
     expect(picker().textContent).toBe('已关闭');
     expect(picker().disabled).toBe(true);
-    await present('legacy', async () => ({
+    await present('readonly', async () => ({
       ...view,
       bindingChoices: undefined,
-      accounts: [{ alias: 'old', name: 'NOT-PROOF', adapter: 'deepseek-search' }],
     }));
     expect(picker().disabled).toBe(true);
     expect(text()).toContain('仅支持查看');
@@ -199,24 +195,6 @@ test('one provider selector uses only Service choices and reconciles pending, st
     dom.window.close();
   }
 });
-test('configuration validates provider selection, result bounds and existing dedicated credentials without exposing them', () => {
-  const service = {
-    id: 'p',
-    name: 'P',
-    adapter: 'perplexity-search' as const,
-    account: { kind: 'dedicated' as const, hasCredential: true },
-    maxResults: 5,
-  };
-  expect(searchDraftIssue({ mode: 'provider', providers: [] }, () => false)).toBeTruthy();
-  expect(
-    searchDraftIssue({ mode: 'provider', providerId: 'p', providers: [service] }, () => false),
-  ).toBeUndefined();
-  expect(
-    searchDraftIssue({ mode: 'auto', providers: [{ ...service, maxResults: 11 }] }, () => false),
-  ).toContain('1 至 10');
-  expect(searchDraftIssue({ mode: 'disabled', providers: [] }, () => false)).toBeUndefined();
-});
-
 test('pre-text evidence paints real searching, stops refreshing on settlement, and discards a late prior session', async () => {
   const { NativeWebSearchActivity } = await import('../../src/native-web-search-evidence');
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true }),

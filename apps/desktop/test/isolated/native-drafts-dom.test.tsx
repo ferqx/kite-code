@@ -133,7 +133,7 @@ test('actual React DOM keeps the new selected view when an original creation rec
           observationId: 1,
           canWrite: false,
           errors: [],
-          defaultModelId: 'model',
+
           models: [{ id: 'model', enabled: true, configured: true, diagnostics: [] }],
         };
       if (input.method === 'conversation.send') {

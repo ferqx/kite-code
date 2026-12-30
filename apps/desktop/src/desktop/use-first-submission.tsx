@@ -2,7 +2,7 @@ import { ClientError } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useRef } from 'react';
-import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annotation-content';
+import type { BrowserDraftDocument } from '../browser-annotation-content';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
 import { nativeInputErrorText } from '../native-input';
@@ -945,21 +945,7 @@ export function useFirstSubmission(
         if (saved.consumedCommand === expectedConsumption) saved.consumedCommand = undefined;
         expectedConsumption = undefined;
       };
-      // A still-running Main from before optional comments rejects these drafts
-      // during decoding. Only message snapshots are self-contained. Never flatten
-      // Office sources, attachments requiring validation, or annotation bindings.
-      const canUseText =
-        !!document.references?.length &&
-        document.references.every((r) => r.source.kind === 'message') &&
-        !document.outputFiles?.length &&
-        !document.browserAnnotations?.length;
-      const asText = (): BrowserDraftDocument => ({
-        content: composeBrowserDraft(document),
-        outputFiles: [],
-        annotationImageOffset: 0,
-      });
-      let payload = saved.messageQuotesAsText && canUseText ? asText() : document;
-      let serialized = draftSignature(payload);
+      const serialized = draftSignature(document);
       const readDraft = async () => {
         const observed = await bridge.request({
           method: 'draft.read',
@@ -1050,35 +1036,14 @@ export function useFirstSubmission(
           sessionId,
           ...(workspaceId ? { workspaceId } : {}),
           revision: expectedRevision,
-          ...payload,
-          browserAnnotations: payload.browserAnnotations ?? [],
-          references: payload.references ?? [],
+          ...document,
+          browserAnnotations: document.browserAnnotations ?? [],
+          references: document.references ?? [],
         });
-      const write = async () => {
-        try {
-          return await persist();
-        } catch (error) {
-          const code = (error as { code?: string })?.code ?? (error as Error)?.message;
-          if (code !== 'content_reference_invalid' || !canUseText || payload !== document)
-            throw error;
-          if (
-            !ownsSnapshot() ||
-            generation.current !== currentGeneration ||
-            noteDraftStates.current.get(key) !== saved
-          )
-            throw Error('native_selection_changed');
-          payload = asText();
-          serialized = draftSignature(payload);
-          saved.messageQuotesAsText = true;
-          // Same revision and scope. This retries only a rejected local write,
-          // never a submit or an ambiguous IPC failure.
-          return persist();
-        }
-      };
       let result: NativeResult;
       try {
         try {
-          result = await write();
+          result = await persist();
         } catch (cause) {
           const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
           if (code === 'native_selection_changed' && selected.current === sessionId) {
@@ -1091,7 +1056,7 @@ export function useFirstSubmission(
             )
               throw cause;
             if (!ownsSnapshot()) return;
-            result = await write();
+            result = await persist();
           } else {
             if (code !== 'draft_revision_conflict') throw cause;
             const observed = await readDraft();
@@ -1104,7 +1069,7 @@ export function useFirstSubmission(
               if (!ownsSnapshot()) return;
               if (!advanced) throw cause;
               expectedRevision = saved.revision;
-              result = await write();
+              result = await persist();
             }
           }
         }

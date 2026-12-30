@@ -18,7 +18,7 @@ import { AgentError, type Json, type SessionDirectoryActivity } from '../types';
 import type { SqliteOperations } from './operations';
 
 // These aliases refer to the root session and its creation command.
-export const publishedSessionCreation = (db: SqliteOperations, includePreparing = true) => `(
+export const publishedSessionCreation = (includePreparing = true) => `(
   json_type(c.request_json,'$.firstInputCommandId') IS NULL OR EXISTS (
     SELECT 1 FROM command first_input
     WHERE first_input.id=json_extract(c.request_json,'$.firstInputCommandId')
@@ -26,9 +26,7 @@ export const publishedSessionCreation = (db: SqliteOperations, includePreparing 
       AND first_input.subject_id=c.subject_id AND first_input.kind='run.start'
       AND first_input.status='applied'
   )
-  ${
-    db.hasStartupWorktrees
-      ? `OR EXISTS (
+  OR EXISTS (
     SELECT 1 FROM startup_worktree a
     WHERE a.session_id=s.id AND a.creation_command_id=c.id
       AND a.subject_id=c.subject_id AND a.origin_store_id=c.origin_store_id
@@ -37,11 +35,9 @@ export const publishedSessionCreation = (db: SqliteOperations, includePreparing 
           AND first_input.origin_store_id=a.origin_store_id AND first_input.subject_id=a.subject_id
           AND first_input.kind='run.start' AND first_input.status='applied'
       )))
-  )`
-      : ''
-  }
+  )
   ${
-    db.hasStartupWorktrees && includePreparing
+    includePreparing
       ? `OR EXISTS (
     SELECT 1 FROM startup_worktree a JOIN message m ON m.session_id=a.session_id
       AND m.status IN ('startup_pending','startup_withdrawn')
@@ -324,17 +320,12 @@ function worktreeSources(
   }
   return result;
 }
-function eventTimeSql(db: SqliteOperations, alias: 'f' | 'e', legacy: string) {
-  return db.recordedEvents === 'recorded_event'
-    ? `COALESCE(${alias}.indexed_time,${legacy})`
-    : legacy;
-}
 // Replies, tool events and automatic continuations must never advance the sidebar.
 const activityRunSortAt = (db: SqliteOperations) => `COALESCE(
   (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
    FROM message m WHERE m.session_id=s.id AND m.role='user' AND m.status='complete'
      AND m.fork_source_message_id IS NULL ORDER BY m.seq DESC LIMIT 1),
-  (SELECT ${eventTimeSql(db, 'f', "json_extract(CASE WHEN json_valid(f.payload_json) THEN f.payload_json END,'$.occurredAt')")}
+  (SELECT COALESCE(f.indexed_time,json_extract(CASE WHEN json_valid(f.payload_json) THEN f.payload_json END,'$.occurredAt'))
    FROM ${db.recordedEvents} f WHERE f.scope_session_id=s.id AND f.type='session.forked'
    ORDER BY f.cursor DESC LIMIT 1)
 )`;
@@ -348,7 +339,7 @@ const activityUpdatedAt = `CASE WHEN json_valid(e.payload_json) THEN
 // Joining the recorded_event view materializes the entire event log for each
 // page. Resolve the indexed cursor first and read only that event per session.
 const latestActivityTime = (db: SqliteOperations) =>
-  `(SELECT ${eventTimeSql(db, 'e', activityUpdatedAt)} FROM ${db.recordedEvents} e
+  `(SELECT COALESCE(e.indexed_time,${activityUpdatedAt}) FROM ${db.recordedEvents} e
      WHERE e.cursor=(SELECT cursor FROM change_event
               WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
               ORDER BY cursor DESC LIMIT 1))`;
@@ -430,7 +421,7 @@ export function readDirectory(
             `SELECT s.id FROM session s
            WHERE s.workspace_id=? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
            AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create'
-             AND c.subject_id=? AND ${publishedSessionCreation(db)})
+             AND c.subject_id=? AND ${publishedSessionCreation()})
            ORDER BY ${activityRunSortAt(db)} DESC, s.rowid
            LIMIT ? OFFSET ?`,
             sessionInput.workspaceId!,
@@ -450,7 +441,7 @@ export function readDirectory(
          WHERE s.rowid>? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
          AND (? IS NULL OR s.workspace_id=?)
          AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?
-           AND ${publishedSessionCreation(db)})
+           AND ${publishedSessionCreation()})
          ORDER BY s.rowid LIMIT ?`;
     const rows =
       kind === 'workspace'

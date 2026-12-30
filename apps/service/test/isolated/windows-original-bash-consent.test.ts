@@ -111,7 +111,6 @@ server.stop(true);
           },
         },
         agent: {
-          model: 'local:unused',
           tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
         },
       }),

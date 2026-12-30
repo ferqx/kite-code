@@ -37,8 +37,8 @@ import {
   type RunBinding,
   type RunConfiguration,
   type RunExecutionCheckpoint,
+  rejectRetiredChecker,
   sealSources,
-  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -426,7 +426,7 @@ export async function resolveChildDefinition(
   };
   try {
     await checkRecordFreshness();
-    validateLegacyChecker(configuration.authorizationCheck);
+    rejectRetiredChecker(configuration);
     const captured = this.runDefinitions(
       configuration.extensions,
       configuration.toolIds,

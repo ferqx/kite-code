@@ -8,7 +8,10 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createClient } from '@kite-ai/client';
 import { bootstrapSchema } from '@kite-ai/service/daemon';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 
 const repository = resolve(import.meta.dir, '../../../..');
 const nativeTest = process.platform === 'darwin' ? test : test.skip;
@@ -54,22 +57,11 @@ nativeTest(
     writeFileSync(join(web, 'manifest.json'), manifest);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
     const userConfiguration = ownedUserConfiguration(join(root, 'home'));
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed-daemon',
-        models: [
-          {
-            id: 'fixed-daemon',
-            provider: 'compatible',
-            model: 'fixed-daemon',
-            baseURL: 'http://127.0.0.1:1/v1',
-          },
-        ],
+        ...localModelConfiguration('http://127.0.0.1:1/v1', { id: 'fixed-daemon' }),
+        ui: { language: 'en-US' },
       }),
       { mode: 0o600 },
     );
@@ -156,6 +148,7 @@ nativeTest(
         expectedStoreId: storeId,
         commandId: 'held-work',
         kind: 'run.start',
+        modelId: 'fixed-daemon',
         content: 'Held daemon work',
       });
       await until(() => existsSync(host.entered!));
@@ -190,7 +183,8 @@ def run(mode,extra=[]):
    end=time.monotonic()+10
    while p.poll() is None and time.monotonic()<end:pump()
    p.wait(timeout=1);assert p.returncode==1;assert b'shared_workspace_mismatch' in buffer;print('WORKSPACE_REJECTED');return
-  wait('New Run');wait('Ctrl+Q disconnect shared')
+  wait('Choose an existing model or configure a provider');wait('› fixed-daemon')
+  os.write(master,b'\\r');wait('New Run');wait('Ctrl+Q disconnect shared')
   children=[line.decode(errors='replace') for line in subprocess.check_output(['/bin/ps','-axo','pid,ppid,command']).splitlines()[1:] if len(line.split(None,2))>=2 and line.split(None,2)[1]==str(p.pid).encode()];assert not children,children
   os.write(master,('draft-'+mode).encode());wait('draft-'+mode)
   if mode=='loss':

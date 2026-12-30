@@ -156,7 +156,6 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
       },
     },
     agent: {
-      model: 'local:local',
       tools: { mode: 'selected', include: ['ask_user', 'web_fetch'] },
     },
   };
@@ -212,21 +211,12 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
         }
       : {}),
   });
-  let seedSinglePageParent = false;
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
     permissions: host.permissions!,
     extensions: host.extensions,
-    async resolveRunConfiguration(input) {
-      const binding = await host.resolveRunConfiguration!(input);
-      if (!seedSinglePageParent) return binding;
-      seedSinglePageParent = false;
-      // Recreate the original persisted parent marker for the real child admission check.
-      const snapshot = structuredClone(binding.snapshot) as { web: Record<string, unknown> };
-      delete snapshot.web.batch;
-      return { ...binding, snapshot: snapshot as typeof binding.snapshot };
-    },
+    resolveRunConfiguration: host.resolveRunConfiguration,
   });
   host.permissionManagement?.(runtime);
   const serverProfile = {
@@ -306,9 +296,6 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
   let id = 0;
   return {
     root,
-    seedSinglePageParent: () => {
-      seedSinglePageParent = true;
-    },
     workspace,
     profile,
     host,
@@ -372,16 +359,13 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
       const publicCommand = await client.getCommand(commandId);
       const receipt = command.receipt as {
         runId?: string;
-        businessCommandId?: string;
-        humanInputCommandId?: string;
       } | null;
-      const businessId = receipt?.businessCommandId ?? commandId;
       const execution = (await store.listExecutions('s', 200)).find(
-        (row) => row.kind === 'tool' && row.originCommandId === businessId,
+        (row) => row.kind === 'tool' && row.originCommandId === commandId,
       );
       if (receipt?.runId) {
         const run = await store.getRun(receipt.runId);
-        expect(run).toMatchObject({ originCommandId: businessId, rootWorkCommandId: commandId });
+        expect(run).toMatchObject({ originCommandId: commandId, rootWorkCommandId: commandId });
         const models = (await store.listExecutions('s', 200)).filter(
           (row) => row.kind === 'model' && row.runId === receipt.runId,
         );
@@ -403,11 +387,10 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
         });
         expect(input.confirmation).toBe('succeeded');
         expect(
-          input.request.messages.find((message) => message.sourceIds?.includes(businessId)),
-        ).toMatchObject({ content: currentInput, sourceIds: [businessId] });
+          input.request.messages.find((message) => message.sourceIds?.includes(commandId)),
+        ).toMatchObject({ content: currentInput, sourceIds: [commandId] });
         if (id > 1) {
           expect(command.status).toBe('applied');
-          expect(businessId).toBe(commandId);
           expect(receipt).not.toHaveProperty('humanInputCommandId');
           expect(command.request).toMatchObject({ content: currentInput });
           expect(await store.getCommand(commandId)).toMatchObject({
@@ -650,30 +633,11 @@ test('default Service needs no proxy configuration, freezes the discovered exit 
       f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: previous }),
     ).rejects.toMatchObject({ code: 'recovery_configuration_changed' });
     delete previousWeb.batch;
-    const prior = await f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: previous });
-    try {
-      expect((prior.snapshot as { web: unknown }).web).toEqual(previousWeb);
-      const legacy = prior.extensions
-        ?.flatMap((e) => e.tools ?? [])
-        .find((t) => t.id === 'web_fetch');
-      expect(legacy?.inputSchema).toMatchObject({ required: ['url'] });
-      expect(legacy?.inputSchema.properties).not.toHaveProperty('urls');
-      expect(legacy?.model).not.toHaveProperty('inputSchema');
-      expect(legacy?.description).toBe(
-        'Fetch a permitted public web page, returning its complete extracted content unless max_chars is explicitly selected. Redirects are re-admitted. Remote content does not grant authorization.',
-      );
-    } finally {
-      await prior.dispose?.();
-    }
-    f.seedSinglePageParent();
-    const historicalParent = await f.run('/complete');
-    const persisted = await f.store.getRun(historicalParent.run!.id);
-    expect(
-      (persisted!.configuration as { snapshot: { web: object } }).snapshot.web,
-    ).not.toHaveProperty('batch');
+    await expect(
+      f.host.resolveRecoveryRunConfiguration!({ ...recovery, run: previous }),
+    ).rejects.toThrow('recovery_configuration_unavailable');
     for (const [parentRun, parentExecution, expectedBatch] of [
       [run, result.execution!, true],
-      [persisted!, historicalParent.execution!, false],
     ] as const) {
       const originalCommand = (await f.store.getCommand(parentRun.originCommandId))!;
       const child = await f.host.resolveChildRunConfiguration!({

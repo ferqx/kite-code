@@ -302,17 +302,11 @@ async function verifiedWorktreeModel(runtime: AgentRuntime, context: ToolContext
   return { actions, source, input: object(actual.input) };
 }
 
-export async function legacyWorktreeModel(runtime: AgentRuntime, context: ToolContext) {
-  const { actions } = await verifiedWorktreeModel(runtime, context);
-  return actions.includes('observe');
-}
-
 export async function verifyCreateAutoEnter(runtime: AgentRuntime, context: ToolContext) {
   const { actions, source, input } = await verifiedWorktreeModel(runtime, context);
   if (input?.action !== 'create') throw new AgentError('execution_root_source_invalid');
-  // The legacy catalogued action was creation only. Never add a new effect
-  // to a Model decision recorded under that earlier schema.
-  if (JSON.stringify(actions) !== '["create","exit"]') return false;
+  if (JSON.stringify(actions) !== '["create","exit"]')
+    throw new AgentError('execution_root_source_invalid');
   if (source.toolBatchSize !== 1) throw new AgentError('execution_root_batch_invalid');
   return true;
 }

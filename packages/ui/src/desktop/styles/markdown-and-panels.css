@@ -915,18 +915,24 @@
 }
 .kite-client
   .conversation-footer
+  .interaction-area
+  > div:only-child:has(> .question-interaction:only-child) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kite-client
+  .conversation-footer
   .interaction-area:has(
     > .question-interaction:only-child,
     > :only-child > .question-interaction:only-child
   ) {
   display: flex;
   flex-direction: column;
-  > div,
   .question-interaction {
     display: flex;
     flex-direction: column;
   }
-  > div,
   .question-interaction,
   .questionnaire,
   .questionnaire-content {

@@ -8,6 +8,7 @@ import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createBrowserClient } from '@kite-ai/client/browser';
 import { startDevelopmentWeb } from '../../src/development-web';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 function barrier() {
@@ -68,7 +69,7 @@ test('production paired Service freezes actual SDK settings and dispatch control
     writeFileSync(
       config,
       JSON.stringify({
-        agent: { model: 'test:remote-' + id, tools: { mode: 'none' } },
+        agent: { tools: { mode: 'none' } },
         providers: {
           test: {
             type: 'openai-compatible',
@@ -132,6 +133,7 @@ test('production paired Service freezes actual SDK settings and dispatch control
       expectedStoreId: storeId,
       commandId: 'first',
       kind: 'run.start',
+      modelId: routeId('test', 'remote-a'),
       content: 'Local deterministic request',
     });
     await entered.promise;
@@ -189,6 +191,7 @@ test('production paired Service freezes actual SDK settings and dispatch control
       expectedStoreId: storeId,
       commandId: 'second',
       kind: 'run.start',
+      modelId: routeId('test', 'remote-b'),
       content: 'New task: New explicit request',
     });
     await until(

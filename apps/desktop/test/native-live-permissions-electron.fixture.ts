@@ -1009,7 +1009,7 @@ try {
   const reviewed = await until(
     facts,
     (value) => {
-      if (!value.pending || value.mode.mode !== 'auto' || value.reviews !== 0) return false;
+      if (value.mode.mode !== 'auto' || value.reviews !== 2) return false;
       return roles.every((role) => {
         const actor = value.actors[role];
         return (
@@ -1017,31 +1017,37 @@ try {
             (card) =>
               card.id === initialCards[role] && card.state === 'cancelled' && card.answer === null,
           ) &&
-          actor.cards.some((card) => card.id !== initialCards[role] && card.state === 'pending')
+          actor.cards.every((card) => card.state === 'cancelled' && card.answer === null) &&
+          actor.target?.status === 'planned' &&
+          !actor.target.dispatched &&
+          !actor.effectExists
         );
       });
     },
-    'Auto retains manual approval for both external writes',
+    'Auto retires the old cards and independently reviews both original external writes',
   );
   checkpoints.autoPending = reviewed;
   assert.equal(reviewed.mode.revision, pendingAutoHttp.revision);
   const reviewedActors = sameActors(reviewed, original);
-  const autoCards = {} as Record<(typeof roles)[number], string>;
   for (const role of roles) {
     const actor = reviewedActors[role];
     assert.equal(actor.target?.id, targets[role]);
     assert.equal(actor.target?.dispatched, false);
     assert.equal(actor.effectExists, false);
-    const card = actor.cards.find((item) => item.state === 'pending')!;
-    autoCards[role] = card.id;
-    assert.equal(card.answer, null);
+    assert.equal(actor.target?.attempt, 1);
+    assert.equal(actor.cards.length, 1);
+    assert.equal(actor.cards[0]?.answer, null);
   }
-  await assertApprovalGroup(autoCards, '写入文件');
+  await visibleMode('auto');
+  await page
+    .getByRole('region', { name: '需要人工审批', exact: true })
+    .waitFor({ state: 'hidden' });
   await screenshot('05-root-auto-pending');
 
   stage = 'independent_http_full';
   const external = await setModeViaIndependentHttp(reviewed.storeId, 'full');
   await visibleMode('full');
+  assert.equal((await fetch(`${control}/release-reviews`)).status, 200);
   stage = 'terminal';
   const terminal = await until(
     facts,
@@ -1054,7 +1060,7 @@ try {
   assert.equal(terminal.childCount, 1);
   assert.equal(terminal.answerPosts, 0);
   assert.equal(external.answerPosts, 0);
-  assert.equal(terminal.reviews, 0);
+  assert.equal(terminal.reviews, 2);
   for (const role of roles) {
     const actor = finalActors[role];
     assert.ok(actor.target);
@@ -1065,7 +1071,7 @@ try {
     assert.ok(actor.target.controlRevisions.includes(terminal.mode.revision));
     assert.equal(actor.effectExists, true);
     assert.equal(actor.effectContent, livePermissionExpected[role].effect);
-    for (const id of [initialCards[role], autoCards[role]]) {
+    for (const id of [initialCards[role]]) {
       const card = actor.cards.find((item) => item.id === id);
       assert.ok(card);
       assert.equal(card?.state, 'cancelled');
@@ -1205,7 +1211,7 @@ try {
       normalShutdown,
       answerPosts: 0,
       childCount: 1,
-      reviews: 0,
+      reviews: terminal.reviews,
     }),
   );
 } catch (error) {

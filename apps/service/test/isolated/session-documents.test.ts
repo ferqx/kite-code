@@ -203,7 +203,7 @@ test('latest binds the original job and parent run, reads saved edits and only f
       },
     });
     origin = undefined;
-    expect((await take(' --mode latest')).bytes).toBe('local');
+    await expect(take(' --mode latest')).rejects.toThrow('document_origin_unverified');
     origin = { root: 'another', path: name };
     await expect(take()).rejects.toThrow('document_workspace_changed');
     origin = proof;

@@ -22,7 +22,6 @@ export function readLatestBusinessModelPreference(
         AND e.kind='model' AND json_valid(e.decision_source_json)
         AND json_extract(e.decision_source_json,'$.kind')='model_request'
         AND json_type(e.decision_source_json,'$.compressionId') IS NULL
-        AND json_type(e.decision_source_json,'$.humanInputInterpretation') IS NULL
         AND COALESCE(json_extract(e.decision_source_json,'$.imageWindow.kind'),'business')='business'
         AND ((r.status='completed' AND e.state='succeeded' AND json_valid(e.result_json)
               AND json_extract(e.result_json,'$.finishReason') IN ('stop','tool_calls'))

@@ -93,7 +93,7 @@ for (const policy of [
       writeFileSync(
         config,
         JSON.stringify({
-          agent: { model: 'local:actual-default', tools: { mode: 'none' } },
+          agent: { tools: { mode: 'none' } },
           providers: {
             local: {
               type: 'openai-compatible',
@@ -199,7 +199,7 @@ for (const policy of [
           writeFileSync(
             config,
             JSON.stringify({
-              agent: { model: 'local:actual-selected', tools: { mode: 'none' } },
+              agent: { tools: { mode: 'none' } },
               providers: {
                 local: {
                   type: 'openai-compatible',
@@ -552,7 +552,7 @@ test.each([
   }
 });
 
-test('naming follows the explicit task-start model despite saved fast and title overrides', async () => {
+test('naming follows the explicit task-start model with several configured models', async () => {
   const root = temporaryDirectory('kite-service-title-fast-role-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const requests: Record<string, unknown>[] = [];
@@ -595,15 +595,7 @@ test('naming follows the explicit task-start model despite saved fast and title 
         },
       },
       agent: {
-        model: 'local:actual-fast',
         tools: { mode: 'none' },
-        modelRoles: {
-          fast: {
-            model: 'local:actual-fast',
-            reasoningEffort: 'medium',
-            purposes: { sessionTitle: { model: 'local:actual-title', reasoningEffort: 'high' } },
-          },
-        },
       },
     }),
   );

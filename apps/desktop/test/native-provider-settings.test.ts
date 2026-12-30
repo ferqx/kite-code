@@ -362,7 +362,7 @@ test('Native local Codex facts stay read-only and cannot submit a manual credent
       hasCredential: true,
       modelNames: ['fixture-codex-model'],
       modelIds: ['local-codex-model'],
-      defaultModelIds: [],
+
       // Main enforces source ownership even if malformed facts claim the source is writable.
       canWrite: true,
     },
@@ -440,7 +440,7 @@ test('Native one hot Provider POST persists non-secret original intent first; co
       storeId: 'store',
       scope: 'user',
       readSet: view.readSet,
-      defaultModelId: 'a',
+
       models: [
         { id: 'a', enabled: true, configured: true, diagnostics: [] },
         { id: 'b', enabled: true, configured: true, diagnostics: [] },
@@ -481,9 +481,9 @@ test('Native one hot Provider POST persists non-secret original intent first; co
     data,
   );
   const modelFacts = await models.read();
-  expect(() => models.submit(modelFacts.observationId, { kind: 'default', modelId: 'b' })).toThrow(
-    'configuration_mutation_pending',
-  );
+  expect(() =>
+    models.submit(modelFacts.observationId, { kind: 'enabled', modelId: 'b', enabled: false }),
+  ).toThrow('configuration_mutation_pending');
   reject(new ClientError('network_outcome_unknown'));
   await rejection(first, 'network_outcome_unknown');
   expect(data.configurations()[0]?.state.phase).toBe('unknown');
@@ -581,8 +581,7 @@ test('Native Provider model deletion unbinds only affected tasks and rejects unk
     hasCredential: false,
     modelNames: ['local', 'other'],
     modelIds: ['local-model', 'other-model'],
-    defaultModelIds: [] as string[],
-    roleModelIds: [] as string[],
+
     canWrite: true,
   };
   currentView.providers.find((p) => p.id === 'ollama')!.connections.push(connection);
@@ -627,7 +626,7 @@ test('Native Provider model deletion unbinds only affected tasks and rejects unk
     { ...remove, removeModelNames: [' local '] },
   ])
     expect(() => manager.submit(facts.observationId, invalid)).toThrow('invalid_request');
-  connection.defaultModelIds = ['local-model'];
+
   const roleTask = data.saveScheduledTask({
     name: 'Morning report',
     storeId: 'store',
@@ -637,7 +636,6 @@ test('Native Provider model deletion unbinds only affected tasks and rejects unk
     enabled: false,
     schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
   });
-  connection.roleModelIds = ['local-model'];
   facts = await manager.read();
   const rename = {
     ...remove,
@@ -678,7 +676,7 @@ test('provider deletion preserves rebound tasks and unfinished run snapshots wit
     hasCredential: false,
     modelNames: ['local'],
     modelIds: ['local-model'],
-    defaultModelIds: [] as string[],
+
     canWrite: true,
   };
   currentView.providers.find((p) => p.id === 'ollama')!.connections.push(connection);
@@ -761,7 +759,7 @@ test('provider deletion preserves rebound tasks and unfinished run snapshots wit
     enabled: false,
     schedule: task.schedule,
   });
-  connection.defaultModelIds = ['local-model'];
+
   facts = await manager.read();
   expect(
     manager.removalSummary(facts.observationId, 'ollama', connection.id, true).modelCount,
@@ -791,7 +789,7 @@ test('Native Provider delete persists its original identity, locks scheduling on
     hasCredential: false,
     modelNames: ['local'],
     modelIds: ['local-model'],
-    defaultModelIds: [],
+
     canWrite: true,
   });
   const writes: ProviderSettingsRequest[] = [];
@@ -1002,6 +1000,7 @@ test('provider removal pauses future occurrences while the current run completes
     const facts = await manager.read();
     const attempt = () => manager.submit(facts.observationId, remove);
     runner.start();
+    await runner.tick();
     f.advance(60000);
     await runner.tick();
     const run = runner.list().runs[0]!;
@@ -1080,6 +1079,7 @@ test('failed deletion leaves schedules untouched and uncertain deletion only hol
       credential: 'none',
     });
     runner.start();
+    await runner.tick();
     f.advance(60000);
     await runner.tick();
     expect(c.posts).toEqual([]);

@@ -1,5 +1,23 @@
 import { strict as assert } from 'node:assert';
 import type { Page } from 'playwright';
+import type { NativeModelSettingsFacts } from '../src/native-bridge';
+
+/** Direct IPC submissions do not pass through the composer's model selection. */
+export function nativeFixtureModelId(page: Page, generation: number, name: string) {
+  return page.evaluate(
+    async ({ generation, name }) => {
+      const catalog = (await window.kiteNative!.request({
+        method: 'settings.models.read',
+        generation,
+        scope: 'user',
+      })) as NativeModelSettingsFacts;
+      const model = catalog.models.find((entry) => entry.model === name && entry.enabled);
+      if (!model) throw Error('fixture_model_unavailable');
+      return model.id;
+    },
+    { generation, name },
+  );
+}
 
 /** Make the same explicit model choice as the ordinary Native user. */
 export async function selectNativeFixtureModel(

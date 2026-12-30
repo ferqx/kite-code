@@ -116,7 +116,7 @@ test('closing an ordinary reader releases it immediately and a late response can
     await f.render(selected('old'));
     expect(reads).toBe(2);
     expect(f.toggle('c').disabled).toBe(false);
-    await act(async () => late.resolve({ ...facts, defaultModelId: 'late-obsolete-default' }));
+    await act(async () => late.resolve({ ...facts }));
     expect(f.element.textContent).not.toContain('late-obsolete-default');
     expect(f.calls.filter((input) => input.method === 'settings.models.close')).toHaveLength(1);
     await act(async () => f.toggle('c').click());
@@ -322,7 +322,7 @@ test('a provider detail with a large model list filters by name and retains focu
     model: `remote-${index}`,
     enabled: index % 2 === 0,
   }));
-  let current = { ...facts, defaultModelId: 'route-000', models: many };
+  let current = { ...facts, models: many };
   const response = deferred<NativeModelSettingsSubmission>();
   const f = fixture(
     async (input) => {
@@ -654,7 +654,7 @@ test('the default model can be disabled and re-enabled, including an all-disable
     await act(async () => defaultRow.click());
     expect(defaultRow.getAttribute('aria-checked') === 'true').toBe(false);
     expect(defaultRow.disabled).toBe(false);
-    expect(current.defaultModelId).toBe('a');
+
     expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
     await act(async () => f.toggle('b').click());
     await act(async () => f.toggle('broken').click());
@@ -664,13 +664,12 @@ test('the default model can be disabled and re-enabled, including an all-disable
     await act(async () => f.toggle('broken').click());
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
     expect(f.element.querySelectorAll('[role="switch"]:checked')).toHaveLength(0);
-    expect(current.defaultModelId).toBe('a');
+
     expect(defaultRow.disabled).toBe(false);
     await act(async () => defaultRow.click());
     expect(f.toggle('a')).toBe(defaultRow);
     expect(defaultRow.getAttribute('aria-checked') === 'true').toBe(true);
-    expect(current.defaultModelId).toBe('a');
-    expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
+
     expect(
       f.calls
         .filter((input) => input.method === 'settings.models.enabled')
@@ -741,11 +740,11 @@ test('an unknown default-disable keeps its original intent, discards the queued 
         enabled: false,
       },
     ]);
-    expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
+
     expect(f.toggle('a').disabled).toBe(false);
     expect(f.toggle('a').getAttribute('aria-checked') === 'true').toBe(false);
     expect(f.toggle('b').getAttribute('aria-checked') === 'true').toBe(true);
-    expect(current.defaultModelId).toBe('a');
+
     expect(f.saved).toBe(1);
   } finally {
     jest.useRealTimers();

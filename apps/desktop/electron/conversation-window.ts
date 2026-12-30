@@ -6,6 +6,7 @@ import {
 } from '@kite-ai/client';
 import { recentConversationWindowRows } from '../src/native-bridge';
 import {
+  isRunModel,
   mcpSnapshotLabel,
   type NativeToolMessageFact,
   nativeRunFact,
@@ -79,9 +80,19 @@ export function nativeConversationWindow(window: ConversationWindow) {
     runs: window.runs.filter((run) => presentableRun(run, storeId, session.id)).map(nativeRunFact),
     tools,
     reviews: window.reviews,
-    executions: window.models.map((model) => ({
-      ...nativeToolExecution(model),
-      result: model.result,
-    })),
+    executions: window.models
+      .filter(
+        (model) =>
+          session.parentSessionId === null || isRunModel(model, runs.get(model.runId ?? '')),
+      )
+      .map((model) => ({
+        ...nativeToolExecution(model),
+        ...(session.parentSessionId !== null && {
+          rootWorkCommandId: model.rootWorkCommandId,
+          rootWorkSeq: model.rootWorkSeq,
+          modelRetry: model.modelRetry,
+        }),
+        result: model.result,
+      })),
   };
 }

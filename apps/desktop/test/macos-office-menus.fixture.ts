@@ -80,15 +80,17 @@ export async function checkMacOfficeMenus(
     );
     await preview.attachFrame(id, 1);
     await preview.readInteraction(id, 1, false);
-    await frame.executeJavaScript(
-      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
-    );
     preview.present({
       previewId: id,
       generation: 1,
       presentationRevision: 1,
       bounds: { x: 0, y: 0, width: 880, height: 560, radius: 0 },
     });
+    // Presentation sets the viewport. A pending resize would clear a PDF drag.
+    if (id === 'pdf') await frame.executeJavaScript('document.querySelector("main img").decode()');
+    await frame.executeJavaScript(
+      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    );
     const offset = await contents.executeJavaScript(
       'document.querySelector("iframe").getBoundingClientRect().toJSON()',
     );
@@ -151,6 +153,11 @@ export async function checkMacOfficeMenus(
     if (selected) await locate('.kite-office-request-trigger');
     if (expected.kind === 'pdf' && expected.scope === 'region') {
       const point = await locate(selector);
+      assert.ok(
+        await frame.executeJavaScript(`[-25,25].every(delta =>
+        document.querySelector('.page .text').contains(
+          document.elementFromPoint(${point.x} + delta, ${point.y} + delta)))`),
+      );
       for (const type of ['mousePressed', 'mouseMoved', 'mouseReleased']) {
         const delta = type === 'mousePressed' ? -25 : 25;
         await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
@@ -163,6 +170,7 @@ export async function checkMacOfficeMenus(
           clickCount: 1,
         });
       }
+      await locate('button.request');
     }
     const object = id === 'pptx' && !thumbnail;
     const action =
@@ -172,6 +180,10 @@ export async function checkMacOfficeMenus(
           ? '.kite-office-request-trigger'
           : '.kite-office-context-menu [role="menuitem"]';
     const before = await preview.readInteraction(id, 1, false);
+    if (expected.kind === 'pdf' && expected.scope === 'region') {
+      assert.ok(before.selection?.kind === 'pdf' && before.selection.scope === 'region');
+      assert.equal(before.selection.rects.length, 1);
+    }
     await click(await locate(selector), 'right');
     if (expected.kind === 'pdf' && expected.page === 2)
       await until(

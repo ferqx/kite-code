@@ -74,12 +74,6 @@ for (const shape of ['inline', 'artifact', 'artifact-ask'] as const)
       artifacts,
       model,
       modelId: 'original',
-      authorizationCheck: {
-        id: 'checker',
-        version: '1',
-        modelId: 'separate-check',
-        model: checker,
-      },
       permissions: {
         async authorize(request) {
           return request.definitionId === 'fixture.effect'

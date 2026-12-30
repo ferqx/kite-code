@@ -60,21 +60,13 @@ export async function performJob(
   if (!existing) throw new AgentError('execution_not_found');
   scope = { ...scope, requirements: existing.requirements };
   const operation = scope.command.request as Record<string, Json> | null;
-  // Keep the legacy slot in the frozen adapter descriptor for history and
-  // recovery; it is not an admission permit for the built-in Shell Job.
-  const definitionResources = definition.resources;
   const isBuiltinShellJob =
     existing.kind === 'job' &&
     scope.command.kind === 'operation.job' &&
     operation?.extensionId === 'builtin.shell' &&
     definition.id === 'shell.command' &&
     definition.version === '1';
-  const resources =
-    isBuiltinShellJob && definitionResources?.slot === 'process'
-      ? definitionResources.serial
-        ? { serial: definitionResources.serial }
-        : undefined
-      : definitionResources;
+  const resources = definition.resources;
   if (input.resumedChild && input.resumedChild !== 'activation') {
     const reference = input.resumedChild.reference as Record<string, Json>;
     const run =

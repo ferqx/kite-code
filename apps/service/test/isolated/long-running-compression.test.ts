@@ -151,7 +151,6 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
         agent: {
-          model: 'local:fixed',
           ...(thresholdTokens === undefined ? {} : { compression: { thresholdTokens } }),
           tools: {
             mode: 'selected',

@@ -24,7 +24,7 @@ const base: ModelSettingsView = {
     explicitDigest: 'b'.repeat(64),
     effectiveDigest: 'c'.repeat(64),
   },
-  defaultModelId: 'model-a',
+
   models: [
     {
       id: 'model-a',
@@ -128,14 +128,14 @@ test('Native model settings always read user facts and closed IPC denies project
     { method: 'settings.models.lookup', generation: 1, commandId: 'c', storeId: 'other' },
   ])
     expect(() => decodeNativeRequest(input)).toThrow('invalid_native_request');
-  expect(
+  expect(() =>
     decodeNativeRequest({
       method: 'settings.models.default',
       generation: 1,
       observationId: 1,
       modelId: 'model-b',
     }),
-  ).toMatchObject({ modelId: 'model-b' });
+  ).toThrow('invalid_native_request');
   reader.release();
 });
 
@@ -308,9 +308,6 @@ test('Native settings lost receipt keeps original read set and command across se
     () => notifications++,
   );
   const facts = await reader.read();
-  expect(() => reader.submit(facts.observationId, { kind: 'default', modelId: 'model-c' })).toThrow(
-    'model_settings_default_removed',
-  );
   const operation = { kind: 'enabled' as const, modelId: 'model-b', enabled: false };
   const first = reader.submit(facts.observationId, operation);
   expect(reader.submit(facts.observationId, operation)).toBe(first);
@@ -833,7 +830,7 @@ test('General IPC no longer admits model reads or writes', () => {
     ).toThrow('invalid_native_request');
 });
 
-test('Native model settings can disable the configured default and every model, then re-enable it without rewriting the default', async () => {
+test('Native model settings can disable all models and re-enable a model without selecting a default', async () => {
   const current = structuredClone(base);
   const writes: ModelSettingsRequest[] = [];
   const reader = new NativeConfiguration(
@@ -862,12 +859,8 @@ test('Native model settings can disable the configured default and every model, 
     ).phase,
   ).toBe('applied');
   observed = await reader.read();
-  expect(observed.defaultModelId).toBeNull();
+
   expect(observed.models.find((model) => model.id === 'model-a')!.enabled).toBe(false);
-  // Legacy requests cannot restore a process-wide selection.
-  expect(() =>
-    reader.submit(observed.observationId, { kind: 'default', modelId: 'model-a' }),
-  ).toThrow('model_settings_default_removed');
   await reader.submit(observed.observationId, {
     kind: 'enabled',
     modelId: 'model-b',
@@ -875,7 +868,7 @@ test('Native model settings can disable the configured default and every model, 
   });
   observed = await reader.read();
   expect(observed.models.every((model) => !model.enabled)).toBe(true);
-  expect(observed.defaultModelId).toBeNull();
+
   expect(observed.canWrite).toBe(true);
   await reader.submit(observed.observationId, {
     kind: 'enabled',
@@ -884,7 +877,7 @@ test('Native model settings can disable the configured default and every model, 
   });
   observed = await reader.read();
   expect(observed.models.find((model) => model.id === 'model-a')!.enabled).toBe(true);
-  expect(observed.defaultModelId).toBeNull();
+
   expect(writes.map((input) => input.operation)).toEqual([
     { kind: 'enabled', modelId: 'model-a', enabled: false },
     { kind: 'enabled', modelId: 'model-b', enabled: false },
@@ -934,6 +927,6 @@ test('a lost default-disable receipt keeps the original unknown guard and settle
   expect(lookups).toEqual([original.commandId]);
   expect(writes).toHaveLength(1);
   const fresh = await reader.read();
-  expect(fresh.defaultModelId).toBeNull();
+
   expect(fresh.models[0]!.enabled).toBe(false);
 });

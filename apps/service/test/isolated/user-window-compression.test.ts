@@ -106,7 +106,6 @@ for (const mode of [
           },
         },
         agent: {
-          model: 'ds:deepseek-v4-flash',
           ...(shouldCompress ? { compression: { thresholdTokens: 32768 } } : {}),
         },
       }),

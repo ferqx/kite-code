@@ -7,17 +7,8 @@ import { canonicalCallerCommandRequest } from '@kite-ai/client';
 import { callerDigest, callerTarget, callerTextDigest } from '../electron/caller-journal';
 import { openPrivateData } from '../electron/private-data';
 import { acquireDesktopProfileAccess } from '../electron/profile-access';
-import {
-  browserDraftMatches,
-  browserDraftProofText,
-  composeBrowserDraft,
-} from '../src/browser-annotation-content';
+import { browserDraftProofText, composeBrowserDraft } from '../src/browser-annotation-content';
 import type { NativeCallerRecord } from '../src/native-bridge';
-import {
-  isOfficeEditContext,
-  outputDraftLabel,
-  readOutputDraftFiles,
-} from '../src/output-files-bridge';
 
 const input = JSON.parse(process.argv[2]!);
 let access: Awaited<ReturnType<typeof acquireDesktopProfileAccess>>;
@@ -136,24 +127,24 @@ try {
   }
   close();
   data = await open();
-  assert.equal(data.read(scope).content, '');
-  assert.equal(data.read(scope).revision, 2);
-  assert.equal(data.read(scope).revision, 2);
-  assert.deepEqual(data.read(scope).consumedFrom, { commandId: 'new-edit', revision: 1 });
-  assert.equal(data.confirmedDraftConsumption!(scope, saved.id, 'new-edit', '1'), undefined);
-  assert.equal(
-    data.callers().find((r) => r.intent.request.commandId === 'new-edit')!.phase,
-    'accepted',
+  assert.throws(() => data.read(scope), /draft_storage_unavailable/);
+  assert.throws(() => data.readId(saved.id), /draft_storage_unavailable/);
+  assert.throws(() => data.save(scope, 1, 'new draft'), /draft_storage_unavailable/);
+  const preserved = new DatabaseSync(path);
+  assert.deepEqual(
+    { ...preserved.prepare('SELECT content, revision FROM drafts WHERE id=?').get(saved.id) },
+    { content: JSON.stringify('原提示词'), revision: 1 },
   );
-  checked.push('legacy-accepted-reconciled-once');
+  preserved.close();
+  checked.push('legacy-accepted-rejected');
 
   // Saving identical text again is a new draft; an old receipt cannot consume it.
-  data.save(scope, 2, '原提示词');
-  data.finishCaller('new-edit', 'applied');
+  const freshScope = { ...scope, rootSessionId: 'fresh' };
+  data.save(freshScope, 0, '原提示词');
   close();
   data = await open();
-  assert.equal(data.read(scope).content, '原提示词');
-  assert.equal(data.read(scope).revision, 3);
+  assert.equal(data.read(freshScope).content, '原提示词');
+  assert.equal(data.read(freshScope).revision, 1);
   checked.push('identical-new-draft-preserved');
 
   // Storage failure cannot commit an accepted receipt while leaving its draft unconsumed.
@@ -370,8 +361,7 @@ try {
     undefined,
   );
 
-  // An actual historical envelope bypasses the new writer: cold read must not
-  // rewrite or discard its sparse range, ordinary prompt, or other attachment.
+  // An unsupported sparse range must leave the original envelope untouched.
   const legacyScope = { storeId: 'store', workspaceId: 'workspace', rootSessionId: 'legacy-excel' };
   const legacySaved = data.save(legacyScope, 0, 'seed');
   const legacyFile = {
@@ -416,44 +406,16 @@ try {
   legacyDb.close();
   close();
   data = await open();
-  const recovered = data.read(legacyScope);
-  assert.equal(recovered.content, originalContent);
-  assert.equal(recovered.revision, legacySaved.revision);
-  assert.deepEqual(recovered.outputFiles, [legacyFile, plainFile]);
-  assert.deepEqual(data.readId(legacySaved.id), recovered);
-  assert.match(outputDraftLabel(recovered.outputFiles![0]!), /范围需重选/);
-  assert.equal(isOfficeEditContext(legacyFile.context), false);
-  assert.throws(() => readOutputDraftFiles(recovered.outputFiles));
-  assert.throws(() => composeBrowserDraft(recovered));
-  assert.equal(browserDraftMatches(recovered, originalContent), false);
-  assert.equal(
-    JSON.parse(browserDraftProofText(recovered)).outputFiles[0].context.selection.range,
-    'A1:C3',
+  assert.throws(() => data.read(legacyScope), /draft_storage_unavailable/);
+  assert.throws(() => data.readId(legacySaved.id), /draft_storage_unavailable/);
+  assert.throws(
+    () => data.save(legacyScope, legacySaved.revision, originalContent, [], 0, []),
+    /draft_storage_unavailable/,
   );
   const afterDb = new DatabaseSync(path);
   assert.deepEqual(afterDb.prepare('SELECT * FROM drafts WHERE id=?').get(legacySaved.id), before);
   afterDb.close();
-  // Explicit later edits preserve the legacy metadata exactly, until the user
-  // removes that attachment. Both writes obey the existing revision CAS.
-  const edited = data.save(
-    legacyScope,
-    recovered.revision,
-    `${originalContent} edited`,
-    [],
-    0,
-    recovered.outputFiles,
-  );
-  assert.deepEqual(edited.outputFiles, [legacyFile, plainFile]);
-  assert.equal(edited.revision, recovered.revision + 1);
-  assert.throws(
-    () => data.save(legacyScope, recovered.revision, 'stale', [], 0, []),
-    /draft_revision_conflict/,
-  );
-  const removed = data.save(legacyScope, edited.revision, edited.content, [], 0, [plainFile]);
-  assert.deepEqual(removed.outputFiles, [plainFile]);
-  assert.equal(removed.revision, edited.revision + 1);
-  assert.equal(composeBrowserDraft(removed), edited.content);
-  checked.push('legacy-excel-draft-read-preserve-and-explicit-remove');
+  checked.push('legacy-excel-draft-rejected');
   const preparationScope = {
     storeId: 'store',
     workspaceId: 'new-conversation',

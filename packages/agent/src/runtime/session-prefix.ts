@@ -8,7 +8,7 @@ import {
 import type { ScopedBindings } from '../execution';
 import { canonicalJson } from '../json';
 import { modelExecutionId } from '../model-identifier';
-import type { createModelToolSurface } from '../model-tools';
+import { type createModelToolSurface, currentToolBindings } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
 import { decodeMcp, projectMcp, restoredGateway, searchBinding } from './session-mcp';
@@ -24,11 +24,6 @@ const unavailable = (snapshot: Json | undefined) =>
   typeof snapshot === 'object' &&
   !Array.isArray(snapshot) &&
   snapshot.workspaceUnavailable === true;
-
-const same = (first: ModelTool | undefined, current: ModelTool | undefined) =>
-  first &&
-  current &&
-  canonicalJson(first as unknown as Json) === canonicalJson(current as unknown as Json);
 
 type Surface = ReturnType<typeof createModelToolSurface>;
 const key = (m: ModelMessage) =>
@@ -55,6 +50,7 @@ export class SessionPrefix {
   private system?: readonly ModelMessage[];
   private previous?: readonly ModelMessage[];
   private baseline?: { ids: readonly string[]; tools: readonly ModelTool[] };
+  private advertised = new Map<string, ModelTool>();
   private originals = new Map<string, ModelTool>();
   private owners = new Map<string, string>();
   nativeSearch?: boolean;
@@ -141,7 +137,10 @@ export class SessionPrefix {
     this.tools = context.toolSurface.map((tool, index) =>
       restoredGateway(context.toolBindingIds![index]!, tool),
     );
+    if (new Set(this.tools.map((tool) => tool.id)).size !== this.tools.length)
+      throw new AgentError('model_tool_name_collision');
     this.baseline = { ids: context.toolBindingIds, tools: this.tools };
+    this.advertised = new Map(context.toolBindingIds.map((id, index) => [id, this.tools![index]!]));
     const latest = previous?.metadata.context;
     if (
       latest?.toolSurface &&
@@ -166,19 +165,16 @@ export class SessionPrefix {
     }
   }
 
-  private ownersFor(bindings: ScopedBindings) {
-    const owners = new Map<string, string>();
-    for (const extension of bindings.extensions)
-      for (const tool of extension.tools ?? []) {
-        if (tool.version === bindings.tools.get(tool.id)?.version)
-          owners.set(tool.id, extension.id);
-      }
-    return owners;
-  }
-
   // Preserve original identities and order across temporary loss of a workspace.
   // Planning is selected per Run. MCP gateways are already projected by projectMcp.
-  private project(live: Surface, current: Map<string, string>, bindings: ScopedBindings) {
+  private project(live: Surface, bindings: ScopedBindings) {
+    const { owners: current, available } = currentToolBindings(
+      live,
+      bindings,
+      this.baseline
+        ? { originals: this.originals, owners: this.owners, advertised: this.advertised }
+        : undefined,
+    );
     const snapshot = bindings.capabilitySnapshot;
     const selected = (
       snapshot as { catalogue?: { selected?: { id: string; plugin?: boolean }[] } } | undefined
@@ -188,39 +184,15 @@ export class SessionPrefix {
       plugins: new Set(selected?.filter((s) => s.plugin).map((s) => s.id)),
     };
     const projected = projectMcp(live, current, catalogue);
-    const fixed = this.fixed(projected, current, snapshot);
+    const fixed = this.fixed(projected, current, available, snapshot);
     const tools = [...fixed.tools],
       ids = [...fixed.ids];
     // Do not return local aliases that would be refused by the frozen session binding.
     if (this.baseline) {
       catalogue.local = catalogue.local.filter(({ tool, deferred }) => {
         const id = live.bindingIds[live.tools.indexOf(tool)]!;
-        const original = this.originals.get(id);
-        const active = bindings.tools.get(id);
-        if (!active || !original) return false;
-        const definition = {
-          id,
-          description: active.description,
-          definitionVersion: active.version,
-          inputSchema: active.inputSchema,
-        };
-        if (current.get(id) !== this.owners.get(id) || !same(original, definition)) return false;
-        if (deferred || fixed.ids[fixed.tools.findIndex((t) => t.id === tool.id)] === id)
-          return true;
-        // Older sessions selected this same tool but kept it outside the fixed prefix.
-        if (
-          id !== 'browser.execute' ||
-          tool.id !== 'browser_execute' ||
-          current.get(id) !== 'builtin.browser' ||
-          unavailable(snapshot) ||
-          !ids.includes(searchBinding) ||
-          ids.includes(id) ||
-          tools.some((t) => t.id === tool.id)
-        )
-          return false;
-        tools.push(tool);
-        ids.push(id);
-        return true;
+        if (!available.has(id)) return false;
+        return deferred || fixed.ids[fixed.tools.findIndex((t) => t.id === tool.id)] === id;
       });
     }
     if (
@@ -257,6 +229,8 @@ export class SessionPrefix {
       tools: JSON.parse(canonicalJson(tools as unknown as Json)) as ModelTool[],
       ids,
       fixed,
+      current,
+      available,
       catalogue,
     };
   }
@@ -264,6 +238,7 @@ export class SessionPrefix {
   private fixed(
     projected: ReturnType<typeof projectMcp>,
     current: Map<string, string>,
+    available: Set<string>,
     snapshot: Json | undefined,
   ) {
     const retained = this.baseline;
@@ -288,16 +263,14 @@ export class SessionPrefix {
       )
     )
       return baseline;
-    const available = restricted
-      ? new Map(projected.ids.map((id, i) => [id, projected.tools[i]]))
-      : undefined;
+    const present = restricted ? new Set(projected.ids) : undefined;
     const ids: string[] = [];
     const tools: ModelTool[] = [];
     baseline.ids.forEach((id, index) => {
       const owner = this.owners.get(id);
       if (owner === 'builtin.planning') return;
       const original = baseline.tools[index]!;
-      if (available && (owner !== current.get(id) || !same(original, available.get(id)))) return;
+      if (present && (!present.has(id) || (owner && !available.has(id)))) return;
       ids.push(id);
       tools.push(original);
     });
@@ -312,28 +285,32 @@ export class SessionPrefix {
   }
 
   budgetTools(live: Surface, bindings: ScopedBindings) {
-    return this.project(live, this.ownersFor(bindings), bindings).tools;
+    return this.project(live, bindings).tools;
   }
 
   surface(live: Surface, request: ModelRequest, bindings: ScopedBindings) {
-    const currentOwners = this.ownersFor(bindings);
     const {
       tools,
       ids: bindingIds,
       fixed,
+      current: currentOwners,
+      available,
       catalogue,
-    } = this.project(live, currentOwners, bindings);
+    } = this.project(live, bindings);
     for (const tool of request.tools) {
       const extension = currentOwners.get(tool.id);
       if (this.baseline && extension !== 'builtin.planning') continue;
       this.originals.set(tool.id, tool);
       if (extension) this.owners.set(tool.id, extension);
     }
-    if (!unavailable(bindings.capabilitySnapshot))
-      this.baseline ??= { ids: fixed.ids, tools: tools.slice(0, fixed.tools.length) };
+    if (!unavailable(bindings.capabilitySnapshot) && !this.baseline) {
+      this.baseline = { ids: fixed.ids, tools: tools.slice(0, fixed.tools.length) };
+      this.advertised = new Map(fixed.ids.map((id, i) => [id, tools[i]!]));
+    }
     this.tools = tools;
-    const owners = this.owners;
-    const originals = this.originals;
+    const advertised = new Map(
+      tools.map((tool, index) => [tool.id, { tool, id: bindingIds[index]! }]),
+    );
     const loaded = this.loadedNames();
     this.catalogue = {
       ...catalogue,
@@ -350,40 +327,27 @@ export class SessionPrefix {
       changed: true,
       tools,
       request: { ...live.request, tools },
-      decode(call: Parameters<Surface['decode']>[0]) {
+      decode: (call: Parameters<Surface['decode']>[0]) => {
+        const binding = advertised.get(call.name);
         const routed = decodeMcp(
           call,
-          bindingIds[tools.findIndex((t) => t.id === call.name)],
+          binding?.id,
           live,
           bindings.capabilitySnapshot,
           currentOwners,
-          (id) =>
-            owners.get(id) === currentOwners.get(id) &&
-            !!same(
-              originals.get(id),
-              request.tools.find((t) => t.id === id),
-            ),
+          (id) => available.has(id),
           catalogue,
-          tools.find((t) => t.id === call.name),
+          binding?.tool,
         );
         if (routed) return routed;
-        const decoded = live.decode(call);
-        const extension = currentOwners.get(decoded.name);
-        if (
-          bindingIds[tools.findIndex((t) => t.id === call.name)] === decoded.name &&
-          same(
-            tools.find((t) => t.id === call.name),
-            live.tools.find((t) => t.id === call.name),
-          ) &&
-          ((extension?.startsWith('builtin.mcp.remote.') && !fixed.ids.includes(decoded.name)) ||
-            (same(
-              originals.get(decoded.name),
-              request.tools.find((t) => t.id === decoded.name),
-            ) &&
-              extension &&
-              extension === owners.get(decoded.name)))
-        ) {
-          return decoded;
+        if (binding) {
+          const decoded = live.decode(call);
+          const remote = currentOwners.get(decoded.name)?.startsWith('builtin.mcp.remote.');
+          if (
+            binding.id === decoded.name &&
+            (available.has(decoded.name) || (remote && !fixed.ids.includes(decoded.name)))
+          )
+            return decoded;
         }
         return {
           id: call.id,

@@ -131,7 +131,9 @@ export function TuiSession({
             if (!state.sessionId || controller.state.sessionId !== state.sessionId) return;
             if (modelId) controller.selectSessionModel(state.sessionId, modelId);
             setAdmittedWorkspace(workspaceId);
-            if (controller.state.sessionId) void controller.select(controller.state.sessionId);
+            // A read-only observer already owns the saved selection. Re-selecting it
+            // here would retire the reads rebuilding the event stream baseline.
+            if (!state.snapshot?.environment?.observer) void controller.select(state.sessionId);
           }}
           onExit={onQuit ?? (() => void controller.routeCommand('/exit'))}
         />
@@ -1013,7 +1015,7 @@ function TuiSessionView({
       form={form}
       step={question?.step}
       collapsed={resultDisplay.collapsed}
-      hideLive={cardChooser}
+      hideLive={cardChooser || chooser || state.panel === 'executions'}
     />
   );
   const withHistory = (panel: ReactNode, fitViewport = false) => (

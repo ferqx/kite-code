@@ -333,7 +333,6 @@ export function registerObservationTests() {
             gitBashAvailable: true,
             powerShellAvailable: true,
             powerShellVersion: '7.6.9',
-            powerShell7Version: '7.6.9',
           };
         },
       });
@@ -342,7 +341,7 @@ export function registerObservationTests() {
         const save = {
           method: 'settings.general.shell.save',
           generation,
-          preference: 'powershell-7',
+          preference: 'powershell',
         };
         expect(await handler(auth.event, read)).toMatchObject({
           ok: true,
@@ -350,7 +349,7 @@ export function registerObservationTests() {
         });
         expect(await handler(auth.event, save)).toMatchObject({
           ok: true,
-          value: { storeId: 'store', preference: 'powershell-7', powerShell7Version: '7.6.9' },
+          value: { storeId: 'store', preference: 'powershell', powerShellVersion: '7.6.9' },
         });
         expect(await handler(auth.event, { ...save, generation: generation + 1 })).toEqual({
           ok: false,
@@ -361,7 +360,7 @@ export function registerObservationTests() {
           ok: false,
           code: 'native_sender_denied',
         });
-        expect(requests).toEqual([undefined, 'powershell-7']);
+        expect(requests).toEqual([undefined, 'powershell']);
         expect(state).not.toHaveBeenCalled();
       } finally {
         unregister();
@@ -1527,7 +1526,7 @@ export function registerObservationTests() {
                 hasCredential: false,
                 modelNames: ['local'],
                 modelIds: ['local-model'],
-                defaultModelIds: [],
+
                 canWrite: true,
               },
             ],

@@ -16,6 +16,7 @@ import {
   terminateTuiTree,
 } from '../../../apps/cli/test/fixtures/tui-pty';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import {
   installNativeBundle,
@@ -193,7 +194,7 @@ test.skipIf(process.platform !== 'darwin')(
               models: { fixed: {} },
             },
           },
-          agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: [] } },
+          agent: { tools: { mode: 'selected', include: [] } },
         }),
         { mode: 0o600 },
       );
@@ -232,6 +233,7 @@ test.skipIf(process.platform !== 'darwin')(
       rmSync(terminal.root, { recursive: true });
       const body = {
         kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'registered-work',
         content: '完整 Native CLI 申请\r\n中🪁',
@@ -332,6 +334,14 @@ test.skipIf(process.platform !== 'darwin')(
           await pty.key('\x1b[A');
           await waitFrame('trust selected', startupDeadline, (frame) => frame.includes(trust));
         }
+        await pty.key('\r');
+        await waitFrame(
+          'configured model',
+          startupDeadline,
+          (frame) =>
+            frame.includes('Choose an existing model or configure a provider') &&
+            frame.includes('› fixed'),
+        );
         await pty.key('\r');
         await waitFrame(
           'original history',

@@ -34,11 +34,8 @@ Native 的直接图片输入会把原图作为模型 user 消息的一部分交�
 | 配置项 | 省略时 | 项目配置 |
 | --- | --- | --- |
 | `providers`、`searchProviders` | 空目录，本机登录单独发现 | 禁止 |
-| `agent.model`（旧字段） | 读取时忽略。新会话先选模型，已有会话沿用自身选择。保存模型或提供商设置时清除旧字段 | 禁止 |
-| 旧版 `agent.modelRoles.fast` | 兼容读取，不用于新任务 | 禁止 |
 | `agent.maxSubagents` | 每个主会话 3 个 | 禁止 |
 | `agent.compression.thresholdTokens` | 上下文窗口的 80%，受输入预算限制 | 可覆盖 |
-| `agent.autoApproval.timeoutMs` | 仅兼容旧配置 | 不启动审批计时 |
 | `agent.tools`、`agent.skills`、`agent.mcp` | all，限宿主已提供且符合准入条件的资源 | 与用户选择取交集 |
 | `agent.webSearch` | mode 为 auto，亦可设为 disabled 或 provider 并填写 providerId | 禁止 |
 | `network` | 模型使用系统代理策略，网页使用自动出口 | 禁止 |
@@ -58,7 +55,7 @@ Native 的直接图片输入会把原图作为模型 user 消息的一部分交�
 }
 ```
 
-Kite 只支持当前配置格式，不提供旧版配置转换工具。仍使用旧字段时，请按上面的示例重新配置模型和资源选择，并将 MCP 服务定义写入对应范围的 `mcp.json`。
+MCP 服务必须支持 `2026-07-28` 的 `server/discover`，仅支持 `initialize` 的服务无法连接。Kite 只支持当前配置格式，不提供旧版配置转换工具。仍使用旧字段时，请按上面的示例重新配置模型和资源选择，并将 MCP 服务定义写入对应范围的 `mcp.json`。
 
 ### MCP 服务定义
 
@@ -75,7 +72,7 @@ Kite 只支持当前配置格式，不提供旧版配置转换工具。仍使用
 
 - 每个服务必填 type。enabled 默认 true，timeoutMs 为 1–60000 毫秒，默认 10000。服务键用于引用。设置界面新增的服务还带有宿主生成的 `_kiteSourceCreation`，用于核对原操作回执，请保留该字段。连接权限、审批和登录绑定按 Profile 隔离，切换 Profile 可能需要重新登录。
 - stdio 必填绝对路径 command，可选 args、cwd、env 和仅限全局的 envPassthrough。cwd 指定时须为绝对目录。参数和透传列表默认空，env 默认空对象，不能直接写入密钥。
-- http 必填 url。全局可配置非秘密 headers、headersFromEnv 和 HTTPS 公开证书 certificate。auth 缺省时沿用认证发现。显式类型支持 none、oauth，以及全局的 bearer（tokenEnv）和 credential（credentialRef）。OAuth 可指定 scopes 和 clientId，clientSecretRef 只允许全局凭据引用。禁止认证冲突和明文令牌。
+- http 必填 url。全局可配置非秘密 headers、headersFromEnv。auth 缺省时沿用认证发现。显式类型支持 none、oauth，以及全局的 bearer（tokenEnv）和 credential（credentialRef）。OAuth 可指定 scopes 和 clientId，clientSecretRef 只允许全局凭据引用。禁止认证冲突和明文令牌。
 
 例如用户选择 `global:github`，项目只选择 `github` 且有同名项目声明时，两者指向不同来源，最终不选该服务。项目同样写 `global:github` 时才选中全局来源。
 
@@ -114,7 +111,7 @@ Provider 凭据通过实际支持的配置和认证入口维护，不在手册�
 
 会话自动标题和内置自动审批使用来源任务开始时选定的模型和连接。执行中的任务不会跟随输入框里的下一轮选择。标题只读取命名所需输入；生成失败保留原占位，不阻断会话。终端命令与其他已接入的风险操作分别使用独立的审核指令，共用本轮绑定的模型；拒绝或技术失败不会授权执行。显式自定义审核器不变。
 
-桌面与 TUI 不再显示快速模型角色。旧文件仍可读，不因升级重写；旧的 `agent.modelRoles.fast` 和用途覆盖不影响新任务。恢复已封存的旧任务时仍核对原模型绑定与审核配置，不能重建就停止恢复，不静默改路由。
+桌面和 TUI 拒绝含旧 `agent.model`、`agent.modelRoles` 或 `agent.autoApproval` 的配置。原文件保留，请在当前格式的配置中选择需要的提供商，新会话单独选择模型。
 
 ## 网页网络配置
 
@@ -138,7 +135,7 @@ Provider 凭据通过实际支持的配置和认证入口维护，不在手册�
 
 ## 自动审核配置
 
-旧配置中的 `agent.autoApproval.timeoutMs` 和 `agent.modelRoles.fast.purposes.autoApproval` 只作兼容读取。普通调用无需请求审核模型。[需要自动审批的操作](tools-and-approvals.md#权限模式)使用本轮模型，旧配置不会触发重试或切换模型。历史审批保留原有状态。
+旧审核配置拒绝读取。普通调用无需请求审核模型。[需要自动审批的操作](tools-and-approvals.md#权限模式)使用本轮模型。历史审批保留原有状态。
 
 ## 生效与限制
 

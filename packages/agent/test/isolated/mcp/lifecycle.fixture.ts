@@ -56,14 +56,8 @@ export async function fixture(
       if (request.method !== 'POST') return new Response(null, { status: 405 });
       const rpc = (await request.json()) as { id?: number | string; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
-      if (rpc.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: rpc.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
       let result: unknown;
-      if (rpc.method === 'initialize') {
+      if (rpc.method === 'server/discover') {
         connections++;
         if (options.scopedStdio) await Bun.sleep(options.scopedStdio.initializeDelayMs);
         if (rejectInitialize)
@@ -73,7 +67,7 @@ export async function fixture(
             error: { code: -32000, message: 'owned initialize failure' },
           });
         result = {
-          protocolVersion: '2024-11-05',
+          supportedVersions: ['2026-07-28'],
           serverInfo: { name: 'local', version: '1' },
           capabilities: { tools: {} },
         };
@@ -103,7 +97,11 @@ export async function fixture(
           content: [{ type: 'text', text: 'actual remote result' }],
         };
       }
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   let connectionStore = store;

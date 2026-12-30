@@ -806,6 +806,9 @@ export function useNativeToolMessages({
         const fact = verified.get(message.id);
         return previous &&
           fact &&
+          // The bounded window omits both input and result for large executions.
+          // Load Shell receipts through Main before treating them as complete.
+          !(fact.deferredReceipt && fact.definitionId.startsWith('shell.')) &&
           message.sessionId === sessionId &&
           sameToolReceipt(previous, message)
           ? [

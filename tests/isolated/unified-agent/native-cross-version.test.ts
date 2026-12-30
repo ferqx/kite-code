@@ -58,13 +58,7 @@ type StoredFacts = {
   cursor: string;
   engine: { version: string; sourceId: string };
   runs: { id: string; status: string; originCommandId: string }[];
-  commands: { id: string; status: string; originStoreId: string }[];
-  humanInputs: {
-    publicCommand: CommandRecord | null;
-    input: CommandRecord | null;
-    decision: CommandRecord | null;
-    business: CommandRecord | null;
-  }[];
+  commands: CommandRecord[];
   messages: {
     id: string;
     role: string;
@@ -363,13 +357,12 @@ test.skipIf(!['darwin'].includes(process.platform))(
                 requests.length >= 2 &&
                 result.runs.filter((run) => run.status === 'completed').length >= 2
               ) {
-                const proof = result.humanInputs.find(
-                  (entry) =>
-                    (entry.publicCommand?.request as { content?: string } | undefined)?.content ===
-                    tasks[1],
-                );
-                expect(proof).toBeDefined();
-                const original = proof!.publicCommand!;
+                const original = result.commands.find(
+                  (command) =>
+                    command.kind === 'run.start' &&
+                    (command.request as { content?: string } | null)?.content === tasks[1],
+                )!;
+                expect(original).toBeDefined();
                 const receipt = original.receipt as { runId: string };
                 expect(original).toMatchObject({
                   status: 'applied',
@@ -379,9 +372,9 @@ test.skipIf(!['darwin'].includes(process.platform))(
                   rootWorkCommandId: original.id,
                   request: { kind: 'run.start', content: tasks[1] },
                 });
-                expect(proof!.input).toBeNull();
-                expect(proof!.decision).toBeNull();
-                expect(proof!.business).toBeNull();
+                expect(receipt).not.toHaveProperty('humanInputCommandId');
+                expect(receipt).not.toHaveProperty('decisionCommandId');
+                expect(receipt).not.toHaveProperty('businessCommandId');
                 expect(result.runs.find((run) => run.id === receipt.runId)).toMatchObject({
                   originCommandId: original.id,
                   rootWorkCommandId: original.id,
@@ -684,7 +677,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
         );
         expect(maintenance.kind).toBe('offline_maintenance');
         expect(maintenance.status).toBe('verified');
-        expect(maintenance.backup.manifest.version).toBe(18);
+        expect(maintenance.backup.manifest.version).toBe(21);
         expect(maintenance.backup.manifest.assets.desktopUi.format.userVersion).toBe(9);
         expect(maintenance.backup.manifest.source.storeId).toBe(originalStoreId);
         const inspection = JSON.parse(

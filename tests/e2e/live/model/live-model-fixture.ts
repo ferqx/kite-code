@@ -89,8 +89,10 @@ export async function createLiveModelFixture(options: {
   timeoutMs?: number;
   /** Per-HTTP deadline; defaults to 60 seconds. null keeps only inherited cancellation. */
   requestTimeoutMs?: number | null;
-  /** Explicit existing local ChatGPT model; absent retains the configured default provider. */
+  /** Explicit existing local ChatGPT model. */
   model?: string;
+  /** Route ID of the selected configured provider model. */
+  configuredModelId?: string;
   reasoningEffort?: ReasoningEffort;
   /** Isolated same-connection preset comparison; never writes user configuration. */
   presetOverride?: SdkModelPreset;
@@ -177,10 +179,16 @@ export async function createLiveModelFixture(options: {
       }
     : (Array.isArray(value.models) ? value.models : []).find(
         (model) =>
-          model && typeof model === 'object' && !Array.isArray(model) && model.id === value.modelId,
+          model &&
+          typeof model === 'object' &&
+          !Array.isArray(model) &&
+          model.id === options.configuredModelId,
       );
-  check(selected && typeof selected === 'object' && !Array.isArray(selected), 'default_missing');
-  check(selected.enabled !== false, 'default_disabled');
+  check(
+    selected && typeof selected === 'object' && !Array.isArray(selected),
+    'selected_model_unavailable',
+  );
+  check(selected.enabled !== false, 'selected_model_disabled');
   check(
     typeof selected.model === 'string' && typeof selected.baseURL === 'string',
     'model_invalid',

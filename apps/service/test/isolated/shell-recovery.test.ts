@@ -474,9 +474,16 @@ with socket.socket() as s:
 nativeTest(
   'a brokered recovery cannot listen or turn proxy access into arbitrary networking',
   async () => {
+    // Resolve the compiler toolchain shim before the confined launch. xcrun
+    // itself needs a writable host cache unrelated to the network probe.
+    const python = execFileSync('/usr/bin/xcrun', ['--find', 'python3'], {
+      encoding: 'utf8',
+    }).trim();
+    const command = "'" + python.replaceAll("'", "'\\''") + "' probe.py";
     const f = await fixture({
       ...options,
-      commands: [options.command],
+      command,
+      commands: [command],
       review: async () => JSON.stringify(approve),
     });
     try {

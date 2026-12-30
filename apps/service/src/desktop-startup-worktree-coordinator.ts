@@ -526,14 +526,11 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       if (customRoot) {
         if (!sameDirectoryPath(parent, customRoot)) throw new AgentError('worktree_target_changed');
       } else {
-        // Old Windows attempts can remain in the former startup directory.
         if (!isDesktopStartupWorktreeRoot(parent, worker.defaultRoot))
           throw new AgentError('worktree_target_changed');
         const namespace = dirname(worker.defaultRoot);
         await secureDirectory(dirname(namespace));
         await ensureDirectory(namespace, true);
-        if (!sameDirectoryPath(dirname(parent), namespace))
-          await ensureDirectory(dirname(parent), true);
       }
       await ensureDirectory(parent);
       if (parent !== dirname(target)) await ensureDirectory(dirname(target));
@@ -617,8 +614,8 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         !hasMutationCheckpoint(create) &&
         (registered || (await targetEntryExists(target)))
       ) {
-        // Legacy workers could leave a checkout without entering the gate. The fenced
-        // journal cannot prove ownership of any remaining directory or Git entry.
+        // A fenced journal without an allocation cannot prove ownership of any
+        // remaining directory or Git entry.
         await change(await read(record), {
           kind: 'settled',
           evidence: evidence({

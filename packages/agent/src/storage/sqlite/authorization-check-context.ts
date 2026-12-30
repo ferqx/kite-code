@@ -13,7 +13,6 @@ import {
   authorizationUserEvidence,
 } from './authorization-check-user-evidence';
 import { executionAuthorizationObservation } from './authorization-review';
-import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
 import { shellAuthority } from './shell-authority';
 
@@ -50,7 +49,7 @@ function businessInputOrigin(
       return null;
     if (['run.start', 'input.follow_up', 'child.start'].includes(String(command.kind)))
       return String(command.id);
-    if (!['job.report', 'job.report.continue'].includes(String(command.kind))) return null;
+    if (command.kind !== 'job.report') return null;
     const request = parse(command.request_json),
       receipt = parse(command.receipt_json);
     const result =
@@ -80,16 +79,7 @@ function businessInputOrigin(
         ]),
       )
       .digest('hex')}`;
-    try {
-      if (
-        (command.kind === 'job.report.continue'
-          ? continuationReportProof(db, command, result)?.id
-          : command.id) !== originalReportId
-      )
-        return null;
-    } catch {
-      return null;
-    }
+    if (command.id !== originalReportId) return null;
     run =
       typeof request.parentRunId === 'string'
         ? db.row('SELECT * FROM run WHERE id=?', request.parentRunId)

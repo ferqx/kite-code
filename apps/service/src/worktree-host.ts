@@ -8,7 +8,6 @@ import {
 import { planningSnapshotDigest } from './planning-configuration';
 import {
   inspectWorktreeRootSelection,
-  legacyWorktreeModel,
   prepareCreatedWorktreeExecutionRoot,
   prepareWorktreeExecutionRoot,
   previousWorktreePath,
@@ -44,15 +43,6 @@ export function childUsesSameCheckout(parent: ResolvedRoot | undefined, child: R
       child.binding.identity?.dev === parent.binding.identity.dev &&
       child.binding.identity?.ino === parent.binding.identity.ino,
   );
-}
-
-// Older records include a Git tree digest. Preserve it as historical data only.
-export function shellSnapshotForHistory(current: Json, saved?: Json): Json {
-  const oldDigest = object(object(saved)?.assets)?.windowsNativeUserProcess;
-  const shell = object(current);
-  const assets = object(shell?.assets);
-  if (typeof oldDigest !== 'string' || !assets) return current;
-  return { ...shell, assets: { ...assets, windowsNativeUserProcess: oldDigest } };
 }
 
 /** Dynamic Planning evidence for this exact mixed-action tool; never a static whitelist. */
@@ -267,10 +257,6 @@ export function createWorktreeHost(
       const runtime = readRuntime();
       if (!runtime) return;
       return previousWorktreePath(runtime, context, sourceCwd);
-    },
-    async legacyWorktreeModel(context: import('@kite-ai/agent/extensions').ToolContext) {
-      const runtime = readRuntime();
-      return runtime ? legacyWorktreeModel(runtime, context) : false;
     },
     async verifyCreateAutoEnter(context: import('@kite-ai/agent/extensions').ToolContext) {
       const runtime = readRuntime();

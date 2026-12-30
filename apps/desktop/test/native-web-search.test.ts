@@ -36,23 +36,9 @@ function make() {
     },
     getWebSearchSettings: async () => ({
       storeId: 's',
-      eligibleConnections: [
-        { providerAlias: 'official-account', name: '生产账号', adapter: 'deepseek-search' },
-      ],
+      bindingChoices: [] as { id: string; name: string }[],
       webSearch: { mode: 'auto' },
-      searchProviders: [
-        {
-          id: 'd',
-          name: 'P',
-          adapter: 'perplexity-search',
-          connection: {
-            kind: 'dedicated',
-            baseURL: 'https://api.perplexity.ai',
-            credentialRef: 'private-vault-handle',
-          },
-          maxResults: 5,
-        },
-      ],
+      searchProviders: [],
       readSet: { userEtag: 'old' },
       errors: [],
     }),
@@ -138,7 +124,6 @@ test('host projects only derived status and public label; no lookup, account inf
   const flags = { status: 'configured', label: 'Official DeepSeek', secret: 'PRIVATE_SENTINEL' };
   f.api.getWebSearchSettings = async () => ({
     ...saved,
-    eligibleConnections: [],
     searchProviders: [],
     derivedDeepSeek: flags,
   });
@@ -177,17 +162,17 @@ test('desktop IPC carries the observed search revision from read through manual 
     base,
   );
   const original = await port.read();
-  const manual = { mode: 'provider' as const, providerId: id, providers: [] };
-  const selected = await port.save(original.revision, manual, []);
+  const manual = { mode: 'provider' as const, providerId: id, providers: [] as [] };
+  const selected = await port.save(original.revision, manual);
   expect(selected.draft).toEqual(manual);
   expect(selected.revision).not.toBe(original.revision);
-  await expect(port.save(original.revision, manual, [])).rejects.toMatchObject({
+  await expect(port.save(original.revision, manual)).rejects.toMatchObject({
     code: 'configuration_changed',
   });
   const reopened = await port.read();
   expect(reopened.draft).toEqual(manual);
-  const automatic = { mode: 'auto' as const, providers: [] };
-  expect((await port.save(reopened.revision, automatic, [])).draft).toEqual(automatic);
+  const automatic = { mode: 'auto' as const, providers: [] as [] };
+  expect((await port.save(reopened.revision, automatic)).draft).toEqual(automatic);
   expect(f.state()).toMatchObject({ saves: 2, probes: 0 });
 });
 test('search revisions remain bounded strings and other numeric revisions are still checked', async () => {
@@ -225,7 +210,6 @@ test('the provider picker submits just one observed binding and rejects an arbit
   const id = `bind-${'a'.repeat(64)}`;
   f.api.getWebSearchSettings = async () => ({
     ...data,
-    eligibleConnections: [],
     searchProviders: [],
     bindingChoices: [{ id, name: 'Company', model: 'gpt-5', secret: 'hidden' }],
   });
@@ -235,7 +219,7 @@ test('the provider picker submits just one observed binding and rejects an arbit
     ...base,
     method: 'webSearch.settings.save' as const,
     revision: view.revision,
-    draft: { mode: 'provider' as const, providerId: id, providers: [] },
+    draft: { mode: 'provider' as const, providerId: id, providers: [] as [] },
   };
   expect(() => validateSearchOperation(req.method, req)).not.toThrow();
   expect(() =>
@@ -254,34 +238,15 @@ test('the provider picker submits just one observed binding and rejects an arbit
   await expect(f.host.invoke(req)).rejects.toMatchObject({ code: 'configuration_changed' });
   expect(f.state()).toMatchObject({ saves: 1, probes: 0 });
 });
-test('read and save never probe; host masks vault refs, reuses only the exact service binding and discards raw secrets', async () => {
-  const f = make(),
-    view = await f.read();
-  expect(JSON.stringify(view)).not.toContain('private-vault-handle');
-  expect(f.state().probes).toBe(0);
-  const result = await f.host.invoke({
-    ...base,
-    method: 'webSearch.settings.save',
-    revision: view.revision,
-    draft: view.draft,
-    credential: { providerId: 'd', secret: 'example-only' },
+test('the host rejects retired search settings before exposing account details or saving', async () => {
+  const f = make();
+  const saved = await f.api.getWebSearchSettings();
+  f.api.getWebSearchSettings = async () => ({
+    ...saved,
+    eligibleConnections: [{ providerAlias: 'old' }],
   });
-  expect(f.state().saves).toBe(1);
-  expect(f.state().probes).toBe(0);
-  expect(JSON.stringify(result)).not.toContain('example-only');
-  expect(f.state().savedInput.searchProviders).toEqual([
-    {
-      id: 'd',
-      name: 'P',
-      adapter: 'perplexity-search',
-      maxResults: 5,
-      connection: {
-        kind: 'dedicated',
-        baseURL: 'https://api.perplexity.ai',
-        credentialRef: 'private-vault-handle',
-      },
-    },
-  ]);
+  await expect(f.read()).rejects.toMatchObject({ code: 'web_search_configuration_invalid' });
+  expect(f.state()).toMatchObject({ saves: 0, probes: 0 });
 });
 test('one test post even on lost response; follow only the same command/execution, no source is not failure', async () => {
   const f = make(),
@@ -372,83 +337,19 @@ test('ordinary result projection permits bounded plain snippets only on sources,
   expect(result?.citations).toEqual([{ url: link.url, title: 'T' }]);
   expect(JSON.stringify(result)).not.toContain('RAW_PRIVATE');
 });
-test('IPC rejects arbitrary vault references, arbitrary endpoints, cross-provider secrets and duplicate ids', () => {
-  const draft = {
-    mode: 'provider',
-    providerId: 'd',
-    providers: [
-      {
-        id: 'd',
-        name: 'D',
-        adapter: 'deepseek-search',
-        account: { kind: 'provider', alias: 'known' },
-        maxResults: 5,
-      },
-    ],
-  };
+test('search IPC rejects old account and credential payloads', () => {
+  const draft = { mode: 'auto', providers: [] };
   const req = { revision: 'valid', draft };
   expect(() => validateSearchOperation('webSearch.settings.save', req)).not.toThrow();
   for (const bad of [
     { ...req, credential: { providerId: 'd', secret: 'secret' } },
     {
       ...req,
-      draft: { ...draft, providers: [{ ...draft.providers[0], credentialRef: 'stolen' }] },
+      draft: { ...draft, providers: [{ id: 'd', account: { kind: 'provider', alias: 'known' } }] },
     },
-    {
-      ...req,
-      draft: {
-        ...draft,
-        providers: [
-          { ...draft.providers[0], account: { kind: 'dedicated', baseURL: 'http://evil' } },
-        ],
-      },
-    },
-    { ...req, draft: { ...draft, providers: [...draft.providers, ...draft.providers] } },
+    { ...req, draft: { ...draft, providerId: 'old' } },
   ])
     expect(() => validateSearchOperation('webSearch.settings.save', bad)).toThrow();
-});
-
-test('one-time dedicated key omits ref for Service allocation; approved account uses resolver alias, not display text or opaque connection id', async () => {
-  const f = make(),
-    v = await f.read();
-  expect(v.accounts).toEqual([
-    { alias: 'official-account', name: '生产账号', adapter: 'deepseek-search' },
-  ]);
-  const draft = {
-    ...v.draft,
-    providers: [
-      ...v.draft.providers,
-      {
-        id: 'new',
-        name: 'Dedicated',
-        adapter: 'deepseek-search' as const,
-        account: { kind: 'dedicated' as const, hasCredential: false },
-        maxResults: 5,
-      },
-      {
-        id: 'account',
-        name: 'Existing',
-        adapter: 'deepseek-search' as const,
-        account: { kind: 'provider' as const, alias: 'official-account' },
-        maxResults: 3,
-      },
-    ],
-  };
-  await f.host.invoke({
-    ...base,
-    method: 'webSearch.settings.save',
-    revision: v.revision,
-    draft,
-    credential: { providerId: 'new', secret: 'fixture-key' },
-  });
-  expect(f.state().savedInput.searchProviders).toMatchObject([
-    {},
-    { connection: { kind: 'dedicated', baseURL: 'https://api.deepseek.com' } },
-    { connection: { kind: 'provider', providerAlias: 'official-account' } },
-  ]);
-  expect(
-    (f.state().savedInput.searchProviders as Array<{ connection: object }>)[1]!.connection,
-  ).not.toHaveProperty('credentialRef');
 });
 test('actual evidence schema: searching and unknown are not success; native anchors survive but provider offsets never decorate the main model', () => {
   const ids = { storeId: 's', sessionId: 'a', executionId: 'ex' },

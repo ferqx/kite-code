@@ -2,6 +2,10 @@
 
 新执行按[权限契约](../../docs/active/authorization.md)处理。默认 Auto 会审核危险 Shell Job 和已接入的非 Shell 风险操作。等待、拒绝和执行结果归属原操作。普通操作沿用本地权限。Shell 审批卡按宿主策略展示已核实的额外输出路径、工作树创建目标和网络范围。原 Job 经核实在派发前被本人拒绝时，命令行只显示一次拒绝结果。需要本人决定时仍显示原单次权限卡。旧模型审批状态仅供历史回放。快速模型的用途不再包含审批。
 
+## 中断回复
+
+[会话投影](src/desktop/conversation/use-conversation-projection.tsx)只在成功轮次的可展开过程中保留已被替代的中断正文。运行和未成功结束的轮次自动展示过程时，保留最新可读正文与工具记录。是否已被替代由宿主按执行来源判断，不按文字相似度去重。
+
 ## 首发会话标题
 
 首条消息发布后，[会话页](src/desktop/session-page/use-session-page.tsx)沿用侧栏已确认选中的会话来渲染标题，避免选择完成时替换标题节点。
@@ -51,7 +55,7 @@
 
 [电脑操控步骤](src/desktop/ComputerToolStep.tsx)按同一轮内连续的目标应用独立折叠，中间的思考和已完成的只读文件检查保留自己的记录，不拆组。步骤使用本地化的“电脑操作”和动作描述。自动审核中和已批准的调用留在同一应用分组内，保留审核图标。默认浏览器使用本地化名称，失败和结果未知的记录独立展示，保留审核与恢复入口。只有已完成的结果才投影返回值和日志。每步通过 TraceCollapsible 与 DeferredProcessContent 默认折叠，展开时显示脚本返回值和日志，收起动画结束后卸载正文。只有宿主提供的动作事实能标记已核实的保存，脚本对象仅作结果显示。参见[分组回归](test/desktop-computer-tasks.test.tsx)。
 
-普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[AI 浏览器图标](src/desktop/browser-control-icon.ts)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题优先取首条已确认且不以等待开头的操作说明，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。
+普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[AI 浏览器图标](src/desktop/ToolMessageIcon.tsx)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题优先取首条已确认且不以等待开头的操作说明，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。
 
 首次浏览器调用在卡片处分隔思维链。单行浏览器摘要只在图标后显示标题，原页可用时点击图标可返回。工具详情直接展示步骤和结果，省略单独的常规进度或结束标签。保留真实错误、待确认的结果和用户操作提示。浏览器摘要与思维链共用 TraceCollapsible、DeferredProcessContent 和箭头动效。后续连续调用更新预览和步骤。若前后都是思考，沿用卡片下方同一组的展开状态和步骤顺序。后续调用仍分隔工具组和图片组，审批、失败及恢复行各自保留原位置。当前页上报文字等待时，卡片显示「进行中」。完成时使用最后一步的说明，缺失或以等待开头时回退到网页标题。已确认的浏览器停止合并到卡片，独立完成后的其他任务被取消仍显示本轮停止提示。后续工具可单独成行或形成新分组，收展状态按边界分别保存。技能加载保留在原位置。同一张卡的浏览器回执共同决定状态。若用户在两次调用之间停止任务，交还页面时不会因上一次读取成功而短暂显示「已完成」。会话已取消但浏览器的原始执行仍在等待持久回执时，卡片保留「进行中」。回执确认停止才显示「已停止」，效果未知则直接显示「待确认」。后续成功不会掩盖先前的失败或待确认结果。未显示过卡片时，沿用[工具摘要](src/desktop/tool-activity-labels.tsx)，成功的浏览器操作可与同组完成的 `browser-use` 技能准备步骤汇总为「已使用浏览器」。多页任务选用当前清单中本轮最近关联的存活页。页面状态变化不改变面板开合或选中项。显式点击卡片才选择对应标签并展开浏览面板。恢复未定或阅读失效期间不执行点击。
 
@@ -286,7 +290,7 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 
 轮次摘要在进行中沿用当前阶段文字，结束后显示已核实用时，缺少可靠时间时显示“用时未知”。摘要不按失败、停止、中断或恢复状态着色。桌面端的[会话分组](src/desktop/conversation/use-conversation-rows.ts)按原 Run 核对可见输出。只有用户输入、引导、临时占位、重连或异常说明的失败、中断及停止轮次，[展示层](src/desktop/conversation/use-conversation-projection.tsx)省略整个计时标题，保留原提示、文件和恢复操作。正文、公开思考或工具等记录补齐时恢复对应的用时。真实`data-turn-status`、取消／恢复资格及过程内错误保持，失败细节仍可展开阅读。有准确 `turnId` 的 `turn_failure` 显示在原轮次的处理过程内。失败、异常中断和主动停止的轮次始终展开处理过程，实时结算及重开均如此，已保存的最终回复或旧折叠选择也不会改变结果。其用时为静态文本，工具和空回复详情仍可独立展开。成功轮次在没有阅读选择的情况下冷开默认收起。外层过程不设高度上限，轮次终态以已核实记录为准。冷读与原时间身份沿原合同。过程内的临时说明卡由宿主按本次会话阅读呈现。撤下说明卡后沿用原终态，空的轮次容器不占位置。空回复行沿原顺序显示，收起轮次处理过程后仍可直接阅读。失败详情可独立展开。没有 Turn 的原输入拒绝通过 Native 的 Toast 提示。会话正文中的失败以原 Turn 为依据。首条输入、明确最终回复及独立 Agent 结果仍按原业务边界显示；[过程回归](test/desktop-reasoning-turns.test.tsx)和[Native 投影回归](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核失败正文的过程归属与冷重开。
 
-已核实的子 Agent 自动汇总读取宿主提供的持久用户 Turn ID，并按保存顺序接续该轮。存在间隔时，汇总段留在原位置并保留其所属轮次。缺少归属的历史记录沿相邻用户轮的原展示规则。结果通知位于这段汇总的过程和正文之前，展开可进入实际接纳的派发。自动汇总的活动状态单行显示用时，思考链和工具详情沿原消息身份独立折叠。确认汇总接续后，原回复即移除复制和时间节点及占位，持久通知尚未读到时不单独展示空轮。最新接续段有已核实的完整终稿时，由它提供末尾复制栏。汇总取消、失败或中断且没有完整新终稿时，同一用户轮最新一段已交付回复恢复原复制按钮和时间，冷读适用相同规则。普通续段依既有相邻与跳转规则呈现。[续段过程回归](test/desktop-reasoning-turns.test.tsx)
+已核实的子 Agent 自动汇总读取宿主提供的持久用户 Turn ID，并按保存顺序接续该轮。存在间隔时，汇总段留在原位置并保留其所属轮次。缺少归属的汇总在保存位置单独展示，确认关联后才合并同轮相邻记录。结果通知位于这段汇总的过程和正文之前，展开可进入实际接纳的派发。自动汇总的活动状态单行显示用时，思考链和工具详情沿原消息身份独立折叠。确认汇总接续后，原回复即移除复制和时间节点及占位，持久通知尚未读到时不单独展示空轮。最新接续段有已核实的完整终稿时，由它提供末尾复制栏。汇总取消、失败或中断且没有完整新终稿时，同一用户轮最新一段已交付回复恢复原复制按钮和时间，冷读适用相同规则。普通续段依既有相邻与跳转规则呈现。[续段过程回归](test/desktop-reasoning-turns.test.tsx)
 
 2026-11-05，Windows x64／Bun1.4.4，轮次摘要调整通过过程、响应、投影、阅读滚动及Native轮次五文件69项／2174断言，UI／Desktop类型和定向Biome通过。隔离生产组件与编译CSS逐步观察执行中→失败收起→展开真实原因→停止／中断／成功→冷重挂及深浅主题；各终态只显示“用时38秒”，实际终态仍分别保留，失败正文仍在原过程内。摘要深色computed color为`rgb(181,181,181)`，浅色为`rgb(102,102,102)`，无状态红色、重复摘要或过程外失败正文。临时入口沿原过程审查夹具；不代表完整Electron安装制品或其他平台验收。本机原始证据已缺失。
 
@@ -328,7 +332,7 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 [会话交互浏览器回归](../../apps/desktop/test/native-aggregation-motion.fixture.ts)在深浅主题下逐帧检查工具交接、步骤展开、图标与标题的位置、动画同步、失败颜色和结束状态，并核对减少动态效果与强制颜色模式。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖等待、并行工具及执行状态待核实。
 
-[Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。[`RunningTurnStatus`](src/desktop/conversation/messages.tsx) 与终态摘要均按 `turn_timing` 的起点计算，已知时长向上取整到秒，最少显示 1 秒。实时跳秒给在途的结束通知留出 450 毫秒，每次都从原起点计算下一次跳秒，不累计延迟。首次显示、恢复显示、计时上限和终态结算都使用实际时间。宿主可用 `timerActive` 在等待历史时单独更新已核实的当前轮次计时。它不开放资源读取和交互，隐藏的缓存会话与切换期间保留的旧页面停止计时。[轮次回归](test/isolated/desktop-turn-response.test.tsx)核对不足一秒、整秒、跨分钟和接近整秒时结束通知迟到的显示。宿主提供 `TurnActivity.timerUntilMs` 时，运行计时最多显示到该时点，停止后续定时更新；该值仅影响运行中的显示。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
+[Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。[`RunningTurnStatus`](src/desktop/conversation/messages.tsx) 与终态摘要均按 `turn_timing` 的起点计算，已知时长向上取整到秒，最少显示 1 秒。实时跳秒给在途的结束通知留出 450 毫秒，每次都从原起点计算下一次跳秒，不累计延迟。首次显示、恢复显示、计时上限和终态结算都使用实际时间。宿主可用 `timerActive` 在等待历史时单独更新已核实的当前轮次计时。[会话缓存](src/desktop/ConversationCache.tsx)用[独立计时上下文](src/conversation-activity.tsx)传递此状态，计时开始和结束时旧轮次的附件和产物列表保持原渲染结果。隐藏的缓存会话与切换期间保留的旧页面停止计时，读取与交互仍由原会话权限控制。[轮次回归](test/isolated/desktop-turn-response.test.tsx)核对不足一秒、整秒、跨分钟和接近整秒时结束通知迟到的显示。宿主提供 `TurnActivity.timerUntilMs` 时，运行计时最多显示到该时点，停止后续定时更新；该值仅影响运行中的显示。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
 
 外层 Turn 过程仅在确证轮次结束后允许折叠：进行中强制展开并使用静态状态行，没有折叠按钮或 chevron，工具自己的异常详情不受影响。单条最终正文或工具结算不覆盖仍在进行的宿主 Turn；`unavailable`／执行待核实不等于终态。结束后恢复原默认折叠、手动选择和阅读缓存。
 
@@ -467,7 +471,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [新对话](src/desktop/NewConversation.tsx)只为宿主确认有提交或本地分支的 Git 项目展示分支与「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果，并在展开内容提供「取消」。后台资源回收阶段沿用该次取消或失败结果。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)负责。
 
-[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器。首次打开窗口历史时，等消息准备好再挂载消息列与尾部占位，使用 `defaultScrollPosition="end"` 和仅作用于视口的 `data-pending-scroll` 样式完成初始定位。已有阅读位置或定向跳转时使用 `start`，由 Conversation 恢复锚点。后续滚动写入归 Conversation。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
+[Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，[TanStack Virtual](src/desktop/conversation/use-conversation-virtualizer.ts) 按稳定条目身份确定挂载范围、测量行高并提供总高度。Message Scroller 提供视口和内容容器。首次打开窗口历史时，等消息准备好再挂载消息列与尾部占位，使用 `defaultScrollPosition="end"` 和仅作用于视口的 `data-pending-scroll` 样式完成初始定位。已有阅读位置或定向跳转时使用 `start`，由 Conversation 恢复锚点。后续滚动写入归 Conversation。用户向上滚动后，若较早的行已取得焦点但浏览器尚未发出滚动事件，[阅读状态](src/desktop/conversation/use-conversation-state.tsx)保留实际位置，避免聚焦时挂载行导致按钮在按下与松开之间移出视口。其他历史可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/docs/conversation.md#大会话首次构建)。
 
 [会话索引](src/desktop/conversation/use-conversation-index.ts)独立维护工具归属、子任务和轮次状态，相关行与顺序不变时复用。超长轮次沿同一视口[按接近程度挂载](src/desktop/conversation/HistorySection.tsx)未访问的短中间正文和成功文件读取组。已挂载内容随原折叠面板保留，定向跳转和全文选择直接准备全部所需内容。单独的长纯文本段经[固定 Markdown 解析器](src/desktop/markdown-parser.ts)核实段落边界后还原原文及位置，含上下文语法的内容回退完整解析。
 
@@ -1066,7 +1070,7 @@ Native 新对话准备页在 SessionPage 入口关闭摘要、右侧详情和标
 
 [TrajectoryViewState](src/desktop/trajectory/view-state.ts)只保存descriptor、cursor、筛选、坐标、展示行与独立请求选择、各自合法Tab、原观察、折叠、详情宽度／高度与阅读锚点等纯值。行政行用稳定rowId区分同对象的多个原观察，nodeId仍指向原树owner。隐藏、换来源、seek、切观察／Tab或关闭详情释放材料；清除条件不重置原选择和阅读。精确来源与A→B→A迟到结果的门禁归[Desktop owner](../../apps/desktop/docs/trajectory.md#执行轨迹与离线窗口)。
 
-旧格式`unknown/legacy_local`显示“旧记录 · 原sourceEventType”，现行未知来源独立标识；无时间、父关系、入参或正文时保留缺失，不重分类或追补。固定历史上界、新事实提示、显式返回最新以及仅事件／含获准Evidence导出保持原合同。
+不接受 `legacy_local` 身份的轨迹，现行未知来源独立标识；无时间、父关系、入参或正文时保留缺失，不重分类或追补。固定历史上界、新事实提示、显式返回最新以及仅事件／含获准Evidence导出保持原合同。
 
 当前回归入口为[投影](../trajectory/test/projection.test.ts)、[树](test/trajectory-tree.test.ts)、[工作台](test/trajectory-workbench.test.ts)、[详情目标](test/trajectory-workbench-details.test.ts)、[状态](test/trajectory-view-state.test.ts)、[工作台DOM](test/isolated/desktop-trajectory-tree.test.tsx)和[Session标签](test/isolated/desktop-session-tabs.test.tsx)。本轮连续UI过程和实际验收范围统一归Desktop owner；下列2026-11-08记录是此前消息／树页面迭代证据，不授予本轮新布局、参数或typed结果资格。
 

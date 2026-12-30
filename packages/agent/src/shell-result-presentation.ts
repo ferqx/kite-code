@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { limitShellOutput, shellOutputGapMessage, shellOutputPreview } from '@kite-ai/trajectory';
+import { limitShellOutput, shellOutputGapMessage } from '@kite-ai/trajectory';
 import { canonicalJson } from './json';
 import { modelExecutionId } from './model-identifier';
 import { parseShellCommandInput, shellOperationKey } from './shell-input';
@@ -414,6 +414,11 @@ export function formatShellResult(
       : undefined;
   }
   const savedPreview = details.outputFormat === 'model-preview';
+  if (
+    !savedPreview &&
+    (details.stdout !== undefined || details.stderr !== undefined || details.output !== undefined)
+  )
+    return;
   if (savedPreview) {
     if (
       !['shell.execute', 'shell.read'].includes(execution.definitionId) ||
@@ -577,14 +582,8 @@ export function formatShellResult(
         input.modelTokenLimit ?? Number.POSITIVE_INFINITY,
         gaps,
       )
-    : shellOutputPreview(
-        details,
-        operation.id,
-        object(execution.input)?.max_output_tokens,
-        input.modelTokenLimit,
-      );
-  if (!preview) return;
-  if (preview.text) {
+    : undefined;
+  if (preview?.text) {
     lines.push('', preview.text);
     if (preview.limited || details.outputLimited === true)
       lines.push('Inspect the original execution for its retained output.');

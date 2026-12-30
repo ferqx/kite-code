@@ -92,6 +92,7 @@ test('CamelCase MCP names project to lowercase while remote names and argument k
       .filter((line) => line.startsWith('effect:'));
     expect(effects).toHaveLength(1);
     expect(JSON.parse(effects[0]!.slice('effect:'.length))).toEqual({
+      _meta: expect.objectContaining({ 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }),
       name: remote.name,
       arguments: { projectId: 'original' },
     });
@@ -350,10 +351,10 @@ test('MCP real HTTP initializes on demand, bounds bodies and retains unknown eff
       const rpc = (await request.json()) as { id?: string | number; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       let result: unknown;
-      if (rpc.method === 'initialize') {
+      if (rpc.method === 'server/discover') {
         initializations++;
         result = {
-          protocolVersion: '2024-11-05',
+          supportedVersions: ['2026-07-28'],
           serverInfo: { name: 'http-fixture', version: '1' },
           capabilities: { tools: {} },
         };
@@ -367,7 +368,11 @@ test('MCP real HTTP initializes on demand, bounds bodies and retains unknown eff
           structuredContent: { version: 'old' },
         };
       }
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const adapter = createMcpAdapter({
@@ -464,9 +469,9 @@ test('MCP disconnect settles queued calls while host admission still holds the s
   server.onmessage = (message) => {
     if (!('method' in message) || !('id' in message)) return;
     let result: Record<string, unknown>;
-    if (message.method === 'initialize') {
+    if (message.method === 'server/discover') {
       result = {
-        protocolVersion: '2025-11-25',
+        supportedVersions: ['2026-07-28'],
         capabilities: { tools: {} },
         serverInfo: { name: 'local', version: '1' },
       };
@@ -476,7 +481,11 @@ test('MCP disconnect settles queued calls while host admission still holds the s
       wireCalls++;
       result = { content: [] };
     }
-    void server.send({ jsonrpc: '2.0', id: message.id!, result });
+    void server.send({
+      jsonrpc: '2.0',
+      id: message.id!,
+      result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+    });
   };
   await server.start();
   const adapter = createMcpAdapter({
@@ -659,6 +668,7 @@ test('admission waits retain a single original schema-valid bounded argument sna
       .split('\n')
       .find((line) => line.startsWith('effect:'))!;
     expect(JSON.parse(wire.slice('effect:'.length))).toEqual({
+      _meta: expect.objectContaining({ 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }),
       name: descriptor.name,
       arguments: { value: 'original', nested: { note: 'captured' } },
     });

@@ -67,7 +67,7 @@ async function scenario(kind: string) {
     ...permissions,
     ...(upgrade ? { shellRiskReviewContractDigest: legacyReviewDigest } : {}),
     createPermissionPolicy(input: Parameters<typeof createPolicy>[0]) {
-      expect(input.readCheckContext).toBeUndefined();
+      expect(Reflect.get(input, 'readCheckContext')).toBeUndefined();
       ordinary = input.describeCapability;
       return createPolicy(input);
     },
@@ -244,7 +244,6 @@ async function scenario(kind: string) {
     writeFileSync(
       user,
       JSON.stringify({
-        agent: { model: 'local:unused' },
         providers: {
           local: {
             type: 'openai-compatible',
@@ -281,22 +280,28 @@ async function scenario(kind: string) {
           },
         },
       },
-      ...(kind === 'custom-checker'
-        ? {
-            authorizationCheck: {
-              id: 'custom',
-              version: 'fixture',
-              modelId: 'custom-model',
-              model: { stream: forbiddenShellEffect },
-            },
-          }
-        : {}),
     });
     store = await sqlite.openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
     const model = ai.createFixedModel([
       [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
     ]);
+    if (kind === 'custom-checker') {
+      expect(() =>
+        agent.createRuntime({
+          ...host,
+          store: store!,
+          permissions: host.permissions!,
+          // @ts-expect-error Retired injection must also fail for untyped callers.
+          authorizationCheck: {
+            id: 'custom',
+            version: 'fixture',
+            modelId: 'custom-model',
+            model: { stream: forbiddenShellEffect },
+          },
+        }),
+      ).toThrow('authorization_check_unavailable');
+    }
     runtime = agent.createRuntime({
       ...host,
       store,
@@ -423,8 +428,8 @@ async function scenario(kind: string) {
           expect(rebound.toolBehaviors?.map((behavior) => behavior.configurationDigest)).toEqual(
             resolvedBinding!.toolBehaviors?.map((behavior) => behavior.configurationDigest),
           );
-          expect(rebound.authorizationCheck).toBeUndefined();
-          expect(resolvedBinding!.authorizationCheck).toBeUndefined();
+          expect('authorizationCheck' in rebound).toBe(false);
+          expect('authorizationCheck' in resolvedBinding!).toBe(false);
           expect(
             rebound.toolBehaviors!.find(
               (behavior) => behavior.capability.definitionId === 'shell.execute',
@@ -443,7 +448,7 @@ async function scenario(kind: string) {
             expect(
               (fresh.snapshot as Record<string, unknown>).defaultAutoReviewDigest,
             ).toBeUndefined();
-            expect(fresh.authorizationCheck).toBeUndefined();
+            expect('authorizationCheck' in fresh).toBe(false);
           } finally {
             await fresh.dispose?.();
           }
@@ -452,15 +457,9 @@ async function scenario(kind: string) {
         (
           (previous.configuration as Record<string, unknown>).snapshot as Record<string, unknown>
         ).defaultAutoReview = 'deterministic';
-        const historical = await host.resolveRecoveryRunConfiguration!({
-          ...recovery,
-          run: previous,
-        });
-        try {
-          expect(historical.permissions?.shellReviewer).toBeUndefined();
-        } finally {
-          await historical.dispose?.();
-        }
+        await expect(
+          host.resolveRecoveryRunConfiguration!({ ...recovery, run: previous }),
+        ).rejects.toMatchObject({ code: 'recovery_configuration_unavailable' });
         const oldRun = structuredClone(run);
         delete (
           (oldRun.configuration as Record<string, import('@kite-ai/agent/extensions').Json>)

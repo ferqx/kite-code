@@ -209,7 +209,7 @@ function groupedReceiptReady(): string {
       AND ((sibling.root_work_command_id=target.root_work_command_id AND sibling.root_work_seq=target.root_work_seq
         AND json_extract(${safeJson('sibling.request_json')},'$.parentRunId')=json_extract(${safeJson('report.request_json')},'$.parentRunId'))
         OR ${linkedReportFitsActiveRunSql('sibling', 'pending', 'target')})
-      AND ${pendingResultDeliverySql('sibling', 'pending')}
+      AND ${pendingResultDeliverySql('pending')}
     ))`;
 }
 
@@ -248,7 +248,7 @@ function publicMessagePositions(
         AND target.session_id=s.session_id AND target.origin_store_id=s.origin_store_id
         AND target.context_selection_id=s.selection_id
       JOIN command report ON report.id=target.origin_command_id AND report.session_id=s.session_id
-        AND report.kind IN('job.report','job.report.continue') AND report.status='applied'
+        AND report.kind ='job.report' AND report.status='applied'
         AND report.origin_store_id=s.origin_store_id AND report.subject_id=s.subject_id
         AND target.id=json_extract(${reportReceipt},'$.runId')
       WHERE s.session_id=? AND s.kind='result_ref' AND s.inclusion='automatic'

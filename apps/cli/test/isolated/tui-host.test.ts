@@ -138,7 +138,6 @@ for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
             },
           },
           agent: {
-            model: 'local:fixture',
             tools: { mode: 'selected', include: ['files.write', 'files.read'] },
           },
         }),
@@ -180,7 +179,8 @@ for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
         await seed.client.setPermissionMode('a', {
           expectedStoreId: storeId,
           commandId: 'ask',
-          mode: mode === 'complete' ? 'accept_edits' : 'auto',
+          // Exercise cancellation and EOF while an actual human decision is pending.
+          mode: mode === 'direct' ? 'auto' : 'accept_edits',
           ifRevision: policy.revision,
           makeDefault: false,
           ifDefaultRevision: policy.defaultRevision,

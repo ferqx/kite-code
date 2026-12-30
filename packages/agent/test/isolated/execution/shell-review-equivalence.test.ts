@@ -204,30 +204,6 @@ for (const scenario of [
           permissions: policy(childBehaviors),
         },
       ],
-      authorizationCheck: {
-        id: 'fixture',
-        version: '1',
-        modelId: 'reviewer',
-        timeoutMs: 5000,
-        model: {
-          async *stream(request) {
-            reviews.push(request);
-            const content = JSON.stringify(request.messages);
-            yield {
-              type: 'text_delta',
-              text: content.includes('shell_risk')
-                ? JSON.stringify({
-                    risk: scenario === 'same-risk-approve' ? 'ordinary' : 'critical',
-                    authorization: scenario === 'same-risk-approve' ? 'medium' : 'low',
-                    scopeMatch: scenario === 'same-risk-approve' ? 'matched' : 'uncertain',
-                    reason: 'Rejected scope.',
-                  })
-                : JSON.stringify({ decision: 'reject', reason: 'Rejected scope.' }),
-            };
-            yield finish;
-          },
-        },
-      },
     });
     try {
       await runtime.createWorkspace({

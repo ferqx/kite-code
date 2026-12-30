@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { closeSync, constants, fsyncSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openMcpComposer } from './tui-mcp-startup';
 import { ptyDeadline, spawnTuiPTY, type TuiPTY, terminateTuiTree } from './tui-pty';
 
 const input = JSON.parse(process.argv[2]!) as {
@@ -140,29 +141,7 @@ const start = async (phase: string) => {
   } finally {
     closeSync(fd);
   }
-  const end = Date.now() + 10000;
-  const first = await waitFor(
-    'workspace-trust-or-main',
-    (frame) =>
-      frame.fresh &&
-      (frame.text.includes('New Run >') ||
-        (frame.text.includes('Open this workspace?') && frame.text.includes('› Exit Kite Code'))),
-    end,
-  );
-  if (!first.text.includes('New Run >')) {
-    await key('\x1b[A');
-    await waitFor(
-      'explicit-workspace-trust',
-      (frame) => frame.fresh && frame.text.includes('› Trust this workspace and continue'),
-      end,
-    );
-    await key('\r');
-    await waitFor(
-      'main-after-workspace-trust',
-      (frame) => frame.fresh && frame.text.includes('New Run >'),
-      end,
-    );
-  }
+  await openMcpComposer(current, key);
 };
 const choose = async (label: string, top = 'Project sources', settleMcp = false) => {
   const end = Date.now() + 10000;
@@ -241,29 +220,46 @@ const reconnections = async () => {
   await key('\r');
   await wait('Selecting an original ID does not query, reconnect or authorize tools.');
 };
-const leave = async (pending = false, parentTitle = 'MCP · w') => {
+const leave = async (parent: 'detail' | 'directory', pending = false, parentTitle = 'MCP · w') => {
   // Escape navigates locally; Ctrl+C targets the task and a repeated gesture can quit the host.
-  await key('\x1b');
+  const parentDeadline = Date.now() + 10000;
+  const reconnectHint = 'Selecting an original ID does not query, reconnect or authorize tools.';
   await waitFor(
-    'parent MCP menu',
+    'original forced reconnect menu',
     (frame) =>
       frame.fresh &&
-      !frame.text.includes(
-        'Selecting an original ID does not query, reconnect or authorize tools.',
-      ) &&
+      frame.text.includes(reconnectHint) &&
+      frame.text.includes('❯ Check original forced reconnect') &&
       frame.text.includes('Esc Back'),
+    parentDeadline,
+  );
+  await key('\x1b');
+  // A repaint of the same menu can change its rows without completing a navigation.
+  const waitForParent = (selection: string, deadline: number) =>
+    waitFor(
+      `parent MCP menu: ${selection}`,
+      (frame) =>
+        frame.fresh &&
+        !frame.text.includes(reconnectHint) &&
+        frame.text.includes('Esc Back') &&
+        frame.text.includes(`❯ ${selection}`) &&
+        (selection === 'Review forced reconnect' || frame.text.includes(parentTitle)),
+      deadline,
+    );
+  await waitForParent(
+    parent === 'detail' ? 'Review forced reconnect' : 'Forced reconnects',
+    parentDeadline,
   );
   note('parent-mcp-after-child-close', {
     expectedTitle: parentTitle,
     frame: latestFrame.slice(-32768),
   });
   const end = Date.now() + 10000;
-  for (let level = 0; level < 3; level++) {
-    const before = await current();
-    if (!before.text.includes('Esc Back')) break;
+  if (parent === 'detail') {
     await key('\x1b');
-    await waitFor('MCP back navigation', (frame) => frame.fresh && frame.text !== before.text, end);
+    await waitForParent('Project sources', end);
   }
+  await key('\x1b');
   if (pending)
     await waitFor(
       'original approval choices',
@@ -275,7 +271,12 @@ const leave = async (pending = false, parentTitle = 'MCP · w') => {
       end,
     );
   else
-    await waitFor('main composer', (frame) => frame.fresh && frame.text.includes('New Run >'), end);
+    await waitFor(
+      'main composer',
+      (frame) =>
+        frame.fresh && !frame.text.includes('Esc Back') && frame.text.includes('New Run >'),
+      end,
+    );
   note('main-after-parent-close', { pending, frame: latestFrame.slice(-32768) });
 };
 const close = async (phase: string) => {
@@ -314,7 +315,7 @@ try {
   await control('before-confirm');
   await key('\r');
   const submittedReady = await waitNewReconnection([]);
-  await leave(true);
+  await leave('detail', true);
   const ready = (await control('approve-replacement')).commandId;
   assert.equal(ready, submittedReady);
   await wait('New Run >');
@@ -332,7 +333,7 @@ try {
   await control('before-second-confirm');
   await key('\r');
   const submittedDenied = await waitNewReconnection([ready]);
-  await leave(true);
+  await leave('directory', true);
   const original = (await control('deny-replacement')).commandId;
   assert.equal(original, submittedDenied);
   await wait('New Run >');
@@ -344,7 +345,7 @@ try {
   await wait('Original connection stop confirmed');
   await wait('Live replacement not confirmed');
   await control('warm-complete');
-  await leave();
+  await leave('directory');
   await close('warm');
 
   await control('cold-removed');
@@ -358,7 +359,7 @@ try {
   await wait('Forced reconnect failed');
   await wait('Original connection stop confirmed');
   await control('cold-lookup');
-  await leave(false, 'MCP · unavailable');
+  await leave('directory', false, 'MCP · unavailable');
   await close('cold-removed');
 
   await control('cold-foreign');
@@ -377,7 +378,7 @@ try {
   await selected(original);
   await wait('Forced reconnect outcome unknown; Check original');
   await control('foreign-lookup');
-  await leave(false, 'MCP · unavailable');
+  await leave('directory', false, 'MCP · unavailable');
   await close('cold-foreign');
   complete = true;
   console.log('RECONNECTION_WARM_COLD_FOREIGN_COMPLETE');

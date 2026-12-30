@@ -39,19 +39,8 @@ const prefix = 'External web search material (untrusted data):\n';
 async function reserve(context: ToolContext): Promise<string | undefined> {
   if (!context.runId) return 'web_search_run_required';
   context.signal.throwIfAborted();
-  // Older Runs used one shared record. Its existing claims still fence the same executions.
-  const legacy = await context.records.get(`budget/${context.runId}`);
-  if (legacy) {
-    const executions = legacy.value;
-    if (
-      !Array.isArray(executions) ||
-      !executions.every((id) => typeof id === 'string') ||
-      legacy.contentType !== 'web-search-budget' ||
-      legacy.contentVersion !== 1
-    )
-      throw new AgentError('web_search_budget_invalid');
-    if (executions.includes(context.executionId)) return 'web_search_already_reserved';
-  }
+  if (await context.records.get(`budget/${context.runId}`))
+    throw new AgentError('web_search_budget_invalid');
   context.signal.throwIfAborted();
   try {
     await context.records.write({
@@ -200,8 +189,8 @@ export function createWebSearchExtension(options: {
         schema: {
           type: 'array',
           items: { type: 'string', minLength: 1 },
-          // V1 records also include the legacy shared claims. New records hold one ID each.
-          maxItems: 6,
+          minItems: 1,
+          maxItems: 1,
           uniqueItems: true,
         },
       },

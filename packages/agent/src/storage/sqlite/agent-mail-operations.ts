@@ -133,11 +133,9 @@ function adoption(db: SqliteOperations, runId: string, sessionId: string): Row |
       sealed.contextSelectionId !== successor!.context_selection_id ||
       sealed.rootWorkCommandId !== successor!.root_work_command_id ||
       sealed.rootWorkSeq !== String(successor!.root_work_seq) ||
-      (['job.report', 'job.report.continue'].includes(String(successor!.kind))
-        ? parse(successor!.request_json).parentRunId !== parent.id ||
-          parse(successor!.request_json).executionId !== sealed.carrierExecutionId
-        : successor!.kind !== 'input.follow_up' ||
-          parse(successor!.receipt_json).continuationRunId !== parent.id)
+      successor!.kind !== 'job.report' ||
+      parse(successor!.request_json).parentRunId !== parent.id ||
+      parse(successor!.request_json).executionId !== sealed.carrierExecutionId
     )
       throw new AgentError('agent_message_unverifiable');
     return {
@@ -285,54 +283,12 @@ export function sealParentAgentMailAdoption(
     throw new AgentError('agent_message_unverifiable');
   const receipt = parse(command.receipt_json) as Record<string, Json>;
   const request = parse(command.request_json) as Record<string, Json>;
-  if (['job.report', 'job.report.continue'].includes(String(command.kind))) {
-    if (request.parentRunId !== parent.id || request.executionId !== input.carrierExecutionId)
-      throw new AgentError('agent_message_unverifiable');
-  } else {
-    const decision =
-      typeof receipt.decisionCommandId === 'string'
-        ? db.row('SELECT * FROM command WHERE id=?', receipt.decisionCommandId)
-        : null;
-    const fact = decision && parse(decision.receipt_json);
-    const originalId = decision && parse(decision.request_json).inputCommandId;
-    const original =
-      typeof originalId === 'string'
-        ? db.row('SELECT * FROM command WHERE id=?', originalId)
-        : null;
-    const publicId = original && parse(original.request_json).publicCommandId;
-    const publicCommand =
-      typeof publicId === 'string' ? db.row('SELECT * FROM command WHERE id=?', publicId) : null;
-    if (
-      command.kind !== 'input.follow_up' ||
-      receipt.continuationRunId !== parent.id ||
-      input.carrierExecutionId ||
-      !decision ||
-      decision.kind !== 'human.input.decision' ||
-      decision.session_id !== run.session_id ||
-      decision.subject_id !== command.subject_id ||
-      fact.businessCommandId !== command.id ||
-      fact.continuationRunId !== parent.id ||
-      fact.targetRootWorkCommandId !== parent.root_work_command_id ||
-      !original ||
-      !publicCommand ||
-      original.kind !== 'human.input' ||
-      original.cancelled ||
-      publicCommand.cancelled ||
-      decision.cancelled ||
-      original.session_id !== run.session_id ||
-      publicCommand.session_id !== run.session_id ||
-      original.origin_store_id !== run.origin_store_id ||
-      publicCommand.origin_store_id !== run.origin_store_id ||
-      original.subject_id !== command.subject_id ||
-      publicCommand.subject_id !== command.subject_id ||
-      parse(original.receipt_json).businessCommandId !== command.id ||
-      parse(publicCommand.receipt_json).businessCommandId !== command.id ||
-      parse(publicCommand.receipt_json).humanInputCommandId !== original.id ||
-      parse(publicCommand.receipt_json).decisionCommandId !== decision.id ||
-      parse(decision.request_json).proposal?.relation !== 'same_work'
-    )
-      throw new AgentError('agent_message_unverifiable');
-  }
+  if (
+    command.kind !== 'job.report' ||
+    request.parentRunId !== parent.id ||
+    request.executionId !== input.carrierExecutionId
+  )
+    throw new AgentError('agent_message_unverifiable');
   const proof: Json = {
     version: 1,
     parentRunId: String(parent.id),
@@ -1089,6 +1045,19 @@ export function listAgentMessages(
     if (after > upper || upper > decimal(water)) throw new AgentError('cursor_ahead');
     const filter =
       input.runId === undefined ? null : runPredicate(db, input.runId, input.sessionId);
+    const position = {
+      storeId: input.expectedStoreId,
+      sessionId: input.sessionId,
+      upperSeq: String(upper),
+      highWaterSeq: water,
+      snapshotCursor: db.metadata().lastChangeCursor,
+    };
+    // The same snapshot covers both kinds of mail. When the indexed lookup
+    // certifies an empty inbox, neither the page nor receipt joins can match.
+    if (water === '0') {
+      db.db.run('COMMIT');
+      return { ...position, items: [], nextAfterSeq: null, receivedSeq: '0' };
+    }
     const resultFilter = input.runId === undefined ? null : resultRunPredicate(input.runId);
     const scopeFilter =
       filter && resultFilter
@@ -1108,13 +1077,9 @@ export function listAgentMessages(
     );
     const page = rows.slice(0, limit);
     const result = {
-      storeId: input.expectedStoreId,
-      sessionId: input.sessionId,
+      ...position,
       items: page.map(project),
-      upperSeq: String(upper),
-      highWaterSeq: water,
       nextAfterSeq: rows.length > limit ? String(page.at(-1)!.mail_seq) : null,
-      snapshotCursor: db.metadata().lastChangeCursor,
       receivedSeq: String(
         db.row(
           `SELECT COALESCE(MAX(seq),0) AS seq FROM (

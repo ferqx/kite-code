@@ -81,6 +81,7 @@ const { privateDirectory, temporaryDirectory, removeTemporaryDirectory } = await
   '../../../../tests/fixtures/test-filesystem'
 );
 const { createDefaultProcessConfiguration } = await import('../../src/configuration');
+const { routeId } = await import('../../src/user-configuration');
 const { initializeLivePermissionFixture } = await import('./live-permission-fixture');
 const root = temporaryDirectory('kite-windows-shell-load-');
 const workspace = join(root, 'workspace'),
@@ -93,10 +94,13 @@ const config = join(profile.profilePath, 'config.jsonc');
 writeFileSync(
   config,
   JSON.stringify({
-    modelId: 'fixed',
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'unused', baseURL: 'http://127.0.0.1:9/v1' },
-    ],
+    providers: {
+      fixed: {
+        type: 'openai-compatible',
+        baseURL: 'http://127.0.0.1:9/v1',
+        models: { unused: {} },
+      },
+    },
   }),
 );
 const assets = await windowsShellFixture();
@@ -292,7 +296,11 @@ try {
       runtime.submitCommand({
         ...identity(id),
         commandId: `start-${id}`,
-        request: { kind: 'run.start', content: 'Run the isolated Windows Shell load fixture.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixed', 'unused'),
+          content: 'Run the isolated Windows Shell load fixture.',
+        },
       }),
     ),
   );

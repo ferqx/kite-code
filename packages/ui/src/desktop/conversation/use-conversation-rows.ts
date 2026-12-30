@@ -376,20 +376,10 @@ export function useConversationRows(
       const chainByTurn = new Map<string, string>();
       const lastEntryByChain = new Map<string, (typeof entries)[number]>();
       let previousTurnEntry: (typeof entries)[number] | undefined;
-      let latestUserInput: number | undefined;
-      let latestUserTurnId: string | undefined;
-      let latestUserReply: number | undefined;
       for (const [index, entry] of entries.entries()) {
         if (!entry.turnId) {
           const message = entry.groups[0]?.[0];
-          if (message && isNavigationMessage(message)) {
-            previousTurnEntry = undefined;
-            if (message.settled && !message.delivery && !message.pendingSave) {
-              latestUserInput = visibleEntries.length;
-              latestUserTurnId = inputTurn(message);
-              latestUserReply = undefined;
-            }
-          }
+          if (message && isNavigationMessage(message)) previousTurnEntry = undefined;
           visibleEntries.push([entry]);
           continue;
         }
@@ -404,15 +394,13 @@ export function useConversationRows(
           conversationTurnsBySummaryRun.has(entry.turnId)
         ) {
           entry.continuation = { kind: 'agent_summary' };
-          const tailIndex = visibleEntries.length - 1;
-          const tail = visibleEntries[tailIndex];
-          // An intervening row keeps its chronological position and focus.
-          // Only old histories without a saved owner use visual adjacency.
-          const joinsTail = conversationTurnsBySummaryRun.has(entry.turnId)
-            ? !!entry.conversationTurnId &&
-              tail?.[0]?.conversationTurnId === entry.conversationTurnId
-            : (latestUserReply ?? latestUserInput) === tailIndex;
-          if (tail && joinsTail) {
+          const tail = visibleEntries.at(-1);
+          // Keep each summary in its recorded position. Only a proven owner can join a turn.
+          if (
+            tail &&
+            entry.conversationTurnId &&
+            tail[0]?.conversationTurnId === entry.conversationTurnId
+          ) {
             const sections = tail;
             const first = sections[0]!;
             if (first.turnId) first.anchorWithinTurn = entry.anchorWithinTurn = true;
@@ -433,11 +421,7 @@ export function useConversationRows(
             appended = true;
           }
         }
-        if (!appended) {
-          if (entry.continuation?.kind !== 'agent_summary' && latestUserTurnId === entry.turnId)
-            latestUserReply ??= visibleEntries.length;
-          visibleEntries.push([entry]);
-        }
+        if (!appended) visibleEntries.push([entry]);
         lastEntryByChain.set(chainId, entry);
         previousTurnEntry = entry;
       }

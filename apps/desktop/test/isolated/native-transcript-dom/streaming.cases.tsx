@@ -633,8 +633,7 @@ export function registerStreamingTests() {
     const saved: Message = {
       ...message('saved-message', 'user', '1', text),
       createdAt: 1_790_000_000_000,
-      originCommandId: 'business-command',
-      humanInput: { inputCommandId: 'business-input', publicCommandId: 'public-command' },
+      originCommandId: 'public-command',
     };
     const project = (messages: Message[]) =>
       desktopTranscript({ messages, runs: [run()], tools: [], storeId: 'store', sessionId: 's' })
@@ -694,7 +693,7 @@ export function registerStreamingTests() {
         ...saved,
         id: 'saved-second',
         seq: '2',
-        humanInput: { inputCommandId: 'business-second', publicCommandId: 'second-command' },
+        originCommandId: 'second-command',
       };
       await render(project([saved, second]));
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
@@ -732,6 +731,8 @@ export function registerStreamingTests() {
     ): NativeToolExecution => ({
       id,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',
@@ -1264,6 +1265,8 @@ export function registerStreamingTests() {
     const initial: NativeToolExecution = {
       id: 'model-first',
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',
@@ -1421,6 +1424,8 @@ export function registerStreamingTests() {
     const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
       id: `model-${index}`,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',
@@ -1519,7 +1524,11 @@ export function registerStreamingTests() {
           ...attempts[2]!,
           status: 'running',
           result: null,
-          modelRetry: { ...attempts[2]!.modelRetry!, maxAttempts: null },
+          modelRetry: {
+            ...attempts[2]!.modelRetry!,
+            maxAttempts: null,
+            reason: 'connection_failed',
+          },
         },
       ]);
       expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
@@ -1567,6 +1576,8 @@ export function registerStreamingTests() {
     const attempts: NativeToolExecution[] = Array.from({ length: 8 }, (_, index) => ({
       id: `attempt-${index + 1}`,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',
@@ -1750,6 +1761,8 @@ export function registerStreamingTests() {
     ): NativeToolExecution => ({
       id,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId,
       kind: 'model',
@@ -1758,7 +1771,9 @@ export function registerStreamingTests() {
       status: previousExecutionId ? 'succeeded' : 'failed',
       resultRevision: '1',
       cancelRequestedAt: null,
-      result: null,
+      result: previousExecutionId
+        ? null
+        : { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed', incomplete: true },
       ...(previousExecutionId
         ? {
             modelRetry: {
@@ -1833,6 +1848,8 @@ export function registerStreamingTests() {
     const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
       id: `model-${index}`,
       originStoreId: 'store',
+      rootWorkCommandId: 'work',
+      rootWorkSeq: '1',
       sessionId: 's',
       runId: 'r',
       kind: 'model',

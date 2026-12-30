@@ -178,15 +178,11 @@ Native 回退在双 prefix EX 内固定仍由原 nonce 持有的既存 Terminal�
 
 正式 CLI／Native 离线维护使用同一调用内资源 owner；SQLite strict-close 或原句柄关闭未确认时保留原资源、Profile EX 与相关临时目录至实际宿主退出。正常关闭才允许清理和交出维护权，错误返回不充当关闭证明。恢复 journal、新 Store及来源 fencing保持；维护owner和平台验收边界见[维护合同](../../packages/agent/src/maintenance/README.md)。
 
-原 Terminal／Native 跨代码兼容链固定真实提交 `4a4c0e440b2098e5b4ec58c5831452773b39228f`：11项原始锁输入逐一核对，除原字节相同外，仅接受[Terminal owner](../../apps/cli/docs/terminal-release.md#验证边界)登记的固定前驱／当前输入完整 raw SHA 配对；0001／0002 SQL 仍分别核原字节与固定 checksum。双方均支持同一闭合schema后，经原installed A→B→A→B核同Store、原任务身份、B完整正文和后续真实工作；原source／builder／实际代码差异、期限、普通退出／EX和卸载保数据守卫保持。不以format major相同推导旧代码可读新增迁移，也不删除审计／恢复旧库制造兼容。当时组合的结果按[Terminal](../../apps/cli/docs/terminal-release.md#验证边界)／[Native](../../apps/desktop/docs/native-release.md#真实代码升级与冷回退) owner核对，历史通过不自动授予新组合、已发布样本或其他平台资格。
-
-原a2b／837前驱、历史SHA和精确workspace投影继续保留legacy输入守卫；a2b实际Terminal／Native拒绝反例分别核Core0002与privateDB9的安全拒绝、Provider零增量、普通退出、准确身份及原bytes／inode不变。Core先拒绝的窗口不冒充private路径已核，两类Native反例使用独立Profile，不复制／恢复／降级数据。原完整冷回退中的正文、身份、零重放和数据保护移入同schema兼容链，原Mac Main／renderer实际字节差异要求保持。
-
-用户2026-10-16确认保留事务内恢复审计并明确版本兼容边界；完整取舍归[兼容前驱决定](../../.agents/notes/implemented/testing/2026-10-16-schema-compatible-predecessors.md)。原 legacy 投影仍只供其准确历史输入。2026-10-18用户确认另为三个已提交的构建／实际依赖增量及本轮 live 脚本增加有限 raw 配对准入；它不把不同输入标为 identical，不改旧源码或固定前驱，也不容许未知依赖变化。Windows 调用者沿同一独立守卫，11项原始 hash、两 SQL 原字节及固定 checksum、原1140000ms期限保持，源码接线不授原生资格。
+新制品只打开当前[完整 Store 结构](../../packages/agent/src/storage/README.md)和 Desktop DB15。备份、检查和恢复只接受[清单 v21](../../packages/agent/src/maintenance/README.md)。发行验证需核对旧格式明确拒绝、原文件保留及当前格式恢复后重新核验执行权限。历史前驱的固定输入及旧制品结果见[版本取舍](../../.agents/notes/implemented/testing/2026-10-16-schema-compatible-predecessors.md)。
 
 ## SQLite 与可选能力
 
-macOS 完整 Native 的安装版离线维护已沿实际 Native 自带／登记后的 `bin/kite` 验证 DB8／manifest v17 的 backup、inspect、真实宽限 GC、restore 和 status；过期 GC 单独使用安装包公开 Host 选择器与外部夹具时钟，未更改生产时钟或存储时间。原目录保字节／inode，恢复产生新 Store并拒绝旧身份，维护零 Provider 增量；实际卸载保独立数据。范围归[Native owner](../../apps/desktop/docs/native-release.md#macos-安装版离线维护)，原五动作不代证全平台资格；同一维护前门现另核当前DB9／v18 backup／inspect，以及目录缺失时明确rollback→Native原Store读取→实际退出→原complete腿，准确消费者范围归同一owner。DB9运行回退另由下述真实代码组合核对。
+[离线维护验证](../../packages/agent/test/isolated/maintenance/desktop-private.test.ts)覆盖 DB15、WAL 和当前清单，检查原文件和恢复后新 Store 身份。旧版安装维护记录只适用于对应制品。
 
 新基线前版样本遵循 V1.3 D08。2026-10-08 只读核对原仓库 Releases：四份记录中三份为 draft，唯一公开预发布为 [v0.1.0-alpha-2](https://github.com/ferqx/kite-code/releases/tag/v0.1.0-alpha-2)，发布于 2026-08-20；其远端 tag 与本地原对象一致，commit `20e83747c4c7d1f992dc96af0360266193498c7f` 仍是旧 `src/index.ts` 产品。当前没有已发布的新基线前版，T029 在首发前没有适用样本；不为满足该项迁移、读取或执行旧 Store/State。新基线发布后持续向后兼容的要求保持，本地真实代码候选仍不能冒充已发布样本。此前macOS沿当时源码与SQL基线的真实DB8原申请捕获、正式扩展唯一动作产生DB9和包内v18备份，切回不识别DB9的原DB7 a2b6441f候选：旧Native私有操作明确拒绝，兼容Core三条原历史仍完整只读，原DB9 bytes／inode／配置保留；切回当前候选才明确GET原移除与扩展Command、完整Execution／finding／reference，零新增POST或模型调用。此前DB8拒绝证据只保其原冻结范围。六个 Service 普通退出和最终卸载保数据已核，范围归[Native owner](../../apps/desktop/docs/native-release.md#真实代码升级与冷回退)。它不提供任意版本的写入兼容或自动数据降级许可。
 

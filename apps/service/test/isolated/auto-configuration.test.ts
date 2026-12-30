@@ -11,13 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
+import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import {
-  createPermissionCheckContextReader,
-  createPermissionPolicy,
-  type PermissionPolicySnapshot,
-} from '@kite-ai/agent/permissions';
+import { createPermissionPolicy, type PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -52,12 +48,9 @@ async function fixture(
   options: {
     maxOutputTokens?: number;
     reasoningEffort?: 'low' | 'high';
-    autoApprovalTimeoutMs?: number;
-    authorizationCheck?: RuntimeOptions['authorizationCheck'];
     /** Legacy task authorization is an explicit custom policy, not the new builtin default. */
     defaultBuiltinPolicy?: true;
     rejectReasoningParameter?: true;
-    modelRoles?: Record<string, unknown>;
     reviewerFailure?: number;
     secondWrite?: boolean;
     persistedRoot?: string;
@@ -97,16 +90,10 @@ async function fixture(
           params?: { arguments?: { operation: string } };
         };
         if (rpc.id === undefined) return new Response(null, { status: 202 });
-        if (rpc.method === 'server/discover')
-          return Response.json({
-            jsonrpc: '2.0',
-            id: rpc.id,
-            error: { code: -32601, message: 'Method not found' },
-          });
         let result: unknown;
-        if (rpc.method === 'initialize')
+        if (rpc.method === 'server/discover')
           result = {
-            protocolVersion: '2024-11-05',
+            supportedVersions: ['2026-07-28'],
             serverInfo: { name: 'visual', version: '1' },
             capabilities: { tools: {} },
           };
@@ -136,7 +123,16 @@ async function fixture(
                 : [{ type: 'text', text: 'clicked' }],
           };
         } else throw Error('unexpected synthetic method');
-        return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+        return Response.json({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...(result as object),
+          },
+        });
       },
     });
   const providers = ['a', 'b'].map((route) =>
@@ -256,10 +252,6 @@ async function fixture(
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
     modelId: 'a',
-    ...(options.autoApprovalTimeoutMs === undefined
-      ? {}
-      : { autoApproval: { timeoutMs: options.autoApprovalTimeoutMs } }),
-    ...(options.modelRoles === undefined ? {} : { modelRoles: options.modelRoles }),
     models: providers.map((provider, index) => ({
       id: ['a', 'b'][index],
       provider: 'compatible',
@@ -280,9 +272,6 @@ async function fixture(
   const serialize = () =>
     JSON.stringify({
       agent: {
-        model: configuration.modelId + ':remote-' + configuration.modelId,
-        autoApproval: configuration.autoApproval,
-        modelRoles: configuration.modelRoles,
         ...(visualServer ? { mcp: { mode: 'selected', include: ['visual'] } } : {}),
       },
       providers: Object.fromEntries(
@@ -366,15 +355,8 @@ async function fixture(
               safeRead: false,
               effects: request.kind === 'model' ? ['network'] : ['workspace_write'],
             }),
-            readCheckContext: (request) =>
-              createPermissionCheckContextReader({
-                readRuntime: () => runtime,
-                originStoreId: expectedStoreId,
-                subjectId: 'owner',
-              })(request),
           }),
         }),
-    ...(options.authorizationCheck ? { authorizationCheck: options.authorizationCheck } : {}),
   });
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -606,25 +588,6 @@ test('default Auto performs an ordinary workspace write without a reviewer reque
   }
 });
 
-test('legacy Auto timeouts never create a reviewer', async () => {
-  for (const timeoutMs of [3000, 5000, 8000]) {
-    const f = await fixture('approve_once', {
-      defaultBuiltinPolicy: true,
-      autoApprovalTimeoutMs: timeoutMs,
-    });
-    try {
-      await f.run();
-      await f.done();
-      const run = (await f.store.getView('s')).runs[0]!;
-      expect(run.configuration).toMatchObject({ authorizationCheck: null });
-      expect(f.checks).toHaveLength(0);
-      expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
-    } finally {
-      await f.close();
-    }
-  }
-});
-
 test('custom task approval cannot pass untrusted, missing allowlist, policy revocation or cancellation', async () => {
   for (const change of ['untrusted', 'allowlist', 'revoke', 'cancel'] as const) {
     const f = await fixture();
@@ -670,22 +633,8 @@ test('custom task approval cannot pass untrusted, missing allowlist, policy revo
 
 for (const answer of ['approve', 'deny'] as const) {
   test(`Auto external policy waits for one human ${answer} without reviewer fallback`, async () => {
-    let calls = 0;
+    const calls = 0;
     const f = await fixture('approve_once', {
-      modelRoles: {
-        fast: { model: 'b:remote-b', purposes: { autoApproval: { model: 'b:remote-b' } } },
-      },
-      authorizationCheck: {
-        id: 'legacy',
-        version: '1',
-        modelId: 'unused',
-        model: {
-          async *stream() {
-            calls++;
-            yield { type: 'finish', reason: 'stop', usage: { inputTokens: 0, outputTokens: 0 } };
-          },
-        },
-      },
       reasoningEffort: 'high',
       maxOutputTokens: 32,
     });
@@ -728,29 +677,3 @@ for (const answer of ['approve', 'deny'] as const) {
     }
   }, 15000);
 }
-test('retired reviewer override with a missing route never blocks a workspace write or a reopened session', async () => {
-  const persistedRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-retired-role-')));
-  try {
-    for (const command of ['first', 'reopened']) {
-      const f = await fixture('failure', {
-        persistedRoot,
-        defaultBuiltinPolicy: true,
-        reviewerFailure: 503,
-        modelRoles: {
-          fast: { model: 'a:remote-a', purposes: { autoApproval: { model: 'missing:retired' } } },
-        },
-      });
-      try {
-        await f.run(command);
-        await f.done(command);
-        expect(readFileSync(join(f.workspace, command + '.txt'), 'utf8')).toBe('actual ' + command);
-        expect(f.checks).toHaveLength(0);
-        expect(f.normalRequests.map((r) => r.route)).toEqual(['a', 'a']);
-      } finally {
-        await f.close();
-      }
-    }
-  } finally {
-    rmSync(persistedRoot, { recursive: true, force: true });
-  }
-}, 20000);

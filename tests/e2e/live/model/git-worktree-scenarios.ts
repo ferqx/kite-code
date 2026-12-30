@@ -322,17 +322,11 @@ export async function runGitWorktreeLive(
     locks = createWorkspaceSerialLocks(profile);
     host.bindWorkspaceSerialLocks?.(locks);
     const instrument = (binding: RunConfiguration, actor: string): RunConfiguration => {
+      if ('authorizationCheck' in binding) throw Error('unexpected_authorization_checker');
       bindings.push({
         actor,
         snapshot: binding.snapshot ?? null,
         toolIds: binding.toolIds ?? [],
-        authorizationCheck: binding.authorizationCheck
-          ? {
-              id: binding.authorizationCheck.id,
-              version: binding.authorizationCheck.version,
-              timeoutMs: binding.authorizationCheck.timeoutMs ?? null,
-            }
-          : null,
       });
       return {
         ...binding,

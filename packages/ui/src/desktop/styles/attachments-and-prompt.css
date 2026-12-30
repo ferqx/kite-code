@@ -603,7 +603,7 @@ html[data-platform="macos"] .image-gallery-toolbar {
   }
 }
 @media (max-width: 466px) {
-  .image-gallery-picker:has(select) > :where(span),
+  .image-gallery-picker > :where(span):has(~ select),
   .image-gallery-fit-toggle {
     display: none;
   }

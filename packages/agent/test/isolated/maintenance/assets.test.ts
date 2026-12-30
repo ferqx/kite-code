@@ -73,7 +73,7 @@ test('raw private config capture preserves comments, unknown and credential refe
       mode: 0o600,
     });
     const backup = await createProfileBackup(f);
-    expect(backup.manifest.version).toBe(5);
+    expect(backup.manifest.version).toBe(21);
     expect(backup.manifest.excluded).toEqual([
       'credentials',
       'credential_vault',
@@ -180,7 +180,7 @@ test('actual Node private UI snapshot and cold restored reader preserve 133 draf
     expect(backup.manifest.assets.desktopUi.present).toBe(true);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 5,
+      userVersion: 15,
     });
     expect(Number.isFinite(Date.parse(backup.manifest.assets.desktopUi.capturedAt))).toBe(true);
     expect(readFileSync(join(f.selected.profilePath, 'desktop-private/data.sqlite'))).toEqual(
@@ -261,7 +261,7 @@ test('cleanly closed actual private UI and Core backup/inspect preserve complete
     expect(backup.manifest.source.storeId).toBe(f.storeId);
     expect(backup.manifest.assets.desktopUi.format).toEqual({
       applicationId: 1263888689,
-      userVersion: 5,
+      userVersion: 15,
     });
     expect((await inspectProfileBackup(backup)).manifest).toEqual(backup.manifest);
     unchanged();
@@ -627,7 +627,7 @@ test('Workflow configuration capture rejects links and nonprivate files without 
   }
 });
 
-test('Desktop current recovery fields and declared actual format are closed; legacy v1 backup stays precisely readable', async () => {
+test('Desktop recovery fields and declared formats are closed and DB1 is rejected', async () => {
   const started = performance.now();
   const phase = (name: string) =>
     console.log(
@@ -644,10 +644,10 @@ test('Desktop current recovery fields and declared actual format are closed; leg
     phase('node_assets_ready');
     const backup = await createProfileBackup(f);
     phase('current_backup_ready');
-    const forged = structuredClone(backup.manifest);
-    forged.assets.desktopUi.format!.userVersion = 1;
+    const forged = JSON.parse(JSON.stringify(backup.manifest));
+    Object.assign(forged.assets.desktopUi.format!, { userVersion: 1 });
     writeFileSync(join(backup.directory, 'ready.json'), JSON.stringify(forged), { mode: 0o600 });
-    await reject(inspectProfileBackup(backup), 'backup_asset_mismatch');
+    await reject(inspectProfileBackup(backup), 'backup_invalid_manifest');
     phase('declared_format_rejected');
     const path = join(f.selected.profilePath, 'desktop-private/data.sqlite');
     let db = new Database(path);
@@ -666,27 +666,9 @@ test('Desktop current recovery fields and declared actual format are closed; leg
     );
     db.close(true);
     rmSync(join(f.selected.profilePath, 'ui/recovery.json'));
-    phase('legacy_database_ready');
-    const legacy = await createProfileBackup(f);
-    phase('legacy_backup_ready');
-    expect(legacy.manifest.assets.desktopUi.format?.userVersion).toBe(1);
-    const v2 = structuredClone(legacy.manifest);
-    v2.version = 2;
-    delete v2.assets.tuiRecovery;
-    delete v2.assets.callerIntents;
-    writeFileSync(join(legacy.directory, 'ready.json'), JSON.stringify(v2), { mode: 0o600 });
-    expect((await inspectProfileBackup(legacy)).manifest).toEqual(v2);
-    phase('legacy_v2_readable');
-    v2.assets.tuiRecovery = {
-      path: 'ui/recovery.json',
-      capturedAt: new Date().toISOString(),
-      present: false,
-      proof: null,
-      format: null,
-    };
-    writeFileSync(join(legacy.directory, 'ready.json'), JSON.stringify(v2), { mode: 0o600 });
-    await reject(inspectProfileBackup(legacy), 'backup_invalid_manifest');
-    phase('legacy_extras_rejected');
+    const original = readFileSync(path);
+    await reject(createProfileBackup(f), 'backup_ui_incompatible');
+    expect(readFileSync(path)).toEqual(original);
   } finally {
     f.close();
     phase('closed');

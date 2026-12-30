@@ -3,6 +3,7 @@ import { realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { directoryLink } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { composeBrowserDraft } from '../../src/browser-annotation-content';
 import { cleanupNativeCaller } from '../native-caller-cleanup.fixture';
@@ -75,6 +76,7 @@ for (const kind of [
                   ? {
                       ...common,
                       kind,
+                      modelId: routeId('local', 'fixed'),
                       content,
                       afterRunId: f.run.id,
                       contextSelectionId,
@@ -89,6 +91,7 @@ for (const kind of [
                   : {
                       ...common,
                       kind,
+                      modelId: routeId('local', 'fixed'),
                       // Keep a multi-chunk request using the supported reference envelope.
                       content: composeBrowserDraft({
                         content,

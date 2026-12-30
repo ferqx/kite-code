@@ -11,6 +11,8 @@ import { recoveryProfile } from '../fixtures/recovery-profile';
 const repo = resolve(import.meta.dir, '../../../..');
 test('actual SDK original Workspace names exhaust >500, scoped ignore negation, unsafe subtrees, and 80x24 quoted Tab without mutation', async () => {
   const f = await recoveryProfile();
+  const config = JSON.parse(readFileSync(f.userConfiguration.path, 'utf8'));
+  writeFileSync(f.userConfiguration.path, JSON.stringify({ ...config, ui: { language: 'en-US' } }));
   let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
   const transcript = join(tmpdir(), `kite-file-candidates-${crypto.randomUUID()}.pty.log`),
     wire = `${f.root}-file-wire.jsonl`;
@@ -174,7 +176,8 @@ test('actual SDK original Workspace names exhaust >500, scoped ignore negation, 
         entrypoints: [join(repo, 'apps/cli/host/file-candidates.ts')],
         outdir: standalone,
         target: 'bun',
-        packages: 'external',
+        packages: 'bundle',
+        external: ['ignore', 'koffi'],
       });
       expect(built.success).toBe(true);
       const require = createRequire(join(repo, 'apps/cli/host/file-candidates.ts'));

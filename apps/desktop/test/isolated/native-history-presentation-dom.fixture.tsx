@@ -51,6 +51,8 @@ export function fixture(
       | 'retried'
       | 'unrelated'
       | 'ordinary'
+      | 'retrying'
+      | 'cancelled-retries'
       | 'live';
   } = {},
 ) {
@@ -75,7 +77,48 @@ export function fixture(
 
   const restoreWorker = withImage ? installImagePreviewWorker() : () => {};
   const base = backgroundItem();
-  const nextSeq = options.recentTail ? '410' : options.interruptedReply ? '8' : '6';
+  const work = { rootWorkCommandId: 'original', rootWorkSeq: '1' };
+  const retryChain =
+    options.interruptedReply === 'retrying' || options.interruptedReply === 'cancelled-retries';
+  const activeReply =
+    options.interruptedReply === 'live' || options.interruptedReply === 'retrying';
+  const stopped = options.planningStop || options.interruptedReply === 'cancelled-retries';
+  const attempts = retryChain
+    ? Array.from({ length: 6 }, (_, index) => ({
+        ...base.execution,
+        ...work,
+        id: 'attempt-' + index,
+        runId: 'old-run',
+        kind: 'model' as const,
+        status: 'failed' as const,
+        result: { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete', incomplete: true },
+        ...(index
+          ? {
+              modelRetry: {
+                previousExecutionId: 'attempt-' + (index - 1),
+                attempt: index + 1,
+                maxAttempts: null,
+                reason: 'stream_incomplete' as const,
+              },
+            }
+          : {}),
+      }))
+    : [];
+  if (options.interruptedReply === 'cancelled-retries') {
+    // An intermediate transport failure can have no visible output at all.
+    const next = attempts[3]!;
+    attempts.splice(3, 0, { ...next, id: 'empty-retry', modelRetry: { ...next.modelRetry! } });
+    next.modelRetry!.previousExecutionId = 'empty-retry';
+    for (const [index, attempt] of attempts.entries())
+      if (attempt.modelRetry) attempt.modelRetry.attempt = index + 1;
+  }
+  const nextSeq = retryChain
+    ? '11'
+    : options.recentTail
+      ? '410'
+      : options.interruptedReply
+        ? '8'
+        : '6';
   const session = { ...base.rootSession, nextSeq };
   const stoppedRun = {
     ...base.run!,
@@ -176,6 +219,48 @@ export function fixture(
     inputSubmissions: [],
     permissionSubmissions: [],
     interactionSubmissions: [],
+    ...(selected === 'root' &&
+    (options.interruptedReply === 'resumed' || options.interruptedReply === 'live')
+      ? {
+          executionObservation: {
+            generation: 1,
+            storeId: 'store',
+            sessionId: selected,
+            workspaceId: session.workspaceId,
+            viewSelection,
+            historyEpoch,
+            observedCursor: '1',
+            phase: 'fresh',
+            session,
+            runs: [],
+            executions: [
+              {
+                ...base.execution,
+                ...work,
+                id: 'interrupted-model',
+                runId: 'old-run',
+                kind: 'model',
+                status: 'failed',
+                result: { code: 'model_attempt_interrupted', incomplete: true },
+              },
+              {
+                ...base.execution,
+                ...work,
+                id: 'replacement-model',
+                runId: 'old-run',
+                kind: 'model',
+                status: activeReply ? 'running' : 'succeeded',
+                result: null,
+                modelRetry: {
+                  previousExecutionId: 'interrupted-model',
+                  attempt: 2,
+                  maxAttempts: null,
+                },
+              },
+            ],
+          },
+        }
+      : {}),
     selection: {
       storeId: 'store',
       viewGeneration: revision,
@@ -248,42 +333,51 @@ export function fixture(
               ? [stoppedRun]
               : [],
       executions:
-        options.interruptedReply && selected === 'root'
-          ? [
-              {
-                ...base.execution,
-                id: 'interrupted-model',
-                result:
-                  options.interruptedReply === 'resumed' ||
-                  options.interruptedReply === 'live' ||
-                  options.interruptedReply === 'empty' ||
-                  options.interruptedReply === 'ordinary'
-                    ? { code: 'model_attempt_interrupted' }
-                    : null,
-                runId: 'old-run',
-                kind: 'model',
-                status: 'failed',
-              },
-              ...(options.interruptedReply === 'retried'
-                ? [
-                    {
-                      ...base.execution,
-                      id: 'replacement-model',
-                      result: null,
-                      runId: 'old-run',
-                      kind: 'model' as const,
-                      status: 'succeeded' as const,
-                      modelRetry: {
-                        previousExecutionId: 'interrupted-model',
-                        attempt: 2,
-                        maxAttempts: 3,
-                        reason: 'stream_incomplete' as const,
+        retryChain && selected === 'root'
+          ? attempts
+          : options.interruptedReply && selected === 'root'
+            ? [
+                {
+                  ...base.execution,
+                  ...work,
+                  id: 'interrupted-model',
+                  result:
+                    options.interruptedReply === 'resumed' ||
+                    options.interruptedReply === 'live' ||
+                    options.interruptedReply === 'empty' ||
+                    options.interruptedReply === 'ordinary'
+                      ? { code: 'model_attempt_interrupted', incomplete: true }
+                      : options.interruptedReply === 'retried'
+                        ? {
+                            code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete',
+                            incomplete: true,
+                          }
+                        : null,
+                  runId: 'old-run',
+                  kind: 'model',
+                  status: 'failed',
+                },
+                ...(options.interruptedReply === 'retried'
+                  ? [
+                      {
+                        ...base.execution,
+                        ...work,
+                        id: 'replacement-model',
+                        result: null,
+                        runId: 'old-run',
+                        kind: 'model' as const,
+                        status: 'succeeded' as const,
+                        modelRetry: {
+                          previousExecutionId: 'interrupted-model',
+                          attempt: 2,
+                          maxAttempts: null,
+                          reason: 'stream_incomplete' as const,
+                        },
                       },
-                    },
-                  ]
-                : []),
-            ]
-          : [],
+                    ]
+                  : []),
+              ]
+            : [],
       interactions: [],
       interactionsAfterId: null,
     },
@@ -377,7 +471,21 @@ export function fixture(
       },
     );
   }
-  if (options.interruptedReply) {
+  if (retryChain) {
+    messages.pop();
+    for (const [index, attempt] of attempts.filter((row) => row.id !== 'empty-retry').entries()) {
+      messages.push({
+        ...message(
+          'partial_' + attempt.id,
+          'assistant',
+          String(5 + index),
+          '第' + (index + 1) + '份回答',
+        ),
+        status: 'incomplete',
+        sourceIds: [attempt.id],
+      });
+    }
+  } else if (options.interruptedReply) {
     messages[messages.length - 1] = {
       ...messages.at(-1)!,
       id: 'partial_interrupted-model',
@@ -662,7 +770,6 @@ export function fixture(
             scope: 'user',
             storeId: 'store',
             canWrite: false,
-            defaultModelId: null,
             ...(options.unavailableModel && selected === 'root'
               ? { selectedModelId: 'removed-model' }
               : {}),
@@ -715,16 +822,15 @@ export function fixture(
                               id: 'old-run',
                               originStoreId: 'store',
                               sessionId: captured,
-                              status: options.planningStop
+                              status: stopped
                                 ? 'cancelled'
-                                : withImage || options.interruptedReply === 'live'
+                                : withImage || activeReply
                                   ? 'running'
                                   : 'completed',
-                              isActive: withImage || options.interruptedReply === 'live',
+                              isActive: withImage || activeReply,
                               createdAt: 1000,
-                              finishedAt:
-                                withImage || options.interruptedReply === 'live' ? null : 3000,
-                              reason: options.planningStop ? 'cancel_requested' : null,
+                              finishedAt: withImage || activeReply ? null : 3000,
+                              reason: stopped ? 'cancel_requested' : null,
                             },
                           ],
                     }

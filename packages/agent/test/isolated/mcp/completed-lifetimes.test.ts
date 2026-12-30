@@ -28,13 +28,16 @@ async function fixture() {
         jsonrpc: '2.0',
         id: rpc.id,
         result:
-          rpc.method === 'initialize'
+          rpc.method === 'server/discover'
             ? {
-                protocolVersion: '2024-11-05',
+                resultType: 'complete',
+                ttlMs: 0,
+                cacheScope: 'private',
+                supportedVersions: ['2026-07-28'],
                 serverInfo: { name: 'owned', version: '1' },
                 capabilities: { tools: {} },
               }
-            : { tools: [] },
+            : { resultType: 'complete', ttlMs: 0, cacheScope: 'private', tools: [] },
       });
     },
   });

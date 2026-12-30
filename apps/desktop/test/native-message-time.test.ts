@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Message } from '@kite-ai/client';
-import { desktopConversationMessages, desktopMessages } from '../src/native-presentation';
+import { desktopMessages } from '../src/native-presentation';
 
 const message = (id: string, createdAt?: number): Message => ({
   id,
@@ -57,20 +57,15 @@ test('Agent mail and result presentation preserve recorded time and keep unknown
   ]);
 });
 
-test('business input takeover preserves the original input time without changing independent duplicate text', () => {
-  const raw = {
-    ...message('raw', 100),
-    humanInput: { inputCommandId: 'input', duplicateOfMessageId: 'saved' },
-  };
-  const saved = { ...message('saved', 900), humanInput: { inputCommandId: 'input' } };
-  const separate = { ...message('separate', 1000), content: saved.content };
-  const result = desktopConversationMessages([raw, saved, separate]);
-  expect(result.map((row) => [row.id, row.createdAt])).toEqual([
-    ['saved', 100],
-    ['separate', 1000],
+test('equal user texts preserve separate original message times', () => {
+  const rows = [message('raw', 100), message('saved', 900), message('unknown')].map((row) => ({
+    ...row,
+    content: 'same text',
+    originCommandId: row.id,
+  }));
+  expect(desktopMessages(rows).map((row) => [row.id, row.createdAtMs])).toEqual([
+    ['raw', 100],
+    ['saved', 900],
+    ['unknown', undefined],
   ]);
-  expect(saved.createdAt).toBe(900);
-  expect(
-    desktopConversationMessages([{ ...raw, createdAt: undefined }, saved])[0]?.createdAt,
-  ).toBeUndefined();
 });

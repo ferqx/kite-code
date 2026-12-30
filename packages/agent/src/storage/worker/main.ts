@@ -9,6 +9,7 @@ import {
 import { openDatabase } from '../sqlite/connection';
 import { SqliteOperations } from '../sqlite/operations';
 import {
+  blockedOwnerAction,
   closeAbandonedOwnerTitles,
   hasPendingOwnerCommands,
   hasUnsettledOwnerGroup,
@@ -447,7 +448,16 @@ function serve(port?: MessagePort) {
             root,
             input.owner.generation,
           );
-          return { hasPendingCommands, hasUnsettledWork, hasUncommittedAction };
+          const action =
+            input.actionCommandId &&
+            operations!.row(
+              'SELECT * FROM command WHERE id=? AND session_id=? AND origin_store_id=?',
+              input.actionCommandId,
+              input.sessionId,
+              input.expectedStoreId,
+            );
+          const actionBlocked = !!action && blockedOwnerAction(operations!, action);
+          return { hasPendingCommands, hasUnsettledWork, hasUncommittedAction, actionBlocked };
         });
       else if (method === 'releaseSessionOwner')
         result = operations.tx(() => {

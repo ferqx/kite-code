@@ -25,7 +25,7 @@ const targetKey = (target: OutputFileTarget) =>
     target.sessionId,
     target.fileId,
     target.locator.kind,
-    target.locator.kind === 'legacy-operation' ? target.locator.executionId : target.locator.key,
+    target.locator.key,
   ]);
 
 /** Presentation admission only. Source records and all reads retain their original child identity. */
@@ -94,6 +94,7 @@ export class NativeOutputSources {
         !run ||
         rootSession.parentSessionId !== null ||
         rootSession.rootSessionId !== scope.sessionId ||
+        session.id !== scope.sessionId ||
         session.rootSessionId !== scope.sessionId ||
         rootSession.deletedAt !== null ||
         childSession.deletedAt !== null ||
@@ -128,21 +129,6 @@ export class NativeOutputSources {
           name: childSession.title || nativeText('subagent'),
         },
       });
-    }
-    // Current tasks are one level deep. Retained older descendants may project only
-    // through a complete original Run chain, never through a same-name/latest child.
-    for (const source of sources.values()) {
-      let item = source.item;
-      const visited = new Set<string>();
-      while (item.session.id !== scope.sessionId) {
-        const key = sourceKey(item.session.id, item.run!.id);
-        if (visited.has(key)) throw new ClientError('output_source_unavailable');
-        visited.add(key);
-        const parent = sources.get(key);
-        if (!parent) throw new ClientError('output_source_unavailable');
-        item = parent.item;
-      }
-      source.view.parentRunId = item.run!.id;
     }
     // The Native transport is bounded. An incomplete source list is a visible failure,
     // not an empty or silently truncated list of delivered files.

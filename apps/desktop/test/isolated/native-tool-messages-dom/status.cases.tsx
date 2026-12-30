@@ -408,7 +408,9 @@ export function registerStatusTests() {
     };
     const selected: NativeSelection = {
       ...selection(),
-      runs: [{ id: 'run', isActive: true }] as unknown as NativeSelection['runs'],
+      runs: [
+        { id: 'run', isActive: true, originStoreId: 'store', sessionId: 's' },
+      ] as unknown as NativeSelection['runs'],
       executions: [
         execution,
         { ...execution, id: 'job', kind: 'job' },

@@ -159,7 +159,7 @@ test('project approval is actual accepted question and original HostMutation; so
       'connect-source',
     );
     expect(connected.status).toBe('succeeded');
-    expect(f.wire).toContain('initialize');
+    expect(f.wire).toContain('server/discover');
     const job = (await f.store.listExecutions('a')).find(
       (e) => e.definitionId === 'mcp.source.connection',
     )!;
@@ -229,7 +229,7 @@ test('installed HTTPS plugin honors exact workspace decisions and does not conne
     );
     expect(connected.status).toBe('succeeded');
     const countCalls = () => f.wire.filter((method) => method === 'tools/call').length;
-    expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(1);
+    expect(f.wire.filter((method) => method === 'server/discover')).toHaveLength(1);
     expect(f.pluginAuthorizationHeaders.every((value) => value === null)).toBe(true);
     for (const decision of ['deny', 'approve', 'disable'] as const) {
       const commandId = `plugin-tool-${decision}`;
@@ -383,7 +383,7 @@ test('managed Registry HTTPS uses only the exact Host Vault credential', async (
     });
     const connected = await callConnection('after-rotation');
     expect(connected.status).toBe('succeeded');
-    expect(f.wire).toContain('initialize');
+    expect(f.wire).toContain('server/discover');
     expect(f.wire).toContain('tools/list');
     expect(
       f.pluginAuthorizationHeaders.slice(1).every((value) => value === `Bearer ${validBearer}`),
@@ -490,7 +490,7 @@ test('installed Registry HTTPS sends the complete declared credential group only
     });
     expect(rotated.credentialPresent).toBe(true);
     expect((await connect('rotated')).status).toBe('succeeded');
-    expect(f.wire).toContain('initialize');
+    expect(f.wire).toContain('server/discover');
     expect(f.wire).toContain('tools/list');
     expect(f.pluginRegistryKeys.slice(1)).toContain(validRegistryKey);
     expect(f.pluginRegistryKeys.slice(1).every((key) => key === validRegistryKey)).toBe(true);
@@ -638,7 +638,7 @@ test('managed Registry package requires private configuration and fences the ori
       `--mode=${registryPackageNextMode}`,
     ]);
     const wire = readFileSync(f.ledger, 'utf8');
-    expect(wire).toContain('initialize');
+    expect(wire).toContain('server/discover');
     expect(wire).toContain('tools/list');
     f.directoryModel();
     await f.runtime.submitCommand({
@@ -769,7 +769,7 @@ test('managed STDIO starts an approved installed snapshot only on connection', a
     });
     expect(realpathSync.native(started.cwd)).toBe(f.pluginRoot!);
     const wire = readFileSync(f.ledger, 'utf8');
-    expect(wire).toContain('initialize');
+    expect(wire).toContain('server/discover');
     expect(wire).toContain('tools/list');
     expect(await readiness()).toEqual([serverId]);
     const { id, source, revision } = f.stdioPackage!;
@@ -818,344 +818,318 @@ test('managed STDIO starts an approved installed snapshot only on connection', a
   }
 }, 45000);
 
-for (const modern of [false, true])
-  test(`default native management offers implicitly enabled managed MCP only within explicit selection ceilings (${modern ? 'modern' : 'legacy'})`, async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-managed-mcp-management-')));
-    const workspace = join(root, 'workspace');
-    mkdirSync(workspace);
-    const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
-    privateDirectory(profile.profilePath);
-    const configPath = join(profile.profilePath, 'config.jsonc');
-    privateDirectory(join(workspace, '.kite-code'));
-    const workspaceConfigPath = join(workspace, '.kite-code', 'kite-code.jsonc');
-    const tls = managedPluginCertificate(root);
-    const wire: string[] = [];
-    const uri = 'skill://example/summary/SKILL.md';
-    const text =
-      '---\nname: summary\ndescription: Summarize reports\n---\n# Summary\nRead this document.';
-    const skill = {
-      uri,
-      frontmatter: { name: 'summary', description: 'Summarize reports' },
-      resources: [
-        {
-          uri,
-          digest: `sha256:${createHash('sha256').update(text).digest('hex')}`,
-          size: Buffer.byteLength(text),
-        },
-      ],
-    };
-    const remote = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      tls,
-      async fetch(request) {
-        if (request.method !== 'POST') return new Response(null, { status: 405 });
-        const rpc = (await request.json()) as { id?: number; method: string };
-        if (rpc.id === undefined) return new Response(null, { status: 202 });
-        wire.push(rpc.method);
-        if (modern) {
-          expect(request.headers.get('mcp-protocol-version')).toBe('2026-07-28');
-          expect(request.headers.get('mcp-method')).toBe(rpc.method);
-          const results: Record<string, object> = {
-            'server/discover': {
-              supportedVersions: ['2026-07-28'],
-              capabilities: {
-                tools: {},
-                resources: {},
-                extensions: { 'io.modelcontextprotocol/skills': {} },
+test('default native management offers implicitly enabled managed MCP only within explicit selection ceilings', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-managed-mcp-management-')));
+  const workspace = join(root, 'workspace');
+  mkdirSync(workspace);
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
+  privateDirectory(profile.profilePath);
+  const configPath = join(profile.profilePath, 'config.jsonc');
+  privateDirectory(join(workspace, '.kite-code'));
+  const workspaceConfigPath = join(workspace, '.kite-code', 'kite-code.jsonc');
+  const tls = managedPluginCertificate(root);
+  const wire: string[] = [];
+  const uri = 'skill://example/summary/SKILL.md';
+  const text =
+    '---\nname: summary\ndescription: Summarize reports\n---\n# Summary\nRead this document.';
+  const skill = {
+    uri,
+    frontmatter: { name: 'summary', description: 'Summarize reports' },
+    resources: [
+      {
+        uri,
+        digest: `sha256:${createHash('sha256').update(text).digest('hex')}`,
+        size: Buffer.byteLength(text),
+      },
+    ],
+  };
+  const remote = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls,
+    async fetch(request) {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const rpc = (await request.json()) as { id?: number; method: string };
+      if (rpc.id === undefined) return new Response(null, { status: 202 });
+      wire.push(rpc.method);
+      {
+        expect(request.headers.get('mcp-protocol-version')).toBe('2026-07-28');
+        expect(request.headers.get('mcp-method')).toBe(rpc.method);
+        const results: Record<string, object> = {
+          'server/discover': {
+            supportedVersions: ['2026-07-28'],
+            capabilities: {
+              tools: {},
+              resources: {},
+              extensions: { 'io.modelcontextprotocol/skills': {} },
+            },
+          },
+          'tools/list': {
+            tools: [
+              {
+                name: 'list_reports',
+                description: 'List your reports',
+                inputSchema: { type: 'object' },
+                annotations: { readOnlyHint: true },
               },
-            },
-            'tools/list': {
-              tools: [
-                {
-                  name: 'list_reports',
-                  description: 'List your reports',
-                  inputSchema: { type: 'object' },
-                  annotations: { readOnlyHint: true },
-                },
-              ],
-            },
-            'skills/list': { skills: [skill] },
-            'skills/get': { skill },
-            'resources/read': { contents: [{ uri, text, mimeType: 'text/markdown' }] },
-          };
-          if (!results[rpc.method]) throw Error('unexpected RPC');
-          return Response.json({
-            jsonrpc: '2.0',
-            id: rpc.id,
-            result: {
-              resultType: 'complete',
-              ttlMs: 0,
-              cacheScope: 'private',
-              ...results[rpc.method],
-            },
-          });
-        }
-        if (rpc.method === 'server/discover')
-          return Response.json({
-            jsonrpc: '2.0',
-            id: rpc.id,
-            error: { code: -32601, message: 'Method not found' },
-          });
+            ],
+          },
+          'skills/list': { skills: [skill] },
+          'skills/get': { skill },
+          'resources/read': { contents: [{ uri, text, mimeType: 'text/markdown' }] },
+        };
+        if (!results[rpc.method]) throw Error('unexpected RPC');
         return Response.json({
           jsonrpc: '2.0',
           id: rpc.id,
-          result:
-            rpc.method === 'initialize'
-              ? {
-                  protocolVersion: '2024-11-05',
-                  serverInfo: { name: 'owned', version: '1' },
-                  capabilities: { tools: {} },
-                }
-              : { tools: [] },
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...results[rpc.method],
+          },
         });
+      }
+    },
+  });
+  const config = {
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: 'http://127.0.0.1:9/v1',
+        credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+        models: { local: {} },
+      },
+    },
+  };
+  let service: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    const installed = createAgentPluginStore(profile.profilePath).install(
+      {
+        source: 'example/managed-mcp',
+        revision: '2'.repeat(40),
+        files: new Map([
+          [
+            'plugin.json',
+            Buffer.from(
+              JSON.stringify({
+                $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+                name: 'managed-mcp',
+              }),
+            ),
+          ],
+          [
+            'mcp.json',
+            Buffer.from(
+              JSON.stringify({
+                $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+                mcpServers: {
+                  managed: {
+                    type: 'streamable-http',
+                    url: `https://owned.fixture.invalid:${remote.port}/mcp`,
+                  },
+                },
+              }),
+            ),
+          ],
+        ]),
+      },
+      'w',
+    );
+    const serverId = managedPluginMcpServerId(installed.id, 'managed');
+    writeFileSync(configPath, JSON.stringify(config));
+    const host = createDefaultProcessConfiguration({
+      userConfigurationPath: configPath,
+      profile,
+      observerSubjectId: 'user',
+      credentialBackend: createTemporaryCredentialBackend(),
+      mcpSources: {
+        http: {
+          allowLoopbackForTests: true,
+          trustedTestCertificate: tls.cert,
+          resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+        },
       },
     });
-    const config = {
-      providers: {
-        local: {
-          type: 'openai-compatible',
-          baseURL: 'http://127.0.0.1:9/v1',
-          credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
-          models: { local: {} },
-        },
-      },
+    const store = await openSqliteStore(profile);
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    const runtime = createRuntime({
+      store,
+      artifacts: createArtifactStore({ profile, store }),
+      permissions: host.permissions!,
+      extensions: host.extensions,
+      supportsExtensionInputs: host.supportsExtensionInputs,
+      resolveRunConfiguration: host.resolveRunConfiguration,
+      resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
+    });
+    const permissionManagement = host.permissionManagement?.(runtime);
+    const serverProfile = {
+      dataRoot: profile.dataRoot,
+      name: profile.profile,
+      accessKey: profile.profileAccessKey,
     };
-    let service: Awaited<ReturnType<typeof startService>> | undefined;
-    try {
-      const installed = createAgentPluginStore(profile.profilePath).install(
-        {
-          source: 'example/managed-mcp',
-          revision: '2'.repeat(40),
-          files: new Map([
-            [
-              'plugin.json',
-              Buffer.from(
-                JSON.stringify({
-                  $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-                  name: 'managed-mcp',
-                }),
-              ),
-            ],
-            [
-              'mcp.json',
-              Buffer.from(
-                JSON.stringify({
-                  $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
-                  mcpServers: {
-                    managed: {
-                      type: 'streamable-http',
-                      url: `https://owned.fixture.invalid:${remote.port}/mcp`,
-                    },
-                  },
-                }),
-              ),
-            ],
-          ]),
-        },
-        'w',
-      );
-      const serverId = managedPluginMcpServerId(installed.id, 'managed');
-      writeFileSync(configPath, JSON.stringify(config));
-      const host = createDefaultProcessConfiguration({
-        userConfigurationPath: configPath,
-        profile,
-        observerSubjectId: 'user',
-        credentialBackend: createTemporaryCredentialBackend(),
-        mcpSources: {
-          http: {
-            allowLoopbackForTests: true,
-            trustedTestCertificate: tls.cert,
-            resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
-          },
-        },
-      });
-      const store = await openSqliteStore(profile);
-      const expectedStoreId = (await store.getMetadata()).storeId;
-      const runtime = createRuntime({
-        store,
-        artifacts: createArtifactStore({ profile, store }),
-        permissions: host.permissions!,
-        extensions: host.extensions,
-        supportsExtensionInputs: host.supportsExtensionInputs,
-        resolveRunConfiguration: host.resolveRunConfiguration,
-        resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
-      });
-      const permissionManagement = host.permissionManagement?.(runtime);
-      const serverProfile = {
-        dataRoot: profile.dataRoot,
-        name: profile.profile,
-        accessKey: profile.profileAccessKey,
-      };
-      service = await startService({
-        runtime,
+    service = await startService({
+      runtime,
+      profile: serverProfile,
+      buildId: 'managed-mcp-management',
+      permissionManagement,
+      pluginCatalogue: host.pluginCatalogue,
+      readyPluginMcp: host.readyPluginMcp,
+      subjectId: 'user',
+    });
+    const client = createClient({
+      endpoint: service.endpoint,
+      token: service.bootstrap.token,
+      bootstrap: service.bootstrap,
+      expected: {
         profile: serverProfile,
-        buildId: 'managed-mcp-management',
-        permissionManagement,
-        pluginCatalogue: host.pluginCatalogue,
-        readyPluginMcp: host.readyPluginMcp,
-        subjectId: 'user',
-      });
-      const client = createClient({
-        endpoint: service.endpoint,
-        token: service.bootstrap.token,
-        bootstrap: service.bootstrap,
-        expected: {
-          profile: serverProfile,
-          apiMajor: 1,
-          requiredCapabilities: ['commands', 'interactions', 'extension_queries'],
-        },
-      });
-      await client.connect();
-      await client.createWorkspace({
-        expectedStoreId,
-        id: 'w',
-        name: 'owned',
-        rootUri: pathToFileURL(workspace).href,
-      });
-      await client.createSession({
-        expectedStoreId,
-        commandId: 'create',
-        sessionId: 's',
-        workspaceId: 'w',
-        title: 'managed MCP',
-      });
-      await initializeLivePermissionFixture({
-        runtime,
-        profile,
-        expectedStoreId,
-        subjectId: 'user',
-        sessionId: 's',
-        workspaceId: 'w',
-        mode: 'full',
-        trusted: true,
-      });
-      const sources = async () =>
-        decodeMcpSourcesPage(
-          await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {}),
-        );
-      expect((await sources()).items.find(({ id }) => id === serverId)).toMatchObject({
+        apiMajor: 1,
+        requiredCapabilities: ['commands', 'interactions', 'extension_queries'],
+      },
+    });
+    await client.connect();
+    await client.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'owned',
+      rootUri: pathToFileURL(workspace).href,
+    });
+    await client.createSession({
+      expectedStoreId,
+      commandId: 'create',
+      sessionId: 's',
+      workspaceId: 'w',
+      title: 'managed MCP',
+    });
+    await initializeLivePermissionFixture({
+      runtime,
+      profile,
+      expectedStoreId,
+      subjectId: 'user',
+      sessionId: 's',
+      workspaceId: 'w',
+      mode: 'full',
+      trusted: true,
+    });
+    const sources = async () =>
+      decodeMcpSourcesPage(
+        await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {}),
+      );
+    expect((await sources()).items.find(({ id }) => id === serverId)).toMatchObject({
+      admitted: true,
+      reason: null,
+    });
+    expect(wire).toEqual([]);
+    for (const [user, project, available] of [
+      [config, null, true],
+      [{ ...config, agent: { mcp: { mode: 'none' } } }, null, false],
+      [config, { agent: { mcp: { mode: 'none' } } }, false],
+      [config, { agent: { mcp: { mode: 'selected', include: ['managed'] } } }, true],
+    ] as const) {
+      writeFileSync(configPath, JSON.stringify(user));
+      if (project) writeFileSync(workspaceConfigPath, JSON.stringify(project));
+      else rmSync(workspaceConfigPath, { force: true });
+      const state = decodeMcpManagementSnapshot(
+        await client.queryExtension('s', 'builtin.mcp.management', 'mcp.servers', {}),
+      );
+      expect(state.items.find(({ id }) => id === serverId)).toMatchObject({
         admitted: true,
-        reason: null,
+        selected: available,
+        available,
+        reason: available ? null : 'mcp_server_not_selected',
       });
-      expect(wire).toEqual([]);
-      for (const [user, project, available] of [
-        [config, null, true],
-        [{ ...config, agent: { mcp: { mode: 'none' } } }, null, false],
-        [config, { agent: { mcp: { mode: 'none' } } }, false],
-        [config, { agent: { mcp: { mode: 'selected', include: ['managed'] } } }, true],
-      ] as const) {
-        writeFileSync(configPath, JSON.stringify(user));
-        if (project) writeFileSync(workspaceConfigPath, JSON.stringify(project));
-        else rmSync(workspaceConfigPath, { force: true });
-        const state = decodeMcpManagementSnapshot(
-          await client.queryExtension('s', 'builtin.mcp.management', 'mcp.servers', {}),
-        );
-        expect(state.items.find(({ id }) => id === serverId)).toMatchObject({
-          admitted: true,
-          selected: available,
-          available,
-          reason: available ? null : 'mcp_server_not_selected',
-        });
-      }
-      expect(wire).toEqual([]);
-      rmSync(workspaceConfigPath, { force: true });
-      await client.invokeExtension('s', {
-        kind: 'extension.invoke',
-        expectedStoreId,
-        commandId: 'connect',
-        extensionId: 'builtin.mcp',
-        actionId: 'mcp.connect',
-        definitionVersion: '1',
-        input: { serverId, key: 'default-managed-source' },
-      });
-      await runtime.waitForCommand('connect', { timeoutMs: 5000 });
-      expect(
-        (await store.listExecutions('s')).find((row) => row.originCommandId === 'connect')?.status,
-      ).toBe('succeeded');
-      const discovery = modern
-        ? ['server/discover', 'tools/list']
-        : ['server/discover', 'initialize', 'tools/list'];
-      expect(wire).toEqual(discovery);
-      const inspect = async (query: object, overrides: object = {}, origin = false) =>
-        fetch(new URL(pluginCataloguePath, service!.endpoint), {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${service!.bootstrap.token}`,
-            'Content-Type': 'application/json',
-            ...(origin ? { Origin: 'https://untrusted.example' } : {}),
-          },
-          body: JSON.stringify({
-            expectedStoreId,
-            sessionId: 's',
-            workspaceId: 'w',
-            serverId,
-            pluginId: installed.id,
-            query,
-            ...overrides,
-          }),
-        });
-      expect((await inspect({ operation: 'tools' }, {}, true)).status).toBe(403);
-      expect((await inspect({ operation: 'tools' }, { workspaceId: 'other' })).status).toBe(409);
-      expect((await inspect({ operation: 'tools', uri })).status).toBe(400);
-      const response = await inspect({ operation: 'tools' });
-      expect(response.status).toBe(200);
-      const tools = pluginCatalogueResponse.parse(await response.json());
-      if (tools.kind !== 'tools' || !tools.snapshot) throw Error('no live tools');
-      expect(tools.supportsSkills).toBe(modern);
-      await client.createSession({
-        expectedStoreId,
-        commandId: 'create-second',
-        sessionId: 'second',
-        workspaceId: 'w',
-        title: 'Second',
-      });
-      const reused = await inspect({ operation: 'tools' }, { sessionId: 'second' });
-      expect(reused.status).toBe(200);
-      expect(pluginCatalogueResponse.parse(await reused.json())).toEqual(tools);
-      expect(await store.listExecutions('second')).toEqual([]);
-      expect(wire).toEqual(discovery);
-      const { snapshot } = tools;
-      expect((await inspect({ operation: 'skills', snapshot: 'f'.repeat(64) })).status).toBe(409);
-      if (modern) {
-        expect(tools.tools).toEqual([
-          { name: 'list_reports', description: 'List your reports', access: 'read' },
-        ]);
-        const listing = pluginCatalogueResponse.parse(
-          await (await inspect({ operation: 'skills', snapshot })).json(),
-        );
-        if (listing.kind !== 'skills') throw Error('missing skills');
-        const skillId = listing.skills[0]!.id;
-        expect(
-          (await inspect({ operation: 'skill', snapshot, skillId, uri: 'file:///anywhere' }))
-            .status,
-        ).toBe(400);
-        expect(
-          (await inspect({ operation: 'skill', snapshot, skillId: 'f'.repeat(64) })).status,
-        ).toBe(409);
-        const result = pluginCatalogueResponse.parse(
-          await (await inspect({ operation: 'skill', snapshot, skillId })).json(),
-        );
-        expect(result).toMatchObject({
-          kind: 'skill',
-          verified: true,
-          body: expect.stringContaining('# Summary'),
-        });
-        expect(wire).toEqual([...discovery, 'skills/list', 'skills/get', 'resources/read']);
-      } else {
-        expect(tools.tools).toEqual([]);
-        expect((await inspect({ operation: 'skills', snapshot })).status).toBe(409);
-        expect(wire).toEqual(discovery);
-      }
-    } finally {
-      try {
-        await service?.close();
-      } finally {
-        remote.stop(true);
-        rmSync(root, { recursive: true, force: true });
-      }
     }
-  }, 30000);
+    expect(wire).toEqual([]);
+    rmSync(workspaceConfigPath, { force: true });
+    await client.invokeExtension('s', {
+      kind: 'extension.invoke',
+      expectedStoreId,
+      commandId: 'connect',
+      extensionId: 'builtin.mcp',
+      actionId: 'mcp.connect',
+      definitionVersion: '1',
+      input: { serverId, key: 'default-managed-source' },
+    });
+    await runtime.waitForCommand('connect', { timeoutMs: 5000 });
+    expect(
+      (await store.listExecutions('s')).find((row) => row.originCommandId === 'connect')?.status,
+    ).toBe('succeeded');
+    const discovery = ['server/discover', 'tools/list'];
+    expect(wire).toEqual(discovery);
+    const inspect = async (query: object, overrides: object = {}, origin = false) =>
+      fetch(new URL(pluginCataloguePath, service!.endpoint), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${service!.bootstrap.token}`,
+          'Content-Type': 'application/json',
+          ...(origin ? { Origin: 'https://untrusted.example' } : {}),
+        },
+        body: JSON.stringify({
+          expectedStoreId,
+          sessionId: 's',
+          workspaceId: 'w',
+          serverId,
+          pluginId: installed.id,
+          query,
+          ...overrides,
+        }),
+      });
+    expect((await inspect({ operation: 'tools' }, {}, true)).status).toBe(403);
+    expect((await inspect({ operation: 'tools' }, { workspaceId: 'other' })).status).toBe(409);
+    expect((await inspect({ operation: 'tools', uri })).status).toBe(400);
+    const response = await inspect({ operation: 'tools' });
+    expect(response.status).toBe(200);
+    const tools = pluginCatalogueResponse.parse(await response.json());
+    if (tools.kind !== 'tools' || !tools.snapshot) throw Error('no live tools');
+    expect(tools.supportsSkills).toBe(true);
+    await client.createSession({
+      expectedStoreId,
+      commandId: 'create-second',
+      sessionId: 'second',
+      workspaceId: 'w',
+      title: 'Second',
+    });
+    const reused = await inspect({ operation: 'tools' }, { sessionId: 'second' });
+    expect(reused.status).toBe(200);
+    expect(pluginCatalogueResponse.parse(await reused.json())).toEqual(tools);
+    expect(await store.listExecutions('second')).toEqual([]);
+    expect(wire).toEqual(discovery);
+    const { snapshot } = tools;
+    expect((await inspect({ operation: 'skills', snapshot: 'f'.repeat(64) })).status).toBe(409);
+    {
+      expect(tools.tools).toEqual([
+        { name: 'list_reports', description: 'List your reports', access: 'read' },
+      ]);
+      const listing = pluginCatalogueResponse.parse(
+        await (await inspect({ operation: 'skills', snapshot })).json(),
+      );
+      if (listing.kind !== 'skills') throw Error('missing skills');
+      const skillId = listing.skills[0]!.id;
+      expect(
+        (await inspect({ operation: 'skill', snapshot, skillId, uri: 'file:///anywhere' })).status,
+      ).toBe(400);
+      expect(
+        (await inspect({ operation: 'skill', snapshot, skillId: 'f'.repeat(64) })).status,
+      ).toBe(409);
+      const result = pluginCatalogueResponse.parse(
+        await (await inspect({ operation: 'skill', snapshot, skillId })).json(),
+      );
+      expect(result).toMatchObject({
+        kind: 'skill',
+        verified: true,
+        body: expect.stringContaining('# Summary'),
+      });
+      expect(wire).toEqual([...discovery, 'skills/list', 'skills/get', 'resources/read']);
+    }
+  } finally {
+    try {
+      await service?.close();
+    } finally {
+      remote.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}, 30000);
 
 test('actual reject and source drift after accepted approval are independent zero-wire outcomes', async () => {
   for (const mode of ['rejected', 'drift']) {
@@ -1232,7 +1206,7 @@ test.each([
     expect(f.bearerRejections).toEqual(state === 'wrong' ? ['wrong'] : []);
     if (state === 'valid') {
       expect(connected.status).toBe('succeeded');
-      expect(f.wire).toContain('initialize');
+      expect(f.wire).toContain('server/discover');
       expect(f.wire).toContain('tools/list');
     } else {
       expect(connected.status).toBe('failed');
@@ -1403,7 +1377,7 @@ test('owned stdio source uses qualified guardian asset and original scoped ordin
     );
     expect(connected.status).toBe('succeeded');
     const ledger = readFileSync(f.ledger, 'utf8');
-    expect(ledger).toContain('initialize');
+    expect(ledger).toContain('server/discover');
     expect(ledger).toContain('tools/list');
     const record = (await f.store.getExtensionRecord({
       sessionId: 'a',

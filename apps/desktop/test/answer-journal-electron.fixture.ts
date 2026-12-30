@@ -80,10 +80,6 @@ try {
   await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('one original question');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
-  const shown = await until((s) => s.selection?.interactions.length === 1);
-  const card = shown.selection!.interactions[0]!,
-    runId = card.runId!;
-  console.error('answer_stage', 'original question');
   await app.evaluate((_electron, path) => {
     const proof = globalThis as typeof globalThis & {
       __answerPosts: number;
@@ -132,6 +128,19 @@ try {
       { preconnect: original.preconnect },
     );
   }, privatePath);
+  // A cached question is still readable while Main refreshes its write scope.
+  const shown = await until(
+    ({ selection }) =>
+      selection?.session.id === 's' &&
+      selection.storeId === storeId &&
+      !selection.viewLoading &&
+      !selection.permissionUnavailable &&
+      selection.interactions.length === 1,
+  );
+  const card = shown.selection!.interactions[0]!,
+    runId = card.runId!;
+  assert.equal(card.state, 'pending');
+  console.error('answer_stage', 'original question');
   await assert.rejects(
     request({
       method: 'interaction.answer',

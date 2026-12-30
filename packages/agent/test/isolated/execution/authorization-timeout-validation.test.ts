@@ -3,10 +3,9 @@ import { rmSync } from 'node:fs';
 import { createFixedModel } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
-import { maximumAuthorizationCheckTimeoutMs } from '../../../src/execution/authorization-timing';
 import { openSqliteStore } from '../../../src/sqlite';
 
-test('host checker binding rejects overflowing timer delays before any model or execution can start', async () => {
+test('Runtime rejects retired checker bindings before any model or execution can start', async () => {
   const root = temporaryDirectory('kite-check-timeout-');
   const store = await openSqliteStore({ dataRoot: root, profile: 'new' });
   const model = createFixedModel([]);
@@ -17,45 +16,17 @@ test('host checker binding rejects overflowing timer delays before any model or 
   };
   try {
     const before = await store.getMetadata();
-    for (const timeoutMs of [
-      0,
-      -1,
-      0.5,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      maximumAuthorizationCheckTimeoutMs + 1,
-      Number.MAX_SAFE_INTEGER,
-    ])
+    for (const timeoutMs of [undefined, 3000, 0])
       expect(() =>
         createRuntime({
           store,
           model,
           modelId: 'fixture',
           permissions,
+          // @ts-expect-error Retired injection must also fail for untyped callers.
           authorizationCheck: { id: 'checker', version: '1', modelId: 'checker', model, timeoutMs },
         }),
-      ).toThrow('invalid_authorization_check_timeout');
-    for (const timeoutMs of [undefined, 1, maximumAuthorizationCheckTimeoutMs]) {
-      const acceptedStore = await openSqliteStore({
-        dataRoot: root,
-        profile: `valid-${timeoutMs ?? 'default'}`,
-      });
-      const acceptedBefore = await acceptedStore.getMetadata();
-      const runtime = createRuntime({
-        store: acceptedStore,
-        model,
-        modelId: 'fixture',
-        permissions,
-        authorizationCheck: { id: 'checker', version: '1', modelId: 'checker', model, timeoutMs },
-      });
-      try {
-        expect((await acceptedStore.getMetadata()).lastChangeCursor).toBe(
-          acceptedBefore.lastChangeCursor,
-        );
-      } finally {
-        await runtime.close();
-      }
-    }
+      ).toThrow('authorization_check_unavailable');
     expect(model.requests).toEqual([]);
     expect((await store.getMetadata()).lastChangeCursor).toBe(before.lastChangeCursor);
   } finally {

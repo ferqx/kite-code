@@ -432,7 +432,6 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
             },
           },
           agent: {
-            model: 'lab:fixture',
             tools: {
               mode: 'selected',
               include: [

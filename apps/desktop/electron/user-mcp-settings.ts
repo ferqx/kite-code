@@ -17,13 +17,10 @@ import { parseNativeUserMcpOperation } from './mcp-input';
 import {
   canonicalUserMcpRequest,
   mcpSha,
-  type NativeMcpRecord,
   type NativeUserMcpData,
   type NativeUserMcpRecord,
-  parseNativeMcpRecord,
   parseNativeUserMcpRecord,
 } from './mcp-journal';
-import { lookupNativeMcpResult } from './mcp-results';
 
 type Scope = { generation: number; storeId: string };
 type Entry = {
@@ -31,7 +28,6 @@ type Entry = {
   state: NativeUserMcpSubmission;
   promise?: Promise<NativeUserMcpSubmission>;
 };
-type Legacy = { row: NativeMcpRecord; state: NativeUserMcpSubmission; user: boolean };
 const equal = (a: unknown, b: unknown) => canonicalModelBody(a) === canonicalModelBody(b);
 const pending = (phase: NativeMcpPhase) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(phase);
@@ -49,7 +45,6 @@ export class NativeUserMcpSettings {
   private readonly notify: () => void;
   private readonly data?: NativeUserMcpData;
   private readonly entries = new Map<string, Entry>();
-  private readonly legacy = new Map<string, Legacy>();
   private readonly actions = new Map<string, string>();
   private readonly lookups = new Map<string, Promise<NativeUserMcpSubmission>>();
   private readonly readers = new Set<AbortController>();
@@ -80,41 +75,6 @@ export class NativeUserMcpSettings {
           state: this.metadata(row, pending(row.phase) ? 'outcome_unknown' : row.phase),
         });
       }
-      // Old project configuration is never a global source. Unscoped historical connections
-      // retain a separate original-result notice because their provenance cannot be inferred.
-      for (const raw of data?.mcps() ?? []) {
-        const row = parseNativeMcpRecord(raw),
-          input = row.request.input;
-        if (
-          !pending(row.phase) ||
-          ('scope' in input && input.scope === 'workspace') ||
-          row.request.actionId === 'mcp.source.approve'
-        )
-          continue;
-        const operation = this.legacyOperation(row);
-        if (!operation) continue;
-        const user =
-          ('scope' in input && input.scope === 'user') ||
-          ('expectedReadSet' in input &&
-            'workspace' in input.expectedReadSet &&
-            input.expectedReadSet.workspace === null);
-        this.legacy.set(row.request.commandId, {
-          row,
-          user,
-          state: {
-            kind: 'settings.userMcp.submission',
-            commandId: row.request.commandId,
-            storeId: row.request.expectedStoreId,
-            operation,
-            phase: 'outcome_unknown',
-            association: this.associated(row.request.expectedStoreId, row.subjectId)
-              ? 'current'
-              : 'unavailable',
-            legacy: true,
-            ...(user ? { legacyUser: true as const } : {}),
-          },
-        });
-      }
     } catch {
       this.unavailable = true;
     }
@@ -136,47 +96,11 @@ export class NativeUserMcpSettings {
       association: this.associated(row.request.storeId, row.subjectId) ? 'current' : 'unavailable',
     };
   }
-  private legacyOperation(row: NativeMcpRecord): NativeUserMcpOperation | undefined {
-    const input = row.request.input;
-    if (row.request.actionId === 'mcp.source.add')
-      return { kind: 'add', name: row.request.input.name, entry: row.request.input.entry };
-    if (!('serverId' in input)) return undefined;
-    switch (row.request.actionId) {
-      case 'mcp.server.select':
-        return { kind: 'enabled', serverId: input.serverId, enabled: row.request.input.enabled };
-      case 'mcp.source.remove':
-        return { kind: 'remove', serverId: input.serverId };
-      case 'mcp.auth.login':
-        return { kind: 'login', serverId: input.serverId };
-      case 'mcp.auth.refresh':
-        return { kind: 'authRefresh', serverId: input.serverId };
-      case 'mcp.auth.clear':
-        return { kind: 'clear', serverId: input.serverId };
-      case 'mcp.auth.revoke':
-        return { kind: 'revoke', serverId: input.serverId };
-      case 'mcp.credential.bind':
-        return { kind: 'bind', serverId: input.serverId, expiresAt: row.request.input.expiresAt };
-      case 'mcp.connect':
-        return { kind: 'connect', serverId: input.serverId };
-      case 'mcp.reconnect':
-        return { kind: 'reconnect', serverId: input.serverId };
-      case 'mcp.catalogue.refresh':
-        return { kind: 'refresh', serverId: input.serverId };
-      default:
-        return undefined;
-    }
-  }
   get submissions(): NativeUserMcpSubmission[] {
     return [
       ...[...this.entries.values()].map((entry) => ({
         ...entry.state,
         association: this.metadata(entry.row).association,
-      })),
-      ...[...this.legacy.values()].map((entry) => ({
-        ...entry.state,
-        association: this.associated(entry.row.request.expectedStoreId, entry.row.subjectId)
-          ? ('current' as const)
-          : ('unavailable' as const),
       })),
     ].map((state) => structuredClone(state));
   }
@@ -189,14 +113,6 @@ export class NativeUserMcpSettings {
       ...[...this.entries.values()]
         .filter(({ state }) => pending(state.phase) || active.has(state.commandId))
         .map((entry) => ({ ...entry.state, association: this.metadata(entry.row).association })),
-      ...[...this.legacy.values()]
-        .filter(({ state }) => pending(state.phase))
-        .map((entry) => ({
-          ...entry.state,
-          association: this.associated(entry.row.request.expectedStoreId, entry.row.subjectId)
-            ? ('current' as const)
-            : ('unavailable' as const),
-        })),
     ].map((state) => structuredClone(state));
   }
   get storageUnavailable() {
@@ -313,14 +229,7 @@ export class NativeUserMcpSettings {
           (!cleanup ||
             (entry.row.request.operation.kind === 'disconnect' &&
               entry.row.request.operation.serverId === cleanupServerId)),
-      ) ||
-      (!cleanup &&
-        [...this.legacy.values()].some(
-          (entry) =>
-            entry.user &&
-            entry.row.request.expectedStoreId === observed.scope.storeId &&
-            pending(entry.state.phase),
-        ))
+      )
     )
       throw new ClientError('mcp_operation_pending');
     const request: UserMcpSettingsRequest = {
@@ -410,27 +319,7 @@ export class NativeUserMcpSettings {
   private async lookupOriginal(commandId: string): Promise<NativeUserMcpSubmission> {
     const scope = this.scope(),
       epoch = this.readEpoch,
-      entry = this.entries.get(commandId),
-      legacy = this.legacy.get(commandId);
-    if (legacy) {
-      if (!this.associated(legacy.row.request.expectedStoreId, legacy.row.subjectId))
-        return { ...legacy.state, association: 'unavailable' };
-      const result = await this.reading(scope, (signal) =>
-        lookupNativeMcpResult(this.client, legacy.row, signal),
-      );
-      if (result.association === 'current') {
-        if (!['completed', 'failed', 'cancelled'].includes(legacy.row.phase))
-          legacy.row = this.data!.finishMcp(commandId, result.phase);
-        legacy.state = {
-          ...legacy.state,
-          phase: legacy.row.phase,
-          association: result.association,
-          ...(result.error ? { error: result.error } : {}),
-        };
-      }
-      this.notify();
-      return structuredClone(legacy.state);
-    }
+      entry = this.entries.get(commandId);
     if (!entry) throw new ClientError('mcp_intent_missing');
     if (!this.associated(entry.row.request.storeId, entry.row.subjectId))
       return { ...entry.state, association: 'unavailable' };
@@ -466,11 +355,10 @@ export class NativeUserMcpSettings {
     }
   }
   clear(commandId: string) {
-    const entry = this.entries.get(commandId) ?? this.legacy.get(commandId);
+    const entry = this.entries.get(commandId);
     if (!entry || pending(entry.state.phase)) throw new ClientError('mcp_clear_unconfirmed');
     this.data!.clearMcp(commandId);
     this.entries.delete(commandId);
-    this.legacy.delete(commandId);
     this.notify();
   }
   async tools(

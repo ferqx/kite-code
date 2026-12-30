@@ -445,11 +445,6 @@ export async function fixture(
     reviewResult(auto?.rejectContinuation ? 'reject' : 'approve_once'),
     reviewResult('approve_once'),
   ]);
-  const reviewer = {
-    async *stream(request: ModelRequest, options: { signal: AbortSignal }) {
-      yield* checker.stream(request, options);
-    },
-  };
   const descriptions = extensions.flatMap((entry) => [
     ...(entry.tools ?? []).map((tool) => ({
       kind: 'tool' as const,
@@ -476,10 +471,16 @@ export async function fixture(
       hardAllowed: auto?.deny !== action.id,
     })),
   ]);
+  let lastControl: Parameters<typeof store.planAction>[0] | undefined;
   runtime = createRuntime({
     store: new Proxy(store, {
       get(target, property) {
         const value = Reflect.get(target, property);
+        if (property === 'planAction')
+          return async (input: Parameters<typeof store.planAction>[0]) => {
+            if (input.definitionId === 'builtin.browser/browser.respond_human') lastControl = input;
+            return target.planAction(input);
+          };
         if (property === 'getExecution')
           return async (id: string) => {
             const row = await target.getExecution(id);
@@ -524,23 +525,10 @@ export async function fixture(
                 async dispose() {
                   bindingDisposals++;
                 },
-                authorizationCheck: {
-                  id: 'human-policy-check',
-                  version: '1',
-                  modelId: 'fixed',
-                  model: reviewer,
-                },
               };
             },
           }
-        : {
-            authorizationCheck: {
-              id: 'human-policy-check',
-              version: '1',
-              modelId: 'fixed',
-              model: reviewer,
-            },
-          }
+        : {}
       : {}),
     permissions: auto
       ? createPermissionPolicy({
@@ -650,6 +638,9 @@ export async function fixture(
   return {
     runtime,
     store,
+    get lastControl() {
+      return lastControl;
+    },
     controller,
     storeId,
     root,

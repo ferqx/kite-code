@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import type { ManagedPluginMcpSource } from '@kite-ai/agent/config';
 import {
@@ -26,7 +26,6 @@ import { documentBytes } from '../skill-snapshot-limits';
 import type { createPluginFiles } from './create-plugin-files';
 import type { createPublication } from './create-publication';
 import {
-  activationFor,
   assertPublicationBudget,
   assertWorkspace,
   checkDirectory,
@@ -44,7 +43,6 @@ import {
   type MarketplacePluginUpdatePublication,
   type MarketplacePluginWithdrawal,
   managedPluginSkillId,
-  objectPattern,
   type PackageBytes,
   type PluginComponentKind,
   type PluginComponentToggle,
@@ -75,17 +73,14 @@ export function createStore(
     installed,
     sourceRegistration,
     readWritable,
-    currentPath,
     versionsPath,
     readCurrent,
     verifySnapshotForLaunch,
     parkedPath,
     prepareDataDiscard,
-    preserveLegacyData,
     park,
     readDiscardIntent,
     discardPluginData,
-    legacyFolders,
     parkedFolders,
     removeFiles,
     pathFor,
@@ -124,22 +119,16 @@ export function createStore(
       binding: string,
     ): PluginConnectionCheck | undefined {
       try {
-        let path = checkPath(pluginId, slot);
+        const path = checkPath(pluginId, slot);
         const ancestors = [
           root,
           join(root, privateDirectory),
           statePath(pluginId),
           checksPath(pluginId),
         ];
-        let stat = ancestors.every(checkDirectory)
+        const stat = ancestors.every(checkDirectory)
           ? lstatSync(path, { throwIfNoEntry: false })
           : undefined;
-        // A legacy connection observation is still scoped to its original installation binding.
-        const legacy = join(marketPath(pluginId), 'connection-checks');
-        if (!stat && [root, marketPath(pluginId), legacy].every(checkDirectory)) {
-          path = join(legacy, `${slot}.json`);
-          stat = lstatSync(path, { throwIfNoEntry: false });
-        }
         if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 256) return;
         const entry = JSON.parse(readFileSync(path, 'utf8'));
         if (entry?.binding !== binding) return;
@@ -244,9 +233,7 @@ export function createStore(
       if (!entry) return fail('plugin_not_installed');
       if ((entry.enabled !== false) === enabled) return installed(entry);
       const next = setPluginEnabled(entry, enabled);
-      const file = entry.repositoryDirectory
-        ? join(root, entry.repositoryDirectory, repositoryMetadata, 'current.json')
-        : currentPath(pluginId);
+      const file = join(root, entry.repositoryDirectory, repositoryMetadata, 'current.json');
       storeJSON(file, next);
       return installed(next);
     },
@@ -256,7 +243,7 @@ export function createStore(
       if (!current.marketplaceEntryId || !current.previousObject)
         return fail('plugin_rollback_unavailable');
       const snapshot = join(versionsPath(pluginId), current.previousObject);
-      const prior = readCurrent(pluginId, undefined, snapshot);
+      const prior = readCurrent(pluginId, snapshot);
       if (
         prior.kind !== 'ready' ||
         prior.entry.id !== pluginId ||
@@ -399,9 +386,12 @@ export function createStore(
             ? setPluginEnabled(current, false)
             : undefined;
       if (next && plan.kind === 'component') assertPublicationBudget(next, current, records(true));
-      const currentFile = current.repositoryDirectory
-        ? join(root, current.repositoryDirectory, repositoryMetadata, 'current.json')
-        : currentPath(id);
+      const currentFile = join(
+        root,
+        current.repositoryDirectory,
+        repositoryMetadata,
+        'current.json',
+      );
       let published = false;
 
       function readPublication(): 'unchanged' | 'published' | 'unknown' {
@@ -435,7 +425,6 @@ export function createStore(
           return fail('plugin_update_changed');
         if (plan.kind === 'remove') {
           prepareDataDiscard(id, current, plan.keepData);
-          if (plan.keepData) preserveLegacyData(id);
         }
         try {
           if (plan.kind === 'remove') {
@@ -502,38 +491,15 @@ export function createStore(
       const discard = prepareDataDiscard(pluginId, entry, keepData);
       if (!entry) {
         if (keepData && discard !== undefined) fail('plugin_removed_data_pending');
-        const legacy = legacyFolders(pluginId);
-        if (!legacy.length && !parkedFolders(pluginId).length && keepData)
-          fail('plugin_not_installed');
-        if (!removeFiles(pluginId, legacy)) fail('plugin_removed_files_pending');
+        if (!parkedFolders(pluginId).length && keepData) fail('plugin_not_installed');
+        if (!removeFiles(pluginId)) fail('plugin_removed_files_pending');
         if (discard !== undefined) discardPluginData(pluginId, discard);
         return;
       }
-      if (keepData && entry.repositoryDirectory === pluginId) preserveLegacyData(pluginId);
-      if (
-        entry.repositoryDirectory &&
-        !entry.marketplaceEntryId &&
-        checkDirectory(marketPath(pluginId)) &&
-        lstatSync(currentPath(pluginId), { throwIfNoEntry: false })
-      ) {
-        // An interrupted legacy update must not make the old registration reappear.
-        unlinkSync(currentPath(pluginId));
-        fsyncDirectory(marketPath(pluginId));
-      }
-      const target = entry.repositoryDirectory
-        ? join(root, entry.repositoryDirectory)
-        : versionsPath(pluginId);
-      const parked = park(target, pluginId);
-      if (!entry.repositoryDirectory) {
-        try {
-          unlinkSync(currentPath(pluginId));
-        } catch (error) {
-          renameSync(parked, target);
-          throw error;
-        }
-      }
+      const target = join(root, entry.repositoryDirectory);
+      park(target, pluginId);
       fsyncDirectory(dirname(target));
-      if (!removeFiles(pluginId, legacyFolders(pluginId))) fail('plugin_removed_files_pending');
+      if (!removeFiles(pluginId)) fail('plugin_removed_files_pending');
       if (discard !== undefined) discardPluginData(pluginId, discard);
     },
     skills(workspaceId: string, view: 'enabled' | 'catalogue' = 'enabled'): InstalledUserSkill[] {
@@ -568,42 +534,26 @@ export function createStore(
             }),
         );
     },
-    /** Resolve exact original bytes from the current repository or a legacy snapshot. */
+    /** Reopen the exact immutable Marketplace version or the active repository. */
     recoverSkills(sealed: readonly SealedPluginSkill[]): InstalledUserSkill[] {
       const unavailable = (): never => {
         throw new PluginSkillSnapshotUnavailable();
       };
       return sealed.map((record) => {
         const portable = parsePluginSkillSnapshotPath(record.path);
-        if (!portable && !isAbsolute(record.path)) unavailable();
-        const segments = portable
-          ? [portable.plugin, 'versions', portable.object, 'skills', portable.name]
-          : relative(root, record.path).split(sep);
-        const [plugin, versions, object, layout, name] = segments;
-        if (
-          segments.length !== 5 ||
-          versions !== 'versions' ||
-          !plugin ||
-          !idPattern.test(plugin) ||
-          !object ||
-          !objectPattern.test(object) ||
-          layout !== 'skills' ||
-          !name ||
-          !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name) ||
-          managedPluginSkillId(plugin, name) !== record.id
-        )
-          unavailable();
-        const current = portable ? read(plugin!) : undefined;
+        if (!portable || managedPluginSkillId(portable.plugin, portable.name) !== record.id)
+          return unavailable();
+        const { plugin, object, name } = portable;
+        const current = read(plugin);
         let installedEntry =
           current?.kind === 'ready' &&
-          current.entry.repositoryDirectory &&
           object === `${current.entry.revision}-${current.entry.content}`
             ? current.entry
             : undefined;
         let install = installedEntry && pathFor(installedEntry);
-        if (!install && portable && current?.kind === 'ready' && current.entry.marketplaceEntryId) {
-          const candidate = join(versionsPath(plugin!), object!);
-          const archived = readCurrent(plugin!, undefined, candidate);
+        if (!install && current.kind === 'ready' && current.entry.marketplaceEntryId) {
+          const candidate = join(versionsPath(plugin), object);
+          const archived = readCurrent(plugin, candidate);
           if (
             archived.kind === 'ready' &&
             archived.entry.id === plugin &&
@@ -613,20 +563,17 @@ export function createStore(
             install = candidate;
           } else unavailable();
         }
-        const pack = install ?? join(versionsPath(plugin!), object!);
         const saved = installedEntry?.skills.find((skill) => skill.name === name);
-        if (installedEntry && !saved) unavailable();
-        const path = dirname(join(pack, saved?.path ?? `skills/${name}/SKILL.md`));
+        if (!install || !installedEntry || !saved) return unavailable();
+        const pack = install;
+        const path = dirname(join(pack, saved.path));
         const skillRoot = path === pack ? pack : dirname(path);
         try {
           const document = join(path, 'SKILL.md');
           // Don't supply a readable binding for missing or untrusted originals.
           // The normal reader independently reopens and verifies their digest.
           if (
-            (!portable && relative(record.path, path) !== '') ||
             !checkDirectory(root) ||
-            (!install &&
-              (!checkDirectory(marketPath(plugin!)) || !checkDirectory(versionsPath(plugin!)))) ||
             !checkDirectory(pack) ||
             !checkDirectory(skillRoot) ||
             !checkDirectory(path)
@@ -648,16 +595,12 @@ export function createStore(
           root: skillRoot,
           digest: record.digest,
           plugin: true,
-          ...(portable ? { pluginSnapshotPath: record.path } : {}),
-          ...(installedEntry
-            ? {
-                pluginResourceSnapshot: {
-                  root: pack,
-                  manifestPath: provenancePath(installedEntry),
-                  content: installedEntry.content,
-                },
-              }
-            : {}),
+          pluginSnapshotPath: record.path,
+          pluginResourceSnapshot: {
+            root: pack,
+            manifestPath: provenancePath(installedEntry),
+            content: installedEntry.content,
+          },
         };
       });
     },
@@ -732,9 +675,7 @@ export function createStore(
         )
       )
         return;
-      return sha256(
-        JSON.stringify([entry.revision, entry.content, activationFor(entry, workspaceId)]),
-      );
+      return sha256(JSON.stringify([entry.revision, entry.content, entry.activation]));
     },
     appInstallationConnected(pluginId: string, serverId: string) {
       const binding = this.pluginAccountBinding(pluginId, serverId, 'completion');

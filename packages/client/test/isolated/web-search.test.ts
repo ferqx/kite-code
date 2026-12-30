@@ -204,7 +204,6 @@ test('explicit search test rejects forged commands and unsafe settings without r
       webSearch: { mode: 'auto' },
       searchProviders: [],
       errors: [],
-      eligibleConnections: [connection],
     };
     selected = view;
     expect(await client.getWebSearchSettings({ storeId: 'store' })).toEqual(view);

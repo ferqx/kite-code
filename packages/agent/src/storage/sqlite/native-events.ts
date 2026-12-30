@@ -38,11 +38,7 @@ export function nativeEventReader(profile: ProfileOptions, expected: string, bas
       db = connection as unknown as NativeSqliteDatabase;
       const native = db;
       operations = {
-        recordedEvents: native
-          .query("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='recorded_event'")
-          .get()
-          ? 'recorded_event'
-          : 'change_event',
+        recordedEvents: 'recorded_event',
         row(sql, ...args) {
           return native
             .query(sql)

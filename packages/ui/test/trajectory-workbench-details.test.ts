@@ -57,7 +57,7 @@ function rows(events: TrajectoryEvent[]) {
   return buildTrajectoryWorkbench(projection, buildTrajectoryTree(projection, []));
 }
 
-test('detail tabs follow the real node type, preserve supported tabs and safely migrate legacy values', () => {
+test('detail tabs follow the real node type, preserve supported tabs and reject retired values', () => {
   const result = rows([
     fact(1, { executionId: 'tool' }),
     fact(2, { kind: 'model', executionId: 'model' }),
@@ -82,13 +82,10 @@ test('detail tabs follow the real node type, preserve supported tabs and safely 
   expect(trajectoryDetailTabs(result.byId.get('session')!)).toEqual(['overview']);
   expect(normalizeTrajectoryDetailTab(model, 'parameters')).toBe('overview');
   expect(normalizeTrajectoryDetailTab(tool, 'preview')).toBe('overview');
-  expect(normalizeTrajectoryDetailTab(message, 'raw')).toBe('content');
-  for (const node of result.rows) {
-    expect(trajectoryDetailTabs(node)).not.toContain('raw');
-    expect(normalizeTrajectoryDetailTab(node, 'raw')).toBe(trajectoryDetailTabs(node)[0]!);
-  }
-  for (const legacy of ['input', 'output', 'lifecycle', 'raw'])
-    expect(normalizeTrajectoryDetailTab(tool, legacy)).toBe('overview');
+  for (const old of ['raw', 'request_info', 'input', 'output', 'lifecycle'])
+    expect(() => normalizeTrajectoryDetailTab(tool, old as TrajectoryDetailTab)).toThrow(
+      'trajectory_tab_unsupported',
+    );
 });
 
 test('input and output targets retain exact independent original observations and never fall into a future or foreign revision', () => {
@@ -149,7 +146,7 @@ test('a known type with no saved material retains its tab and missing target, wi
   expect(trajectoryMaterialTargets(tool, 'parameters')).toEqual([]);
   expect(trajectoryMaterialTargets(tool, 'result')).toEqual([]);
   const legacy = { ...tool, events: [] } as WorkbenchRow;
-  expect(trajectoryMaterialTargets(legacy, 'raw')).toEqual([]);
+  expect(trajectoryMaterialTargets(legacy, 'result')).toEqual([]);
 });
 
 test('published compression links only its explicitly bound Model summary and keeps adoption separate from generation', () => {
@@ -606,7 +603,7 @@ test('a child final result replaces only its own earlier Job checkpoint in the d
     { executionOriginStoreId: 'other-store' },
     { runId: 'other-run' },
     { runOriginStoreId: 'other-store' },
-    { identityConfidence: 'legacy_local' },
+    { identityConfidence: 'legacy_local' } as unknown as Partial<TrajectoryEvent>,
     { kind: 'tool' },
     { phase: 'running' },
     { sequence: '2' },
@@ -618,7 +615,7 @@ test('a child final result replaces only its own earlier Job checkpoint in the d
   expect(JSON.stringify(events)).toBe(before);
 });
 
-test('approval preview retains its exact saved request and answer while legacy raw restores metadata without exposing saved bytes', async () => {
+test('approval preview retains its exact saved request and answer while the overview shows metadata without exposing saved bytes', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { JSDOM } = await import('jsdom');
@@ -655,10 +652,10 @@ test('approval preview retains its exact saved request and answer while legacy r
   const previewTargets = trajectoryMaterialTargets(row, 'preview');
   expect(trajectoryMaterialTargets(row, 'overview')).toEqual([]);
   expect(previewTargets).toEqual([{ event, reference }]);
-  expect(trajectoryMaterialTargets(row, normalizeTrajectoryDetailTab(row, 'raw'))).toEqual([]);
+  expect(trajectoryMaterialTargets(row, normalizeTrajectoryDetailTab(row, 'overview'))).toEqual([]);
   let callbacks = 0;
   const callback = () => callbacks++;
-  const render = (tab: 'preview' | 'raw') =>
+  const render = (tab: 'preview' | 'overview') =>
     new JSDOM(
       renderToStaticMarkup(
         createElement(TrajectoryDetails, {
@@ -708,7 +705,7 @@ test('approval preview retains its exact saved request and answer while legacy r
   expect(readable?.textContent).toContain('仅允许这一次测试。');
   expect(readable?.textContent).not.toContain('"decision"');
   preview.window.close();
-  const raw = render('raw');
+  const raw = render('overview');
   expect(raw.window.document.querySelector('[aria-label="原公开 JSON"]')).toBeNull();
   expect(raw.window.document.body.textContent).not.toContain(rawText);
   expect(
@@ -785,7 +782,7 @@ test('model details show the frozen provider name and public thought and reply w
   };
   const callbacks = () => {};
   const render = (
-    tab: TrajectoryDetailTab | 'raw',
+    tab: TrajectoryDetailTab,
     values = { input, output },
     selectedRow = row,
     materialStatus: 'available' | 'missing' | 'unavailable' | 'loading' | 'empty' = 'available',
@@ -913,7 +910,7 @@ test('model details show the frozen provider name and public thought and reply w
   expect(compressed.window.document.body.textContent).not.toContain('保存的公开思考内容。');
   expect(compressed.window.document.querySelector('[aria-label="Agent 思考"]')).toBeNull();
   compressed.window.close();
-  const raw = render('raw');
+  const raw = render('overview');
   expect(raw.window.document.querySelector('[aria-label="Agent 思考"]')).toBeNull();
   expect(raw.window.document.querySelector('[aria-label="原公开 JSON"]')).toBeNull();
   expect(raw.window.document.body.textContent).not.toContain('保存的系统指令。');
@@ -965,7 +962,7 @@ test('model details show the frozen provider name and public thought and reply w
       },
     };
     const partTabs = trajectoryDetailTabs(partRow);
-    expect(normalizeTrajectoryDetailTab(partRow, 'raw')).toBe(partTabs[0]!);
+    expect(normalizeTrajectoryDetailTab(partRow, 'overview')).toBe(partTabs[0]!);
     expect(partTabs).toEqual(
       kind === 'system'
         ? ['system_prompt', 'tools']

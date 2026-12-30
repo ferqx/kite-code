@@ -1079,6 +1079,25 @@ test('late output attachments reserve their fractional height and keep the reade
   }
 });
 
+test('pinning a focused row does not undo a scroll before the scroll event', async () => {
+  const f = await fixture(20);
+  try {
+    await f.render({ windowHistory: true });
+    const viewport = f.viewport();
+    const button = f.rows()[0]!.querySelector<HTMLButtonElement>('button')!;
+    const tail = viewport.scrollTop;
+    expect(tail).toBeGreaterThan(0);
+    viewport.scrollTop = tail - 90;
+    const reading = viewport.scrollTop;
+    await act(async () => button.focus());
+    expect(viewport.scrollTop).toBe(reading);
+    await f.scroll(reading);
+    expect(viewport.scrollTop).toBe(reading);
+  } finally {
+    await f.close();
+  }
+});
+
 test('continuous history defers closed turn tools until expansion', async () => {
   const f = await fixture();
   let toolCalls = 0;

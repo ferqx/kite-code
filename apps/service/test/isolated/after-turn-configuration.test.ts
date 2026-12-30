@@ -85,7 +85,7 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
   });
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    agent: { model: 'local:parent', tools: { mode: 'selected', include: ['task.spawn'] } },
+    agent: { tools: { mode: 'selected', include: ['task.spawn'] } },
     providers: {
       local: {
         type: 'openai-compatible',

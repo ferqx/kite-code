@@ -20,6 +20,7 @@ import { type AgentClient, readOrdinaryCommandApplication } from '@kite-ai/clien
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { verifyTerminalBundle } from '../../../cli/host/terminal-artifact';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const repo = resolve(import.meta.dir, '../../../..');
@@ -136,20 +137,12 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         return;
       }
       let result: unknown;
-      if (rpc.method === 'server/discover') {
-        response.writeHead(200, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: rpc.id,
-            error: { code: -32601, message: 'Method not found' },
-          }),
-        );
-        return;
-      }
-      if (rpc.method === 'initialize')
+      if (rpc.method === 'server/discover')
         result = {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'owned', version: '1' },
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           capabilities: { tools: {} },
         };
       else if (rpc.method === 'tools/list')
@@ -172,9 +165,18 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         effects.push({ phase, params: rpc.params });
         result = { content: [{ type: 'text', text: `actual ${phase} effect ${effects.length}` }] };
       } else throw Error(`owned_unexpected_rpc:${rpc.method}`);
-      response
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+      response.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...(result as object),
+          },
+        }),
+      );
     });
     network.on('connection', (socket) => {
       socketAttempts.push({ phase });
@@ -245,7 +247,6 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
     writeFileSync(
       configPath,
       JSON.stringify({
-        agent: { model: 'local:fixed' },
         providers: {
           local: {
             type: 'openai-compatible',
@@ -506,6 +507,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: phase === 'cold' ? `New task: ${commandId}` : commandId,
       });
       const command = await until(commandId, async () => {
@@ -513,7 +515,6 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         return saved.status === 'applied' ? saved : undefined;
       });
       const application = await readOrdinaryCommandApplication(client, command);
-      expect(application?.observation).toBeNull();
       expect(application?.run).not.toBeNull();
       const run = await until(commandId, async () => {
         const saved = await client.getRun(application!.run!.id);

@@ -10,7 +10,7 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { type AgentRuntime, createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
-import { createReinspectImagesTool, createViewImagesTool } from '../../../src/files';
+import { createViewImagesTool } from '../../../src/files';
 import type { ImageSourceLocator } from '../../../src/model-body/selected-image-source';
 import { openSqliteStore } from '../../../src/sqlite';
 
@@ -73,23 +73,6 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
       };
     },
   };
-  const tool = createReinspectImagesTool(
-    (ctx, locator, ordinals) =>
-      runtime.readSelectedImageMembers(
-        { ...scope, sessionId: ctx.sessionId, runId: ctx.runId!, locator, ordinals },
-        ctx.signal,
-      ),
-    (ctx, beforeSeq) =>
-      runtime.listSelectedImageSources(
-        {
-          ...scope,
-          sessionId: ctx.sessionId,
-          runId: ctx.runId!,
-          ...(beforeSeq ? { beforeSeq } : {}),
-        },
-        ctx.signal,
-      ),
-  );
   const model: ModelAdapter = {
     async *stream(r) {
       try {
@@ -111,17 +94,11 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
           expect(actual[0]).toBe(actual[2]);
           expect(actual[1]).not.toBe(actual[0]);
           for (const n of src) unlinkSync(join(root, n));
-          yield call('ls', 'reinspect_images', { list: true });
-          yield done(true);
-          return;
-        }
-        if (stage === 3) {
-          const ls = r.messages.find((m) => m.toolCallId === 'ls');
-          const j = JSON.parse(ls!.content.slice(ls!.content.indexOf('{')));
-          expect(j.sources).toHaveLength(1);
-          expect(j.sources[0].sourceCount).toBe(3);
-          lookup = j.sources[0].locator;
           const run = (await store.getExecution(r.requestId))!.runId!;
+          const j = await runtime.listSelectedImageSources({ ...scope, runId: run });
+          expect(j.sources).toHaveLength(1);
+          expect(j.sources[0]!.sourceCount).toBe(3);
+          lookup = j.sources[0]!.locator;
           const input = { ...scope, runId: run, locator: lookup!, ordinals: [2, 3] };
           for (const bad of [
             { ...input, subjectId: 'unknown' },
@@ -152,52 +129,37 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
           } finally {
             renameSync(`${blob}.held`, blob);
           }
-          yield call('again', 'reinspect_images', { locator: lookup, ordinals: [1, 3] });
-          yield done(true);
-          return;
-        }
-        if (stage === 5) {
-          yield call('cold-list', 'reinspect_images', { list: true });
-          yield done(true);
-          return;
-        }
-        if (stage === 6) {
-          const ls = r.messages.find((m) => m.toolCallId === 'cold-list')!,
-            j = JSON.parse(ls.content.slice(ls.content.indexOf('{')));
-          expect(j.sources).toHaveLength(1);
-          expect(j.sources[0].locator.executionId).toBe(lookup!.executionId);
+          const result = await runtime.readSelectedImageMembers({ ...input, ordinals: [1, 3] });
+          expect(result.kind === 'ready' && result.parts.map((i) => h(i.bytes))).toEqual([
+            actual[0]!,
+            actual[2]!,
+          ]);
+        } else {
           const forkScope = {
             ...scope,
             sessionId: 'branch',
             runId: (await store.getExecution(r.requestId))!.runId!,
           };
+          const j = await runtime.listSelectedImageSources(forkScope);
+          expect(j.sources).toHaveLength(1);
+          expect(j.sources[0]!.locator.executionId).toBe(lookup!.executionId);
           expect(
             (
               await runtime.listSelectedImageSources({
                 ...forkScope,
-                beforeSeq: j.sources[0].locator.seq,
+                beforeSeq: j.sources[0]!.locator.seq,
               })
             ).sources,
           ).toEqual([]);
-          yield call('cold-again', 'reinspect_images', {
-            locator: j.sources[0].locator,
+          const result = await runtime.readSelectedImageMembers({
+            ...forkScope,
+            locator: j.sources[0]!.locator,
             ordinals: [2],
           });
-          yield done(true);
-          return;
+          expect(result.kind === 'ready' && result.parts.map((i) => h(i.bytes))).toEqual([
+            actual[1]!,
+          ]);
         }
-        if (stage === 7) {
-          const m = r.messages.find((m) => m.toolCallId === 'cold-again');
-          expect(m?.images?.map((i) => h(Buffer.from(i.data, 'base64')))).toEqual([actual[1]!]);
-          yield done();
-          return;
-        }
-        const m = r.messages.find((m) => m.toolCallId === 'again');
-        expect(m?.content).toContain('selected_original_images');
-        expect(m?.images?.map((i) => h(Buffer.from(i.data, 'base64')))).toEqual([
-          actual[0]!,
-          actual[2]!,
-        ]);
         yield done();
       } catch (e) {
         problem = e;
@@ -216,7 +178,7 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
           return { allowed: true, revision: 'fixture' };
         },
       },
-      extensions: [{ id: 'builtin.files', version: '1', apiMajor: 1, tools: [view, tool] }],
+      extensions: [{ id: 'builtin.files', version: '1', apiMajor: 1, tools: [view] }],
     });
   runtime = make();
   try {
@@ -242,7 +204,7 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
     const c = await runtime.waitForCommand('run', { timeoutMs: 30000 });
     if (problem) throw problem;
     expect((await store.getRun((c.receipt as { runId: string }).runId))?.status).toBe('completed');
-    expect(stage).toBe(4);
+    expect(stage).toBe(2);
     expect(openCount).toBe(3);
     const sess = await store.getSession('s');
     await runtime.forkSession({
@@ -271,7 +233,7 @@ test('scoped archive discovery and exact ordinal selection read no user paths, r
     expect((await store.getRun((late.receipt as { runId: string }).runId))?.status).toBe(
       'completed',
     );
-    expect(stage).toBe(7);
+    expect(stage).toBe(3);
     expect(openCount).toBe(3);
   } finally {
     await runtime.close();

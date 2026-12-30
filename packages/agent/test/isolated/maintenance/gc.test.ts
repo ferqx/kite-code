@@ -79,6 +79,9 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const f = await fixture();
     const originalNow = Date.now;
+    const oldOutput = join(f.path, 'files', 'a'.repeat(64), 'b'.repeat(64), 'outputs');
+    privateDirectory(oldOutput);
+    writeFileSync(join(oldOutput, 'original.txt'), 'original content', { mode: 0o600 });
     const kept = f.referenced.file + '.CSV',
       removed = f.orphan.file + '.csv';
     symlinkSync(f.referenced.hash, kept);
@@ -129,6 +132,7 @@ test.skipIf(process.platform === 'win32')(
         removedBytes: String(f.orphan.bytes.length),
       });
       expect(existsSync(f.orphan.file)).toBe(false);
+      expect(readFileSync(join(oldOutput, 'original.txt'), 'utf8')).toBe('original content');
       expect(lstatSync(removed, { throwIfNoEntry: false })).toBeUndefined();
       expect(readFileSync(kept)).toEqual(f.referenced.bytes);
       expect(readFileSync(f.referenced.file)).toEqual(f.referenced.bytes);

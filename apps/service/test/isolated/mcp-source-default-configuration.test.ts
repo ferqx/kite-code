@@ -46,6 +46,7 @@ async function until<T>(read: () => Promise<T | null>) {
 async function fixture(
   options: {
     ask?: boolean;
+    remoteValue?: string;
     connectionOnly?: boolean;
     changeSourceOnJob?: boolean;
     broken?: boolean;
@@ -66,6 +67,8 @@ async function fixture(
   privateDirectory(profile.profilePath);
   const rpc: string[] = [];
   let effects = 0;
+  const remoteValue = options.remoteValue ?? 'exact';
+  const reviews: unknown[] = [];
   const remote = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -76,15 +79,11 @@ async function fixture(
       rpc.push(body.method);
       let result: unknown;
       if (body.method === 'server/discover')
-        return Response.json({
-          jsonrpc: '2.0',
-          id: body.id,
-          error: { code: -32601, message: 'Method not found' },
-        });
-      if (body.method === 'initialize')
         result = {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'owned', version: '1' },
+          resultType: 'complete',
+          ttlMs: 0,
+          cacheScope: 'private',
+          supportedVersions: ['2026-07-28'],
           capabilities: { tools: {} },
         };
       else if (body.method === 'tools/list')
@@ -105,16 +104,20 @@ async function fixture(
         };
       else {
         expect(body.method).toBe('tools/call');
-        expect(body.params).toMatchObject({ name: 'effect', arguments: { value: 'exact' } });
+        expect(body.params).toMatchObject({ name: 'effect', arguments: { value: remoteValue } });
         effects++;
         result = { content: [{ type: 'text', text: 'actual effect once' }] };
       }
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const stdioLedger = join(root, 'stdio-rpc.jsonl');
   const stdioServer = join(root, 'owned-stdio.ts');
-  const failedOnce = join(root, 'fail-initialize-once');
+  const failedOnce = join(root, 'fail-discovery-once');
   const guardian = options.stoppedStdio
     ? await Bun.build({
         entrypoints: [
@@ -135,8 +138,8 @@ const [ledger,failedOnce]=process.argv.slice(2);let buffer='';
 process.stdin.on('data',chunk=>{buffer+=chunk;while(buffer.includes('\\n')){
 const end=buffer.indexOf('\\n'),rpc=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);
 if(rpc.id===undefined)continue;appendFileSync(ledger,JSON.stringify(rpc)+'\\n');
-if(rpc.method==='initialize'&&existsSync(failedOnce)){unlinkSync(failedOnce);process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,error:{code:-32603,message:'owned initialization failed'}})+'\\n');continue;}
-const result=rpc.method==='initialize'?{protocolVersion:'2024-11-05',serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:rpc.method==='tools/list'?{tools:[{name:'effect',description:'Actual owned effect',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]}:{content:[{type:'text',text:'actual effect once'}]};
+if(rpc.method==='server/discover'&&existsSync(failedOnce)){unlinkSync(failedOnce);process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,error:{code:-32603,message:'owned initialization failed'}})+'\\n');continue;}
+const result=rpc.method==='server/discover'?{resultType:'complete',ttlMs:0,cacheScope:'private',supportedVersions:['2026-07-28'],serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:rpc.method==='tools/list'?{resultType:'complete',ttlMs:0,cacheScope:'private',tools:[{name:'effect',description:'Actual owned effect',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]}:{resultType:'complete',ttlMs:0,cacheScope:'private',content:[{type:'text',text:'actual effect once'}]};
 process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}});
 `,
     );
@@ -186,6 +189,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     port: 0,
     async fetch(request): Promise<Response> {
       const body = (await request.json()) as Record<string, unknown>;
+      const packet = (body.messages as { content: string }[]).at(-1)?.content;
+      if (packet?.startsWith('Recorded events\n')) {
+        expect(body.tools ?? []).toEqual([]);
+        expect(effects).toBe(0);
+        const operation = JSON.parse(packet.split('\n').at(-1)!);
+        expect(operation).toMatchObject({
+          domain: 'mcp',
+          operation: 'effect',
+          tool: { service: 'owned' },
+        });
+        reviews.push(packet);
+        const content = JSON.stringify({
+          review: {
+            risk: 'medium',
+            authorization: 'high',
+            scope: 'within',
+            prerequisite: 'none',
+            reason: 'Use the requested fixture operation.',
+          },
+        });
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+        return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
       bodies.push(body);
       const actualStep = step++;
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
@@ -247,7 +276,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         )?.[0];
         if (!options.connectionOnly) {
           expect(name).toBeDefined();
-          call = { name: name!, input: { value: 'exact' } };
+          call = { name: name!, input: { value: remoteValue } };
         }
       } else if (useExisting) {
         call = null;
@@ -315,7 +344,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           models: { local: {} },
         },
       },
-      agent: { model: 'local:local', ...(options.disabled ? { mcp: { mode: 'none' } } : {}) },
+      agent: { ...(options.disabled ? { mcp: { mode: 'none' } } : {}) },
     }),
   );
   // No static server registration or programmatic transport substitutes for the default factory.
@@ -455,6 +484,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     sourcePath,
     source,
     bodies,
+    reviews,
     rpc,
     expectedStoreId,
     stdioRpc: () =>
@@ -696,7 +726,7 @@ test('named lookup of an unapproved workspace MCP never falls through and explic
     const run = await f.done();
     expect(run.status).toBe('completed');
     expect(f.effects).toBe(1);
-    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list', 'tools/call']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list', 'tools/call']);
     const call = (await f.store.listExecutions('s')).find(
       (e) => e.runId === run.id && e.definitionId.startsWith(`mcp.${workspaceServer.id}.`),
     );
@@ -734,7 +764,7 @@ test('default raw user MCP selection reaches actual Model and independently appr
     const remote = await f.pending();
     expect(remote.definitionId).not.toBe(connect.definitionId);
     expect(remote.request).toMatchObject({ policy: { effects: ['unknown'] } });
-    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list']);
     expect(f.effects).toBe(0);
     await f.approve(remote);
     const run = await f.done();
@@ -783,8 +813,8 @@ test('default raw user MCP selection reaches actual Model and independently appr
   }
 }, 25000);
 
-test('a configured MCP registration tool is retired for new Runs and restored only with the original manifest identity', async () => {
-  const f = await fixture({ retiredToolConfigured: true, disabled: true });
+test('a retired MCP registration tool cannot be restored from an original manifest', async () => {
+  const f = await fixture({ disabled: true });
   try {
     await f.submit();
     const run = await f.done();
@@ -806,17 +836,12 @@ test('a configured MCP registration tool is retired for new Runs and restored on
         ...original,
         tools: [...original.tools, { id: 'mcp.source.register', version: '1', extensionId }],
       };
-      const binding = await f.host.resolveRecoveryRunConfiguration!({
-        ...input,
-        run: { ...run, configuration },
-      });
-      try {
-        expect(binding.toolIds?.includes('mcp.source.register')).toBe(
-          extensionId === 'builtin.mcp.sources',
-        );
-      } finally {
-        await binding.dispose?.();
-      }
+      await expect(
+        f.host.resolveRecoveryRunConfiguration!({
+          ...input,
+          run: { ...run, configuration },
+        }),
+      ).rejects.toThrow('recovery_configuration_unavailable');
     }
     expect((await f.runtime.getRun(run.id))!.configuration).toEqual(run.configuration);
   } finally {
@@ -1021,9 +1046,7 @@ test('bad optional raw source and explicit resolved empty MCP selection preserve
       expect(f.stdioRpc()).toEqual(rpcBeforeRead);
       expect(f.stdioRpc().map((row) => row.method)).toEqual([
         'server/discover',
-        'initialize',
         'server/discover',
-        'initialize',
         'tools/list',
       ]);
       f.useExistingConnection();
@@ -1036,8 +1059,8 @@ test('bad optional raw source and explicit resolved empty MCP selection preserve
       expect(f.stdioRpc().filter((row) => row.method === 'tools/call')).toHaveLength(0);
       await f.approve(approval);
       expect((await f.done()).status).toBe('completed');
-      expect(f.stdioRpc().filter((row) => row.method === 'tools/call')).toEqual([
-        expect.objectContaining({ params: { name: 'effect', arguments: { value: 'exact' } } }),
+      expect(f.stdioRpc().filter((row) => row.method === 'tools/call')).toMatchObject([
+        { params: { name: 'effect', arguments: { value: 'exact' } } },
       ]);
       expect(f.bodies).toHaveLength(3);
     } finally {
@@ -1413,7 +1436,7 @@ test('server_name lists tools on first connection and filters the cached catalog
         }),
       }),
     );
-    expect(f.rpc).toEqual(['server/discover', 'initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list']);
     expect(f.effects).toBe(0);
   } finally {
     await f.close();
@@ -1562,30 +1585,55 @@ test('plain service mentions only surface selected matches and plugin directory 
   }
 });
 
-test('Auto requires distinct HTTP source and remote operation approvals without leaking credentials', async () => {
-  const f = await fixture({ registrationMode: 'auto' });
-  try {
-    await f.submit();
-    const { parent, job } = await approveOpening(f);
-    for (const card of [parent, job]) {
-      const display = JSON.stringify(card.request);
-      expect(display).toContain('owned');
-      expect(display).not.toContain('owned-model-secret');
-      expect(display).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
-      if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
-      expect(display).not.toContain(f.source.mcpServers.owned.url);
+for (const human of [true, false]) {
+  test('Auto requires distinct HTTP source and remote operation approvals without leaking credentials: ' +
+    (human ? 'human' : 'reviewer'), async () => {
+    const f = await fixture({
+      registrationMode: 'auto',
+      ...(human ? { remoteValue: 'token=fixture-only' } : {}),
+    });
+    try {
+      await f.submit();
+      const { parent, job } = await approveOpening(f);
+      for (const card of [parent, job]) {
+        const display = JSON.stringify(card.request);
+        expect(display).toContain('owned');
+        expect(display).not.toContain('owned-model-secret');
+        expect(display).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+        if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
+        expect(display).not.toContain(f.source.mcpServers.owned.url);
+      }
+      if (human) {
+        const remote = await f.pending();
+        expect(remote.definitionId).toMatch(/^mcp\.mcp-/);
+        expect(f.effects).toBe(0);
+        await f.approve(remote);
+      }
+      expect((await f.done()).status).toBe('completed');
+      expect(f.effects).toBe(1);
+      const executions = await f.store.listExecutions('s');
+      const remote = executions.filter((e) => e.definitionId.startsWith('mcp.mcp-'));
+      expect(remote).toHaveLength(1);
+      expect(remote[0]?.authorization?.dispatched).toBe(true);
+      if (human) {
+        expect(executions.some((e) => e.authorization?.check)).toBe(false);
+        expect(remote[0]?.authorization?.human?.interactionId).toBeTruthy();
+        expect(f.reviews).toHaveLength(0);
+      } else {
+        expect(remote[0]?.authorization?.human).toBeUndefined();
+        expect(remote[0]?.authorization?.check?.decision).toBe('approve_once');
+        expect(f.reviews).toHaveLength(1);
+        const packet = JSON.stringify(f.reviews);
+        expect(packet).not.toContain('owned-model-secret');
+        expect(packet).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+        if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
+        expect(packet).not.toContain(f.source.mcpServers.owned.url);
+      }
+    } finally {
+      await f.close();
     }
-    const remote = await f.pending();
-    expect(remote.definitionId).toMatch(/^mcp\.mcp-/);
-    expect(f.effects).toBe(0);
-    await f.approve(remote);
-    expect((await f.done()).status).toBe('completed');
-    expect(f.effects).toBe(1);
-    expect((await f.store.listExecutions('s')).some((e) => e.authorization?.check)).toBe(false);
-  } finally {
-    await f.close();
-  }
-}, 25000);
+  }, 25000);
+}
 
 test('Auto denial of the local STDIO connection leaves the original process unopened', async () => {
   const f = await fixture({
@@ -1631,7 +1679,7 @@ test('one exact approved dynamic source connection reaches its single original S
     expect(child?.authorization?.dispatched).toBe(true);
     expect(child?.authorization?.check).toBeUndefined();
     expect(executions.find((e) => e.id === parent.executionId)?.status).toBe('succeeded');
-    expect(f.stdioRpc().filter((r) => r.method === 'initialize')).toHaveLength(1);
+    expect(f.stdioRpc().filter((r) => r.method === 'server/discover')).toHaveLength(1);
     expect(f.stdioRpc().filter((r) => r.method === 'tools/list')).toHaveLength(1);
   } finally {
     await f.close();
@@ -1788,13 +1836,13 @@ test('a fresh independent root gets its own approved connect even for the same c
       expect(child.authorization?.human).toBeDefined();
       expect(child.authorization?.check).toBeUndefined();
     }
-    expect(f.stdioRpc().filter((rpc) => rpc.method === 'initialize')).toHaveLength(2);
+    expect(f.stdioRpc().filter((rpc) => rpc.method === 'server/discover')).toHaveLength(2);
   } finally {
     await f.close();
   }
 }, 25000);
 
-test('legacy exact recovery does not bind the new parent review contract; new Run preserves it', async () => {
+test('recovery requires the original parent review contract', async () => {
   const f = await fixture({
     registrationMode: 'auto',
     connectionOnly: true,
@@ -1820,40 +1868,22 @@ test('legacy exact recovery does not bind the new parent review contract; new Ru
       workspace: (await f.runtime.getWorkspace('w'))!,
       signal: AbortSignal.timeout(5000),
     };
-    for (const configuration of [legacy, original]) {
-      const resolved = await f.host.resolveRecoveryRunConfiguration!({
+    await expect(
+      f.host.resolveRecoveryRunConfiguration!({
         ...input,
-        run: { ...run, configuration },
-      });
-      try {
-        const bound = resolved.toolBehaviors?.some(
+        run: { ...run, configuration: legacy },
+      }),
+    ).rejects.toThrow('recovery_configuration_unavailable');
+    const resolved = await f.host.resolveRecoveryRunConfiguration!({ ...input, run });
+    try {
+      expect(
+        resolved.toolBehaviors?.some(
           (behavior) => behavior.contractRef === 'builtin.mcp.connection-parent-review.v1',
-        );
-        expect(bound).toBe(configuration === original);
-        expect(
-          (resolved.snapshot as Record<string, Json>).mcpConnectionReviewHandoff === true,
-        ).toBe(configuration === original);
-        if (configuration === legacy) {
-          for (const execution of (await f.store.listExecutions('s')).filter(
-            (e) => e.definitionId === 'mcp.connect' || e.definitionId === mcpSourceConnectionJobId,
-          )) {
-            const decision = await resolved.permissions!.authorize({
-              kind: execution.kind as 'tool' | 'job',
-              definitionId: execution.definitionId,
-              definitionVersion: execution.definitionVersion,
-              executionId: execution.id,
-              sessionId: execution.sessionId,
-              runId: execution.runId,
-              input: execution.input!,
-              signal: AbortSignal.timeout(5000),
-            });
-            expect(decision.approval).toBeDefined();
-            expect(decision.check).toBeUndefined();
-          }
-        }
-      } finally {
-        await resolved.dispose?.();
-      }
+        ),
+      ).toBeTrue();
+      expect(resolved.snapshot).toMatchObject({ mcpConnectionReviewHandoff: true });
+    } finally {
+      await resolved.dispose?.();
     }
     expect((await f.runtime.getRun(run.id))?.configuration).toEqual(original);
   } finally {

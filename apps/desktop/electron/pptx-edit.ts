@@ -2,7 +2,7 @@ import { previewZipDirectory } from '@kite-ai/trajectory';
 import JSZip from 'jszip';
 import { assertOfficeArchive } from './office-preview-source';
 import { captureTemplate, insertTemplate, type ShapeTemplate } from './pptx-clipboard';
-import { commentReader, saveComments } from './pptx-comments';
+import { checkSlideComments, commentReader, saveComments } from './pptx-comments';
 import { type DataBlock, readData, writeData } from './pptx-data';
 import {
   applyFormat,
@@ -353,37 +353,21 @@ export async function openDeck(bytes: ArrayBuffer) {
     parse(encoded);
     return result;
   }
-  const legacySlides = new Map<string, SlidePin[]>();
   async function save(changes: DeckState, original: string[], order: string[]) {
-    // Older Kite decks stored pins only in the slide extension. Migrate even
-    // unvisited slides when exporting a copy, without rendering their shapes.
-    const legacy = new Map<string, SlidePin[]>();
+    if (!changes.size && original.join() === order.join()) return bytes;
     for (const part of order) {
-      if (changes.has(part) || added.has(part)) continue;
-      let pins = legacySlides.get(part);
-      if (!pins) {
-        const loaded = originals.get(part)?.pins;
-        if (loaded) pins = [...loaded];
-        else {
-          const source = await zip.file(part)?.async('string');
-          pins = source?.includes('urn:kite:slide-comments:1')
-            ? await loadComments(part, parse(new TextEncoder().encode(source)))
-            : [];
-        }
-        legacySlides.set(part, pins);
-      }
-      if (pins.some((pin) => !pin.source)) legacy.set(part, pins);
+      if (originals.has(part) || added.has(part)) continue;
+      const source = await zip.file(part)?.async('uint8array');
+      if (!source || source.length > 8 * 1024 * 1024) return reject();
+      checkSlideComments(parse(source));
     }
-    if (!changes.size && !legacy.size && original.join() === order.join()) return bytes;
     const copy = await JSZip.loadAsync(bytes);
     await saveStructure(copy, original, order, added, pictures, changes);
-    for (const [part, pins] of legacy) await saveComments(copy, part, pins, pins);
     for (const [part, items] of changes) {
       if (!order.includes(part)) continue;
       copy.file(part, xml(part, items), { createFolders: false });
       const originalPins = originals.get(part)?.pins ?? [];
-      if (items.pins || originalPins.some((pin) => !pin.source))
-        await saveComments(copy, part, items.pins ?? originalPins, originalPins);
+      if (items.pins) await saveComments(copy, part, items.pins, originalPins);
     }
     const result = await copy.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
     if (result.byteLength > 32 * 1024 * 1024) reject();

@@ -35,7 +35,6 @@ async function fixture() {
             models: { 'remote-a': {}, 'remote-b': { enabled: false } },
           },
         },
-        agent: { model: 'service:remote-a' },
         ui: { colorPreset: 'DO_NOT_PROJECT' },
       }) +
       '\n',
@@ -127,6 +126,7 @@ async function fixture() {
   return {
     client,
     manager,
+    runtime,
     vault,
     credentialReads,
     checkedAliases,
@@ -182,7 +182,7 @@ test('model credential readiness reads only the selected local binding and redac
     expect(ordinary.credentialReadiness).toBeUndefined();
     expect(f.credentialReads).toEqual([]);
     expect(f.checkedAliases).toEqual([]);
-    expect(ordinary.defaultModelId).toBeNull();
+    expect(ordinary).not.toHaveProperty('defaultModelId');
     expect((await read()).credentialReadiness).toBeUndefined();
     expect(f.credentialReads).toEqual([]);
     const available = await read('available');
@@ -271,7 +271,7 @@ test('local Codex window overrides survive effort writes and clear without claim
     expect(
       updated.providerEfforts?.find((entry) => entry.connectionId === local.connectionId)?.choices,
     ).toEqual(['medium', 'max']);
-    expect(updated.defaultModelId).toBe(before.defaultModelId);
+    expect(updated).not.toHaveProperty('defaultModelId');
     const saved = JSON.parse(readFileSync(f.file, 'utf8').replace('// retain private bytes\n', ''));
     expect(saved.providers.codex).toMatchObject({
       models: { 'actual-local': { contextWindowTokens: 524288 } },
@@ -437,87 +437,57 @@ test('absent candidate evidence does not turn an applied write into failure and 
   }
 });
 
-test('model role settings resolve provider-form routes, follow the default after removing the fast model connection', async () => {
+test('retired model settings fail validation before mutation and connection removal still works', async () => {
   const f = await fixture();
   try {
     const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
-    let view = await read();
-    expect(view.modelRoles).toBeUndefined();
+    const view = await read();
     const a = view.models.find((entry) => entry.model === 'remote-a')!;
-    const b = view.models.find((entry) => entry.model === 'remote-b')!;
-    const local = view.models.find((entry) => entry.model === 'actual-local')!;
-    await f.client
-      .updateModelSettings('user', {
-        commandId: 'role-disabled',
-        expectedStoreId: f.storeId,
-        expectedReadSet: view.readSet!,
-        operation: { kind: 'modelRole', role: 'fast', value: { model: b.id } },
-      })
-      .then(
-        () => {
-          throw Error('expected disabled target rejection');
-        },
-        (error: unknown) =>
-          expect((error as { code?: string }).code).toBe('model_settings_model_disabled'),
-      );
-    await f.client.updateModelSettings('user', {
-      commandId: 'enable-b',
-      expectedStoreId: f.storeId,
+    const original = readFileSync(f.file);
+    const marker = {
       expectedReadSet: view.readSet!,
-      operation: { kind: 'enabled', modelId: b.id, enabled: true },
-    });
-    view = await read();
-    await f.client.updateModelSettings('user', {
-      commandId: 'role-set',
-      expectedStoreId: f.storeId,
-      expectedReadSet: view.readSet!,
-      operation: {
-        kind: 'modelRole',
-        role: 'fast',
-        value: {
-          model: b.id,
-          reasoningEffort: 'low',
-          purposes: {
-            sessionTitle: { model: a.id },
-            autoApproval: { model: 'missing-retired-route' },
-          },
-        },
+      operation: { kind: 'enabled', modelId: a.id, enabled: true },
+    };
+    const history = [
+      {
+        scope: 'user',
+        modelSettings: { ...marker, operation: { kind: 'default', modelId: a.id } },
       },
-    });
-    view = await read();
-    expect(view.modelRoles).toEqual({
-      fast: {
-        model: b.id,
-        reasoningEffort: 'low',
-        purposes: {
-          sessionTitle: { model: a.id },
-        },
-      },
-    });
-    const saved = JSON.parse(readFileSync(f.file, 'utf8').replace('// retain private bytes\n', ''));
-    expect(saved.agent.modelRoles).toEqual({
-      fast: {
-        model: 'service:remote-b',
-        reasoningEffort: 'low',
-        purposes: {
-          sessionTitle: { model: 'service:remote-a' },
-        },
-      },
-    });
-    await expect(
-      f.client.updateModelSettings('user', {
-        commandId: 'default-local',
-        expectedStoreId: f.storeId,
-        expectedReadSet: view.readSet!,
-        operation: { kind: 'default', modelId: local.id },
-      }),
-    ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
+      { scope: 'workspace', modelSettings: marker },
+    ];
+    for (const safeRequest of history) {
+      const kind = safeRequest.scope === 'user' ? 'config.user.write' : 'config.workspace.write';
+      f.runtime.getHostMutation = async (input) => ({
+        id: input.commandId,
+        originStoreId: input.expectedStoreId,
+        subjectId: input.subjectId,
+        scope: safeRequest.scope,
+        kind,
+        requestDigest: 'a'.repeat(64),
+        safeRequest,
+        state: 'applied',
+        receipt: { status: 'applied', etag: view.readSet!.userEtag },
+      });
+      const failure = await f.client
+        .getHostMutation('retired-setting', { storeId: f.storeId })
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      expect(failure).toMatchObject({ code: 'invalid_host_mutation' });
+    }
+    for (const operation of [
+      { kind: 'default', modelId: a.id },
+      { kind: 'modelRole', role: 'fast', value: { model: a.id } },
+    ]) {
+      expect(schemas.ModelSettingsOperation.safeParse(operation).success).toBe(false);
+    }
+    expect(readFileSync(f.file)).toEqual(original);
     const providers = await f.client.getProviderSettings({ storeId: f.storeId });
     const provider = providers.providers.find((entry) =>
       entry.connections.some((connection) => connection.modelIds?.includes(a.id)),
     )!;
     const connection = provider.connections.find((entry) => entry.modelIds?.includes(a.id))!;
-    expect([...(connection.roleModelIds ?? [])].sort()).toEqual([a.id, b.id].sort());
     const removed = await f.client.updateProviderSettings({
       commandId: 'remove-role-connection',
       expectedStoreId: f.storeId,
@@ -535,16 +505,9 @@ test('model role settings resolve provider-form routes, follow the default after
       state: 'applied',
       receipt: { configurationState: 'published', credentialState: 'unchanged' },
     });
-    view = await read();
-    expect(view.defaultModelId).toBeNull();
-    expect(view.modelRoles).toBeUndefined();
-    await f.client.updateModelSettings('user', {
-      commandId: 'role-clear',
-      expectedStoreId: f.storeId,
-      expectedReadSet: view.readSet!,
-      operation: { kind: 'modelRole', role: 'fast', value: null },
-    });
-    expect((await read()).modelRoles).toBeUndefined();
+    const updated = await read();
+    expect(updated).not.toHaveProperty('defaultModelId');
+    expect(updated.models.some((row) => row.id === a.id)).toBe(false);
   } finally {
     await f.close();
   }

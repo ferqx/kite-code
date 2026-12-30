@@ -538,77 +538,105 @@ test('Codex web search waits for approval, sends only the query on the original 
   }
 }, 30000);
 
-test('Codex Auto requests confirmation before dispatch and never falls back when the search is unconfirmed', async () => {
-  const query = 'Confidential: fixture search without provider results';
-  const steps: string[] = [];
-  const f = await fixture(
-    (body, index) => {
-      const id = `codex-auto-search-${index}`;
-      const tools = (body.tools ?? []) as { type: string }[];
-      if (tools.some((tool) => tool.type === 'web_search')) {
-        steps.push('search');
-        return { id, text: ['Text without a search event'] };
-      }
-      if (body.input.some((item) => item.type === 'function_call_output')) {
-        steps.push('resume');
-        return { id, text: ['Search unavailable'] };
-      }
-      steps.push('initial');
-      return {
-        id,
-        calls: [
-          { id: 'auto-search-call', name: 'web_search', arguments: JSON.stringify({ query }) },
-        ],
-      };
-    },
-    false,
-    undefined,
-    false,
-    'auto',
-  );
-  try {
-    const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
-    const pending = f.run('auto-search-with-codex', modelId, 15000);
-    const card = await until(
-      async () =>
-        (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
-          .interactions[0],
-      Boolean,
-    );
-    expect(card!.definitionId).toBe('web.search');
-    expect(JSON.stringify(card!.request)).toContain(query);
-    expect(steps).toEqual(['initial']);
-    await f.client.answerInteraction('s', card!.id, {
-      expectedStoreId: f.storeId,
-      commandId: 'approve-codex-auto-search',
-      expectedRevision: card!.revision,
-      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-    });
-    const { view } = await pending;
-    expect(
-      view.runs.find((run) => run.rootWorkCommandId === 'auto-search-with-codex')?.status,
-    ).toBe('completed');
-    expect(steps).toEqual(['initial', 'search', 'resume']);
-    const search = view.executions.find((row) => row.definitionId === 'web.search')!;
-    const evidence = await f.client.getWebSearchEvidence(search.id, {
-      storeId: f.storeId,
-      sessionId: 's',
-    });
-    expect(evidence.blocks).toMatchObject([
-      {
-        provider: 'Codex',
-        query,
-        status: 'outcome_unknown',
-        errorCode: 'web_search_not_performed',
-        sources: [],
-        usage: { providerRequests: 1 },
+for (const human of [true, false]) {
+  test('Codex Auto confirms sensitive searches before dispatch and never falls back when search is unconfirmed: ' +
+    (human ? 'human' : 'reviewer'), async () => {
+    const query = human
+      ? 'Confidential: fixture search without provider results token=fixture-only'
+      : 'Confidential: fixture search without provider results';
+    const steps: string[] = [];
+    const f = await fixture(
+      (body, index) => {
+        const id = `codex-auto-search-${index}`;
+        const tools = (body.tools ?? []) as { type: string }[];
+        if (!tools.length && !body.input.some((item) => item.type === 'function_call_output')) {
+          expect(human).toBe(false);
+          expect(steps).toEqual(['initial']);
+          expect(JSON.stringify(body)).not.toContain(query);
+          steps.push('review');
+          return {
+            id,
+            text: [
+              JSON.stringify({
+                risk: 'high',
+                authorization: 'high',
+                scopeMatch: 'matched',
+                prohibited: false,
+                reason: 'The exact fixture search was requested.',
+                recommendation: 'Keep the selected provider.',
+              }),
+            ],
+          };
+        }
+        if (tools.some((tool) => tool.type === 'web_search')) {
+          steps.push('search');
+          return { id, text: ['Text without a search event'] };
+        }
+        if (body.input.some((item) => item.type === 'function_call_output')) {
+          steps.push('resume');
+          return { id, text: ['Search unavailable'] };
+        }
+        steps.push('initial');
+        return {
+          id,
+          calls: [
+            { id: 'auto-search-call', name: 'web_search', arguments: JSON.stringify({ query }) },
+          ],
+        };
       },
-    ]);
-    expect(f.foreignSearchRequests).toEqual([]);
-  } finally {
-    await f.close();
-  }
-}, 30000);
+      false,
+      undefined,
+      false,
+      'auto',
+    );
+    try {
+      const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
+      const pending = f.run('auto-search-with-codex', modelId, 15000);
+      if (human) {
+        const card = await until(
+          async () =>
+            (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
+              .interactions[0],
+          Boolean,
+        );
+        expect(card!.definitionId).toBe('web.search');
+        expect(JSON.stringify(card!.request)).toContain(query);
+        expect(steps).toEqual(['initial']);
+        await f.client.answerInteraction('s', card!.id, {
+          expectedStoreId: f.storeId,
+          commandId: 'approve-codex-auto-search',
+          expectedRevision: card!.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+      }
+      const { view } = await pending;
+      expect(
+        view.runs.find((run) => run.rootWorkCommandId === 'auto-search-with-codex')?.status,
+      ).toBe('completed');
+      expect(steps).toEqual(
+        human ? ['initial', 'search', 'resume'] : ['initial', 'review', 'search', 'resume'],
+      );
+      const search = view.executions.find((row) => row.definitionId === 'web.search')!;
+      const evidence = await f.client.getWebSearchEvidence(search.id, {
+        storeId: f.storeId,
+        sessionId: 's',
+      });
+      expect(evidence.blocks).toMatchObject([
+        {
+          provider: 'Codex',
+          query,
+          status: 'outcome_unknown',
+          errorCode: 'web_search_not_performed',
+          sources: [],
+          usage: { providerRequests: 1 },
+        },
+      ]);
+      expect(f.foreignSearchRequests).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+}
 
 (process.platform === 'darwin' ? test : test.skip)(
   'ordinary Codex Run starts with the actual default Host Shell without rewriting local authentication',
@@ -655,7 +683,7 @@ test('local Codex appears without config writes; ordinary model preferences neve
     expect(initial.models.every((model) => model.enabled && model.configured)).toBe(true);
     const first = initial.models.find((model) => model.model === firstModel)!;
     const second = initial.models.find((model) => model.model === secondModel)!;
-    expect(initial.defaultModelId).toBeNull();
+    expect(initial).not.toHaveProperty('defaultModelId');
     expect(existsSync(f.userFile)).toBe(false);
     expect(f.records).toHaveLength(0);
     expect(f.credentialWrites).toBe(0);
@@ -670,7 +698,7 @@ test('local Codex appears without config writes; ordinary model preferences neve
       options: { reasoningEffort: 'high' },
     });
     const after = await f.models();
-    expect(after.defaultModelId).toBeNull();
+    expect(after).not.toHaveProperty('defaultModelId');
     expect(after.models.find((model) => model.id === second.id)?.reasoningEffort).toBe('high');
     expect(after.models.find((model) => model.id === first.id)?.enabled).toBe(false);
     await f.save('enable-first', { kind: 'enabled', modelId: first.id, enabled: true });
@@ -893,7 +921,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     const rotated = f.writeAuth('fixture-account-a', 'rotated');
     const sameAccount = await f.models();
     expect(sameAccount.readSet).toEqual(initial.readSet);
-    expect(sameAccount.defaultModelId).toBeNull();
+    expect(sameAccount).not.toHaveProperty('defaultModelId');
     expect((await f.run('rotated-token', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(3);
     expect(f.records[2]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
@@ -906,13 +934,13 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     f.writeAuth('fixture-account-b', 'replacement-account');
     const otherAccount = await f.models();
     expect(otherAccount.models.some((model) => model.id === route)).toBe(false);
-    expect(otherAccount.defaultModelId).toBeNull();
+    expect(otherAccount).not.toHaveProperty('defaultModelId');
     await expect(
       f.client.updateModelSettings('user', {
         expectedStoreId: f.storeId,
         commandId: 'stale-account-preference',
         expectedReadSet: sameAccount.readSet!,
-        operation: { kind: 'default', modelId: route },
+        operation: { kind: 'enabled', modelId: route, enabled: true },
       }),
     ).rejects.toMatchObject({ code: 'configuration_read_set_conflict' });
     const rejected = await f.run('old-account-route', route);
@@ -948,7 +976,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     await f.close(false);
 
     f = await fixture(undefined, false, { root });
-    expect((await f.models()).defaultModelId).toBeNull();
+    expect(await f.models()).not.toHaveProperty('defaultModelId');
     const cold = await f.run('after-cold', route);
     expect(cold.view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
@@ -968,7 +996,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
       });
     await f.close(false);
     f = await fixture(undefined, false, { root, codexHome: otherSource });
-    expect((await f.models()).defaultModelId).toBeNull();
+    expect(await f.models()).not.toHaveProperty('defaultModelId');
     expect((await f.run('different-source', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
     expect(f.records[0]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);

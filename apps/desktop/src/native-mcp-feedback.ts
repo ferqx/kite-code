@@ -300,11 +300,7 @@ const sourceKey = (row: NativeUserMcpSubmission) =>
   JSON.stringify([
     row.storeId,
     row.association,
-    row.legacy
-      ? row.commandId
-      : row.operation.kind === 'add'
-        ? ['add', row.operation.name]
-        : row.operation.serverId,
+    row.operation.kind === 'add' ? ['add', row.operation.name] : row.operation.serverId,
   ]);
 
 /** Fold confirmed failures only. Every unconfirmed original retains its independent recovery action. */
@@ -328,11 +324,7 @@ export function mcpFeedbackNotices(
   for (const row of rows) {
     if (dismissed.includes(row.commandId) || row.phase === 'completed' || row.phase === 'cancelled')
       continue;
-    if (
-      (row.phase === 'pending' || row.phase === 'submitting') &&
-      row.association === 'current' &&
-      !row.legacy
-    )
+    if ((row.phase === 'pending' || row.phase === 'submitting') && row.association === 'current')
       continue;
     if (row.phase === 'failed') {
       const key = sourceKey(row);

@@ -22,7 +22,7 @@ const identity = (target: OutputFileTarget) =>
     target.sessionId,
     target.fileId,
     target.locator.kind,
-    target.locator.kind === 'legacy-operation' ? target.locator.executionId : target.locator.key,
+    target.locator.key,
   ]);
 
 type Admission = {

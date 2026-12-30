@@ -333,8 +333,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'settings.general.shell.save' &&
     input.preference !== 'auto' &&
     input.preference !== 'git-bash' &&
-    input.preference !== 'powershell' &&
-    input.preference !== 'powershell-7'
+    input.preference !== 'powershell'
   )
     throw Error('invalid_native_request');
   if (
@@ -777,17 +776,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
-    (method === 'settings.models.enabled' || method === 'settings.models.default') &&
+    method === 'settings.models.enabled' &&
     (typeof input.modelId !== 'string' || !input.modelId.length || input.modelId.length > 128)
   )
     throw Error('invalid_native_request');
   if (method === 'settings.models.enabled' && typeof input.enabled !== 'boolean')
     throw Error('invalid_native_request');
-  if (
-    method === 'settings.models.contextWindow' ||
-    method === 'settings.models.providerEfforts' ||
-    method === 'settings.models.role'
-  ) {
+  if (method === 'settings.models.contextWindow' || method === 'settings.models.providerEfforts') {
     try {
       validateRequest(
         'ModelSettingsOperation',
@@ -797,9 +792,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
               modelId: input.modelId,
               contextWindowTokens: input.contextWindowTokens,
             }
-          : method === 'settings.models.providerEfforts'
-            ? { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices }
-            : { kind: 'modelRole', role: input.role, value: input.value },
+          : { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices },
       );
     } catch {
       throw Error('invalid_native_request');
@@ -1116,8 +1109,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     composeBrowserDraft(doc as Parameters<typeof composeBrowserDraft>[0]);
   }
   if (method === 'draft.write') readContentReferences(input.references);
-  if (method === 'draft.write')
-    readOutputDraftFiles(input.outputFiles, { allowLegacyExcelRanges: true });
+  if (method === 'draft.write') readOutputDraftFiles(input.outputFiles);
   if (method === 'draft.write' && typeof input.content !== 'string')
     throw Error('invalid_native_request');
   if (

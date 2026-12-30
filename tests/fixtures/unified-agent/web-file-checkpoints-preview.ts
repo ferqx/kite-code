@@ -8,6 +8,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { startDevelopmentWeb } from '@kite-ai/service/development-web';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { type AssetManifest, validateTrustedAssets } from '@kite-ai/web';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory, temporaryDirectory } from '../test-filesystem';
 
@@ -85,18 +89,16 @@ const provider = Bun.serve({
     );
   },
 });
+const userConfiguration = ownedUserConfiguration(join(root, 'home'));
 writeFileSync(
-  join(profile.profilePath, 'config.jsonc'),
-  JSON.stringify({
-    modelId: 'fixed',
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-    ],
-    tools: [
-      { id: 'files.read', definitionVersion: '4' },
-      { id: 'files.write', definitionVersion: '3' },
-    ],
-  }),
+  userConfiguration.path,
+  JSON.stringify(
+    localModelConfiguration(`${provider.url.href}v1`, {
+      id: 'fixed',
+      tools: ['files.read', 'files.write'],
+    }),
+  ),
+  { mode: 0o600 },
 );
 const built = await buildTerminalBundle({
   destination: join(root, 'candidate'),
@@ -104,6 +106,7 @@ const built = await buildTerminalBundle({
   bunExecutable: process.execPath,
 });
 const child = await launchPairedService({
+  spawnChild: userConfiguration.spawnChild,
   entrypoint: built.artifact.entrypoint,
   executable: built.artifact.executable,
   runtimeProtection: built.artifact.runtimeProtection,
@@ -178,7 +181,13 @@ try {
     ['first', 'FIRST actual Files read/write/create'],
     ['second', 'SECOND actual Files read/write/create'],
   ] as const) {
-    await client.startRun('s', { expectedStoreId: storeId, commandId, kind: 'run.start', content });
+    await client.startRun('s', {
+      expectedStoreId: storeId,
+      commandId,
+      kind: 'run.start',
+      content,
+      modelId: (await client.getModelSettings('user', { storeId })).models[0]!.id,
+    });
     const command = await until(
       () => client.getCommand(commandId),
       (c) => c.status === 'applied',

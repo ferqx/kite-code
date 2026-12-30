@@ -70,12 +70,12 @@ async function fixture(ask = false) {
       const body = (await request.json()) as { id?: number; method: string };
       if (body.id === undefined) return new Response(null, { status: 202 });
       rpc.push(body.method);
-      if (!['initialize', 'tools/list'].includes(body.method))
+      if (!['server/discover', 'tools/list'].includes(body.method))
         throw Error('owned_no_remote_tool_effect');
       const result =
-        body.method === 'initialize'
+        body.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned', version: '1' },
               capabilities: { tools: {} },
             }
@@ -88,7 +88,11 @@ async function fixture(ask = false) {
                 },
               ],
             };
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const provider = Bun.serve({
@@ -106,7 +110,7 @@ async function fixture(ask = false) {
         type: 'http',
         url: peer.url.href,
         auth: { type: 'none' },
-        private: 'RAW_PRIVATE_CONNECTION_MARKER',
+        headers: { 'X-Fixture': 'RAW_PRIVATE_CONNECTION_MARKER' },
       },
     },
   });
@@ -114,10 +118,14 @@ async function fixture(ask = false) {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
+      agent: { mcp: { mode: 'selected', include: ['owned'] } },
     }),
     { mode: 0o600 },
   );
@@ -274,14 +282,6 @@ async function fixture(ask = false) {
       ifRevision: mode.revision,
       ifDefaultRevision: mode.defaultRevision,
     });
-    const directory = await createTuiMcpPort(tracked, storeId).read(
-      's',
-      new AbortController().signal,
-    );
-    const configPath = join(profile.profilePath, 'config.jsonc');
-    const configured = JSON.parse(readFileSync(configPath, 'utf8'));
-    configured.mcp = [{ id: directory.items[0]!.id, enabled: true }];
-    writeFileSync(configPath, JSON.stringify(configured), { mode: 0o600 });
     return {
       root,
       profile,
@@ -445,7 +445,7 @@ test('actual default Action and connection Job need two original approvals, pres
     expect(ready.fact?.connection?.id).toBe(jobApproval.executionId);
     expect(ready.fact?.connection?.parentExecutionId).toBe(ready.fact?.execution.id);
     expect(ready.fact?.connection?.status).toBe('running');
-    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list']);
     const rpc = f.rpc,
       warm = original(await f.read(), 'connect-b');
     expect((await port.submit(warm, await f.read())).phase).toBe('pending');
@@ -555,7 +555,7 @@ test('actual current Workspace beyond the legacy first hundred remains eligible 
     expect(completeReads).toBe(1);
     expect(legacyReads).toBe(0);
     expect(f.posts).toBe(1);
-    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list']);
     expect(f.models).toBe(0);
     expect(f.credentials).toBe(0);
     console.log(
@@ -617,7 +617,7 @@ test('actual lost acceptance reply preserves original ID, blocks a new key, cold
     expect(freshReady.fact!.execution.id).not.toBe(oldAction);
     expect(freshReady.fact!.connection!.id).not.toBe(oldJob);
     expect(f.posts).toBe(2);
-    expect(f.rpc).toEqual(['initialize', 'tools/list', 'initialize', 'tools/list']);
+    expect(f.rpc).toEqual(['server/discover', 'tools/list', 'server/discover', 'tools/list']);
     expect(f.models).toBe(0);
     expect(f.credentials).toBe(0);
   } finally {

@@ -655,9 +655,9 @@ async function mcpChurn(root: string, e: CaseEvidence, stdioAssets?: McpSoakStdi
       const rpc = (await request.json()) as { id?: number; method: string };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       let result: unknown;
-      if (rpc.method === 'initialize')
+      if (rpc.method === 'server/discover')
         result = {
-          protocolVersion: '2024-11-05',
+          supportedVersions: ['2026-07-28'],
           serverInfo: { name: 'owned', version: '1' },
           capabilities: { tools: {} },
         };
@@ -675,7 +675,11 @@ async function mcpChurn(root: string, e: CaseEvidence, stdioAssets?: McpSoakStdi
         calls++;
         result = { content: [{ type: 'text', text: '完整 local MCP result' }] };
       }
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const adapter = createMcpAdapter({

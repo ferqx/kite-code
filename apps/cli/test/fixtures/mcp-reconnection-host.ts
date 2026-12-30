@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -212,9 +212,9 @@ export async function reconnectionHostFixture(ask = false, many = false) {
           result.details.transportStopped === true;
       }
       const result =
-        body.method === 'initialize'
+        body.method === 'server/discover'
           ? {
-              protocolVersion: '2024-11-05',
+              supportedVersions: ['2026-07-28'],
               serverInfo: { name: 'owned', version: '1' },
               capabilities: { tools: {} },
             }
@@ -225,13 +225,17 @@ export async function reconnectionHostFixture(ask = false, many = false) {
                     name: 'original_full_tool',
                     description,
                     inputSchema: { type: 'object', properties: { value: { type: 'string' } } },
-                    annotations: { title: '原始完整标题' },
+                    title: '原始完整标题',
                   },
                 ],
               }
             : null;
       if (!result) return new Response(null, { status: 500 });
-      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+      });
     },
   });
   const provider = Bun.serve({
@@ -267,10 +271,14 @@ export async function reconnectionHostFixture(ask = false, many = false) {
   writeFileSync(
     configPath,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          baseURL: provider.url.href + 'v1',
+          models: { fixed: {} },
+        },
+      },
+      agent: { mcp: { mode: 'selected', include: ['owned'] } },
     }),
     { mode: 0o600 },
   );
@@ -561,9 +569,6 @@ export async function reconnectionHostFixture(ask = false, many = false) {
     const ownedId = sources.items.find((row) => row.name === 'owned')?.id;
     const selected = facts.items.find((row) => row.id === ownedId)!;
     if (!selected) throw Error('owned_server_unavailable');
-    const configured = JSON.parse(readFileSync(configPath, 'utf8'));
-    configured.mcp = [{ id: selected.id, enabled: true }];
-    writeFileSync(configPath, JSON.stringify(configured), { mode: 0o600 });
     return {
       root,
       workspace,

@@ -1,11 +1,6 @@
 import { expect, test } from 'bun:test';
 import { pathToFileURL } from 'node:url';
-import {
-  createFixedModel,
-  type ModelAdapter,
-  type ModelEvent,
-  type ModelRequest,
-} from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -49,36 +44,7 @@ async function fixture(options: {
       : [call('first'), call('second', options.different ? 2 : 1)]),
     [{ type: 'text_delta', text: 'Explained the actual outcomes.' }, finish],
   ]);
-  const reviewer: ModelAdapter = {
-    async *stream(input) {
-      reviews++;
-      reviewInputs.push(structuredClone(input));
-      const payload = JSON.parse(
-        input.messages.find((message) => message.role === 'user')!.content,
-      );
-      expect(payload.authorizationContext).toMatchObject({ availability: 'available' });
-      expect(payload.authorizationContext.taskInputs).toContainEqual(
-        expect.objectContaining({ source: 'user', kind: 'run.start' }),
-      );
-      expect(payload.decisionContext).toBeUndefined();
-      if (options.slow) await new Promise((resolve) => setTimeout(resolve, 150));
-      yield {
-        type: 'text_delta',
-        text: JSON.stringify({
-          decision: options.reject ? 'reject' : 'approve_once',
-          reason: 'Fixture operation decision.',
-        }),
-      };
-      yield finish;
-    },
-  };
   const policy = createPermissionPolicy({
-    readCheckContext: () => ({
-      reviewInput: 'task_authorization',
-      task: { availability: 'available' },
-      plan: null,
-      rejectionReasons: [],
-    }),
     readPolicy: () => ({
       mode: 'auto',
       workspaceTrust: true,
@@ -106,13 +72,6 @@ async function fixture(options: {
     model,
     modelId: 'fixed',
     permissions,
-    authorizationCheck: {
-      id: 'checker',
-      version: '1',
-      modelId: 'reviewer',
-      model: reviewer,
-      timeoutMs: 40,
-    },
     extensions: [
       {
         id: 'fixture',

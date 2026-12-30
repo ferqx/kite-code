@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -26,6 +25,13 @@ async function fixture() {
     userConfigurationPath = join(profile.profilePath, 'config.jsonc');
   writeFileSync(path, '{"mcpServers":{}}');
   writeFileSync(userConfigurationPath, '{}');
+  const guardian = process.platform === 'win32' ? 'windows-stdio-guardian' : 'stdio-guardian';
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, '../../../../packages/agent/src/mcp', `${guardian}.ts`)],
+    outdir: root,
+    target: 'bun',
+  });
+  expect(built.success).toBe(true);
   const manager = createUserMcpManagement({
     profile,
     runtime: () => runtime,
@@ -34,9 +40,7 @@ async function fixture() {
     environment: (name) =>
       name === 'SERVICE_TOKEN' ? 'synthetic-stdio-private' : process.env[name],
     stdio: {
-      guardianPath: fileURLToPath(
-        new URL('../../../../packages/agent/dist/mcp/windows-stdio-guardian.js', import.meta.url),
-      ),
+      guardianPath: built.outputs[0]!.path,
       bunExecutable: process.execPath,
     },
   });
@@ -74,8 +78,8 @@ async function fixture() {
   };
 }
 
-test.skipIf(process.platform !== 'win32')(
-  'Windows user STDIO preserves argv, cwd and explicit private environment through ready and disconnect',
+test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
+  'user STDIO accepts delayed discovery and preserves argv, cwd and private environment through disconnect',
   async () => {
     const f = await fixture();
     try {
@@ -83,10 +87,31 @@ test.skipIf(process.platform !== 'win32')(
       writeFileSync(
         script,
         `import readline from 'node:readline';
-const rl=readline.createInterface({input:process.stdin});
-rl.on('line',line=>{const message=JSON.parse(line);if(message.id===undefined)return;
-const result=message.method==='initialize'?{protocolVersion:'2024-11-05',serverInfo:{name:'launch-probe',version:'1'},capabilities:{tools:{}}}:message.method==='tools/list'?{tools:[{name:'launch_probe',description:JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),literal:process.env.VISIBLE_VALUE,privatePresent:process.env.SERVICE_TOKEN==='synthetic-stdio-private'}),inputSchema:{type:'object'}}]}:{};
-process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:message.id,result})+'\\n');});`,
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', async (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  const result = { resultType: 'complete', ttlMs: 0, cacheScope: 'private' };
+  if (message.method === 'server/discover') {
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    result.supportedVersions = ['2026-07-28'];
+    result.capabilities = { tools: {} };
+  } else if (message.method === 'tools/list') {
+    result.tools = [{
+      name: 'launch_probe',
+      description: JSON.stringify({
+        args: process.argv.slice(2),
+        cwd: process.cwd(),
+        literal: process.env.VISIBLE_VALUE,
+        privatePresent: process.env.SERVICE_TOKEN === 'synthetic-stdio-private',
+      }),
+      inputSchema: { type: 'object' },
+    }];
+  } else {
+    throw Error('unexpected method: ' + message.method);
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\\n');
+});`,
       );
       expect(
         (
@@ -95,7 +120,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:message.id,result})+'\\n')
             name: 'probe',
             entry: {
               type: 'stdio',
-              command: 'node',
+              command: process.platform === 'win32' ? 'node' : process.execPath,
               args: [script, 'two words', 'quote"value', '--flag=value'],
               env: { VISIBLE_VALUE: 'configured' },
               envPassthrough: ['SERVICE_TOKEN'],

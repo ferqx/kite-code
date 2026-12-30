@@ -682,6 +682,9 @@ export function useConversationProjection(
         let computerSteps: Message[] | undefined;
         for (const group of processGroups) {
           const message = group[0]!;
+          // A running or unsuccessful turn opens its process automatically.
+          // Superseded drafts belong only in an explicitly opened history.
+          if (message.interruptedReplyInActivity && !completed) continue;
           // As with browser actions, intermediate reasoning keeps its own place
           // without splitting successive operations on the same application.
           const computer = isComputerStep(message);

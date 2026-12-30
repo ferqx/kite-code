@@ -69,7 +69,7 @@ import type { AgentRuntime } from './core';
 import { decisionBudgetRequest, type decisionNotices } from './decision-input';
 import { fileCallOrder, waitForFileCall } from './file-call-order';
 import { rememberMcpVisualReceipt } from './mcp-visual-receipt';
-import { renderedToolProgress } from './run-tool-progress';
+import { coveredToolProgress } from './run-tool-progress';
 
 // A native continuation belongs to one model step, including a rebind for an
 // admitted guide. Never leave it alive across a tool call or a failed refresh.
@@ -369,13 +369,9 @@ export function createLoopContext(
           });
           const summaryExecution = await this.options.store.getExecution(origin.modelExecutionId);
           const expectedSummaryText = imageArchiveSummaryText(
-            summary.output.content +
-              (await renderedToolProgress(origin, summaryExecution, summary.output.content, (id) =>
-                this.options.store.getExecution(id),
-              )),
+            summary.output.content + coveredToolProgress(origin, summaryExecution),
             (summaryExecution?.decisionSource as Record<string, Json> | null)
               ?.imageArchiveDirectory === true,
-            scope.bindings.tools.has('files.reinspect_images'),
           );
           const summaries = fresh.filter(
             (message) =>
@@ -1005,9 +1001,6 @@ export function createLoopContext(
               'input_pending',
               'superseded_by_user_input',
               'model_interrupted_by_steer',
-              'human_control_changed',
-              'work_not_selected',
-              'work_paused',
             ].includes(error.code)
           )
             throw error;

@@ -3,16 +3,12 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
+import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createMcpLifecycle } from '@kite-ai/agent/mcp';
-import {
-  createPermissionCheckContextReader,
-  createPermissionPolicy,
-} from '@kite-ai/agent/permissions';
+import { createPermissionPolicy } from '@kite-ai/agent/permissions';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { ModelAccessError, type ModelAdapter, type ModelRequest } from '@kite-ai/ai';
-import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
+import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import type { Transport } from '@modelcontextprotocol/client';
 import type { AgentRuntime as RuntimeCore } from '../../../../packages/agent/src/runtime/core';
 
@@ -80,20 +76,10 @@ async function fixture(
           },
           async send(request) {
             if (!('method' in request) || !('id' in request)) return;
-            if (request.method === 'server/discover') {
-              queueMicrotask(() =>
-                transport.onmessage?.({
-                  jsonrpc: '2.0',
-                  id: request.id,
-                  error: { code: -32601, message: 'Method not found' },
-                }),
-              );
-              return;
-            }
             let result: Record<string, unknown>;
-            if (request.method === 'initialize')
+            if (request.method === 'server/discover')
               result = {
-                protocolVersion: '2024-11-05',
+                supportedVersions: ['2026-07-28'],
                 serverInfo: { name: binding.serverId, version: '1' },
                 capabilities: { tools: {} },
               };
@@ -127,7 +113,13 @@ async function fixture(
                 };
               else result = { content: [{ type: 'text', text: 'action verified' }] };
             }
-            queueMicrotask(() => transport.onmessage?.({ jsonrpc: '2.0', id: request.id, result }));
+            queueMicrotask(() =>
+              transport.onmessage?.({
+                jsonrpc: '2.0',
+                id: request.id,
+                result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+              }),
+            );
           },
         };
         if (binding.serverId === 'local') localTransport = transport;
@@ -217,95 +209,8 @@ async function fixture(
     },
   };
   const wires: Record<string, unknown>[] = [];
-  const sdkChecker = createSdkModelAdapter({
-    models: new Map([
-      [
-        'reviewer',
-        createCompatibleModelBinding({
-          baseURL: 'http://127.0.0.1:9/v1',
-          modelId: 'reviewer',
-          fetch: Object.assign(
-            async (_url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-              const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-              wires.push(body);
-              const chunk = {
-                id: 'review',
-                object: 'chat.completion.chunk',
-                created: 1,
-                model: 'reviewer',
-                choices: [
-                  {
-                    index: 0,
-                    delta: {
-                      content: JSON.stringify({
-                        decision: 'approve_once',
-                        reason: 'synthetic SDK wire decision',
-                      }),
-                    },
-                    finish_reason: null,
-                  },
-                ],
-              };
-              const end = { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
-              return new Response(
-                `data: ${JSON.stringify(chunk)}\n\ndata: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`,
-                { headers: { 'content-type': 'text/event-stream' } },
-              );
-            },
-            { preconnect(_url: string | URL) {} },
-          ),
-        }),
-      ],
-    ]),
-  });
-  const checker: ModelAdapter = {
-    async *stream(request, options) {
-      reviews.push(structuredClone(request));
-      if (mode === 'sdk' || mode === 'sdk-text') {
-        yield* sdkChecker.stream(request, options);
-        return;
-      }
-      if (mode === 'fallback') throw new ModelAccessError(402);
-      yield {
-        type: 'text_delta',
-        text: JSON.stringify({
-          decision: mode === 'deny' ? 'reject' : 'approve_once',
-          reason: 'synthetic exact target decision',
-        }),
-      };
-      yield finish;
-    },
-  };
   const fallbackRequests: ModelRequest[] = [];
-  const fallbackModel: ModelAdapter = {
-    async *stream(request) {
-      fallbackRequests.push(structuredClone(request));
-      yield {
-        type: 'text_delta',
-        text: JSON.stringify({ decision: 'approve_once', reason: 'synthetic fallback scope' }),
-      };
-      yield finish;
-    },
-  };
-  const binding = {
-    id: 'builtin.auto',
-    version: '1',
-    modelId: 'reviewer',
-    model: checker,
-    ...(mode === 'fallback'
-      ? { sessionFallback: { modelId: 'business', model: fallbackModel } }
-      : {}),
-    ...(mode === 'text' || mode === 'sdk-text'
-      ? {}
-      : {
-          visualEvidence: {
-            contextWindowTokens: mode === 'budget' ? 5600 : 128000,
-            maxOutputTokens: 256,
-          },
-        }),
-  } as RuntimeOptions['authorizationCheck'];
   let runtime!: ReturnType<typeof createRuntime>;
-  // Exercise actual policy admission while a legacy host supplies a checker.
   const permissions = createPermissionPolicy({
     readPolicy(request) {
       return {
@@ -335,20 +240,11 @@ async function fixture(
         ...(!isAction ? { autoReview: 'none' as const } : {}),
       };
     },
-    readCheckContext(request) {
-      return createPermissionCheckContextReader({
-        readRuntime: () => runtime,
-        subjectId: 'owner',
-        originStoreId: expectedStoreId,
-        markdown: true,
-      })(request);
-    },
   });
   const runConfiguration = async () => ({
     model,
     modelId: 'business',
     snapshot: {},
-    authorizationCheck: binding,
     toolIds: ['mcp.connect'],
     async readStepCapabilities(input: Parameters<typeof lifecycle.readStepCapabilities>[0]) {
       const value = await lifecycle.readStepCapabilities(input);
@@ -360,7 +256,6 @@ async function fixture(
     artifacts,
     model,
     modelId: 'business',
-    authorizationCheck: binding,
     extensions: [lifecycle.extension],
     permissions,
     resolveRunConfiguration: runConfiguration,

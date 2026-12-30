@@ -56,20 +56,10 @@ for (const { contextWindowTokens, multi } of [
             },
             async send(request) {
               if (!('method' in request) || !('id' in request)) return;
-              if (request.method === 'server/discover') {
-                queueMicrotask(() =>
-                  transport.onmessage?.({
-                    jsonrpc: '2.0',
-                    id: request.id,
-                    error: { code: -32601, message: 'Method not found' },
-                  }),
-                );
-                return;
-              }
               let result: Record<string, unknown>;
-              if (request.method === 'initialize')
+              if (request.method === 'server/discover')
                 result = {
-                  protocolVersion: '2024-11-05',
+                  supportedVersions: ['2026-07-28'],
                   serverInfo: { name: binding.serverId, version: '1' },
                   capabilities: { tools: {} },
                 };
@@ -110,7 +100,11 @@ for (const { contextWindowTokens, multi } of [
                 else result = { content: [{ type: 'text', text: 'action verified' }] };
               }
               queueMicrotask(() =>
-                transport.onmessage?.({ jsonrpc: '2.0', id: request.id, result }),
+                transport.onmessage?.({
+                  jsonrpc: '2.0',
+                  id: request.id,
+                  result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+                }),
               );
             },
           };

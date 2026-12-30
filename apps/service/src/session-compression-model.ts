@@ -2,7 +2,7 @@ import { AgentError } from '@kite-ai/agent';
 import { createConfigurationSnapshot, type ModelConfiguration } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { RunRecord } from '@kite-ai/agent/storage';
-import { parseModelPreset } from './model-options';
+import { modelBindingDigest, parseModelPreset } from './model-options';
 import { isSupportedModelProvider, modelProtocol } from './model-providers';
 
 const object = (value: Json | undefined): value is Record<string, Json> =>
@@ -13,9 +13,7 @@ export function sessionModelPreference(run: RunRecord, executionModelId: string)
   try {
     const manifest = run.configuration;
     if (!object(manifest) || manifest.modelId !== executionModelId) throw Error();
-    let snapshot = manifest.snapshot;
-    if (object(snapshot) && snapshot.kind === 'human_input_processing')
-      snapshot = snapshot.originalConfiguration;
+    const snapshot = manifest.snapshot;
     if (
       !object(snapshot) ||
       snapshot.version !== 1 ||
@@ -32,13 +30,12 @@ export function sessionModelPreference(run: RunRecord, executionModelId: string)
     if (
       !isSupportedModelProvider(model.provider) ||
       typeof model.baseURL !== 'string' ||
-      typeof model.model !== 'string'
+      typeof model.model !== 'string' ||
+      snapshot.modelBindingDigest !== modelBindingDigest(model as ModelConfiguration)
     )
       throw Error();
     return {
       modelId: executionModelId,
-      bindingDigest:
-        typeof snapshot.modelBindingDigest === 'string' ? snapshot.modelBindingDigest : undefined,
       provider: model.provider,
       protocol: modelProtocol(model.provider, model.protocol),
       baseURL: model.baseURL,
@@ -63,27 +60,4 @@ export function assertSessionModelPreference(
     modelProtocol(current.provider, current.protocol) !== preference.protocol
   )
     throw new AgentError('session_model_preference_changed');
-}
-
-/** Inspect the actual trusted Run registrations, not just workspace-owned extensions. */
-export function hasCompressionArchiveTools(
-  extensions: readonly {
-    id: string;
-    version: string;
-    tools?: readonly { id: string; version: string }[];
-  }[],
-  selected: readonly string[],
-  hidden: readonly string[],
-): boolean {
-  return ['files.view_images', 'files.reinspect_images'].every(
-    (id) =>
-      selected.includes(id) &&
-      !hidden.includes(id) &&
-      extensions.some(
-        (extension) =>
-          extension.id === 'builtin.files' &&
-          extension.version === '1' &&
-          extension.tools?.some((tool) => tool.id === id && tool.version === '1'),
-      ),
-  );
 }

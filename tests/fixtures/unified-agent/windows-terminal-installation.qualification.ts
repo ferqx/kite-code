@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import type {
   ProfileBackup,
@@ -278,16 +279,13 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
       join(profile.profilePath, 'config.jsonc'),
       Buffer.from(
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
+          },
         }),
       ),
     );
@@ -314,6 +312,8 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
       'windows-installed',
       '--task',
       'windows installed task',
+      '--model',
+      routeId('fixed', 'fixed'),
       '--workspace',
       workspace,
       '--trust-workspace',

@@ -80,14 +80,7 @@ async function performRecovery(
       !receipt ||
       typeof receipt !== 'object' ||
       Array.isArray(receipt) ||
-      [
-        'runId',
-        'businessCommandId',
-        'sourceCommandId',
-        'observation',
-        'humanInputCommandId',
-        'decisionCommandId',
-      ].some((field) => receipt[field] !== undefined && receipt[field] !== null) ||
+      (receipt.runId !== undefined && receipt.runId !== null) ||
       view.session.historyPurgedAt
     )
       throw new ClientError('attachment_recovery_unverified');

@@ -7,15 +7,7 @@ import { MaintenanceError } from './types';
 
 const digest = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
-/** DB3 caller bytes are UI assets. Content proofs never confer receipt or POST authority. */
-export function verifyDesktopCallerRows(
-  db: Database,
-  allowRunEffort = false,
-  allowExtension = false,
-  currentDesktop = false,
-): void {
-  let bytes = 0;
-  const records: unknown[] = [];
+export function verifyDesktopCallerRows(db: Database) {
   try {
     for (const row of db
       .query<{ command_id: string; state: string; state_hex: string }, []>(
@@ -25,14 +17,11 @@ export function verifyDesktopCallerRows(
       if (
         typeof row.command_id !== 'string' ||
         typeof row.state !== 'string' ||
-        Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex ||
-        (!currentDesktop && records.length >= 128)
+        Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex
       )
         throw Error();
-      bytes += Buffer.byteLength(row.state);
-      if (!currentDesktop && bytes > 16 * 1024 * 1024) throw Error();
       const record = JSON.parse(row.state);
-      verifyCallerIntentRecords([record], false, allowRunEffort, allowExtension, currentDesktop);
+      verifyCallerIntentRecords([record], 'desktop');
       const intent = record.intent as {
         request: Record<string, Json>;
         bodyDigest: string;
@@ -47,9 +36,7 @@ export function verifyDesktopCallerRows(
         intent.requestDigest !== digest(request)
       )
         throw Error();
-      if (!currentDesktop) records.push(record);
     }
-    if (!currentDesktop) verifyCallerIntentRecords(records, false, allowRunEffort, allowExtension);
   } catch {
     throw new MaintenanceError('backup_ui_invalid');
   }

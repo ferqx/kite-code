@@ -16,6 +16,7 @@ import type { Store } from '@kite-ai/agent/storage';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
@@ -118,7 +119,6 @@ for (const collision of ['published-summary', 'generated-instruction'] as const)
       userConfiguration.path,
       JSON.stringify({
         agent: {
-          model: 'local:fixed',
           tools: { mode: 'selected', include: ['files.read', 'files.write'] },
         },
         providers: {
@@ -214,7 +214,11 @@ for (const collision of ['published-summary', 'generated-instruction'] as const)
       };
       const work = async (commandId: string, content: string, nextPhase: string) => {
         phase = nextPhase;
-        const request = { kind: 'run.start' as const, content };
+        const request = {
+          kind: 'run.start' as const,
+          modelId: routeId('local', 'fixed'),
+          content,
+        };
         if (subjectId) {
           admittedCommands ??= await openSqliteStore({
             dataRoot: profile.dataRoot,
@@ -234,8 +238,7 @@ for (const collision of ['published-summary', 'generated-instruction'] as const)
         await client.startRun('s', {
           expectedStoreId: storeId,
           commandId,
-          kind: 'run.start',
-          content,
+          ...request,
         });
         const runId = await complete(commandId);
         const command = await client.getCommand(commandId);

@@ -936,112 +936,30 @@ for (const cancelStart of [false, true])
     }
   }, 20000);
 
-test('one turn pages modern delivery plus more than fifty exact legacy snapshots', async () => {
+test('output queries explicitly reject old cursors and locators', async () => {
   const f = await fixture('printf original > "$KITE_OUTPUT_DIR/report.txt"');
   try {
     await f.run();
     const page = await f.wait((p) => p.collections[0]?.state === 'ready');
-    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
-    const modern = await f.runtime.resolveOutputFile({ ...f.base, target: page.items[0]! });
-    const db = new Database(join(f.profile.dataRoot, 'test/core.db'));
-    // Runtime metadata transactions may still be finishing in the storage worker.
-    db.run('PRAGMA busy_timeout = 5000');
-    const original = db
-      .query<Record<string, unknown>, [string]>(
-        "SELECT * FROM execution WHERE run_id=? AND kind='tool' LIMIT 1",
-      )
-      .get(modern.sourceRunId)!;
-    const columns = Object.keys(original);
-    for (let i = 0; i < 60; i++) {
-      const id = `legacy-${String(i).padStart(3, '0')}`;
-      const reference = {
-        ...modern.reference,
-        id: `legacy-ref-${id}`,
-        scope: { kind: 'execution', id },
-      };
-      // Production Files results use compact refs; older fixtures used full storage refs.
-      let snapshot =
-        i % 2 === 0
-          ? {
-              id: reference.id,
-              scope: reference.scope,
-              mediaType: reference.mediaType,
-              size: reference.size,
-            }
-          : reference;
-      // Matching result/registration is insufficient: authority and stored bytes must match.
-      if (i === 55) snapshot = { ...snapshot, size: '999999' };
-      if (i === 56) snapshot = { ...reference, storeId: 'foreign-store' };
-      if (i === 57) snapshot = { ...reference, subjectId: 'foreign-subject' };
-      if (i === 58)
-        snapshot = { ...snapshot, scope: { kind: 'execution', id: 'another-execution' } };
-      if (i === 59) snapshot = { ...snapshot, mediaType: 'application/pdf' };
-      const result = {
-        outcome: 'succeeded',
-        content: 'saved',
-        artifactRefs: [snapshot],
-        details: { fileOutput: { snapshot } },
-      };
-      const execution = {
-        ...original,
-        id,
-        step_id: id,
-        call_id: id,
-        adapter_id: 'files.write',
-        result_json: JSON.stringify(result),
-      };
-      db.query(
-        `INSERT INTO execution(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`,
-      ).run(
-        ...columns.map((c) => execution[c as keyof typeof execution] as string | number | null),
+    for (const beforeKey of ['legacy/', 'legacy-run/run/legacy-000']) {
+      const error = await f.store.queryOutputFiles({ ...f.base, beforeKey }).then(
+        () => null,
+        (error) => error,
       );
-      db.query(
-        "INSERT INTO blob_ref(id,blob_hash,session_id,owner_kind,owner_id,subject_id,origin_store_id,media_type) VALUES(?,?,?,'execution',?,?,?,?)",
-      ).run(
-        reference.id,
-        reference.hash,
-        's',
-        id,
-        'owner',
-        f.base.expectedStoreId,
-        reference.mediaType,
-      );
-      db.query(
-        "INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) VALUES('builtin.files','session','s',?,1,'builtin.files.output',1,?,?)",
-      ).run(
-        `output-operation/${id}`,
-        f.base.expectedStoreId,
-        JSON.stringify({
-          state: 'saved',
-          executionId: id,
-          name: `${id}.txt`,
-          path: `outputs/${id}.txt`,
-          snapshot,
-        }),
-      );
+      expect(error?.code).toBe('output_cursor_invalid');
     }
-    db.close();
-    let cursor: string | undefined;
-    const ids = new Set<string>();
-    let pages = 0;
-    do {
-      const current = await f.runtime.queryOutputFiles({
-        ...f.base,
-        runId: modern.sourceRunId,
-        limit: 7,
-        ...(cursor ? { beforeKey: cursor } : {}),
-      });
-      expect(current.items.length).toBeLessThanOrEqual(7);
-      for (const item of current.items) {
-        expect(ids.has(item.fileId)).toBe(false);
-        ids.add(item.fileId);
-        await f.runtime.resolveOutputFile({ ...f.base, target: item });
-      }
-      cursor = current.nextCursor;
-      pages++;
-      expect(pages).toBeLessThan(20);
-    } while (cursor);
-    expect(ids.size).toBe(56);
+    for (const locator of [
+      { kind: 'legacy-operation', executionId: 'legacy-000' },
+      { kind: 'legacy-inherited', key: 'output-inherited/' + 'a'.repeat(64) },
+    ]) {
+      const error = await f.store
+        .resolveOutputFile({ ...f.base, target: { ...page.items[0]!, locator } as never })
+        .then(
+          () => null,
+          (error) => error,
+        );
+      expect(error?.code).toBe('output_target_invalid');
+    }
   } finally {
     await f.close();
   }
@@ -1432,8 +1350,8 @@ test('serial same-path deliveries project the latest complete successor without 
   }
 }, 30000);
 
-test('serial identical Files and Shell deliveries fold only after the turn ends, in either direction', async () => {
-  for (const filesIndex of [0, 1]) {
+test('serial Shell deliveries fold only after the turn ends', async () => {
+  {
     const f = await fixture([
       'printf identical > "$KITE_OUTPUT_DIR/report.txt"',
       'printf identical > "$KITE_OUTPUT_DIR/report.txt"',
@@ -1461,27 +1379,6 @@ test('serial identical Files and Shell deliveries fold only after the turn ends,
             .get(id)!.completed_cursor;
         records.sort((a, b) => completed(a.sourceExecutionId) - completed(b.sourceExecutionId));
         const [old, latest] = records;
-        const files = records[filesIndex]!;
-        // Exercise the Files projection shape with real durable delivery/artifact records.
-        // Tool execution and saved output-operation replace only the Shell provenance fixture.
-        db.query(
-          "UPDATE execution SET kind='tool',adapter_id='files.write',run_id=? WHERE id=?",
-        ).run(files.sourceRunId, files.sourceExecutionId);
-        db.query(
-          "UPDATE extension_record SET json=json_set(json,'$.collectionId',NULL) WHERE key=?",
-        ).run(files.key);
-        db.query(
-          'INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) SELECT extension_id,scope_kind,scope_id,?,revision,content_type,content_version,origin_store_id,? FROM extension_record WHERE key=?',
-        ).run(
-          `output-operation/${files.sourceExecutionId}`,
-          JSON.stringify({
-            executionId: files.sourceExecutionId,
-            state: 'saved',
-            name: 'report.txt',
-            snapshot: { id: files.reference.id },
-          }),
-          files.key,
-        );
         const ids = async () => {
           // These historical counterexamples inject SQL without the production writer.
           // Remove only its derived qualification; the unchanged public read must safely
@@ -1510,14 +1407,6 @@ test('serial identical Files and Shell deliveries fold only after the turn ends,
         db.query("UPDATE run SET status='running',is_active=1 WHERE id=?").run(old.sourceRunId);
         expect((await ids()).length).toBe(2);
         db.query("UPDATE run SET status='completed',is_active=0 WHERE id=?").run(old.sourceRunId);
-        // Same name is insufficient across entrypoints when bytes differ.
-        db.query(
-          "UPDATE extension_record SET json=json_set(json,'$.reference.hash',?) WHERE key=?",
-        ).run('f'.repeat(64), latest.key);
-        expect((await ids()).length).toBe(2);
-        db.query(
-          "UPDATE extension_record SET json=json_set(json,'$.reference.hash',?) WHERE key=?",
-        ).run(latest.reference.hash, latest.key);
         // Unknown/concurrent order cannot be guessed from publication timestamps.
         const oldCompleted = completed(old.sourceExecutionId);
         db.query('UPDATE execution SET completed_cursor=? WHERE id=?').run(
@@ -1536,10 +1425,7 @@ test('serial identical Files and Shell deliveries fold only after the turn ends,
         db.query(
           "UPDATE extension_record SET json=json_set(json,'$.relativePath','report.txt') WHERE key=?",
         ).run(latest.key);
-        // A mismatched saved Files origin is not evidence of a serial successor.
-        db.query("UPDATE extension_record SET origin_store_id='other' WHERE key=?").run(
-          `output-operation/${files.sourceExecutionId}`,
-        );
+        db.query("UPDATE extension_record SET origin_store_id='other' WHERE key=?").run(latest.key);
         expect((await ids()).length).toBe(2);
       } finally {
         db.close();
@@ -1628,7 +1514,7 @@ test('settled output list is persisted before any read and cold readonly pages n
   }
 }, 20000);
 
-test('legacy and older-writer facts never use a stale index; writable startup repairs metadata once', async () => {
+test('missing and stale indexes rebuild once, while unsupported index formats remain untouched', async () => {
   const f = await fixture([
     'printf first > "$KITE_OUTPUT_DIR/report.txt"',
     'printf final > "$KITE_OUTPUT_DIR/report.txt"',
@@ -1656,7 +1542,7 @@ test('legacy and older-writer facts never use a stale index; writable startup re
     const writer = new SqliteOperations(db, false);
     const initial = outputIndexRows(db);
     expect(initial).toHaveLength(2);
-    // A previous binary emits the original source event but has no new index hook.
+    // Simulate an unindexed source commit and verify the watermark before rebuilding.
     const latest = db
       .query<{ key: string }, []>(
         "SELECT c.key FROM extension_record c JOIN execution e ON e.id=json_extract(c.json,'$.source.producerExecutionId') WHERE c.content_type='builtin.files.collection' ORDER BY e.completed_cursor DESC LIMIT 1",
@@ -1701,21 +1587,36 @@ test('legacy and older-writer facts never use a stale index; writable startup re
     reopened.releaseStatements();
     const again = new SqliteOperations(db, false);
     expect(outputIndexRows(db)).toEqual(repaired);
-    // Unsupported private index encoding is derived, not permission to rewrite source data.
+    const children = "key LIKE 'output-index/delivery/%'";
+    for (const [field, unsupported, current] of [
+      ['content_version', 99, 1],
+      ['content_type', 'unknown', 'builtin.files.output-index'],
+    ] as const) {
+      db.run(`UPDATE extension_record SET ${field}=? WHERE ${children}`, [unsupported]);
+      const readOnly = new SqliteOperations(db, true);
+      expect(() => readOnly.call('queryOutputFiles', [f.base])).toThrow('output_index_unsupported');
+      readOnly.releaseStatements();
+      const startup = await openSqliteStore(f.profile).catch((error: unknown) => error);
+      expect(startup).toMatchObject({ code: 'store_incompatible' });
+      expect(() =>
+        again.tx(() => again.event('s', `builtin.files/${latest.key}`, 'extension.record_updated')),
+      ).toThrow('output_index_unsupported');
+      expect(outputIndexRows(db)).toEqual(repaired);
+      expect(
+        db.query(`SELECT DISTINCT ${field} FROM extension_record WHERE ${children}`).all(),
+      ).toEqual([{ [field]: unsupported }]);
+      db.run(`UPDATE extension_record SET ${field}=? WHERE ${children}`, [current]);
+    }
     db.run("UPDATE extension_record SET content_version=99 WHERE key='output-index/state'");
     const incompatible = countProjectionReads(again);
-    expect((again.call('queryOutputFiles', [f.base]) as { items: unknown[] }).items).toHaveLength(
-      2,
-    );
-    expect(incompatible()).toBe(1);
-    again.outputFileIndex.initialize();
-    expect((again.call('queryOutputFiles', [f.base]) as { items: unknown[] }).items).toHaveLength(
-      2,
-    );
-    expect(incompatible()).toBe(2); // Only the writer's repair evaluates the selector again.
+    const beforeUnsupported = outputIndexRows(db);
+    expect(() => again.call('queryOutputFiles', [f.base])).toThrow('output_index_unsupported');
+    expect(() => again.outputFileIndex.initialize()).toThrow('output_index_unsupported');
+    expect(incompatible()).toBe(0);
+    expect(outputIndexRows(db)).toEqual(beforeUnsupported);
     expect(
       db.query("SELECT content_version FROM extension_record WHERE key='output-index/state'").get(),
-    ).toEqual({ content_version: 1 });
+    ).toEqual({ content_version: 99 });
     again.releaseStatements();
     expect(f.starts).toBe(2);
     expect(f.model.requests).toHaveLength(3);
@@ -1862,7 +1763,7 @@ test('historical output bootstrap rechecks a peer source commit inside its write
   }
 }, 20000);
 
-test('a current writer cannot certify a different Run index left stale by an older writer', async () => {
+test('a current writer cannot certify a stale index for a different Run', async () => {
   const f = await fixture([
     'printf first > "$KITE_OUTPUT_DIR/report.txt"',
     'printf final > "$KITE_OUTPUT_DIR/report.txt"',

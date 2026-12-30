@@ -169,9 +169,7 @@ type Grant = {
   creating?: boolean;
   creation?: Promise<void>;
   initializing?: { page: Page; epoch: number };
-  receipt?:
-    | { interactionId: string; decisionRevision: string }
-    | { executionId: string; authorizationDigest: string; allSites?: true };
+  receipt?: { executionId: string; authorizationDigest: string; allSites?: true };
   timer?: ReturnType<typeof setTimeout>;
 };
 const uuid = (value: unknown): value is string =>
@@ -550,28 +548,16 @@ export class NativeBrowserPageHost {
       this.endGrant(grant, 'cancelled');
       return this.grantResult(grant);
     }
-    const legacy =
-      id(input.interactionId) &&
-      id(input.decisionRevision) &&
-      input.executionId === undefined &&
-      input.authorizationDigest === undefined;
     const dispatched =
-      input.interactionId === undefined &&
-      input.decisionRevision === undefined &&
       input.executionId === grant.executionId &&
       typeof input.authorizationDigest === 'string' &&
       /^[a-f0-9]{64}$/.test(input.authorizationDigest);
-    if (!legacy && !dispatched) throw hostError('page_request_invalid');
-    const receipt = legacy
-      ? {
-          interactionId: input.interactionId as string,
-          decisionRevision: input.decisionRevision as string,
-        }
-      : {
-          executionId: input.executionId as string,
-          authorizationDigest: input.authorizationDigest as string,
-          ...(input.allSites === true ? { allSites: true as const } : {}),
-        };
+    if (!dispatched) throw hostError('page_request_invalid');
+    const receipt = {
+      executionId: input.executionId as string,
+      authorizationDigest: input.authorizationDigest as string,
+      ...(input.allSites === true ? { allSites: true as const } : {}),
+    };
     if (grant.receipt && JSON.stringify(grant.receipt) !== JSON.stringify(receipt))
       throw hostError('browser_page_grant_receipt_conflict');
     this.assertExistingGrant(grant);
@@ -1161,14 +1147,7 @@ export class NativeBrowserPageHost {
         'newPage',
       ],
       inspectGrant: ['requestId'],
-      commitGrant: [
-        'requestId',
-        'interactionId',
-        'decisionRevision',
-        'executionId',
-        'authorizationDigest',
-        'allSites',
-      ],
+      commitGrant: ['requestId', 'executionId', 'authorizationDigest', 'allSites'],
       cancelGrant: ['requestId'],
       acquire: ['storeId', 'sessionId', 'executionId', 'browserId', 'grantId', 'grantExecutionId'],
       cdp: ['leaseId', 'method', 'params', 'sessionId', 'expectedNavigation'],

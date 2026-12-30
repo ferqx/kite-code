@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { originalTitleSource } from '../../business/session-title/source';
+import { isTitleSource } from '../../business/session-title/source';
 import {
   automaticTitleIdentity,
   automaticTitleRecord,
@@ -206,17 +206,10 @@ export function readTitleJob(
     titleHash(operationRequest) !== operation.request_digest
   )
     throw new AgentError('session_title_job_invalid');
-  const lookup = originalTitleSource(db.command(business));
-  let step = lookup.next();
-  while (!step.done) {
-    const row = db.row('SELECT * FROM command WHERE id=?', step.value);
-    if (row && titleHash(JSON.parse(String(row.request_json)) as Json) !== row.request_digest)
-      throw new AgentError('session_title_source_invalid');
-    step = lookup.next(row ? db.command(row) : null);
-  }
   if (
     titleHash(JSON.parse(String(business.request_json)) as Json) !== business.request_digest ||
-    step.value?.id !== claim.source.id
+    !isTitleSource(db.command(business)) ||
+    business.id !== claim.source.id
   )
     throw new AgentError('session_title_source_invalid');
   return { ...claim, job, operation, parent, action, business };

@@ -901,9 +901,16 @@ async function verifyInterruptedReceipt(page: Page) {
 
 async function verifyReloadedTerminal(page: Page, status: 'failed' | 'aborted') {
   const turn = page.locator(`.agent-turn[data-turn-status="${status}"]`);
-  const elapsed = turn.locator('.agent-turn-summary-static');
-  await elapsed.waitFor();
-  assert.match(await elapsed.innerText(), /^用时 \d/);
+  await turn.waitFor({ state: 'attached' });
+  if (status === 'aborted') {
+    const elapsed = turn.locator('.agent-turn-summary-static');
+    await elapsed.waitFor();
+    assert.match(await elapsed.innerText(), /^用时 \d/);
+  } else {
+    // The authentication failure produced no output, so it owns no duration.
+    assert.equal(await turn.locator('.agent-turn-summary').count(), 0);
+    assert.equal(await turn.locator('.message.assistant').count(), 0);
+  }
   assert.equal(await turn.locator('.turn-failure').count(), 0);
 }
 
@@ -1312,7 +1319,7 @@ async function verifyAnomalies() {
       .locator('.message.user')
       .getByText('ANOMALY_TEMP_FAILURE', { exact: true })
       .waitFor();
-    await page.locator('.agent-turn[data-turn-status="failed"]').waitFor();
+    await verifyReloadedTerminal(page, 'failed');
     assert.equal(await page.locator('.turn-failure[aria-label="模型服务认证失败"]').count(), 0);
   }
   const final = await readFacts();
@@ -1348,7 +1355,7 @@ async function verifyAnomalies() {
     const afterQuit = await readFacts();
     assert.equal(afterQuit.provider.counts.ANOMALY_QUIT, 1);
     assert.deepEqual(original(afterQuit, 'ANOMALY_QUIT').run, cancelled);
-    await page.locator('.agent-turn[data-turn-status="aborted"]').waitFor();
+    await page.locator('.agent-turn[data-turn-status="aborted"]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('.turn-failure[aria-label="Kite 服务已退出"]').count(), 0);
     await capture(page, '15-deliberate-quit-remains-cancelled');
   }

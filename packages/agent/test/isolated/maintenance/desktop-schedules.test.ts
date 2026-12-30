@@ -40,10 +40,11 @@ function manifest() {
     capturedAt,
     present: true,
     proof: { sha256: hash, byteLength: '1' },
-    format: { applicationId: 1263888689, userVersion: 10 },
+    format: { applicationId: 1263888689, userVersion: 15 },
   };
   return {
-    version: 19,
+    version: 21,
+    workingFiles: null,
     kind: 'profile_backup',
     createdAt: capturedAt,
     source: {
@@ -67,9 +68,9 @@ function manifest() {
     excluded: [...excluded],
   };
 }
-test('closed manifest19 requires real DB10; earlier manifests cannot relabel schedule metadata', () => {
+test('manifest 21 requires DB15 when a Desktop asset is present', () => {
   const value = manifest();
-  expect(parseManifest(value).version).toBe(19);
+  expect(parseManifest(value).version).toBe(21);
   for (const version of [2, 7, 14, 15, 16, 17, 18])
     expect(() => parseManifest({ ...value, version })).toThrow('backup_invalid_manifest');
   for (const userVersion of [7, 8, 9, 11]) {
@@ -86,7 +87,7 @@ test('closed manifest19 requires real DB10; earlier manifests cannot relabel sch
     proof: null,
     format: null,
   };
-  expect(() => parseManifest(absent)).toThrow('backup_invalid_manifest');
+  expect(parseManifest(absent).assets.desktopUi.present).toBe(false);
   const extra = structuredClone(value);
   extra.assets.unlisted = {};
   expect(() => parseManifest(extra)).toThrow('backup_invalid_manifest');
@@ -100,6 +101,7 @@ function scheduleTask(storeId = 'original-store') {
     workspaceId: 'workspace',
     modelId: 'provider/model',
     storeId,
+    permissionMode: 'auto',
     schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
     enabled: true,
     nextRunAt: 86400000,
@@ -144,15 +146,27 @@ function scheduleRows(work: (db: Database) => void) {
   }
 }
 
-test('DB10 maintenance preserves unknown and unverified terminal metadata without inventing settlement', () => {
+test('maintenance preserves unknown status and requires confirmed terminal settlement', () => {
   scheduleRows((db) => {
     const original = db.query('SELECT * FROM scheduled_task_runs').all();
     expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
     expect(db.query('SELECT * FROM scheduled_task_runs').all()).toEqual(original);
+    db.query('UPDATE scheduled_task_runs SET state=?').run(
+      JSON.stringify({ ...scheduleRun(), task: { ...scheduleTask(), workspaceId: null } }),
+    );
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    db.query('UPDATE scheduled_task_runs SET state=?').run(
+      JSON.stringify({
+        ...scheduleRun(),
+        task: { ...scheduleTask(), workspaceId: null },
+        workspaceId: 'projectless-shared',
+      }),
+    );
+    expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
     for (const status of ['completed', 'failed', 'cancelled']) {
       const run = { ...scheduleRun(), status };
       db.query('UPDATE scheduled_task_runs SET state=?').run(JSON.stringify(run));
-      expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
+      expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
       expect(db.query('SELECT state FROM scheduled_task_runs').get()).toEqual({
         state: JSON.stringify(run),
       });
@@ -164,7 +178,7 @@ test('DB10 maintenance preserves unknown and unverified terminal metadata withou
   });
 });
 
-test('DB10 maintenance independently checks the named local branch on tasks and snapshots', () => {
+test('Desktop maintenance independently checks the named local branch on tasks and snapshots', () => {
   scheduleRows((db) => {
     const task = { ...scheduleTask(), independentWorktree: true, worktreeBranch: 'release/修复' };
     const run = { ...scheduleRun(), task: { ...task, worktreeBranch: 'old/topic' } };
@@ -198,7 +212,7 @@ test('DB10 maintenance independently checks the named local branch on tasks and 
   });
 });
 
-test('DB10 maintenance rejects coercible enum arrays, unknown fields and invalid settlement markers', () => {
+test('Desktop maintenance rejects coercible enum arrays, unknown fields and invalid settlement markers', () => {
   for (const frequency of [['daily'], ['weekly'], 'future'])
     scheduleRows((db) => {
       const task = {
@@ -226,7 +240,7 @@ test('DB10 maintenance rejects coercible enum arrays, unknown fields and invalid
     });
 });
 
-test('DB10 maintenance checks SQL bindings, complete UTF8 and one active run per original Store', () => {
+test('Desktop maintenance checks SQL bindings, complete UTF8 and one active run per original Store', () => {
   for (const sql of [
     "UPDATE scheduled_tasks SET id='different'",
     "UPDATE scheduled_task_runs SET task_id='different'",

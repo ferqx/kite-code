@@ -19,7 +19,6 @@ import {
   opportunisticSave,
 } from '../note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from '../output-files-bridge';
-import { visualPlainText } from '../visualize/legacy';
 import {
   firstConversationPublished,
   idleDraftQueue,
@@ -612,6 +611,16 @@ export function useSessionSelection(
     const nonce = ++viewIntent.current,
       current = generation.current,
       epoch = readLifecycle.current.epoch;
+    const baseline = preview?.completeBaseline;
+    const resumeBaseline =
+      !version &&
+      baseline &&
+      target &&
+      BigInt(target.nextSeq) <= BigInt(baseline.upperSeq) &&
+      baseline.epoch === (state?.historyEpoch ?? 0) &&
+      !target.activity?.run?.isActive &&
+      !target.activity?.queued &&
+      !target.activity?.pendingInteractions;
     const resumeTracked =
       preview?.trackedHistory &&
       version &&
@@ -639,7 +648,10 @@ export function useSessionSelection(
               models: undefined,
               preparation: false,
               pendingSessionId: sessionId,
-              preview: resumeTracked ? { ...preview, checkedActivation: nonce } : preview,
+              preview:
+                resumeTracked || resumeBaseline
+                  ? { ...preview, checkedActivation: nonce }
+                  : preview,
             }
           : { ...previous, pendingSessionId: sessionId, preview: undefined },
       );
@@ -871,7 +883,7 @@ export function useSessionSelection(
             'content' in saved &&
             'storeId' in saved &&
             saved.storeId === targetSelection.storeId
-              ? visualPlainText(saved.content, 'draft')
+              ? saved.content
               : ''),
           models: targetModels,
         };
@@ -899,7 +911,7 @@ export function useSessionSelection(
           const key = imageScope(saved.storeId, sessionId);
           // Preserve the persisted signature and revision for normal conflict
           // checks. Only the editable copy drops retired preview metadata.
-          const content = visualPlainText(saved.content, 'draft');
+          const content = saved.content;
           const known = noteDraftStates.current.get(key);
           // A reselect must not turn a conflicting revision into write authority.
           // Keep the local copy and its original CAS until an explicit save verifies it.

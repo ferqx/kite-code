@@ -141,7 +141,6 @@ test('unknown, unassociated and cross-scope messages never acquire an inferred p
     { sessionId: 'different-session' },
     { runId: 'different-run' },
     { runOriginStoreId: 'different-run-store' },
-    { identityConfidence: 'legacy_local' },
   ]) {
     const { result } = view(records(message));
     const ids = result.rows.map((row) => row.id);

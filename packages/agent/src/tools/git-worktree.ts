@@ -76,7 +76,6 @@ export interface GitWorktreeHost {
   ): Promise<Json>;
   previousWorktreePath?(context: ToolContext, sourceCwd: string): Promise<string | undefined>;
   verifyCreateAutoEnter?(context: ToolContext): Promise<boolean>;
-  legacyWorktreeModel?(context: ToolContext): Promise<boolean>;
   prepareCreatedExecutionRoot?(
     result: ToolResult,
     context: ToolContext,
@@ -1180,16 +1179,6 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
     const ref = `gw_${modelIdentifier(operation.ownerExecutionId)}`;
     const originalDetails = (result.details ?? {}) as Record<string, Json>;
     const details = { ...originalDetails, operation_ref: ref };
-    // list/remove cannot originate from the public model catalogue. For create
-    // consult the exact frozen Model request, not the current installed schema.
-    let legacy = jsonObject(input) && (input.action === 'list' || input.action === 'remove');
-    if (!legacy && options.worktreeHost?.legacyWorktreeModel) {
-      try {
-        legacy = await options.worktreeHost.legacyWorktreeModel(context);
-      } catch {
-        // Missing historical evidence cannot make an internal handle public.
-      }
-    }
     // The public catalogue has no observe action. Keep exact operation identity
     // for internal recovery and Desktop details without inviting model retries.
     const {
@@ -1203,7 +1192,7 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
     const content = result.content.startsWith(originalContent)
       ? canonicalJson(visible) + result.content.slice(originalContent.length)
       : result.content;
-    return { ...result, details, content: legacy ? `${content}\noperation_ref: ${ref}` : content };
+    return { ...result, details, content };
   }
   return {
     id: 'git.worktree',

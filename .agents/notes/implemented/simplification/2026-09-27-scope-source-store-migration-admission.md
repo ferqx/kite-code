@@ -2,6 +2,8 @@
 
 Status: implemented
 
+旧格式读取或转换的适用范围已由[仅当前格式决定](2026-12-29-current-format-only.md)取代。下文保留原取舍及单一写入权的理由。
+
 此处旧写入者观测是迁移准入的安全 owner，不是 Runtime 的旧格式读取或旧 writer。架构门禁对该 owner 的窄边界见[受控兼容 owner 的架构门禁](../process/2026-09-28-scope-pre-release-architecture-gate-to-compatibility-owners.md)。
 
 ## Problem

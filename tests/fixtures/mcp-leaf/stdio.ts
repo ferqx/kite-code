@@ -3,7 +3,9 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 const [ledger, catalogue, gate] = process.argv.slice(2) as [string, string, string];
 let buffer = '';
 const send = (id: unknown, result: unknown) =>
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id, result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) } })}\n`,
+  );
 process.stdin.on('data', (chunk) => {
   buffer += chunk;
   while (buffer.includes('\n')) {
@@ -19,10 +21,10 @@ async function handle(request: {
   params?: Record<string, unknown>;
 }) {
   if (request.id === undefined) return;
-  if (request.method === 'initialize') {
+  if (request.method === 'server/discover') {
     appendFileSync(ledger, 'connect\n');
     send(request.id, {
-      protocolVersion: '2024-11-05',
+      supportedVersions: ['2026-07-28'],
       serverInfo: { name: 'local-fixture', version: '1' },
       capabilities: { tools: {}, resources: {}, prompts: {} },
     });

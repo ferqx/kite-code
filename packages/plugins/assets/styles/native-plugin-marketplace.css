@@ -349,7 +349,7 @@
     gap: 0.8125rem;
   }
   .plugin-page-editor .native-settings-heading-copy:has(.mcp-settings-service-icon),
-  .plugin-page-editor .native-settings-heading-copy:has(.mcp-settings-service-icon) > div {
+  .plugin-page-editor .native-settings-heading-copy > .mcp-settings-service-icon + div {
     display: contents;
   }
   .plugin-page-editor .native-settings-detail-actions {

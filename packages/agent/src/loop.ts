@@ -22,13 +22,9 @@ export function recordToolOutcome(
     details &&
     typeof details === 'object' &&
     !Array.isArray(details) &&
-    [
-      'context_refresh_required',
-      'capability_refresh_required',
-      'input_pending',
-      'work_not_selected',
-      'work_paused',
-    ].includes(String(details.code))
+    ['context_refresh_required', 'capability_refresh_required', 'input_pending'].includes(
+      String(details.code),
+    )
   )
     // A retired decision neither consumes nor resets genuine failure attempts.
     return;

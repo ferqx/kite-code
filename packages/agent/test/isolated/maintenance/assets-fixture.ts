@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,60 +30,6 @@ export async function nodeWindowsAccess(root: string, provided?: NodeWindowsAsse
 export const configBytes = Buffer.from(
   '// exact config with comments\n{"future":{"unchanged":true},"credentialRef":"credential:01234567-1234-1234-1234-012345678901"}\n',
 );
-/** Historical fixtures only downgrade after all owners close and additions are proven empty. */
-function retainLegacyDatabaseFixture(
-  profile: { dataRoot: string; profile: string },
-  target: 5 | 6,
-) {
-  const access = acquireProfileAccess(profile, 'exclusive');
-  try {
-    const db = new Database(
-      join(selectProfile(profile).profilePath, 'desktop-private/data.sqlite'),
-    );
-    try {
-      const version = db
-        .query<{ user_version: number }, []>('PRAGMA user_version')
-        .get()?.user_version;
-      if (
-        (version !== 6 && version !== 7) ||
-        (version === 7 &&
-          db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM mcp_intents').get()
-            ?.count !== 0)
-      )
-        throw Error('legacy_fixture_requires_empty_db7_additions');
-      if (
-        target === 5 &&
-        (db
-          .query<{ count: number }, []>('SELECT COUNT(*) AS count FROM configuration_intents')
-          .get()?.count !== 0 ||
-          db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM model_routes').get()
-            ?.count !== 0)
-      )
-        throw Error('legacy_fixture_requires_empty_db6_additions');
-      db.run('BEGIN IMMEDIATE');
-      // The current Desktop writer creates these indexes even on DB6/7. Historical DB5/6 did not have them.
-      db.run('DROP INDEX IF EXISTS caller_intents_pending');
-      db.run('DROP INDEX IF EXISTS caller_intents_invalid');
-      if (version === 7) db.run('DROP TABLE mcp_intents');
-      if (target === 5) {
-        db.run('DROP TABLE configuration_intents');
-        db.run('DROP TABLE model_routes');
-      }
-      db.run(`PRAGMA user_version=${target}`);
-      db.run('COMMIT');
-    } finally {
-      db.close(true);
-    }
-  } finally {
-    access.lock.release();
-  }
-}
-export function retainLegacyDb6Fixture(profile: { dataRoot: string; profile: string }) {
-  retainLegacyDatabaseFixture(profile, 6);
-}
-export function retainLegacyDb5Fixture(profile: { dataRoot: string; profile: string }) {
-  retainLegacyDatabaseFixture(profile, 5);
-}
 export async function nodeAssets(
   root: string,
   profile: { dataRoot: string; profile: string },
@@ -175,7 +120,6 @@ try {
     new Response(child.stderr).text(),
   ]);
   if (exit !== 0) throw Error(`owned_node_ui_failed: ${stderr}`);
-  retainLegacyDb5Fixture(profile);
   return JSON.parse(stdout) as {
     count: number;
     original: { storeId: string; content: string };

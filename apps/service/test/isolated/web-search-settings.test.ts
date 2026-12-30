@@ -17,7 +17,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { userSettings } from '../../src/configuration-document';
 import { createConfigurationManagement } from '../../src/configuration-management';
-import { createUserConfiguration, routeId } from '../../src/user-configuration';
+import { createUserConfiguration } from '../../src/user-configuration';
 import { webSearchCredentialScope } from '../../src/web-search-configuration';
 
 async function rejected(promise: Promise<unknown>, expected: string) {
@@ -293,7 +293,6 @@ test('derived status follows the enabled official provider, configuration rotati
           credentialRef: `credential:${randomUUID()}`,
         },
       },
-      agent: { model: 'research:deepseek-flash' },
     };
     writeFileSync(f.file, JSON.stringify(configuration));
     const first = await f.read();
@@ -409,7 +408,7 @@ for (const aliases of [
   ['primary', 'secondary'],
   ['secondary', 'primary'],
 ] as const)
-  test(`settings read derives the paid DeepSeek fallback from explicit defaults, independent of provider order (${aliases.join(', ')})`, async () => {
+  test(`settings read derives the paid DeepSeek fallback from the enabled routes, independent of provider order (${aliases.join(', ')})`, async () => {
     const f = await fixture();
     try {
       const provider = (name: string, credentialRef: string) => ({
@@ -422,12 +421,7 @@ for (const aliases of [
       const primary = provider('Primary connection', (await f.vault.put(syntheticKey())).id);
       const secondary = provider('Secondary connection', (await f.vault.put(syntheticKey())).id);
       async function readConfiguration(
-        options: {
-          root?: string;
-          primary?: JsonObject;
-          secondary?: JsonObject;
-          disabledModels?: string[];
-        } = {},
+        options: { primary?: JsonObject; secondary?: JsonObject; disabledModels?: string[] } = {},
       ) {
         const rows = {
           primary: { ...primary, ...options.primary },
@@ -441,7 +435,6 @@ for (const aliases of [
           f.file,
           JSON.stringify({
             providers: Object.fromEntries(aliases.map((alias) => [alias, rows[alias]])),
-            ...(options.root ? { agent: { model: options.root } } : {}),
           }),
         );
         const view = await f.read();
@@ -463,30 +456,11 @@ for (const aliases of [
       const ambiguous = await readConfiguration();
       expect(ambiguous.derivedDeepSeek).toEqual({ status: 'ambiguous' });
       expect(JSON.parse(readFileSync(f.file, 'utf8'))).not.toHaveProperty('agent.model');
-      const selection = await f
-        .manager()
-        .readModels({ scope: 'user', expectedStoreId: ambiguous.storeId });
-      expect(selection.defaultModelId).toBe(routeId('primary', 'deepseek-flash'));
-      const receipt = await f.manager().updateModels({
-        ...f.identity('accept-implicit-default'),
-        scope: 'user',
-        expectedReadSet: selection.readSet!,
-        operation: { kind: 'default', modelId: selection.defaultModelId! },
-      });
-      expect(receipt.state).toBe('applied');
-      expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('primary:deepseek-flash');
-      const explicitlySelected = await f.read();
-      expect(explicitlySelected.derivedDeepSeek).toEqual({
-        status: 'configured',
-        label: primary.name,
-      });
-      expect(explicitlySelected.readSet!.userEtag).not.toBe(ambiguous.readSet!.userEtag);
-
-      const chosen = await readConfiguration({ root: 'secondary:deepseek-flash' });
+      const chosen = await readConfiguration({ disabledModels: ['primary:deepseek-flash'] });
       expect(chosen.derivedDeepSeek).toEqual({ status: 'configured', label: secondary.name });
       const credentialRef = (await f.vault.put(syntheticKey())).id;
       const rotated = await readConfiguration({
-        root: 'secondary:deepseek-flash',
+        disabledModels: ['primary:deepseek-flash'],
         secondary: { credentialRef },
       });
       expect(rotated.derivedDeepSeek).toEqual(chosen.derivedDeepSeek);

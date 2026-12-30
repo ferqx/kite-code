@@ -418,7 +418,9 @@ test('sealed original Planning observations are peeled only at their exact sourc
   const quoted = { ...legacy, sourceIds: ['actual-user-message'] };
   const retained = [quoted, ...history];
   const prefix = assembleModelContext([project], []);
-  expect(modelHistory([project, source], [...prefix, legacy, ...retained])).toEqual(retained);
+  expect(() => modelHistory([project, source], [...prefix, legacy, ...retained])).toThrow(
+    'model_context_mismatch',
+  );
   expect(modelHistory([project, source], [...prefix, ...retained])).toEqual(retained);
   expect(
     modelHistory([project, source], assembleModelContext([project, source], retained)),

@@ -19,8 +19,6 @@ import { temporarySocketDirectory } from '../test-filesystem';
 const exec = promisify(execFile);
 const workspaceId = 'first-send-workspace';
 const modelId = 'macos-first-send';
-const legacyTitleModelId = 'macos-first-send-title';
-const selectedModelId = `local:${modelId}`;
 const generatedTitle = '首发验证';
 const repository = resolve(import.meta.dir, '../../..');
 
@@ -154,19 +152,10 @@ export async function qualifyInstalledFirstSend(app: string) {
           local: {
             type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
-            models: { [modelId]: {}, [legacyTitleModelId]: {} },
+            models: { [modelId]: {} },
           },
         },
-        agent: {
-          model: selectedModelId,
-          tools: { mode: 'none' },
-          modelRoles: {
-            fast: {
-              model: `local:${legacyTitleModelId}`,
-              purposes: { sessionTitle: { model: `local:${legacyTitleModelId}` } },
-            },
-          },
-        },
+        agent: { tools: { mode: 'none' } },
       }),
       { mode: 0o600 },
     );

@@ -139,13 +139,13 @@ export function executionBehaviorManifest(
   )
     return fail();
   const configuration = parse(run.config_json);
-  const legacy = () => ({
+  const runBehaviors = () => ({
     configuration,
     bindings:
       configuration.toolBehaviors === undefined ? [] : bindings(configuration.toolBehaviors),
   });
   const source = parse(current.decision_source_json);
-  if (source.kind !== 'model_decision') return legacy();
+  if (source.kind !== 'model_decision') return runBehaviors();
   if (current.kind !== 'tool' || typeof source.modelExecutionId !== 'string') return fail();
   const model = db.row('SELECT * FROM execution WHERE id=?', source.modelExecutionId);
   if (
@@ -159,12 +159,6 @@ export function executionBehaviorManifest(
   if (modelSource.sourceBody !== undefined) {
     if (!bodyReference(modelSource.sourceBody)) return fail();
     verifyModelBody(db, modelSource, model);
-  }
-  // A missing field identifies an old Model. An explicit empty array is authoritative.
-  if (modelSource.toolBehaviorBindings === undefined) {
-    if (source.executionRoot !== undefined || modelSource.executionRoot !== undefined)
-      return fail();
-    return legacy();
   }
   const selected = bindings(modelSource.toolBehaviorBindings);
   if (modelSource.kind !== 'model_request') return fail();

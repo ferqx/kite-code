@@ -10,11 +10,17 @@
 
 引用标签在预览切换和滚动时重新定位，不修改原消息 DOM。标签只定位原文，点击编号在目标旁打开编辑框，可清空评论、取消编辑或删除引用。消息不在当前渲染窗口时仅保留快照，不按相似文字跳转。
 
-[私有库](../electron/private-data.ts)仅在首次保存已接纳引用的展示范围时将本地数据库迁移到 15。索引按 Store、主体、会话、命令及正文的联合摘要存储范围，不另存原文或评论。旧版本无法打开较新私有库。原命令清理后仍可从准确正文恢复，身份或正文不匹配时保留普通消息。[展示组件](../src/reference-history.tsx)仅解析有可信提交边界的片段，禁用文档声明及指令；编辑重发保留已确认的引用块。[发送回归](../test/native-reference-send.fixture.ts)逐帧检查正文、评论、引用及附件同时移出输入框，在历史接管时保留缩略图。发送占位和持久消息在附件行显示一个注释计数标签，沿用输入框的图标、字号和高度。悬停预览不抢焦点，点击固定详情，按原顺序列出编号与选区。用户消息气泡直接显示正文和非空评论，多条引用沿用原编号。历史标签浮层只回看来源及摘录。复制只取解析后的正文。引用产生的 PDF 截图和按命令、摘要及文件名识别的上传副本不单独展示，其他附件仍按原索引读取。评论仅在展示时加入气泡，不写回编辑正文。对应 [SQLite 冷启动回归](../test/native-prompt-draft-store.fixture.ts)核对仅引用草稿和索引清理后的回看。
+[私有库](../electron/private-data.ts)采用 DB15 的 `reference_spans` 表记录已接纳引用的展示范围。索引按 Store、主体、会话、命令及正文的联合摘要存储范围，不另存原文或评论。私有库只接受当前格式。原命令清理后仍可从准确正文恢复，身份或正文不匹配时保留普通消息。[展示组件](../src/reference-history.tsx)仅解析有可信提交边界的片段，禁用文档声明及指令；编辑重发保留已确认的引用块。[发送回归](../test/native-reference-send.fixture.ts)逐帧检查正文、评论、引用及附件同时移出输入框，在历史接管时保留缩略图。发送占位和持久消息在附件行显示一个注释计数标签，沿用输入框的图标、字号和高度。悬停预览不抢焦点，点击固定详情，按原顺序列出编号与选区。用户消息气泡直接显示正文和非空评论，多条引用沿用原编号。历史标签浮层只回看来源及摘录。复制只取解析后的正文。引用产生的 PDF 截图和按命令、摘要及文件名识别的上传副本不单独展示，其他附件仍按原索引读取。评论仅在展示时加入气泡，不写回编辑正文。对应 [SQLite 冷启动回归](../test/native-prompt-draft-store.fixture.ts)核对仅引用草稿和索引清理后的回看。
 
 ## 实时正文与持久记录
 
 普通主会话的助手正文首次出现后，[Main](../electron/caller/request.ts)按当前窗口已观察的未完成消息核对连接、选择、历史代次、读取权限、Store、Session、Run 和唯一 Model Execution。读取前后都要核对。失去资格时丢弃迟到结果。已完成的同源消息停止后续预览读取，保存记录接管展示。
+
+在最近执行窗口内，[重试历史读取](../electron/model-retry-history.ts)只在同一轮已保存的部分正文需要核对恢复关系，或后续 Provider 重试缺少前序尝试编号时补读轨迹。消息分页、缓存恢复和流式更新会重新核对已加载的正文。没有正文的中间尝试仍可连接更早的回复。执行窗口达到 200 条时继续补读较早的重试历史。
+
+子会话按各轮原始 `child-start` 命令核对父载体、Store、会话、Run 和工作身份。继承该载体的模型执行参与重试与正文展示，嵌套审批模型排除在外。打开同一子会话的后续任务时，较早轮次仍沿各自的载体核对。[子会话回归](../test/native-background.test.ts)
+
+重试直接调用工具时，桌面端核对该次重试的原始前驱、连续的工具回执和同一工作的最终回复。三者齐全后，原来的中断片段移入可展开的过程区，保留原消息身份。缺页、结果未知或只有同轮后续消息时保留片段原位。
 
 [正文组件](../src/native-model-output-message.tsx)通过[逐帧读取](../src/native-reply-preview.ts)只接收自己的后缀。每个读者最多一个在途请求，收到正文后在下一次 `requestAnimationFrame` 发布，继续按偏移取下一批。分片在等待帧、排版或 IPC 期间合并。当前文本必须包含同源已读前缀。主会话短暂刷新视图，或切换时暂留只读旧页面，均暂停拉取并保留已显示的同源正文。选择、历史代次、消息或执行身份变化时不沿用旧预览。断线、取消或前缀不符时按持久记录恢复。临时增量不触发会话历史投影、工具回执读取或复制资格更新。持久消息、轮次和工具事实仍按原变更游标推进。跟随末尾及手动上滚沿用消息列的 ResizeObserver 和阅读锚点。
 
@@ -48,13 +54,13 @@
 
 「复制图片」用该侧的版本、当前参数、主题和选中数据点生成独立预览。[位图](../../../packages/ui/src/desktop/visualize/bitmap.ts)按内容扩展到完整侧栏或图表，通常以两倍分辨率输出。工具栏、临时输入和搜索内容不进入图片。复制成功短暂显示对勾，失败时可以从菜单再次复制。剪贴板由[窗口端口](input-and-startup.md#原消息复制与标题栏缩放)写入。
 
-切稿、调参、试打和图表点选只影响本地预览。[旧版文本兼容](../src/visualize/legacy.ts)在恢复草稿和编辑重发时只取正文。历史消息沿用原记录，只有旧版标记而没有正文时显示稿名和稿号。[浏览器回归](../test/visualize-browser.fixture.ts)覆盖原位刷新、切换期间逐帧检查、过期读取、权限失效、顶层对比、独立切稿、调参、导出、滚动条主题、分支还原与加载失败后的原消息。
+切稿、调参、试打和图表点选只影响本地预览。恢复草稿、历史回看和编辑重发均保留原始用户正文。[浏览器回归](../test/visualize-browser.fixture.ts)覆盖原位刷新、切换期间逐帧检查、过期读取、权限失效、顶层对比、独立切稿、调参、导出、滚动条主题、分支还原与加载失败后的原消息。
 
 2026-12-14 移除设计稿引用功能前，在 Windows x64 隔离的 Electron 开发窗口中，使用 ChatGPT 的 `gpt-6-luna` 先后生成输入框和侧边栏，再将输入框圆角从 22 调为 21 px，引用第 1 稿生成双行第 2 稿。切换会话、完整退出并重启后，三份预览分别回到原回复。再次引用侧边栏，模型按 265 px 宽度生成紧凑的第 2 稿。此次发送至新稿出现期间采样 1,784 个动画帧，首稿 iframe 和试打内容保持，待发送气泡与已保存消息均未露出内部引用字段。检查了编辑重发界面与顶层双栏对比。此证据针对开发窗口，不代表安装包验证。
 
 同日使用本机固定模型在独立的 Windows 开发窗口复测切换。修复前切回时，正文先出现，预览随后才填入，阅读位置从 882 px 回到顶部。修复后三次切回，首帧均恢复两份完整预览和原阅读位置。再让两个会话分别保留左右对比和双行输入框，交替切换 15 次。正文可见的 575 个动画帧里，预览数量、试打和搜索内容均与所属会话一致，对比分隔线保持在 60%。
 
-移除设计稿引用后，在 Windows 独立开发窗口中用本机固定模型复测。恢复含旧标记的草稿后，输入框保留「把输入框第 1 稿改成双行」。在预览中试打、修改圆角并切换会话，草稿正文未变。发送和编辑重发时，模型收到的用户消息均只有输入的正文，新稿沿用了已保存的 22 px 圆角。
+此前的 Windows 独立开发窗口以本机固定模型验证了当时的设计稿引用移除行为。恢复含旧标记的草稿后，输入框保留「把输入框第 1 稿改成双行」。在预览中试打、修改圆角并切换会话，草稿正文未变。发送和编辑重发时，模型收到的用户消息均只有输入的正文，新稿沿用了已保存的 22 px 圆角。
 
 同日在 Windows 独立开发窗口中，用本机固定模型创建输入框、侧边栏并从第二条回复建立分支。修复前，原会话有两份预览，分支只保留工具消息。修复后重开同一分支，两份预览均恢复。分支继续生成输入框第 2 稿，可和第 1 稿对比，重开仍有三份，原会话保持两份。侧边栏溢出时，浅色和深色预览都使用 8 px 透明轨道，出现滚动条后设计稿仍居中。另用浏览器模拟读取失败，保留原工具行，重新打开后预览恢复。
 
@@ -136,7 +142,7 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 [注释 owner](../src/browser-annotation-drafts.ts)按 Store／Session 保存冻结来源、元素与用户说明；[卡片](../src/browser-annotation-cards.tsx)在 Composer 的 context 插槽中显示数量、原帧缩略图、元素标签和说明，支持编辑／删除，编辑器仍仅显示原 prompt。每 Session 最多4条、窗口最多16条，每份 JPEG最多96 KiB；同帧像素首次准备后由原 NativeInputImages 的 begin／append／finish／publish 保管，编辑说明只更新版本，不重传或重哈希像素。普通图片排在前面，注释截图按卡片顺序随后，总数仍最多10张。删除、确认消费和窗口收束释放原 prepared image；没有伪造磁盘路径或 file attachment。私有草稿只存 metadata，不含 Base64、临时 prepared ID 或无限截图历史。500ms静默后串行 CAS 只保存小元数据；保存结果未知不盲重写。冷重开恢复文字卡片但标“快照未恢复”，不能发送，需删除后重新选取；同窗口换会话保留原像素。
 
-[共享纯合成函数](../src/browser-annotation-content.ts)冻结实际出站 content：完整 prompt、注释全文、来源、历史语义和图片序号／hash，像素沿原 images 进入同一消息。普通 files 只自动附引用，不能代替首请求的注释文字。Native 私有 drafts.content兼容旧 JSON string 与闭合 annotation envelope，不新增 Core 表或公开协议字段；旧换行／hash语义保留。Main 的 [CallerJournal](../electron/caller-journal.ts)从保存结构重算 proof并校验图片顺序、hash、mediaType／size，[PrivateData](../electron/private-data.ts)在原受理事务按相同投影消费。notes-only也可提交；失败保留，unknown按原commandId核实且不重复发送，受理只清准确注释版本，新 prompt／新卡片不被旧回执清掉。草稿文本与图片的信任边界见[输入区 owner](input-and-startup.md#markdown-与附件输入)。Tool、Extension和HTTP协议版本未变。
+[共享纯合成函数](../src/browser-annotation-content.ts)冻结实际出站 content：完整 prompt、注释全文、来源、历史语义和图片序号／hash，像素沿原 images 进入同一消息。普通 files 只自动附引用，不能代替首请求的注释文字。Native 私有草稿使用 JSON 字符串保存纯文本，带注释、引用或文件的草稿使用闭合对象，不新增 Core 表或公开协议字段；旧换行／hash语义保留。Main 的 [CallerJournal](../electron/caller-journal.ts)从保存结构重算 proof并校验图片顺序、hash、mediaType／size，[PrivateData](../electron/private-data.ts)在原受理事务按相同投影消费。notes-only也可提交；失败保留，unknown按原commandId核实且不重复发送，受理只清准确注释版本，新 prompt／新卡片不被旧回执清掉。草稿文本与图片的信任边界见[输入区 owner](input-and-startup.md#markdown-与附件输入)。Tool、Extension和HTTP协议版本未变。
 
 普通纯文本排队输入的 Desktop 私有提交回执可附带已提交清空版本。它仅来自同一命令的本地草稿消费事务；Renderer 只更新同一草稿对象、选中会话和 generation 下未再编辑的空输入，避免对已清空版本发起多余的保存。没有该证明、视图切换或存在更新的编辑时沿用原 CAS；真实保存失败仍保留草稿及提示。
 
@@ -287,6 +293,8 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 读取文件、写入方案和批量读取网页的工具行以原执行身份承接持久回执。文件预览沿原文件资格及对应方案版本打开，网页批次沿原回执展开每页结果。续派统一走 [Native 消息行](../src/native-tool-renderer.tsx)，在回执前从[子 Agent 目录](../src/native-agent-activity.ts)核实稳定目标名称。已确认新开子工作仍可从消息详情打开精确工作。 [Electron 过程回归](../test/file-ui-electron-runner.fixture.ts)用受控业务数据验证原行和控件跨回执保留以及详情和文件点击。
 
 数字 Shell 会话的 [Main 回执校验](../electron/tool-message-fact.ts)核对原 Tool、Job、Session、Store、请求和已保存正文。[会话投影](../src/native-transcript.ts)按原 Job 与启动 Tool 绑定同轮连续的读取页，按游标追加原输出并在同一命令行更新终态。缺少启动记录、跨轮或无法确认相接的页继续按原记录展示。未被轮询的终态可沿原 Job 复核，输出以已读取的内容为准。旧回执没有起始游标时只接入首个可用的后续页。元数据读取不重跑命令。[过程回归](../test/isolated/native-tool-messages-dom.test.tsx)覆盖首张回执、分段追加、非零退出、展开节点保留和重新打开。[后台目录回归](../../../packages/agent/test/isolated/tools/shell/reference-runtime.test.ts)验证同一原 Job 在会话交回和终态之间保留来源事实。
+
+[Main](../electron/tool-message-fact.ts)把经核实的命令、执行进度与回执分别投影给[卡片](../src/native-shell-receipt.ts)。普通输出中的 JSON 不能证明进程状态。静默成功与缺失回执分别显示，空白内容不占用代码区。
 
 命令立即返回时，已保存的回执可能仍为等待执行。[桌面消息](../src/native-transcript.ts)核对原 Store、会话、轮次、工具和 Job 归属。只读观察确认该 Job 正在运行时，原工具行改为执行中。明确未派发时保留等待状态。原始输出、已核实的终态和操作权限保持不变。[数字会话回归](../test/isolated/native-tool-messages-dom/collaboration.cases.tsx) · [混合负载](background.md#多会话压力回归)
 
@@ -533,11 +541,11 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 默认 `ask_user` v1 的历史回执沿原成功 Execution／准确结果读取；从唯一原 Model call 读取 q1–q3 的实际问题，历史页缺该调用时可读取同一原 Execution 中匹配 `toolCallId` 的已保存参数，回答保原人类选项标签与自由文本。`{cancelled:true}` 显示“已取消回答”，工具仍按实际 succeeded，Run 可继续；这不是停止任务。请求来源缺失或冲突时保留已核实的答案，未来版本只保原文。原审批的当前接入见下一节；原记录另由[交互历史](session-controls.md#原交互记录只读历史)读取，所有封存／恢复组合及完整 PC 核对尚未关闭。
 
-恢复为新 Store 后，原源会话和封存 Fork 的已回答记录继续交原 ToolRow 展示。Main 核已观察 Message 的唯一原 Execution、原 Session／Run、明确封存的 Store 及终态／准确结果；原问题来自同一原 Store／Session／Run 中唯一较早的 Model call，或与原回执准确绑定的 Execution 参数，不把当前准入 Store 当作原出处。封存记录不读来源 Run 的后来状态，也不提供原授权或回答入口；当前活动工具与回答资格仍由原独立入口控制。恢复后的封存 Model 用量同样只核原成功 Execution，不借来源 Run 的后来状态补历史。
+默认异步问答的工具行记录问题已发出。各题的回答按保存顺序显示为用户消息。[回答投影](../src/native-ask-reply-display.ts)核对原回答命令、执行身份和接收轮次。封存分支的消息没有本地轮次，沿已核实的原消息身份显示问题与回答。恢复为新 Store 后，Main 继续使用原会话、轮次和执行核对工具回执。封存记录只供阅读，不提供原授权或回答入口。恢复后的封存 Model 用量同样只核原成功 Execution，不借来源 Run 的后来状态补历史。
 
 [安装版问答回归](../test/isolated/native-restored-questionnaire-bundle.test.ts)提交一次选择题和含空格、换行及 Unicode 的自由文本回答，再分叉、退出、备份并恢复到新 Store。原会话和封存分支都显示原问题、选项标签与答案，只有原会话提供交互历史。驱动核对首读、冷启动、切换清理和最终回复的原始身份与时间。测试在服务退出后比对备份前后的完整工具执行记录。
 
-[请求审计](../test/native-restored-requests.fixture.ts)核对原回答只提交一次，模型请求共两次。恢复阅读允许已选会话的状态核对和当前 Store 的工作树历史查询，禁止重放业务写入。封存分支不读取来源 Run。另见[来源校验](../../../packages/agent/test/isolated/context/restored-origin.test.ts)、[消息投影](../../service/test/message-response.test.ts)和[历史验证范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后已保存问答回执)。这组场景未覆盖取消回答、完整审批恢复或跨平台发布。
+[请求审计](../test/native-restored-requests.fixture.ts)核对每题各提交一次。模型请求共四次，发起提问和收到发布回执各一次，收到两条回答各一次。恢复阅读允许已选会话的状态核对和当前 Store 的工作树历史查询，禁止重放业务写入。封存分支不读取来源 Run。另见[来源校验](../../../packages/agent/test/isolated/context/restored-origin.test.ts)、[消息投影](../../service/test/message-response.test.ts)和[历史验证范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后已保存问答回执)。这组场景未覆盖取消回答、完整审批恢复或跨平台发布。
 
 取舍见[轮次展示决定](../../../.agents/notes/implemented/architecture/2026-10-08-native-run-transcript-presentation.md)。[Main／有限 IPC](../test/native-tool-messages.test.ts)、[正式 caller](../test/native-caller.test.ts)和[原 Conversation DOM](../test/isolated/native-transcript-dom.test.tsx)核身份、所属读取、原展开／复制及问答；原[源码外 macOS 窗口](../test/isolated/native-bundle.test.ts)核首次和冷读的折叠、展开与准确最终复制，保原预算和退出断言。实际执行输入与结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原轮次阅读聚合与问答回执)，有限展示证据不代替完整恢复、其他平台或整片独立审查。
 
@@ -643,7 +651,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 [首次打开已有会话](../test/session-cache-performance-browser-runner.fixture.ts)时，已结束回复从预览换成完整正文的同一次布局中，阅读区按原跟随状态对齐底部或恢复手动阅读锚点。`--cold-widths` 在默认缩放的不同窗口宽度下，从正文首个可见帧开始核对操作栏的可见性和位置，覆盖深色窗口下的子 Agent 自动汇总，并在同一屏幕区域对比预览和全文的复制、分支、时间像素。完整回复经原作用域与正文摘要校验后立即可读，长 Markdown 在同一消息行补上格式。[会话展示准备](../src/native-history-preparation.ts)按 Store 与 Agent Session 分配独立 Web Worker。各 Agent 的历史行投影与长 Markdown 准备使用自己的队列，取消当前同步计算会退役所属线程。保留最多两个空闲线程以加速回访，展示树按原 ConversationCache 预算保留。读取消、Worker 失败和超时时保留已核实正文。图片字节由主窗口可信 frame 提交解码。 [正文渲染](../src/native-model-output-message.tsx) · [渲染读队列](../src/native-read-worker.ts) · [图片授权](../electron/image-display-host.ts)
 
-子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。Main 以已核验的子消息、运行与模型执行标识准入[实时正文预览](../electron/child-reply-preview.ts)，在回包时复核。前台子详情只按帧展示与已保存前缀一致的公开增量，复制仍取已核实的正文。子回复在流式更新、完成和重开时都使用同一 Markdown 组件。子标签树淘汰后，按连接和历史代次隔离的有界缓存可在重新读取期间展示同一 Store、派发、上下文、消息、Run 和执行已核实的正文前缀。当前持久前缀须与缓存文本一致。活动正文的缓存只供显示，不授予复制资格，也不保存临时预览增量。大体积子回复在核实读取时用所属 Agent 的 Worker 预解析，缓存活动前缀时一并保留与文本匹配的解析结果，仍受正文展示缓存的条数和字节限制。预解析失败时由组件解析。 [子详情读者](../src/native-environment.tsx) · [Main 读取范围](../electron/background.ts)
+子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。Main 以已核验的子消息、运行与模型执行标识准入[实时正文预览](../electron/child-reply-preview.ts)，在回包时复核。前台子详情只按帧展示与已保存前缀一致的公开增量，复制仍取已核实的正文。子回复在流式更新、完成和重开时都使用同一 Markdown 组件。子标签树淘汰后，按连接和历史代次隔离的有界缓存可在重新读取期间展示同一 Store、派发、上下文、消息、Run 和执行已核实的正文前缀。当前持久前缀须与缓存文本一致。重新挂载时允许原执行的已核实正文继续显示，同时按新读句柄核实后续内容。迟到的短前缀不能覆盖同一身份下已核实的长正文。活动正文的缓存只供显示，不授予复制资格，也不保存临时预览增量。大体积子回复在核实读取时用所属 Agent 的 Worker 预解析，缓存活动前缀时一并保留与文本匹配的解析结果，仍受正文展示缓存的条数和字节限制。预解析失败时由组件解析。 [子详情读者](../src/native-environment.tsx) · [Main 读取范围](../electron/background.ts)
 
 2026-12-11 的独立子进程版本使用 Windows Electron 44.3.0、配套 Service 和 SQLite 3.53.4。1100 × 782 CSS px、DPR 1.5 下并行运行「Fork轨迹优化」和「Shell并发槽检查」的两个主 Run 与两个子 Run。分别占住父 Renderer、父历史 SQL、Service 控制线程及唯一写入线程约 4.4 秒。前 6 组中，每个子 Run 写入 10–11 段正文并原位绘制。暂停写入时已读消息、工具展开与阅读锚点保持，释放后继续提交正文。8 组共采样 5,468 帧，观察到的空白、工具重复、拆组、展开回退及锚点偏移均为 0。工具一次点击 21–53 毫秒打开。实际退出子只读 SQLite Worker 后，两个子详情分别在 408、424 毫秒可操作。切断事件流后分别在 1,193、880 毫秒内观察到三个更新片段。父 Run Worker 退出后，父 Run 分别在 387、78 毫秒记下失败，两个子 Run 都完成。两份归档的子任务用户消息挂上受控 PNG 后，点开到原图出现为 1.29、2.78 秒。 [Worker 恢复与背压](../../service/README.md#配套桌面的会话执行与读取)
 

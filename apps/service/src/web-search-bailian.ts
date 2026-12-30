@@ -1,3 +1,4 @@
+import { mcpVersionNegotiation } from '@kite-ai/agent/mcp';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { CallToolResultSchema } from '@modelcontextprotocol/core';
 import {
@@ -20,8 +21,14 @@ export async function searchBailian(input: {
   signal: AbortSignal;
 }) {
   const { signal } = input;
-  const client = new Client({ name: 'kite-agent-mcp', version: '1' }, { capabilities: {} });
-  const steps = ['initialize', 'notifications/initialized', 'tools/call'];
+  const client = new Client(
+    { name: 'kite-agent-mcp', version: '1' },
+    {
+      capabilities: {},
+      versionNegotiation: mcpVersionNegotiation(10000),
+    },
+  );
+  const steps = ['server/discover', 'tools/call'];
   let step = 0;
   let remaining = maxResponseBytes;
   let failure: WebSearchProviderError | undefined;
@@ -65,18 +72,10 @@ export async function searchBailian(input: {
           failure = new WebSearchProviderError('search_network_error', 'unknown');
           throw failure;
         });
-      const notification = request.method === 'notifications/initialized';
-      if (
-        response.status !== 200 &&
-        !(notification && (response.status === 202 || response.status === 204))
-      ) {
+      if (response.status !== 200) {
         void response.body?.cancel().catch(() => {});
         failure = statusError(response.status);
         throw failure;
-      }
-      if (notification) {
-        void response.body?.cancel().catch(() => {});
-        return new Response(null, { status: 202 });
       }
       if (!response.body) return invalidResponse();
       const tooLarge = () => {

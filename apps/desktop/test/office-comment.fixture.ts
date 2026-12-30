@@ -6,17 +6,53 @@ import type { NativeRootWindow } from '../electron/native-root-window';
 import type { NativeOutputPreview } from '../electron/output-preview';
 
 export async function seedPin(zip: JSZip) {
-  for (const slide of zip.file(/^ppt\/slides\/slide\d+\.xml$/)) {
-    const xml = await slide.async('string');
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const packageRel = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const ns = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const authors = 'ppt/_rels/presentation.xml.rels';
+  const slides = zip.file(/^ppt\/slides\/slide\d+\.xml$/);
+  zip.file(
+    'ppt/commentAuthors.xml',
+    `<p:cmAuthorLst xmlns:p="${ns}"><p:cmAuthor id="0" name="Kite" initials="KT" lastIdx="${slides.length}" clrIdx="0"/></p:cmAuthorLst>`,
+  );
+  zip.file(
+    authors,
+    (await zip.file(authors)!.async('string')).replace(
+      '</Relationships>',
+      `<Relationship Id="rIdComments" Type="${rel}/commentAuthors" Target="commentAuthors.xml"/></Relationships>`,
+    ),
+  );
+  const overrides = [
+    '<Override PartName="/ppt/commentAuthors.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml"/>',
+  ];
+  for (const [index, slide] of slides.entries()) {
+    const filename = 'comment' + (index + 1) + '.xml';
+    const links = slide.name.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
+    const existing =
+      (await zip.file(links)?.async('string')) ??
+      `<Relationships xmlns="${packageRel}"></Relationships>`;
     zip.file(
-      slide.name,
-      xml.replace(
-        '</p:sld>',
-        '<p:extLst><p:ext uri="{BA81BE85-D729-40B4-A588-BF1E935E1C91}"><k:comments xmlns:k="urn:kite:slide-comments:1"><k:comment x="0.3" y="0.3">定位评论 &lt;A&gt; &amp; B</k:comment></k:comments></p:ext></p:extLst></p:sld>',
-      ),
-      { createFolders: false },
+      links,
+      existing
+        .replace(/(<Relationships\b[^>]*)\/>/u, '$1></Relationships>')
+        .replace(
+          '</Relationships>',
+          `<Relationship Id="rIdComments" Type="${rel}/comments" Target="../comments/${filename}"/></Relationships>`,
+        ),
+    );
+    zip.file(
+      'ppt/comments/' + filename,
+      `<p:cmLst xmlns:p="${ns}"><p:cm authorId="0" idx="${index + 1}" dt="2026-01-01T00:00:00Z"><p:pos x="1728" y="1296"/><p:text>定位评论 &lt;A&gt; &amp; B</p:text></p:cm></p:cmLst>`,
+    );
+    overrides.push(
+      `<Override PartName="/ppt/comments/${filename}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/>`,
     );
   }
+  const types = '[Content_Types].xml';
+  zip.file(
+    types,
+    (await zip.file(types)!.async('string')).replace('</Types>', overrides.join('') + '</Types>'),
+  );
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 export async function verifySlidePin(
@@ -32,14 +68,18 @@ export async function verifySlidePin(
   );
   await replace('.deck-comment textarea', 'edited');
   await action('pin-save');
-  await wait("document.querySelector('.deck-pins button')?.title==='edited'");
+  await wait("document.querySelector('.deck-pins button')?.title==='Kite · edited'");
   await action('undo');
-  await wait(`document.querySelector('.deck-pins button')?.title===${JSON.stringify(note)}`);
+  await wait(
+    `document.querySelector('.deck-pins button')?.title===${JSON.stringify('Kite · ' + note)}`,
+  );
   await action('pin');
   await action('pin-delete');
   await wait("!document.querySelector('.deck-pins button')");
   await action('undo');
-  await wait(`document.querySelector('.deck-pins button')?.title===${JSON.stringify(note)}`);
+  await wait(
+    `document.querySelector('.deck-pins button')?.title===${JSON.stringify('Kite · ' + note)}`,
+  );
   await action('redo');
   await wait("!document.querySelector('.deck-pins button')");
 }
@@ -297,7 +337,7 @@ export function checkInline() {
         })
       `);
       let layout = await measure();
-      for (let i = 0; i < 20 && layout.bottom > layout.height; i++) {
+      for (let i = 0; i < 20 && (layout.height <= 82 || layout.bottom > layout.height); i++) {
         await new Promise((r) => setTimeout(r, 25));
         layout = await measure();
       }

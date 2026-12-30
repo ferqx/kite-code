@@ -142,7 +142,6 @@ async function fixture(
       child: { type: 'openai-compatible', baseURL: a.baseURL, models: { [childModel]: {} } },
     },
     agent: {
-      model: 'parent:parent',
       tools: {
         mode: 'selected',
         include: ['fixture.delegate', ...(options.tools ?? ['files.read']), 'visualize'],
@@ -873,7 +872,6 @@ test('an omitted role modelId inherits the actual parent identity rather than th
       f.userPath,
       JSON.stringify({
         ...f.configuration,
-        agent: { ...f.configuration.agent, model: 'unrelated:wrong' },
         providers: {
           ...f.configuration.providers,
           unrelated: { type: 'openai-compatible', baseURL: f.b.baseURL, models: { wrong: {} } },

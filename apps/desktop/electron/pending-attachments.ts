@@ -139,6 +139,8 @@ type BindingState = {
 };
 function bindingState(value: unknown): BindingState {
   const parsed = JSON.parse(String(value));
+  // The current writer stores the initial bound items as an array.
+  // Receipt consumption changes that row to the object carrying recovery state.
   const state = Array.isArray(parsed) ? { items: parsed } : parsed;
   if (!state || !Array.isArray(state.items) || state.items.length > 128)
     throw Error('attachment_storage_unavailable');
@@ -148,7 +150,6 @@ function bindingState(value: unknown): BindingState {
 export function createPendingAttachments(
   database: () => DatabaseSync,
   transaction: <T>(fn: () => T) => T,
-  ensure: () => void,
 ): NativePendingAttachmentData {
   let transactionDepth = 0;
   const atomic = <T>(action: () => T): T => {
@@ -163,11 +164,9 @@ export function createPendingAttachments(
     });
   };
   const stateFor = (commandId: string) =>
-    exists()
-      ? database()
-          .prepare('SELECT entries FROM pending_attachment_commands WHERE command_id=?')
-          .get(commandId)
-      : undefined;
+    database()
+      .prepare('SELECT entries FROM pending_attachment_commands WHERE command_id=?')
+      .get(commandId);
   const updateRecovery = (
     record: NativeCallerRecord,
     recovery: NativeAttachmentRecovery,
@@ -181,10 +180,8 @@ export function createPendingAttachments(
       .prepare('UPDATE pending_attachment_commands SET entries=? WHERE command_id=?')
       .run(JSON.stringify({ ...state, recovery }), commandId);
   };
-  const exists = () => Number(database().prepare('PRAGMA user_version').get()!.user_version) >= 13;
   function row(scope: DraftScope) {
     const id = key(scope);
-    if (!exists()) return { id, revision: 0, deleted: 0, entries: '[]' };
     return (
       database()
         .prepare('SELECT id,revision,deleted,entries FROM pending_attachment_drafts WHERE id=?')
@@ -194,7 +191,6 @@ export function createPendingAttachments(
   function entries(scope: DraftScope) {
     const saved = row(scope);
     if (
-      exists() &&
       database()
         .prepare(
           'SELECT session_id FROM pending_attachment_deleted_sessions WHERE store_id=? AND session_id=?',
@@ -356,14 +352,7 @@ export function createPendingAttachments(
       );
   }
 
-  function worktreeMoveItems(
-    commandId: string,
-    source: DraftScope,
-    revision: number,
-    target: DraftScope,
-  ) {
-    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14)
-      throw Error('attachment_scope_unavailable');
+  function worktreeMoveItems(commandId: string, target: DraftScope) {
     const saved = database()
       .prepare('SELECT state FROM worktree_starts WHERE command_id=?')
       .get(commandId);
@@ -385,19 +374,9 @@ export function createPendingAttachments(
     )
       throw Error('attachment_scope_unavailable');
     if (request.attachmentSessionId !== undefined) return [];
-    if (frozenAttachmentItems) return frozenAttachmentItems;
-    const legacy = stateFor(commandId);
-    if (legacy) return bindingState(legacy.entries).items;
-    // A pre-upgrade cancelled attempt may only retain its source revision. A
-    // newer draft cannot prove which of its attachments were in that attempt.
-    if (request.attachmentRevision !== revision) return [];
-    return captureBinding(
-      source,
-      revision,
-      request.imageIds ?? [],
-      request.fileIds ?? [],
-      request.intent.files ?? [],
-    ).submitted;
+    if (request.attachmentRevision === undefined) return [];
+    if (!frozenAttachmentItems) throw Error('attachment_storage_unavailable');
+    return frozenAttachmentItems;
   }
 
   const api: NativePendingAttachmentData = {
@@ -447,7 +426,6 @@ export function createPendingAttachments(
       )
         throw Error('attachment_capacity_exceeded');
       return atomic(() => {
-        ensure();
         const saved = entries(scope);
         if (saved.revision !== revision || !Number.isSafeInteger(revision + 1))
           throw Error('attachment_revision_conflict');
@@ -557,7 +535,6 @@ export function createPendingAttachments(
       )
         throw Error('attachment_scope_unavailable');
       return atomic(() => {
-        ensure();
         const from = entries(source),
           to = entries(target);
         if (
@@ -567,8 +544,7 @@ export function createPendingAttachments(
           !Number.isSafeInteger(targetRevision + 1)
         )
           throw Error('attachment_revision_conflict');
-        const worktreeItems =
-          worktreeCommandId && worktreeMoveItems(worktreeCommandId, source, revision, target);
+        const worktreeItems = worktreeCommandId && worktreeMoveItems(worktreeCommandId, target);
         const moving = worktreeItems
           ? from.items.filter((item) => worktreeItems.some((prior) => sameAttachment(item, prior)))
           : from.items;
@@ -686,12 +662,10 @@ export function createPendingAttachments(
       // Capture before asynchronous publication. Later edits own a new revision, not this send.
       return (commandId) =>
         atomic(() => {
-          ensure();
           writeBinding(commandId, scope, revision, binding);
         });
     },
     proof(commandId) {
-      if (!exists()) return;
       const proof = database()
         .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
         .get(commandId);
@@ -707,7 +681,7 @@ export function createPendingAttachments(
       };
     },
     consume(record, withdrawn, commandId = record.intent.request.commandId) {
-      if (!exists() || !['accepted', 'applied', 'rejected'].includes(record.phase)) return;
+      if (!['accepted', 'applied', 'rejected'].includes(record.phase)) return;
       const binding = database()
         .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
         .get(commandId);
@@ -873,15 +847,13 @@ export function createPendingAttachments(
     },
     clearCommand(commandId) {
       if (api.recoveryItems(commandId)) throw Error('attachment_recovery_unresolved');
-      if (exists())
-        database()
-          .prepare('DELETE FROM pending_attachment_commands WHERE command_id=?')
-          .run(commandId);
+      database()
+        .prepare('DELETE FROM pending_attachment_commands WHERE command_id=?')
+        .run(commandId);
     },
     deleteSession(storeId, sessionId) {
       if (!validId(storeId) || !validId(sessionId)) throw Error('attachment_scope_unavailable');
       atomic(() => {
-        ensure();
         if (
           !database()
             .prepare(

@@ -576,7 +576,7 @@ test('wrapped spawn arguments produce a targeted model error and only valid call
   }
 }, 10000);
 
-test('mailbox wait wakes for a durable raw human input before business application', async () => {
+test('mailbox wait wakes for direct steering on the same Run', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-collaboration-human-wait-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -669,7 +669,7 @@ test('mailbox wait wakes for a durable raw human input before business applicati
       ),
     );
     const run = (await store.getRun(waiting.runId!))!;
-    const raw = await store.registerHumanCommand({
+    await runtime.submitCommand({
       ...identity,
       commandId: 'public-input',
       request: {
@@ -679,11 +679,6 @@ test('mailbox wait wakes for a durable raw human input before business applicati
         contextSelectionId: run.contextSelectionId,
       },
     });
-    expect(raw.receipt).toMatchObject({ outcome: 'human_input_pending' });
-    expect(
-      (await store.listPendingInputs({ ...identity, kind: 'input.steer', targetRunId: run.id }))
-        .commands,
-    ).toHaveLength(0);
     const settled = await until(async () => {
       const execution = await store.getExecution(waiting.id);
       return execution?.status === 'succeeded' ? execution : undefined;
@@ -692,9 +687,7 @@ test('mailbox wait wakes for a durable raw human input before business applicati
       reason: 'input',
       events: [],
     });
-    expect((await store.getCommand('public-input'))!.receipt).toMatchObject({
-      outcome: 'human_input_pending',
-    });
+    expect((await store.getCommand('public-input'))!.kind).toBe('input.steer');
     await runtime.cancelRun({ ...identity, commandId: 'cancel', runId: run.id });
     release();
     await runtime.waitForCommand('work', { timeoutMs: 4000 });

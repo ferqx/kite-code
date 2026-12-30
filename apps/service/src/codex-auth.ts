@@ -116,12 +116,8 @@ type LocalAuth = {
 function readAuth(path: string): LocalAuth {
   const value = json(localText(path, authLimit));
   if (!object(value)) throw new AgentError('codex_auth_invalid');
-  if (value.auth_mode !== undefined && value.auth_mode !== 'chatgpt')
-    throw new AgentError('codex_auth_required');
-  // Older Codex auth files omit auth_mode; a key-only login is never ChatGPT auth.
+  if (value.auth_mode !== 'chatgpt') throw new AgentError('codex_auth_required');
   if (!object(value.tokens)) throw new AgentError('codex_auth_required');
-  if (value.auth_mode === undefined && value.OPENAI_API_KEY != null)
-    throw new AgentError('codex_auth_required');
   const tokens = value.tokens;
   const access = jwt(tokens.access_token);
   const identity = tokens.id_token === undefined ? undefined : jwt(tokens.id_token);

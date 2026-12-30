@@ -558,9 +558,13 @@ export function NativeChildDetail({
       // ephemeral reply.preview suffixes or promote old text to copy evidence.
       if (text && activeBody && currentReplies.current.modelHandles.get(message.id) === handle) {
         const previous = verifiedBodies.get(bodyKey);
-        if (!previous || !('text' in previous) || previous.text !== text) {
+        // A late publication may belong to an older checkpoint of this same body.
+        if (!previous || ('text' in previous && !previous.text.startsWith(text))) {
           const tree = text.length >= 32768 ? getDesktopMarkdownParse(text) : undefined;
-          verifiedBodies.set(bodyKey, { text, markdown: tree ? { text, tree } : undefined });
+          verifiedBodies.set(bodyKey, {
+            text,
+            markdown: tree ? { text, tree } : undefined,
+          });
         }
       }
       setDisplayedReplies((previous) => {

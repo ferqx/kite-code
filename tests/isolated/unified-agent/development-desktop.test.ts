@@ -16,10 +16,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireProfileAccess } from '@kite-ai/agent/profile-access';
 import { openSqliteStore, preflightSqliteStore } from '@kite-ai/agent/sqlite';
 import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { acquireProfileAccess } from '../../../packages/agent/src/platform/profile';
 import { repairDevelopmentWindowsPermissions } from '../../../scripts/development/development-profile-permissions';
 import {
   createDevelopmentDesktopDirectory,
@@ -691,7 +691,14 @@ test.skipIf(process.platform !== 'darwin')(
       `export * from ${JSON.stringify(pathToFileURL(join(repository, 'packages/agent/dist/jobs/shell.js')).href)};`,
     );
     const driver = join(root, 'driver.ts');
+    // A bounded Main-thread stall cannot leave a suspended process behind on test failure.
     const observeService =
+      `
+      process.once('SIGUSR2', () => {
+        require('node:fs').writeSync(1, 'MAIN_STALLED\\n');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+      });
+    ` +
       "const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=function(...args){const child=spawn.apply(this,args);if(String(args[1]?.[0]).endsWith('/main.js'))process.stdout.write('SERVICE_PID='+child.pid+'\\n');return child;};";
     writeFileSync(
       driver,
@@ -700,7 +707,7 @@ try { const code=await runDevelopmentDesktop({root:${JSON.stringify(root)},execu
 catch(error){console.error(error);process.exitCode=1;}`,
     );
     try {
-      for (const scenario of ['load-failed', 'failed', 'ready'] as const) {
+      for (const scenario of ['load-failed', 'failed', 'ready', 'stalled'] as const) {
         const observation = join(client, 'observation.ts');
         const invalid =
           "import {missingObservation} from './known';export const observation=missingObservation();";
@@ -726,7 +733,7 @@ catch(error){console.error(error);process.exitCode=1;}`,
           },
         });
         let stdout = '';
-        let requestedReload = false,
+        let triggered = false,
           repaired = false,
           stopped = false,
           oldServiceAlive = false;
@@ -734,11 +741,24 @@ catch(error){console.error(error);process.exitCode=1;}`,
           for await (const chunk of child.stdout) {
             stdout += new TextDecoder().decode(chunk);
             if (
-              scenario === 'ready' &&
-              !requestedReload &&
+              scenario === 'stalled' &&
+              !triggered &&
               stdout.includes('[desktop:dev] Service ready;')
             ) {
-              requestedReload = true;
+              triggered = true;
+              const main = Number(/ELECTRON_PID=(\d+)/.exec(stdout)![1]);
+              process.kill(main, 'SIGUSR2');
+            }
+            if (scenario === 'stalled' && !stopped && stdout.includes('MAIN_STALLED')) {
+              stopped = true;
+              child.kill('SIGTERM');
+            }
+            if (
+              scenario === 'ready' &&
+              !triggered &&
+              stdout.includes('[desktop:dev] Service ready;')
+            ) {
+              triggered = true;
               writeFileSync(observation, invalid);
             }
             if (
@@ -777,10 +797,11 @@ catch(error){console.error(error);process.exitCode=1;}`,
         const timeout = setTimeout(() => child.kill('SIGKILL'), 30000);
         try {
           const [code, , stderr] = await Promise.all([child.exited, output, errors]);
-          if (code !== (scenario === 'ready' ? 143 : 1))
-            console.error({ scenario, code, stdout, stderr });
-          expect(code).toBe(scenario === 'ready' ? 143 : 1);
-          expect(stdout.includes('[desktop:dev] Service ready;')).toBe(scenario === 'ready');
+          const started = scenario === 'ready' || scenario === 'stalled';
+          if (code !== (started ? 143 : 1)) console.error({ scenario, code, stdout, stderr });
+          expect(code).toBe(started ? 143 : 1);
+          expect(stdout.includes('[desktop:dev] Service ready;')).toBe(started);
+          expect(stderr.includes('forced shutdown')).toBe(scenario === 'stalled');
           if (scenario === 'failed') expect(stderr).toContain('bootstrap_channel_closed');
           if (scenario === 'load-failed') {
             expect(stderr).toContain('development_service_load_failed');
@@ -796,8 +817,16 @@ catch(error){console.error(error);process.exitCode=1;}`,
               expect(() => process.kill(pid, 0)).toThrow();
             }
           }
-          if (scenario === 'ready') {
+          if (started) {
+            const access = acquireProfileAccess(
+              { dataRoot: join(root, 'home', '.kite-code'), profile: 'development' },
+              'exclusive',
+            );
+            access.lock.release();
+            expect(access.lock.mode).toBe('exclusive');
             expect(stdout).toContain('DEVELOPMENT_EXIT=143');
+          }
+          if (scenario === 'ready') {
             expect(oldServiceAlive).toBe(true);
             expect(repaired).toBe(true);
             expect(stdout.match(/Service updated;/g)).toHaveLength(1);

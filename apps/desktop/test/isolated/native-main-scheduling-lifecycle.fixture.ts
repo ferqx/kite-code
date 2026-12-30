@@ -17,7 +17,7 @@ import type { PreviewFileHost } from '../../electron/file-preview-actions';
 import { createNativeCallerGenerationOwner, type NativeCaller } from '../../electron/native-caller';
 import { assertNativeSender } from '../../electron/native-ipc';
 import type { ScheduledTaskClock, ScheduledTaskRunner } from '../../electron/scheduled-task-runner';
-import { createScheduledTaskData } from '../../electron/scheduled-tasks';
+import { createScheduledTaskData, scheduledTaskSchemas } from '../../electron/scheduled-tasks';
 import type { WindowsProfilePermissionIssue } from '../../electron/windows-access';
 import type {
   NativeBridge,
@@ -430,6 +430,7 @@ export async function mainFixture(
     },
     async launchPairedService(options: (typeof browserStartups)[number]) {
       browserStartups.push(options);
+      const pinnedSessions = new Set<string>();
       const id = services.length + 1;
       trace.push(`${id}:service:launch`);
       const service: Service = {
@@ -462,7 +463,33 @@ export async function mainFixture(
             }
             return { id: input.sessionId, workspaceId: input.workspaceId, parentSessionId: null };
           },
-          async startRun() {
+          async getPermissionMode(sessionId: string) {
+            return {
+              storeId: 'store',
+              sessionId,
+              scopeSessionId: sessionId,
+              mode: 'auto',
+              revision: '0',
+              defaultMode: 'auto',
+              defaultRevision: '0',
+            };
+          },
+          async setPermissionMode(
+            sessionId: string,
+            input: Parameters<AgentClient['setPermissionMode']>[1],
+          ) {
+            expect(input).toMatchObject({
+              expectedStoreId: 'store',
+              mode: 'auto',
+              ifRevision: '0',
+              ifDefaultRevision: '0',
+              makeDefault: false,
+            });
+            pinnedSessions.add(sessionId);
+            return { state: 'applied' };
+          },
+          async startRun(sessionId: string) {
+            expect(pinnedSessions.has(sessionId)).toBe(true);
             posts.push({ service: id, kind: 'start', afterClose: service.closed });
             throw Error('fixture_start_not_admitted');
           },
@@ -490,7 +517,7 @@ export async function mainFixture(
     openPrivateData() {
       const service = services.at(-1)!;
       const db = new Database(':memory:');
-      db.exec('PRAGMA user_version=9');
+      for (const schema of scheduledTaskSchemas) db.exec(schema);
       const data = createScheduledTaskData(() => db as unknown as DatabaseSync);
       const at = Date.UTC(2026, 9, 15, 9);
       data.saveScheduledTask(

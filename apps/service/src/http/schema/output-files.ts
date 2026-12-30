@@ -8,11 +8,7 @@ export const OutputFileTargetSchema = z.strictObject({
   storeId: id,
   sessionId: id,
   fileId: z.string().regex(/^[a-f0-9]{64}$/),
-  locator: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('delivery'), key }),
-    z.strictObject({ kind: z.literal('legacy-operation'), executionId: id }),
-    z.strictObject({ kind: z.literal('legacy-inherited'), key }),
-  ]),
+  locator: z.strictObject({ kind: z.literal('delivery'), key }),
 });
 export const OutputFileSummarySchema = OutputFileTargetSchema.extend({
   ownerRunId: id,

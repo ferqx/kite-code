@@ -23,7 +23,6 @@ if (phase === 'seed') {
   writeFileSync(
     settings,
     JSON.stringify({
-      agent: { model: 'local:fixture' },
       providers: {
         local: { type: 'openai-compatible', baseURL, models: { fixture: {}, 'fixture-next': {} } },
       },

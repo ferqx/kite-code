@@ -224,9 +224,6 @@ export type NativeUserMcpSubmission = {
   operation: NativeUserMcpOperation;
   phase: NativeMcpPhase;
   association: 'current' | 'unavailable';
-  /** Legacy rows retain their exact original read path and grant no new Session authority. */
-  legacy?: true;
-  legacyUser?: true;
   error?: string;
 };
 export type NativeUserMcpTools = {

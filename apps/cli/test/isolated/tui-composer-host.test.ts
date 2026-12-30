@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { routeId } from '../../../service/src/user-configuration';
 import { createStdioPermissionReader, promptPermissionMode } from '../../src/permissions';
 import { compileFileRecoveryTUI } from '../fixtures/file-recovery-profile';
 import { recoveryProfile } from '../fixtures/recovery-profile';
@@ -44,7 +45,7 @@ test('80x24 actual composer edits graphemes and bracketed paste without prematur
     }
     const configPath = f.userConfiguration.path,
       config = JSON.parse(readFileSync(configPath, 'utf8')),
-      originalURL = config.models[0].baseURL;
+      originalURL = config.providers.local.baseURL;
     let relayed = 0;
     relay = Bun.serve({
       hostname: '127.0.0.1',
@@ -68,7 +69,8 @@ test('80x24 actual composer edits graphemes and bracketed paste without prematur
         });
       },
     });
-    config.models[0].baseURL = relay.url.href + 'v1';
+    config.providers.local.baseURL = relay.url.href + 'v1';
+    config.ui = { language: 'en-US' };
     writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
     const network = join(f.root, 'composer-network'),
       runner = join(f.root, 'composer-runner.ts');
@@ -157,6 +159,7 @@ await runTUIHost({ testDiagnostics: true, dataRoot: ${JSON.stringify(f.profile.d
     expect(writes[0].body).toMatchObject({
       kind: 'run.start',
       expectedStoreId: f.storeId,
+      modelId: routeId('local', 'fixed'),
       content: expected,
     });
     expect(
@@ -190,17 +193,16 @@ await runTUIHost({ testDiagnostics: true, dataRoot: ${JSON.stringify(f.profile.d
       { storeId: f.storeId, workspaceId: 'w', sessionId: 's', text: 'ORIGINAL_SCOPE_TEXT' },
     ]);
     expect(f.calls()).toBe(3);
-    expect(f.reviews).toHaveLength(2);
-    expect(f.reviews.map((review) => review.body.tools ?? [])).toEqual([[], []]);
-    expect(
-      f.reviewProof().map(({ state, outcome, decision }) => ({ state, outcome, decision })),
-    ).toEqual(
-      Array(2).fill({
-        state: 'succeeded',
-        outcome: null,
-        decision: 'ask_user',
-      }),
-    );
+    expect(f.reviews).toEqual([]);
+    expect(f.reviewProof()).toEqual([]);
+    const answers = f.rows(
+      "SELECT session_id,origin_store_id,request_json FROM command WHERE kind='interaction.answer'",
+    ) as { session_id: string; origin_store_id: string; request_json: string }[];
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ session_id: 'composer', origin_store_id: f.storeId });
+    expect(JSON.parse(answers[0]!.request_json)).toMatchObject({
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
   } finally {
     if (driver && driver.exitCode === null) {
       if (process.platform === 'win32') driver.send('composer-driver-stop');

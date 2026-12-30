@@ -172,20 +172,6 @@ async function fixture(
     store: proxy,
     model,
     modelId: 'fixed',
-    authorizationCheck: {
-      id: 'independent.checker',
-      version: '1',
-      modelId: 'review',
-      model: review
-        ? {
-            ...reviewer,
-            async *stream(request, options) {
-              await review.beforeAttempt(store);
-              yield* reviewer.stream(request, options);
-            },
-          }
-        : reviewer,
-    },
     permissions: {
       async authorize(request) {
         if (request.kind !== 'model' && hardDenied)

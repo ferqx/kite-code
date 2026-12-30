@@ -145,7 +145,6 @@ async function fixture(
       },
     },
     agent: {
-      model: 'local:local',
       tools: {
         mode: 'selected',
         include: [
@@ -289,11 +288,7 @@ async function fixture(
     },
     async run() {
       const view = await store.getView('s');
-      const command = await store.getCommand(workId);
-      const receipt = command?.receipt as Record<string, Json> | null;
-      return view.runs.find(
-        (run) => run.originCommandId === (receipt?.businessCommandId ?? workId),
-      )!;
+      return view.runs.find((run) => run.originCommandId === workId)!;
     },
     async submit(id = 'work', plan: boolean | 'revision' = true) {
       workId = id;

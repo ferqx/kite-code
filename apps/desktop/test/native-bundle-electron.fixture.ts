@@ -142,9 +142,11 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
       join(home, '下载 样本.jpg') +
       '>)',
   );
+  // A visible row can still be waiting for the verified file-target reply.
   const writtenFile = page.locator('.tool-edit-heading').getByRole('button', {
     name: 'bundled.txt',
     exact: true,
+    disabled: false,
   });
   await writtenFile.waitFor();
   assert.equal(await writtenFile.isEnabled(), true);
@@ -229,12 +231,8 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
       scope: 'user',
     });
   });
-  assert.ok(modelFacts && 'models' in modelFacts && 'defaultModelId' in modelFacts);
+  assert.ok(modelFacts && 'models' in modelFacts);
   assert.equal(modelFacts.storeId, storeId);
-  assert.equal(
-    modelFacts.models.find((model) => model.model === 'fixed')?.id,
-    modelFacts.defaultModelId,
-  );
   assert.ok(
     modelFacts.models.some((model) => model.model === 'fixed' && model.enabled && model.configured),
   );

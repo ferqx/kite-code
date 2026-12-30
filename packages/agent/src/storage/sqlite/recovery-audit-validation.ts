@@ -257,7 +257,7 @@ function assertSupersededModel(db: SqliteOperations, execution: AuditRow): void 
   assertEffectFreeModel(db, execution);
 }
 
-/** The same semantic checks run when a row changes and in the legacy full audit. */
+/** The same semantic checks run when a row changes and during recovery validation. */
 export function assertHistoricalExecution(
   db: SqliteOperations,
   e: AuditRow,

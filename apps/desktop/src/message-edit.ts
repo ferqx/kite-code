@@ -23,7 +23,6 @@ export function editableUserMessage(message: Message | undefined): message is Me
     !message.agentMessage &&
     !message.agentResult &&
     !message.contentFormat &&
-    !message.humanInput?.duplicateOfMessageId &&
     (message.inputKind === 'input.follow_up' ||
       (message.inputKind === undefined && (message.runId || message.originMessage?.runId)))
   );

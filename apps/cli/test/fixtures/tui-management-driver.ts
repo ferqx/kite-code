@@ -135,6 +135,9 @@ const normalClose = async () => {
 };
 try {
   open();
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run');
   await send('Owned ordinary task');
   await wait('ORIGINAL_FULL_TAIL');
@@ -178,7 +181,7 @@ try {
   await send('/compact reset');
   await pump();
   await key('\x0b');
-  await wait('context.compression.reset: failed');
+  await wait('context.compression.reset: applied');
   await key('\x1b');
   await pump();
   const observe = async () => {

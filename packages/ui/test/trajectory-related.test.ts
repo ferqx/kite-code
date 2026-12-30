@@ -398,12 +398,11 @@ test('an admitted child scope resolves only its exact original external carrier 
   expect(separate.byId.get('execution:read')?.relationNotice).toContain('原关联执行不在当前范围内');
 });
 
-test('other, foreign, legacy and ambiguous local parents retain the missing-parent warning after scope admission', () => {
+test('other, foreign and ambiguous local parents retain the missing-parent warning after scope admission', () => {
   const { parent } = fixture();
   for (const change of [
     { parentExecutionId: 'other-carrier' },
     { parentExecutionOriginStoreId: 'other-store' },
-    { identityConfidence: 'legacy_local' },
     { runId: undefined },
   ]) {
     const child = project([

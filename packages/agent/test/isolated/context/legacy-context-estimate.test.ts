@@ -9,7 +9,7 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 
-test('cold read lazily replaces stale derived estimate without changing historical receipts or invoking model', async () => {
+test('cold read rejects old derived estimates without changing historical receipts or invoking model', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-estimate-upgrade-'));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   let store = await openSqliteStore(profile);
@@ -50,7 +50,7 @@ test('cold read lazily replaces stale derived estimate without changing historic
     });
     await runtime.waitForCommand('start', { timeoutMs: 10000 });
     const input = { ...scope, executionId: requests.at(-1)!.requestId };
-    const actual = await runtime.readContextEstimate({ ...input, atTurnEnd: true });
+    await runtime.readContextEstimate({ ...input, atTurnEnd: true });
     const modelInput = await runtime.readModelInput(input);
     expect(requests).toHaveLength(1);
     await runtime.close();
@@ -72,26 +72,37 @@ test('cold read lazily replaces stale derived estimate without changing historic
     db.close();
     store = await openSqliteStore(profile);
     runtime = make();
-    const restored = await runtime.readContextEstimate({ ...input, atTurnEnd: true });
-    expect(restored.totalInputTokens).toBe(actual.totalInputTokens);
-    expect(restored.cumulativeUsage).toEqual(actual.cumulativeUsage);
-    expect(restored.snapshotCursor).toBe(actual.snapshotCursor);
+    for (const atTurnEnd of [true, false]) {
+      const error = await runtime.readContextEstimate({ ...input, atTurnEnd }).then(
+        () => null,
+        (error) => error,
+      );
+      expect(error?.code).toBe('context_estimate_unavailable');
+    }
     expect(await runtime.readModelInput(input)).toEqual(modelInput);
-    expect((await runtime.readContextEstimate(input)).totalInputTokens).toBe(
-      actual.totalInputTokens,
-    );
     expect(requests).toHaveLength(1);
-    const unchanged = await store.readSavedTurnContext({ ...input, atTurnEnd: true });
-    expect(unchanged?.totalInputTokens).toBe(80634); // original derived record remains, no DB rewrite
+    const check = new Database(join(profile.dataRoot, profile.profile, 'core.db'), {
+      readonly: true,
+    });
+    try {
+      const unchanged = check
+        .query('SELECT estimate_json FROM turn_context_estimate WHERE execution_id=?')
+        .get(input.executionId) as { estimate_json: string };
+      expect(unchanged.estimate_json).toBe(JSON.stringify(stale));
+    } finally {
+      check.close();
+    }
     await runtime.submitCommand({
       ...scope,
       commandId: 'next',
       request: { kind: 'run.start', content: 'new request' },
     });
     await runtime.waitForCommand('next', { timeoutMs: 10000 });
-    expect(
-      (await runtime.readContextEstimate({ ...input, atTurnEnd: true })).totalInputTokens,
-    ).toBe(80634);
+    const error = await runtime.readContextEstimate({ ...input, atTurnEnd: true }).then(
+      () => null,
+      (error) => error,
+    );
+    expect(error?.code).toBe('context_estimate_unavailable');
     expect(requests).toHaveLength(2);
   } finally {
     await runtime.close();

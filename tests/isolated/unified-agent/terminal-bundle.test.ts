@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { privateDirectory } from '../../fixtures/test-filesystem';
@@ -499,7 +500,6 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
               models: { fixed: {} },
             },
           },
-          agent: { model: 'fixed:fixed' },
         }),
         { mode: 0o600 },
       );
@@ -524,6 +524,8 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
           socket,
           '--thread',
           'bundle-session',
+          '--model',
+          routeId('fixed', 'fixed'),
           '--task',
           'sealed terminal task',
           '--workspace',

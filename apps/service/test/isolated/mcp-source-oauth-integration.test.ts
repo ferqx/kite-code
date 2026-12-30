@@ -16,7 +16,7 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { CommandRecord, ExecutionRecord } from '@kite-ai/agent/storage';
 import { createClient, decodeMcpAuthResult } from '@kite-ai/client';
-import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
+import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -52,7 +52,7 @@ async function peer(ownedLauncher = false) {
     refresh: 0,
     revoke: 0,
     unauthorized: 0,
-    initialize: 0,
+    discover: 0,
     list: 0,
     tool: 0,
     toolRequests: 0,
@@ -62,37 +62,25 @@ async function peer(ownedLauncher = false) {
     tokenGeneration = 0;
   const tokens = new Set<string>(),
     codes = new Map<string, { challenge: string; redirect: string }>();
-  const active = new Set<McpServer>();
   const privateValues = new Set<string>(['owned-client', 'code_verifier']);
-  async function handleMcp(request: Request) {
-    const sdk = new McpServer({ name: 'owned-oauth-peer', version: '1' });
-    sdk.registerTool(
-      'owned_effect',
-      {
-        description: '原SDK完整描述🙂\r\nTAIL',
-        inputSchema: z.object({ value: z.literal('exact') }),
-      },
-      async () => {
-        calls.tool++;
-        return { content: [{ type: 'text' as const, text: 'owned effect' }] };
-      },
-    );
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    active.add(sdk);
-    try {
-      await sdk.connect(transport);
-      const response = await transport.handleRequest(request);
-      // Stateless SDK transport is single-request; drain its actual response before close.
-      const bytes = await response.arrayBuffer();
-      return new Response(bytes, { status: response.status, headers: response.headers });
-    } finally {
-      await sdk.close();
-      active.delete(sdk);
-    }
-  }
+  const endpoint = createMcpHandler(
+    () => {
+      const sdk = new McpServer({ name: 'owned-oauth-peer', version: '1' });
+      sdk.registerTool(
+        'owned_effect',
+        {
+          description: '原SDK完整描述🙂\r\nTAIL',
+          inputSchema: z.object({ value: z.literal('exact') }),
+        },
+        async () => {
+          calls.tool++;
+          return { content: [{ type: 'text' as const, text: 'owned effect' }] };
+        },
+      );
+      return sdk;
+    },
+    { legacy: 'reject' },
+  );
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -199,9 +187,9 @@ async function peer(ownedLauncher = false) {
           },
         });
       }
-      if (rpc.method === 'initialize') calls.initialize++;
+      if (rpc.method === 'server/discover') calls.discover++;
       if (rpc.method === 'tools/list') calls.list++;
-      return handleMcp(request);
+      return endpoint.fetch(request);
     },
   });
   return {
@@ -215,7 +203,6 @@ async function peer(ownedLauncher = false) {
       invalidRefresh = true;
     },
     async close() {
-      for (const sdk of active) await sdk.close();
       server.stop(true);
     },
   };
@@ -712,7 +699,7 @@ test('implicit real 401 permits approved Login; only a fresh approved Run calls 
     expect(
       decodeMcpOAuthLauncherEvidence(proof, { ...proof.binding, sessionId: 'foreign' }),
     ).toBeUndefined();
-    expect(f.remote.counts().initialize).toBe(0);
+    expect(f.remote.counts().discover).toBe(0);
     const connected = await connect(warm, 'fresh');
     f.remote.expectRedacted([connected.fact, connected.execution]);
     if (connected.fact.phase !== 'ready') {
@@ -741,7 +728,7 @@ test('implicit real 401 permits approved Login; only a fresh approved Run calls 
     }
     expect(connected.fact.phase).toBe('ready');
     expect(connected.fact.live).toBe(true);
-    expect(f.remote.counts().initialize).toBe(1);
+    expect(f.remote.counts().discover).toBe(1);
     expect(f.remote.counts().list).toBe(1);
     expect(f.remote.counts().tool).toBe(0);
     await warm.close();

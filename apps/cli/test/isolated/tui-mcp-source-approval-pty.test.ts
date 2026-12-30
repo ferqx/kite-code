@@ -311,21 +311,20 @@ test('80x24 Source Review independently confirms Action and original Question de
       { mode: 0o600 },
     );
     privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    writeFileSync(join(root, '.kite-code', 'kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'forbidden',
-        models: [
-          {
-            id: 'forbidden',
-            provider: 'compatible',
-            model: 'forbidden',
+        providers: {
+          forbidden: {
+            type: 'openai-compatible',
             baseURL: `${model.url.href}v1`,
+            models: { forbidden: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -630,7 +629,7 @@ test('80x24 Source Review independently confirms Action and original Question de
             destinationRoot: join(root, 'source-backups'),
             signal: closing.signal,
           });
-          expect(backup.manifest.version).toBe(16);
+          expect(backup.manifest.version).toBe(21);
           expect(backup.manifest.assets.mcpApprovals?.present).toBe(true);
           expect(backup.manifest.assets.mcpSourceApprovalIntents?.proof?.sha256).toBe(journalHash);
           maintenanceStage = 'backup_inspect';

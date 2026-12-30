@@ -561,6 +561,9 @@ test('large child lookup receipts retain complete originals while bounded eviden
     },
   };
   let lookups = 0;
+  // Release the whole batch together so the test does not rely on the Worker
+  // draining earlier receipts before later adapters finish.
+  const allLookupsStarted = Promise.withResolvers<void>();
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
@@ -596,6 +599,8 @@ test('large child lookup receipts retain complete originals while bounded eviden
             contextDiscovery: 'read_only',
             async execute(input) {
               lookups++;
+              if (lookups === count) allLookupsStarted.resolve();
+              await allLookupsStarted.promise;
               return {
                 outcome: 'succeeded',
                 content: receiptFor((input as { index: number }).index),
@@ -960,25 +965,6 @@ for (const registration of [
                 return { allowed: true, revision: 'fixture' };
               },
             },
-      ...(registration === 'direct-auto'
-        ? {
-            authorizationCheck: {
-              id: 'controlled-risk',
-              version: '1',
-              modelId: 'review-fixed',
-              timeoutMs: 5000,
-              model: createFixedModel(
-                Array.from({ length: 2 }, () => [
-                  {
-                    type: 'text_delta' as const,
-                    text: '{"risk":"ordinary","authorization":"medium","scopeMatch":"matched","reason":"Controlled ordinary fixture."}',
-                  },
-                  finish,
-                ]),
-              ),
-            },
-          }
-        : {}),
       childConfigurations: [
         {
           id: 'shell-worker',

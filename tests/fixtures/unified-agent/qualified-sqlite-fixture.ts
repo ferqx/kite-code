@@ -12,6 +12,10 @@ import {
   parseSqliteReleaseIdentity,
   terminalSqliteEngineRoot,
 } from '@kite-ai/service/sqlite-release-assets';
+import {
+  buildNodeSqliteEngine,
+  nodeSqliteEngineDirectory,
+} from '../../../packages/agent/scripts/build-node-sqlite';
 import { buildTerminalSqliteEngine } from '../../../scripts/release/sqlite-engine';
 import { privateDirectory } from '../test-filesystem';
 
@@ -100,7 +104,14 @@ export async function prepareQualifiedSqliteFixture() {
       }),
       { mode: 0o600, flag: 'wx' },
     );
-    const identity = await buildTerminalSqliteEngine({ root, executable: process.execPath });
+    if (process.platform === 'darwin') await buildNodeSqliteEngine(root);
+    const identity = await buildTerminalSqliteEngine({
+      root,
+      executable: process.execPath,
+      ...(process.platform === 'darwin'
+        ? { library: join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib') }
+        : {}),
+    });
     const engine = verify(
       initializeSqliteEngine({
         root: join(root, terminalSqliteEngineRoot),

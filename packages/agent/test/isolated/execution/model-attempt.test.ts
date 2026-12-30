@@ -10,11 +10,63 @@ import {
   ModelRequestLimitError,
   ModelRequestPreparationError,
 } from '@kite-ai/ai';
-import { waitForModelRetry } from '../../../src/model-attempt';
+import {
+  matchesRetryPredecessor,
+  readModelRetry,
+  retryFromModelRecord,
+  waitForModelRetry,
+} from '../../../src/model-attempt';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { createRuntime, type RuntimeOptions } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError } from '../../../src/storage/types';
+
+test('cold recovery keeps the recorded failure and recognizes only its exact retry predecessor', () => {
+  for (const reason of [
+    'connection_failed',
+    'provider_unavailable',
+    'stream_incomplete',
+  ] as const) {
+    const previous = {
+      id: 'first',
+      status: 'failed',
+      result: { incomplete: true, code: `MODEL_ATTEMPT_RETRYABLE_FAILURE:${reason}` },
+      decisionSource: { kind: 'model_request' },
+    };
+    const retry = retryFromModelRecord(previous, 1)!;
+    expect(retry).toEqual({ previousExecutionId: 'first', attempt: 2, maxAttempts: null, reason });
+    expect(matchesRetryPredecessor(retry, previous)).toBe(true);
+    expect(matchesRetryPredecessor({ ...retry, attempt: 3 }, previous)).toBe(false);
+    expect(matchesRetryPredecessor(retry, { ...previous, status: 'cancelled' })).toBe(false);
+    expect(matchesRetryPredecessor(retry, { ...previous, id: 'elsewhere' })).toBe(false);
+    expect(readModelRetry({ ...retry, maxAttempts: 1 }, 'next')).toBeUndefined();
+    expect(
+      readModelRetry({ ...retry, attempt: Number.MAX_SAFE_INTEGER + 1 }, 'next'),
+    ).toBeUndefined();
+    expect(readModelRetry({ ...retry }, 'first')).toBeUndefined();
+    expect(
+      retryFromModelRecord(
+        { ...previous, result: { incomplete: true, code: 'native_search_outcome_unknown' } },
+        1,
+      ),
+    ).toBeUndefined();
+  }
+});
+
+test('a verified owner loss keeps its predecessor without inventing a Provider failure', () => {
+  const running = { id: 'first', status: 'running', decisionSource: null, result: null };
+  const retry = retryFromModelRecord(running, 1)!;
+  expect(retry).toEqual({ previousExecutionId: 'first', attempt: 2, maxAttempts: null });
+  const interrupted = {
+    ...running,
+    status: 'failed',
+    result: { code: 'model_attempt_interrupted', incomplete: true },
+  };
+  expect(matchesRetryPredecessor(retry, interrupted)).toBe(true);
+  expect(matchesRetryPredecessor({ ...retry, reason: 'stream_incomplete' }, interrupted)).toBe(
+    false,
+  );
+});
 
 async function fixture(
   model: ModelAdapter,

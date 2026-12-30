@@ -1,6 +1,6 @@
 import type JSZip from 'jszip';
 import { slideRels } from './pptx-parts';
-import { readPins, removePins, type SlidePin } from './pptx-pins';
+import type { SlidePin } from './pptx-pins';
 
 const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -101,12 +101,17 @@ function bodyText(node: Element) {
     )
     .join('\n');
 }
+export function checkSlideComments(slide: Document) {
+  if (slide.getElementsByTagNameNS('urn:kite:slide-comments:1', '*').length)
+    throw Error('pptx_comments');
+}
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 export function commentReader(zip: JSZip) {
   let info: Promise<Document[]> | undefined;
   const authors = new Map<string, Map<string, string>>();
   return async (part: string, slide: Document) => {
-    const pins = readPins(slide);
+    checkSlideComments(slide);
+    const pins: SlidePin[] = [];
     const filename = slideRels(part);
     if (!zip.file(filename)) return pins;
     const relations = await read(zip, filename);
@@ -205,7 +210,7 @@ export async function saveComments(
   original: readonly SlidePin[],
 ) {
   const slide = await read(zip, part);
-  removePins(slide);
+  checkSlideComments(slide);
   const pres = await read(zip, presentation),
     rels = await read(zip, links),
     content = await read(zip, types);

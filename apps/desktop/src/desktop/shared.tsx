@@ -63,8 +63,7 @@ export function savedNativeInput(
     message.sessionId === scope.sessionId &&
     selection?.storeId === scope.storeId &&
     selection.session.id === scope.sessionId &&
-    (message.humanInput?.publicCommandId === commandId ||
-      message.originCommandId === commandId ||
+    (message.originCommandId === commandId ||
       (message.sourceIds?.includes(commandId) &&
         selection.runs.some(
           (run) =>
@@ -160,8 +159,8 @@ export type InteractionDraft =
   | { kind: 'plan_review'; draft: PlanReviewDraft };
 
 export type CachedComposer = NativeModelDisplay & {
-  legacyHistory: boolean;
   trackedHistory?: boolean;
+  completeBaseline?: { upperSeq: string; epoch: number };
   historyVersion?: { cursor: string; upperSeq: string; contextSelectionId: string; epoch: number };
   checkedActivation?: number;
   sourceId: number;

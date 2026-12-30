@@ -19,11 +19,11 @@ import {
 const oldModelKey = 'kite.desktop.recommended-model.store';
 
 export function registerChoicesTests() {
-  test('an unselected picker stays at its placeholder across configuration default changes until the user chooses an exact route', async () => {
+  test('an unselected picker stays at its placeholder across model catalogue refreshes until the user chooses an exact route', async () => {
     const f = fixture(),
       changes: NativeModelChoice[] = [],
       ready: [boolean, NativeModelChoice | undefined][] = [];
-    let defaultModelId = 'a';
+
     const calls: NativeRequest[] = [];
     const bridge: NativeBridge = {
       watch: () => () => {},
@@ -31,7 +31,7 @@ export function registerChoicesTests() {
         calls.push(input);
         return {
           ...facts,
-          defaultModelId,
+
           models: facts.models.map((m) => (m.id === 'b' ? { ...m, alias: '编程助手' } : m)),
         };
       },
@@ -60,7 +60,7 @@ export function registerChoicesTests() {
       expect(ready.at(-1)).toEqual([false, undefined]);
       expect(f.element.querySelector('.model-effort-summary')).toBeNull();
       expect(f.element.querySelector('[role="alert"]')).toBeNull();
-      defaultModelId = 'b';
+
       await act(async () => f.root.render(<Host revision="two" />));
       expect(f.element.querySelector('[data-model-trigger]')).toBe(trigger);
       expect(trigger?.textContent).toBe('选择模型');
@@ -71,7 +71,7 @@ export function registerChoicesTests() {
       expect(trigger?.textContent).toContain('编程助手');
       expect(changes).toEqual([{ modelId: 'b' }]);
       expect(ready.at(-1)).toEqual([true, { modelId: 'b', reasoningEffort: 'medium' }]);
-      defaultModelId = 'a';
+
       await act(async () => f.root.render(<Host revision="three" />));
       expect(ready.at(-1)).toEqual([true, { modelId: 'b', reasoningEffort: 'medium' }]);
       expect(changes).toHaveLength(1);
@@ -223,7 +223,7 @@ export function registerChoicesTests() {
       watch: () => () => {},
       request: async () => ({
         ...facts,
-        defaultModelId: target === 'fresh' ? 'a' : 'b',
+
         selectedModelId: target === 'saved' ? 'b' : undefined,
       }),
     };
@@ -334,7 +334,7 @@ export function registerChoicesTests() {
       watch: () => () => {},
       request: async (request) => {
         calls.push(request);
-        return { ...facts, defaultModelId: 'b', recommendedModel } as NativeModelSettingsFacts;
+        return { ...facts, recommendedModel } as NativeModelSettingsFacts;
       },
     };
     try {
@@ -749,7 +749,6 @@ export function registerChoicesTests() {
               models: facts.models.map((model) =>
                 model.id === 'a' ? { ...model, enabled: false } : model,
               ),
-              defaultModelId: 'b',
             };
       },
     };

@@ -40,7 +40,7 @@ test('real Service resolves original Run configuration with an offline managed S
   writeFileSync(
     configPath,
     JSON.stringify({
-      agent: { model: 'local:fixture', tools: { mode: 'selected', include: ['skills.load'] } },
+      agent: { tools: { mode: 'selected', include: ['skills.load'] } },
       providers: {
         local: {
           type: 'openai-compatible',

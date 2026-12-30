@@ -554,24 +554,7 @@ export async function performTool(
     };
     let context: ActionContext;
     let dispatchAuthorization: Awaited<ReturnType<UnifiedExecution['dispatch']>> | undefined;
-    // Preserve the v1 binding, but dispatch built-in image reads through the bounded
-    // process pool without acquiring the old runtime-wide serial lock.
-    const resources =
-      definition.id === 'files.view_images' &&
-      definition.version === '1' &&
-      definition.resources?.slot === 'process' &&
-      definition.resources.serial?.scope === 'runtime' &&
-      definition.resources.serial.key === 'files.view_images' &&
-      scope.bindings?.extensions.some(
-        (extension) =>
-          extension.id === 'builtin.files' &&
-          extension.version === '1' &&
-          extension.tools?.some(
-            (tool) => tool.id === definition.id && tool.version === definition.version,
-          ),
-      )
-        ? { slot: 'process' as const }
-        : definition.resources;
+    const resources = definition.resources;
     if (resuming) {
       release = await this.options.resources.acquire(
         resources,
@@ -932,7 +915,7 @@ export async function performTool(
       dispatched && attempted && 'run' in scope
         ? captureWorktreeObservation(scope.bindings?.sources, definition.id, result)
         : undefined;
-    const finished = await this.options.store.finishExecution({
+    const finished = await this.finishTool(sourceExecutionId, {
       expectedStoreId: work.originStoreId,
       owner: scope.owner,
       executionId,

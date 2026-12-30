@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { matchesRevocationTarget } from '../../execution/host-control';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import {
@@ -15,6 +16,7 @@ import {
   outputCollectionCommandEffect,
   registerOutputCollectionAtTerminal,
 } from './output-collection';
+import { blockedOwnerAction, verifyLifecycleOrigin } from './owner-dispatch';
 import { commandText, intentText } from './request-bodies';
 
 type Method =
@@ -551,6 +553,14 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
           source.preparedDigest !== digest(input.input)
         )
           throw new AgentError('action_source_conflict');
+        if (
+          source.hostRevocation === true &&
+          (request.extensionId !== 'builtin.browser' ||
+            request.definitionVersion !== '1' ||
+            !matchesRevocationTarget(request.actionId, input.input) ||
+            canonicalJson(request.input!) !== canonicalJson(input.input))
+        )
+          throw new AgentError('action_source_conflict');
         const attempt = input.attempt ?? 1;
         if (!Number.isSafeInteger(attempt) || attempt < 1)
           throw new AgentError('action_attempt_conflict');
@@ -608,6 +618,13 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
         ) {
           throw new AgentError('action_attempt_conflict');
         }
+        if (
+          !input.parentExecutionId &&
+          source.hostRevocation !== true &&
+          !verifyLifecycleOrigin(db, input.owner, command, source) &&
+          blockedOwnerAction(db, command, !!input.predecessorExecutionId)
+        )
+          throw new AgentError('recovery_required');
         db.run(
           "INSERT INTO execution(id,session_id,run_id,kind,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,root_session_id,step_id,call_id,attempt,adapter_id,definition_version,state,intent_json,decision_source_json,owner_generation,predecessor_execution_id) VALUES(?,?,NULL,'job',?,?,?,?,?,?,?,?,?,?,'planned',?,?,?,?)",
           input.executionId,

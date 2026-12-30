@@ -394,7 +394,7 @@ export type NativeConversationResult = {
   code?: string;
 };
 export type NativeRecommendedModel = { modelId: string; reasoningEffort?: NativeReasoningEffort };
-export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell' | 'powershell-7';
+export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell';
 export type NativeWorktreeSettingsFacts = {
   kind: 'settings.general.worktree';
   storeId: string;
@@ -410,7 +410,6 @@ export type NativeShellSettingsFacts = {
   gitBashAvailable: boolean;
   powerShellAvailable: boolean;
   powerShellVersion: string | null;
-  powerShell7Version: string | null;
 };
 
 export type NativeProviderEfforts = Extract<
@@ -425,9 +424,8 @@ export type NativeModelSettingsFacts = {
   workspaceId?: string;
   canWrite: boolean;
   errors: string[];
-  defaultModelId: string | null;
+
   providerEfforts?: ModelSettingsView['providerEfforts'];
-  modelRoles?: ModelSettingsView['modelRoles'];
   selectedModelId?: string;
   models: {
     id: string;
@@ -487,8 +485,6 @@ export type NativeProviderSettingsFacts = {
       id: string;
       name?: string;
       modelIds?: string[];
-      defaultModelIds?: string[];
-      roleModelIds?: string[];
       scheduledTaskNames?: string[];
       protocol?: 'chat-completions' | 'responses';
       baseURL: string;
@@ -519,7 +515,7 @@ export type NativeModelSettingsSubmission = {
   observationId: number;
   operation: Extract<
     ModelSettingsOperation,
-    { kind: 'enabled' | 'default' | 'contextWindow' | 'providerEfforts' | 'modelRole' }
+    { kind: 'enabled' | 'contextWindow' | 'providerEfforts' }
   >;
   phase: 'submitting' | 'unknown' | 'applied' | 'failed';
   error?: string;
@@ -1245,24 +1241,11 @@ export type NativeRequest =
       choices: NativeProviderEfforts;
     }
   | {
-      method: 'settings.models.role';
-      generation: number;
-      observationId: number;
-      role: 'fast';
-      value: Extract<ModelSettingsOperation, { kind: 'modelRole' }>['value'];
-    }
-  | {
       method: 'settings.models.enabled';
       generation: number;
       observationId: number;
       modelId: string;
       enabled: boolean;
-    }
-  | {
-      method: 'settings.models.default';
-      generation: number;
-      observationId: number;
-      modelId: string;
     }
   | { method: 'settings.models.lookup'; generation: number; commandId: string }
   | { method: 'recovery.reports'; generation: number; readId: string }

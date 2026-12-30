@@ -127,7 +127,7 @@ Skills 作为按需知识使用；`/skills` 查看目录，CLI `--skill` 选择�
 | `type` | stdio 或 http |
 | `name`、`enabled`、`timeoutMs` | 展示名默认取键，默认启用。超时默认 10000 毫秒，取值 1–60000 |
 | `command`、`args`、`cwd`、`env` | stdio 必须提供绝对命令路径。参数和非秘密环境默认空，工作目录可省略。仅全局可添加 envPassthrough |
-| `url`、`headers`、`headersFromEnv`、`certificate` | HTTP 需要地址。自定义请求头、环境变量映射和 HTTPS 证书仅全局可用 |
+| `url`、`headers`、`headersFromEnv` | HTTP 需要地址。自定义请求头和环境变量映射仅全局可用。仅连接支持 2026-07-28 的服务 |
 | `auth.type` | none 关闭自动发现，oauth 支持 scopes 与 clientId。仅全局可用 bearer 的 tokenEnv、credential 的 credentialRef 和 OAuth 的 clientSecretRef |
 
 HTTP 省略认证时可在观察到当前准确来源的 401 后显式登录。非空 headersFromEnv 不与其他认证方式叠加。密钥和授权保存在当前 Profile。项目声明改变后需重新核对批准。通过主文件的 `agent.mcp` 选择来源，工具访问仍受权限和来源校验约束。详见[MCP 配置边界](../../../../active/mcp-config-management.md)。

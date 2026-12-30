@@ -15,6 +15,7 @@ import type { ExecutionRecord, Json } from '@kite-ai/agent/storage';
 import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { startService } from '../../../../apps/service/src';
+import { routeId } from '../../../../apps/service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../../../apps/service/test/fixtures/live-permission-fixture';
 import { readLiveExecutionDirectory, readLiveSessionLogPages } from './approval-execution-fixture';
 import { saveLiveCanonicalModelEvidence } from './live-canonical-evidence';
@@ -104,6 +105,7 @@ export async function createChildSpawnFixture(input: {
   root: string;
   mode: Mode;
   model: ModelAdapter;
+  reviewAssignment?: (binding: RunConfiguration) => RunConfiguration;
 }) {
   const workspace = join(input.root, 'project');
   const evidence = join(input.root, 'evidence');
@@ -143,7 +145,6 @@ export async function createChildSpawnFixture(input: {
           models: { live: {} },
         },
       },
-      agent: { model: 'local:live' },
     });
     const built = await Bun.build({
       entrypoints: [
@@ -240,9 +241,9 @@ export async function createChildSpawnFixture(input: {
         snapshot: binding.snapshot ?? null,
         toolIds: binding.toolIds ?? [],
       });
-      assert(!binding.authorizationCheck, 'child-spawn-unexpected-approval-model');
+      assert(!('authorizationCheck' in binding), 'child-spawn-unexpected-approval-model');
       return {
-        ...binding,
+        ...(input.reviewAssignment ? input.reviewAssignment(binding) : binding),
         model: observedModel,
       };
     };
@@ -317,6 +318,7 @@ export async function createChildSpawnFixture(input: {
       runtime,
       client,
       expectedStoreId,
+      modelId: routeId('local', 'live'),
       token,
       originals,
       bindings,
@@ -439,6 +441,7 @@ export async function runChildSpawnCase(root: string, role: Role, mode: Mode, si
       expectedStoreId: f.expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: f.modelId,
       content: task(role),
     });
     for (;;) {

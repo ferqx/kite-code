@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { selectProfile } from '../../../src/platform/profile';
-import { nodeAssets, retainLegacyDb5Fixture } from './assets-fixture';
+import { nodeAssets } from './assets-fixture';
 
 const repository = fileURLToPath(new URL('../../../../../', import.meta.url));
 export async function nodeFileRecoveryAssets(
@@ -93,6 +93,5 @@ try {
     new Response(child.stderr).text(),
   ]);
   if (exit !== 0) throw Error(`owned_node_file_recovery_ui_failed: ${stderr}`);
-  retainLegacyDb5Fixture(profile);
   return JSON.parse(stdout) as { records: Record<string, unknown>[]; httpRequests: number };
 }

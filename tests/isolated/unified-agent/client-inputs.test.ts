@@ -35,7 +35,7 @@ async function code(work: Promise<unknown>, expected: string) {
   }
   expect((error as { code?: string })?.code).toBe(expected);
 }
-function gatedModel(oldTool = false, toolCount = 1) {
+function gatedModel(oldTool = false, toolCount = 1, afterFinish?: () => Promise<void>) {
   const requests: ModelRequest[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -79,6 +79,7 @@ function gatedModel(oldTool = false, toolCount = 1) {
       }
       yield { type: 'text_delta', text: 'completed' };
       yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+      await afterFinish?.();
     },
   };
   return { model, requests, release };
@@ -89,13 +90,18 @@ async function fixture(
     toolCount?: number;
     onTool?: (count: number, signal: AbortSignal) => Promise<void>;
     extensionInputs?: boolean;
+    afterFinish?: () => Promise<void>;
+    holdTool?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-client-inputs-')));
   const selected = { dataRoot: join(root, 'data'), profile: 'new' };
   const store = await openSqliteStore(selected);
   const expectedStoreId = (await store.getMetadata()).storeId;
-  const model = gatedModel(oldTool, options.toolCount);
+  const model = gatedModel(oldTool, options.toolCount, options.afterFinish);
+  // Steers can interrupt a live model stream. Hold the foreground tool to
+  // observe pending guidance before the next model request.
+  const heldTool = options.holdTool ? Promise.withResolvers<void>() : undefined;
   let effects = 0;
   const runtime = createRuntime({
     store,
@@ -128,6 +134,7 @@ async function fixture(
             inputSchema: { type: 'object' },
             async execute(_input, context) {
               effects++;
+              await heldTool?.promise;
               await options.onTool?.(effects, context.signal);
               return { outcome: 'succeeded', content: 'counted old decision' };
             },
@@ -154,6 +161,7 @@ async function fixture(
     bootstrap: service.bootstrap,
   });
   const close = async () => {
+    heldTool?.resolve();
     model.release();
     client.disposeNetwork();
     try {
@@ -189,6 +197,13 @@ async function fixture(
       (count) => count === 1,
     );
     const run = (await client.getView('s')).runs[0]!;
+    if (heldTool) {
+      model.release();
+      await until(
+        async () => effects,
+        (count) => count === 1,
+      );
+    }
     return {
       client,
       runtime,
@@ -199,6 +214,7 @@ async function fixture(
       contextSelectionId,
       service,
       profile,
+      releaseTool: () => heldTool?.resolve(),
       get effects() {
         return effects;
       },
@@ -211,7 +227,7 @@ async function fixture(
 }
 
 test('real Loop finishes the old Tool before twelve independent guidance messages reach the next Model', async () => {
-  const f = await fixture(true);
+  const f = await fixture(true, { holdTool: true });
   try {
     const businessIds: string[] = [];
     for (let i = 0; i < 12; i++) {
@@ -250,7 +266,7 @@ test('real Loop finishes the old Tool before twelve independent guidance message
     expect(
       f.model.requests[0]?.messages.some((message) => message.content.startsWith('steer content')),
     ).toBe(false);
-    f.model.release();
+    f.releaseTool();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect(f.effects).toBe(1);
     expect(f.model.requests).toHaveLength(2);
@@ -376,7 +392,7 @@ test('guidance cannot abort or overtake any foreground sibling; the next Model s
 }, 15000);
 
 test('queue-to-guidance is atomic, preserves exact text, rejects stale/changed input and never starts a duplicate follow-up', async () => {
-  const f = await fixture(true);
+  const f = await fixture(true, { holdTool: true });
   const content = '  独立问题 **进度**\r\n雪🙂  ';
   try {
     await f.client.followUp('s', {
@@ -412,7 +428,7 @@ test('queue-to-guidance is atomic, preserves exact text, rejects stale/changed i
       f.client.steer('s', { ...intent, commandId: 'duplicate' }),
       'input_already_consumed',
     );
-    f.model.release();
+    f.releaseTool();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect(f.effects).toBe(1);
     expect((await f.client.getView('s')).runs).toHaveLength(1);
@@ -430,7 +446,7 @@ test('queue-to-guidance is atomic, preserves exact text, rejects stale/changed i
 }, 15000);
 
 test('a lost queue-to-guidance HTTP receipt is recovered by its original durable caller ID without another POST or duplicate Run', async () => {
-  const f = await fixture(true);
+  const f = await fixture(true, { holdTool: true });
   let posts = 0;
   const relay = Bun.serve({
     hostname: '127.0.0.1',
@@ -488,7 +504,7 @@ test('a lost queue-to-guidance HTTP receipt is recovered by its original durable
     const cold = new NativeCallerJournal(client, data);
     expect((await cold.lookup(request.commandId)).id).toBe(request.commandId);
     expect(posts).toBe(1);
-    f.model.release();
+    f.releaseTool();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect((await cold.lookup(request.commandId)).status).toBe('applied');
     expect(posts).toBe(1);
@@ -505,7 +521,7 @@ test('a lost queue-to-guidance HTTP receipt is recovered by its original durable
 }, 15000);
 
 test('real Native Main sends one observed queue item and publishes durable caller changes for recovery and cold source suppression', async () => {
-  const f = await fixture(true, { extensionInputs: true });
+  const f = await fixture(true, { holdTool: true, extensionInputs: true });
   const events: NativeEvent[] = [];
   const client = createClient({
     endpoint: f.service.endpoint,
@@ -568,14 +584,14 @@ test('real Native Main sends one observed queue item and publishes durable calle
       ],
     });
     expect(f.model.requests).toHaveLength(1);
-    f.model.release();
+    f.releaseTool();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect(f.effects).toBe(1);
     expect(f.model.requests[1]?.messages).toContainEqual(
       expect.objectContaining({ role: 'user', content: input.content }),
     );
   } finally {
-    f.model.release();
+    f.releaseTool();
     await native.disposeNetwork();
     await f.close();
   }
@@ -777,8 +793,19 @@ test('a quote larger than one MiB reaches the pending command intact without usi
   }
 }, 15000);
 test('a complete one MiB escaped input fits the HTTP frame and precise cancellation prevents its application', async () => {
-  const f = await fixture();
+  // Hold the finished response before settlement so cancellation wins without
+  // interrupting a live stream or starting another model request.
+  const finished = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  const f = await fixture(false, {
+    afterFinish: () => {
+      finished.resolve();
+      return settle.promise;
+    },
+  });
   try {
+    f.model.release();
+    await finished.promise;
     const content = '\0'.repeat(1048576);
     const input = {
       expectedStoreId: f.expectedStoreId,
@@ -797,7 +824,7 @@ test('a complete one MiB escaped input fits the HTTP frame and precise cancellat
       kind: 'command.cancel',
       targetCommandId: input.commandId,
     });
-    f.model.release();
+    settle.resolve();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect((await f.client.getCommand(input.commandId)).status).toBe('rejected');
     expect(
@@ -808,6 +835,7 @@ test('a complete one MiB escaped input fits the HTTP frame and precise cancellat
     expect(f.model.requests).toHaveLength(1);
     expect(f.effects).toBe(0);
   } finally {
+    settle.resolve();
     await f.close();
   }
 }, 15000);

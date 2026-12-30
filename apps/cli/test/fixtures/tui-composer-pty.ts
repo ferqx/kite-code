@@ -144,6 +144,9 @@ const businessWrites = () => {
 };
 let failure: unknown;
 try {
+  await wait('Choose an existing model or configure a provider');
+  await wait('› fixed');
+  await key('\r');
   await wait('New Run');
   await key('/rec');
   await wait('/recovery');

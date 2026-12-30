@@ -244,8 +244,6 @@ test.each([
         directory.items.find((item) => item.session.id === 'root-0')?.activity?.updatedAt,
       ).toBeGreaterThan(0);
       const scope = { storeId: expectedStoreId, sessionId: 'root-0', subjectId: 'owner' };
-      const { upperCursor } = await cold.openTrajectory(scope);
-      const page = await cold.readTrajectoryEvents({ ...scope, afterCursor: '0', upperCursor });
       const view = await cold.getView(scope.sessionId);
       const deltas = await cold.listMessageChanges({
         expectedStoreId,
@@ -263,9 +261,12 @@ test.each([
         replay.events.filter((e) => e.type === 'message.updated').length,
       ).toBeGreaterThanOrEqual(6);
       if (lean) {
-        expect(page.integrity.reasons).toContain('missing_fact');
-        expect(page.events.every((event) => !event.evidenceRefs.length)).toBe(true);
+        expect(await cold.openTrajectory(scope).catch((error) => error.code)).toBe(
+          'history_unavailable',
+        );
       } else {
+        const { upperCursor } = await cold.openTrajectory(scope);
+        const page = await cold.readTrajectoryEvents({ ...scope, afterCursor: '0', upperCursor });
         expect(page.integrity.reasons).toEqual(['unknown_event', 'truncated_material']);
         expect(
           page.events.filter((e) => e.kind === 'unknown').map((e) => e.sourceEventType),

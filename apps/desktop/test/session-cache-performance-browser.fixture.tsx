@@ -466,7 +466,7 @@ const bridge: NativeBridge & { writeClipboardText(text: string): Promise<void> }
           observationId: view,
           canWrite: false,
           errors: [],
-          defaultModelId: 'model-a',
+
           selectedModelId: 'model-a',
           models: [
             {

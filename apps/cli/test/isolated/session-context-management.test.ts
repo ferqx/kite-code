@@ -167,7 +167,7 @@ test('CLI public management commits once after physical lost response; original 
       const command = await until(`run-${i}`);
       expect(command.status).toBe('applied');
       const application = await readOrdinaryCommandApplication(client, command);
-      expect(application?.observation).toBeNull();
+      expect(application).not.toHaveProperty('observation');
       expect(application?.run).toMatchObject({
         status: 'completed',
         isActive: false,

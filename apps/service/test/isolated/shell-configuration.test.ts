@@ -645,7 +645,6 @@ nativeTest(
                 : 'cat input.txt';
         if (scenario === 'external') {
           writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
-          f.writeRetiredReviewer();
         }
         if (scenario === 'network')
           f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
@@ -1431,7 +1430,6 @@ nativeTest(
       expect(record?.value).toMatchObject({ ref: { originStoreId: f.base.expectedStoreId } });
       f.configuration.providers.model!.baseURL = f.b.baseURL;
       f.configuration.providers.model!.models = { 'local-B': {} };
-      f.configuration.agent.model = 'model:local-B';
       writeFileSync(f.configPath, JSON.stringify(f.configuration));
       await f.submit('next', undefined, routeId('model', 'local-B'));
       await f.done('next');
@@ -1740,7 +1738,6 @@ for (const expanded of [false, true])
         persistentPermissions: true,
         // Leave time for persisted preparation and HTTP admission within the two-attempt budget.
         reviewDelayMs: 1500,
-        reviewTimeoutMs: 500,
         hostBoundary: true,
         command: `${request}; printf continued > timeout-local.txt`,
       });

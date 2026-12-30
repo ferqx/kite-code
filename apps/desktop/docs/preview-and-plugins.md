@@ -4,7 +4,7 @@
 
 ## 办公预览界面与回归
 
-办公选区允许留空评论直接发送或加入草稿。选区保留完整文字、正文块、矩形或单元格，不按旧的单项字符数和数量截断。当前选区和冻结选区各自按草稿总容量检查，其他预览元数据仍单独校验。原件身份、布局一致性、矩形坐标及单元格范围连续性检查仍然适用。
+办公选区允许留空评论直接发送或加入草稿。选区保留完整文字、正文块、矩形或单元格，不按旧的单项字符数和数量截断。当前选区和冻结选区各自按草稿总容量检查，其他预览元数据仍单独校验。原件身份、布局一致性、矩形坐标及单元格范围连续性检查仍然适用。旧稀疏单元格范围或旧产物定位符使草稿读取和保存失败，保留原始内容。
 
 ### 引用标记和选区提交
 
@@ -262,11 +262,11 @@ Windows 隔离 Electron 使用同一受控 TLS 端点验证在线插件 1.0.0 �
 
 安装与自定义检查的进度按本次操作 ID、Store、窗口代次和工作区投递。独立设置层还要求同一实例中有匹配的在途请求。主进程在获取、核对和注册时投影状态，文件数由受管存储的实际处理回调提供。从 GitHub 添加插件时，检查仓库仅在按钮内转圈。安装按钮按文件回调显示百分比，无计数时转圈，最终结果以安装回执为准。地址与版本校验在字段下方共用说明和错误的布局空间，其他失败与核对入口保留在操作区。回执缺失时，原面板通过只读的准确仓库记录核实结果。自定义安装与更新同时比对目标提交，核实前保留原草稿并禁用重提。[界面和恢复回归](../test/isolated/native-plugins-settings-dom.test.tsx) · [设置层作用域](../test/isolated/native-settings-host.test.ts)。
 
-[插件 Worker](../electron/agent-plugin-worker.ts)负责读取磁盘归档、检查包、写入仓库目录和清理文件。Main 保有原窗口和工作区校验、安装意图及回执，在窗口或应用退出时等待已派发的写操作结算。撤下注册与文件清理分别反馈。文件占用影响仓库移除时，可在释放占用后重试。仓库目录和旧版兼容见 [Service 存储](../../service/README.md#插件本地目录)。
+[插件 Worker](../electron/agent-plugin-worker.ts)负责读取磁盘归档、检查包、写入仓库目录和清理文件。Main 保有原窗口和工作区校验、安装意图及回执，在窗口或应用退出时等待已派发的写操作结算。撤下注册与文件清理分别反馈。文件占用影响仓库移除时，可在释放占用后重试。仓库目录和格式检查见 [Service 存储](../../service/README.md#插件本地目录)。
 
 Windows 隔离 Electron 窗口使用 Hyperframes 固定提交的真实 GitHub 归档（约 343 MB）验证首次安装、已注册状态、在用文件的删除提示、释放后重试和原入口重装。重装期间实际切换 MCP 和插件标签，约 50 秒的安装过程中 Main 的 20 毫秒心跳最长间隔为 35 毫秒。同一包在 Main 内同步处理的对照重装出现约 43 秒的心跳间隔。受管 STDIO 回归另验证了真实连接进程占用工作目录时保留原注册。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [STDIO 回归](../../service/test/isolated/mcp-source-configuration.test.ts)
 
-直接添加的 GitHub 插件只向系统浏览器传递规范的公开仓库链接。检查更新沿登记的仓库与版本引用进行。内置应用按同一 ID 核对随当前 Kite 提供的最新稳定版本。服务地址或认证方式改变时拒绝直接更新。版本确认显示已安装版本和目标版本。回退只认原注册的上一份快照。通过快照 revision 解析回退版本号，避免跨版本升级后选错目标。已安装但未提供更新来源的插件保留原版本。取消检查、检查失败和切换受阻均保留现有安装。更新后重新投影能力和连接状态。本次主动连接新版服务遇到明确的运行错误时，管理详情也从错误旁提供恢复确认。授权提示、旧失败回执和未结算操作都不触发回退。[多版本隔离回归](../test/plugin-release-lifecycle.fixture.ts) · [升级与回退界面](../test/isolated/native-plugins-settings-dom/marketplace.cases.tsx)
+直接添加的 GitHub 插件只向系统浏览器传递规范的公开仓库链接。检查更新沿登记的仓库与版本引用进行。内置应用按同一 ID 核对随当前 Kite 提供的最新稳定版本。服务地址或认证方式改变时拒绝直接更新。版本确认显示已安装版本和目标版本。回退只认原注册的上一份快照。通过快照 revision 解析回退版本号，避免跨版本升级后选错目标。GitHub 安装记录缺少版本引用时，拒绝检查更新并保留原版本。取消检查、检查失败和切换受阻均保留现有安装。更新后重新投影能力和连接状态。本次主动连接新版服务遇到明确的运行错误时，管理详情也从错误旁提供恢复确认。授权提示、旧失败回执和未结算操作都不触发回退。[多版本隔离回归](../test/plugin-release-lifecycle.fixture.ts) · [升级与回退界面](../test/isolated/native-plugins-settings-dom/marketplace.cases.tsx)
 
 检查更新时，[Main](../electron/native-agent-plugins.ts)用已登记的 MCP 和核实后的候选配置比较可用入口。Registry 的本地启动配置按同一可信镜像设置比较。Renderer 在原确认页展示来源变化，以及 MCP 的新增、移除、传输切换、配置或凭据要求变化。MCP 变化摘要仅含组件名、前后传输类型和凭据要求变化标记。原注册在用户确认后才切换，新版连接仍需工作区来源批准。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [确认页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
@@ -290,6 +290,6 @@ Windows 开发实窗使用此前复现阻塞的同一隔离 Profile 冷重开。
 
 ### 不关联项目的会话
 
-选择「不关联项目」时，新对话准备页以独立的草稿范围保存附件，正文仍使用全局准备草稿。首次发送沿 [NativeConversation](../electron/conversation.ts) 的发送与回执流程，由 [NativeCaller](../electron/native-caller.ts) 与定时任务共用 Electron `userData/projectless/shared/`。首次使用时登记受管工作区，并核对目录与登记根一致。旧会话沿用其既有目录和工作区。已登记目录失效时保留原关联，以便原目录恢复后重试。继续复用会话创建、输入提交、权限以及真实文件根校验。桌面将共享目录与旧目录中的会话一起归入「不关联项目」。目录回读按受管工作区 ID 投影此标签，搜索和会话摘要沿用该显示名称。首发失败、同目录重试与新 Caller 读取由 [Native 会话测试](../test/native-conversation.test.ts) 覆盖，草稿、选择和侧栏交接由 [桌面对话 DOM 测试](../test/isolated/native-new-conversation-dom.test.tsx) 覆盖。
+选择「不关联项目」时，新对话准备页以独立的草稿范围保存附件，正文仍使用全局准备草稿。首次发送沿 [NativeConversation](../electron/conversation.ts) 的发送与回执流程，由 [NativeCaller](../electron/native-caller.ts) 与定时任务共用 Electron `userData/projectless/shared/`。首次使用时登记受管工作区，并核对目录与登记根一致。按会话单独登记的旧工作区标识使目录读取返回 `projectless_workspace_unavailable`。已登记目录失效时保留原关联，以便原目录恢复后重试。继续复用会话创建、输入提交、权限以及真实文件根校验。桌面仅将共享目录中的会话归入「不关联项目」。目录回读按受管工作区 ID 投影此标签，搜索和会话摘要沿用该显示名称。首发失败、同目录重试与新 Caller 读取由 [Native 会话测试](../test/native-conversation.test.ts) 覆盖，草稿、选择和侧栏交接由 [桌面对话 DOM 测试](../test/isolated/native-new-conversation-dom.test.tsx) 覆盖。
 
 2026-12-08 的 macOS arm64 实窗验证使用 Electron 44.3.0、隔离用户数据目录、真实 paired Service 和本机确定性模型响应。项目搜索无匹配时仍可选择不关联项目，选中和编辑时目录尚未创建。目录创建失败保留原草稿且模型未收到请求。解除阻挡后，首条消息在等待回复与模型完成后都只显示一次，登记的工作目录对应会话 ID。结束窗口进程后重开，侧栏恢复原消息与回复，原目录内标记文件保留且目录数量为一，所选会话的更多菜单显示「打开工作目录」。宿主测试另外覆盖已登记目录暂时移走和原目录恢复后重试。

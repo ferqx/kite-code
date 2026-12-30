@@ -185,7 +185,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               },
             },
             agent: {
-              model: 'local:unused',
               tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
             },
           }),
@@ -590,7 +589,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               );
               throw error;
             });
-            expect(selected.authorizationCheck).toBeUndefined();
+            expect('authorizationCheck' in selected).toBe(false);
             const request = {
               modelId: selected.modelId!,
               requestId: 'probe',
@@ -1082,7 +1081,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             },
           },
           agent: {
-            model: 'local:unused',
             tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
           },
         }),

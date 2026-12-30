@@ -1053,12 +1053,6 @@ test('a Run mandatory human confirmation survives the selected Step policy witho
     modelId: 'fixed',
     extensions: [ext],
     snapshot: null,
-    authorizationCheck: {
-      id: 'run-ceiling-review',
-      version: '1',
-      modelId: 'review',
-      model: reviewer,
-    },
     permissions: {
       async authorize(request) {
         return request.kind === 'tool'
@@ -1172,7 +1166,6 @@ for (const artifactBacked of [false, true])
         extensions: [ext],
         snapshot: null,
         toolBehaviors: [behaviors.a!],
-        authorizationCheck: { id: 'step-review', version: '1', modelId: 'review', model: reviewer },
         async readStepCapabilities() {
           const selected = behaviors[current]!;
           const binding = {
