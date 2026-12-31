@@ -14,7 +14,7 @@
       outline-offset: 2px;
     }
   }
-  .composer button {
+  .composer :is(button, .composer-plan) {
     --button-radius: 9999px;
   }
   /* Keep the native caret and the reference highlight on the same text metrics. */
@@ -268,9 +268,23 @@
     color: var(--permission-full-foreground);
   }
   .composer-plan {
+    display: inline-flex;
+    align-items: center;
     flex: none;
     gap: 4px;
+    border-radius: var(--button-radius);
     color: var(--foreground);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .composer-plan > button {
+    margin: -4px -6px -4px -4px;
+  }
+  @media (hover: hover) {
+    .composer-plan:not(:hover) > button:not(:focus-visible) {
+      opacity: 0;
+      pointer-events: none;
+    }
   }
   @container conversation-composer (max-width: 400px) {
     .permission-trigger-label {

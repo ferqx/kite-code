@@ -1365,22 +1365,25 @@ export function Composer(incoming: ComposerProps) {
             )}
             {permissionControl}
             {props.planActive && (
-              <ShadcnButton
-                type="button"
-                variant="ghost"
-                className="composer-plan"
-                aria-label={copy('exitPlan')}
-                title={copy('exitPlan')}
-                disabled={!canChangePlan}
-                onClick={() => {
-                  if (!canChangePlan) return;
-                  props.onPlanChange?.(false);
-                  editor.current?.focus();
-                }}
-              >
+              <span className="composer-plan hover:bg-accent dark:hover:bg-accent/50">
                 <HugeiconsIcon icon={AiIdeaIcon} aria-hidden="true" />
-                {copy('plan')}
-              </ShadcnButton>
+                <span>{copy('plan')}</span>
+                <ShadcnButton
+                  type="button"
+                  variant="plain"
+                  size="icon-xs"
+                  aria-label={copy('exitPlan')}
+                  title={copy('exitPlan')}
+                  disabled={!canChangePlan}
+                  onClick={() => {
+                    if (!canChangePlan) return;
+                    props.onPlanChange?.(false);
+                    editor.current?.focus();
+                  }}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+                </ShadcnButton>
+              </span>
             )}
           </div>
           <div className="composer-trailing">
