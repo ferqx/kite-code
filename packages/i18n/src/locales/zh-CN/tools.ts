@@ -352,6 +352,7 @@ export default {
   'edited': '已编辑',
   'searched': '搜索了',
   'browserActionCompleted': '已完成浏览器操作',
+  'browserActionsExecuted': '已执行浏览器操作',
   'actionPair': '{0}{1}',
   'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': '已加载技能',

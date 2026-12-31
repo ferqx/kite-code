@@ -361,6 +361,7 @@ export default {
   'edited': 'Edited',
   'searched': 'Searched',
   'browserActionCompleted': 'Browser action completed',
+  'browserActionsExecuted': 'Executed browser actions',
   'actionPair': '{0} · {1}',
   'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': 'Loaded skill',

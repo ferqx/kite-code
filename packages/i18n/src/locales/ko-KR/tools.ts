@@ -359,6 +359,7 @@ export default {
   'edited': '편집됨',
   'searched': '검색함',
   'browserActionCompleted': '브라우저 작업 완료',
+  'browserActionsExecuted': '브라우저 작업 실행됨',
   'actionPair': '{0} · {1}',
   'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': '스킬 불러옴',

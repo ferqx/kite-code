@@ -92,7 +92,7 @@ test('one browser trace contains actions, intervening thoughts, and real failure
     );
     expect(heading.getAttribute('aria-expanded')).toBe('true');
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(4);
-    expect(heading.textContent).toBe('浏览器操作失败');
+    expect(heading.textContent).toBe('已执行浏览器操作');
     expect(after!.textContent).toContain('填写差值');
     expect(rows()).toHaveLength(3);
   });
@@ -136,7 +136,7 @@ test('the open browser disclosure survives a later failed action and keeps its o
     expect(host.querySelector('.browser-task')).toBe(preview);
     expect(preview.querySelector('.browser-task-heading')).toBeNull();
     const heading = preview.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(heading.textContent).toBe('浏览器操作失败');
+    expect(heading.textContent).toBe('已执行浏览器操作');
     expect(heading.getAttribute('aria-expanded')).toBe('true');
     expect(preview.querySelector('.conversation-trace-steps')?.textContent).toContain('打开复测页');
     expect(preview.querySelector('.conversation-trace-steps')?.textContent).toContain('填写差值');
@@ -209,5 +209,84 @@ test('a visible browser chain expands on its own while the outer turn remains fo
     expect(host.querySelector('.browser-task .conversation-trace-steps')?.textContent).toContain(
       '填写差值',
     );
+  });
+});
+
+test('a retained page after a failed browser chain has one visible trace heading, not an icon-only card', async () => {
+  await withConversationRoot(async (host, root) => {
+    const step = (
+      id: string,
+      target?: string,
+      status: Message['status'] = 'completed',
+    ): Message => ({
+      id,
+      turnId: 'run',
+      role: 'tool',
+      toolName: 'browser_execute',
+      text: '',
+      status,
+      settled: true,
+      ...(target ? { target } : {}),
+    });
+    const page = {
+      title: '',
+      sequence: 11,
+      controlled: false,
+      control: 'released' as const,
+      open: () => {},
+    };
+    await act(async () => {
+      root.render(
+        <BrowserTasksContext value={new Map([['run', page]])}>
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={[
+              user('request'),
+              step('open', '打开并核对本机审批模拟页'),
+              step('region', '填写 Region 并核对草稿'),
+              step('difference', '填写 +9 差值并核对草稿'),
+              {
+                ...step('failed', undefined, 'failed'),
+                text: '{"error":"browser_script_failed","actionExecuted":false,"replayAllowed":false}',
+              },
+              {
+                id: 'reply',
+                turnId: 'run',
+                role: 'assistant',
+                text: '未提交',
+                settled: true,
+                finalReply: true,
+              },
+              terminal('run', 'completed'),
+            ]}
+            saveReading={() => {}}
+          />
+        </BrowserTasksContext>,
+      );
+    });
+    const group = host.querySelector<HTMLElement>(
+      '.browser-task[data-browser-trace][data-compact]',
+    )!;
+    expect(group).not.toBeNull();
+    const pageButton = group.querySelector<HTMLButtonElement>('.browser-task-card')!;
+    expect(pageButton.hidden).toBe(true);
+    const heading = group.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    expect(heading.textContent).toBe('已执行浏览器操作');
+    expect(group.querySelectorAll('.conversation-trace-trigger')).toHaveLength(1);
+    await act(async () => heading.click());
+    const history = group.querySelector('.conversation-trace-steps')?.textContent ?? '';
+    expect(history).toContain('打开并核对本机审批模拟页');
+    expect(history).toContain('填写 +9 差值并核对草稿');
+    expect(history.indexOf('打开并核对本机审批模拟页')).toBeLessThan(
+      history.indexOf('填写 +9 差值并核对草稿'),
+    );
+    expect(history).toContain('浏览器操作失败');
+    const failed = group.querySelector(
+      '[data-browser-operation] .tool-activity-summary[data-status="error"]',
+    );
+    expect(failed?.textContent).toContain('浏览器操作失败');
   });
 });

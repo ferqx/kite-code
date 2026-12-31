@@ -313,7 +313,7 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
     expect(heading().textContent).toBe('已使用浏览器');
     expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
     await draw([skill, resource, action]);
-    expect(heading().textContent).toBe('已使用浏览器');
+    expect(heading().textContent).toBe('已执行浏览器操作');
     expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
     await act(async () => heading().click());
     expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('browser-use');
@@ -326,7 +326,7 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
     await draw([{ ...skill, target: 'another-skill' }, action]);
     expect(heading().textContent).toBe('已加载 1 个技能');
     await draw([skill, { ...action, executionUnconfirmed: true }]);
-    expect(heading().textContent).not.toBe('已使用浏览器');
+    expect(heading().textContent).not.toBe('已执行浏览器操作');
     await draw([skill, { ...action, status: 'failed' }]);
     expect(heading().textContent).toBe('浏览器操作失败');
   });

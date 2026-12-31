@@ -110,7 +110,10 @@
 }
 .kite-client
   .conversation-trace
-  .tool-activity-summary[data-status="error"]
+  .tool-activity-summary[data-status="error"]:not(
+    [data-browser-operation],
+    [data-browser-operation] *
+  )
   :is(.tool-activity-marker-content, .tool-agent-name, .tool-agent-operation) {
   color: var(--destructive);
 }
@@ -699,10 +702,16 @@
   text-overflow: ellipsis;
 }
 .kite-client
-  :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]:not(.conversation-trace *),
+  :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]:not(
+    .conversation-trace *,
+    [data-browser-operation],
+    [data-browser-operation] *
+  ),
 .kite-client
   :is(.tool-activity-summary, .tool-activity-step)[data-status="error"]:not(
-    .conversation-trace *
+    .conversation-trace *,
+    [data-browser-operation],
+    [data-browser-operation] *
   ):is(:hover, :focus-visible, [aria-expanded="true"]) {
   color: var(--destructive);
 }
@@ -1500,12 +1509,6 @@
 }
 .kite-client .browser-task[data-browser-trace] > .browser-task-card[hidden] {
   display: none;
-}
-.kite-client .browser-task[data-browser-trace][data-compact] {
-  align-items: start;
-}
-.kite-client .browser-task[data-browser-trace][data-compact] > .conversation-trace {
-  flex: 1 1 0;
 }
 .kite-client .browser-task-heading {
   padding: 0;

@@ -477,7 +477,7 @@ export function BrowserTaskCard({
       <NativeButton
         type="button"
         ref={cardRef}
-        hidden={compact && !page.open && traceContent !== undefined}
+        hidden={compact && traceContent !== undefined}
         className="browser-task-card"
         data-state={status}
         data-live={live || undefined}

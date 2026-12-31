@@ -362,6 +362,7 @@ export default {
   'edited': '編集済み',
   'searched': '検索済み',
   'browserActionCompleted': 'ブラウザー操作完了',
+  'browserActionsExecuted': 'ブラウザー操作を実行済み',
   'actionPair': '{0}、{1}',
   'completedActionPair': '{0}、{1}',
   'skillLoadedTitle': 'スキルを読み込みました',

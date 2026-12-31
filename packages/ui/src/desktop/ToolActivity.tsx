@@ -360,6 +360,7 @@ export function ToolRow({
       <article
         aria-label={status.kind !== 'success' ? status.label || undefined : undefined}
         data-stable-file-tool={stableFile || undefined}
+        data-browser-operation={message.toolName === 'browser_execute' || undefined}
         data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
       >
         <TraceIcon>
@@ -977,6 +978,7 @@ export function ToolActivity({
     <TraceCollapsible asChild open={showDetail} onOpenChange={onToggle}>
       <article
         className={`message tool-activity${imageOnly ? ' tool-image-activity' : ''}${grouped ? ' tool-activity-aggregate' : ''}${shell ? ' shell-activity' : ''}${agent ? ' child-agent-activity' : ''}${running || pendingReview ? ' is-running' : ''}`}
+        data-browser-operation={(!grouped && message.toolName === 'browser_execute') || undefined}
         data-agent-message-send={
           (!grouped && message.toolName === 'send_agent_message') || undefined
         }
