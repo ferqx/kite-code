@@ -1168,7 +1168,12 @@ export function createDefaultPermissionConfiguration(options: {
               );
               if (scoped) return scoped;
               if (trusted && defaultAutoReview && policy?.workspaceTrust && policy.mode !== 'full')
-                return files.workspaceMutationPolicy(request);
+                return files.workspaceMutationPolicy(
+                  request,
+                  policy.mode === 'auto' && !input.childTask && !input.readOnlyTask
+                    ? command.request
+                    : undefined,
+                );
               return null;
             }
           : extension === task.extension

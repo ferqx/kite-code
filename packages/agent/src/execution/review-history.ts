@@ -21,6 +21,14 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
     }
   | {
       kind: 'tool';
+      fileReceipt?: {
+        path: string;
+        absolute: string;
+        hash: string;
+        size: number;
+        device: string;
+        inode: string;
+      };
       verifiedFile?: { file: string; body: string; parts: Record<string, string> };
       callTimeUnknown?: boolean;
       sameEffect?: boolean;

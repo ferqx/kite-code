@@ -77,6 +77,25 @@ function textEvidence(command: unknown, content: string) {
 
 // Preserve the difference between a literal occurrence, a quotation and
 // authorization. Never echo page input or treat a match as permission.
+function lineCounts(value: string) {
+  let lfCount = 0,
+    crCount = 0;
+  for (const char of value) {
+    if (char === '\n') lfCount++;
+    if (char === '\r') crCount++;
+  }
+  const endsWithLf = value.endsWith('\n');
+  return {
+    newLines: lfCount + Number(!!value && !endsWithLf),
+    lfCount,
+    endsWithLf,
+    crCount,
+    utf8Bytes: Buffer.byteLength(value),
+  };
+}
+
+// Preserve the difference between a literal occurrence, a quotation and
+// authorization. Never echo page input or treat a match as permission.
 function browserTextEvidence(command: unknown, content: string) {
   const evidence = textEvidence(command, content);
   const start = object(command);
@@ -166,6 +185,9 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
           ? {}
           : {
               existingBytes: existing,
+              ...(!outside && !edit && d.mutationEvidence?.workspacePath
+                ? { workspaceRelativePath: d.mutationEvidence.workspacePath }
+                : {}),
               ...textEvidence(context.command, added),
               ...(permissions.length
                 ? {
@@ -183,9 +205,9 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
                       ? 'truncate file to zero'
                       : 'replace entire file',
               ...(edit
-                ? { priorCharacters: old.length, matchedLines: old.split('\n').length }
+                ? { priorCharacters: old.length, matchedLines: lineCounts(old).newLines }
                 : {}),
-              newLines: added.length ? added.split('\n').length : 0,
+              ...lineCounts(added),
               containsSensitiveMaterial: credential.test(added) || sensitive(added),
               replaceAll: input.replaceAll === true,
             }),
@@ -193,6 +215,12 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       reasons,
       {
         identity: d.mutationEvidence?.stamp ?? d.revision,
+        ...(!read && !edit && d.mutationEvidence?.file
+          ? { fileTarget: d.mutationEvidence.file }
+          : {}),
+        ...(!read && !edit && !outside && d.mutationEvidence?.backup
+          ? { fileBackup: d.mutationEvidence.backup }
+          : {}),
         effect: read ? { operation: 'file-read', path } : { operation: d.definitionId, input },
         // Writing text mentioning permissions is not itself applying them.
         // Size, filename and path hints can still require review.

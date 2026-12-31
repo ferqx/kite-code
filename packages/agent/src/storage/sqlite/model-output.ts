@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import {
   assertModelOutputScope,
@@ -44,6 +45,60 @@ export function verifyModelOutput(
   )
     throw new AgentError('model_output_invalid');
   return output;
+}
+/**
+ * The compact success receipt is committed with the Model output itself.
+ * Worker transactions verify its immutable artifact reference and exact
+ * bounded call manifest; they never trust a later Tool's text as the call.
+ */
+export function matchesCompactModelToolCall(
+  db: SqliteOperations,
+  model: Record<string, string | number | bigint | null>,
+  expected: { id: unknown; name: unknown; intent: unknown },
+): boolean {
+  const object = (value: unknown): Record<string, Json> | undefined =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, Json>)
+      : undefined;
+  const output = object(JSON.parse(String(model.result_json)));
+  if (!output || output.modelOutput === undefined) return false;
+  const complete = verifyModelOutput(db, output.modelOutput, model);
+  if (!complete.complete || complete.toolCallCount < 1) return false;
+  const raw = output.modelToolCalls;
+  if (
+    !Array.isArray(raw) ||
+    raw.length !== complete.toolCallCount ||
+    raw.length > 4096 ||
+    Buffer.byteLength(canonicalJson(raw)) > 1024 * 1024
+  )
+    return false;
+  const ids = new Set<string>();
+  let selected: Record<string, Json> | undefined;
+  for (const item of raw) {
+    const call = object(item);
+    if (
+      !call ||
+      Object.keys(call).sort().join(',') !== 'id,inputDigest,name' ||
+      typeof call.id !== 'string' ||
+      !call.id ||
+      ids.has(call.id) ||
+      typeof call.name !== 'string' ||
+      !call.name ||
+      (call.inputDigest !== null &&
+        (typeof call.inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(call.inputDigest)))
+    )
+      return false;
+    ids.add(call.id);
+    if (call.id === expected.id) selected = call;
+  }
+  return (
+    !!selected &&
+    selected.name === expected.name &&
+    selected.inputDigest ===
+      createHash('sha256')
+        .update(canonicalJson(JSON.parse(String(expected.intent)) as Json))
+        .digest('hex')
+  );
 }
 export function modelOutputOf(value: Json): unknown {
   return value && typeof value === 'object' && !Array.isArray(value)

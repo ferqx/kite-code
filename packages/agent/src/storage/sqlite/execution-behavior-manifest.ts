@@ -5,7 +5,7 @@ import { bodyReference } from '../../model-body';
 import type { ToolBehaviorBinding } from '../../tool-behavior';
 import { AgentError, type Json } from '../types';
 import { verifyModelBody } from './model-body';
-import { modelOutputOf, verifyModelOutput } from './model-output';
+import { matchesCompactModelToolCall, modelOutputOf } from './model-output';
 import type { SqliteOperations } from './operations';
 import { getSessionExecutionRoot } from './session-execution-root';
 
@@ -182,41 +182,12 @@ export function executionBehaviorManifest(
   const output = parse(model.result_json);
   const descriptor = modelOutputOf(output);
   if (descriptor !== undefined) {
-    const complete = verifyModelOutput(db, descriptor, model);
-    if (!complete.complete || complete.toolCallCount < 1) return fail();
-    const calls = output.modelToolCalls;
     if (
-      !Array.isArray(calls) ||
-      calls.length !== complete.toolCallCount ||
-      calls.length > 4096 ||
-      Buffer.byteLength(canonicalJson(calls)) > 1024 * 1024 ||
-      new Set(calls.map((item) => object(item).id)).size !== calls.length
-    )
-      return fail();
-    for (const item of calls) {
-      const call = object(item);
-      if (
-        Object.keys(call).sort().join(',') !== 'id,inputDigest,name' ||
-        typeof call.id !== 'string' ||
-        !call.id ||
-        typeof call.name !== 'string' ||
-        !call.name ||
-        (call.inputDigest !== null &&
-          (typeof call.inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(call.inputDigest)))
-      )
-        return fail();
-    }
-    const matches = calls.filter((item) => object(item).id === current.call_id);
-    if (matches.length !== 1) return fail();
-    const call = object(matches[0]);
-    const inputDigest = createHash('sha256')
-      .update(canonicalJson(JSON.parse(String(current.intent_json))))
-      .digest('hex');
-    if (
-      Object.keys(call).sort().join(',') !== 'id,inputDigest,name' ||
-      call.id !== current.call_id ||
-      call.name !== current.adapter_id ||
-      call.inputDigest !== inputDigest
+      !matchesCompactModelToolCall(db, model, {
+        id: current.call_id,
+        name: current.adapter_id,
+        intent: current.intent_json,
+      })
     )
       return fail();
   } else {

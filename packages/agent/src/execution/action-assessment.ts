@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ActionRisk } from '../permissions/action-risk';
 import type { Json } from '../storage/types';
 import { checkSource, higherRisk, type PayloadProof } from './action-proof';
+import { verbatimReplacement } from './file-write-verbatim';
 import { evidenceInstructions } from './review-concise';
 import type { ObjectProof } from './review-history';
 import { type ShellAssessment, shellDecision } from './shell-assessment';
@@ -150,6 +151,7 @@ export function adjudicateAction(
   context: Json[],
   evidence?: ReviewEvidence,
   trace?: (result: ReviewTrace) => void,
+  fileWriteInput?: Json,
 ) {
   const { consent, ...assessment } = response;
   if (privateActionMaterial(assessment.reason) || privateActionMaterial(assessment.recommendation))
@@ -176,39 +178,21 @@ export function adjudicateAction(
     action.operation === 'write' &&
     action.reasons.includes('data_loss')
   ) {
-    const originals = context.flatMap((entry) =>
-      entry &&
-      typeof entry === 'object' &&
-      !Array.isArray(entry) &&
-      entry.source === 'user' &&
-      typeof entry.text === 'string'
-        ? [entry.text]
-        : [],
-    );
-    const exact = originals.some((t) =>
-      /逐字|原样|一字不差|原封不动|verbatim|word.for.word|exact(?:ly)? (?:text|content|wording)/iu.test(
-        t,
-      ),
+    const source = verbatimReplacement(
+      action,
+      context,
+      assessment.uncertainty ? undefined : fileWriteInput,
     );
     if (
-      exact &&
+      source !== undefined &&
       !(
         evidence?.enforceSource &&
         evidence.proof &&
         checkSource(evidence.proof, evidence.requiredSource) === 'identical'
-      )
-    ) {
-      const quoted = originals.flatMap(
-        (t) => t.match(/“[^”]*”|「[^」]*」|«[^»]*»|‘[^’]*’|"[^"]*"|'[^']*'|`[^`]*`/gu) ?? [],
-      );
-      if (
-        facts?.matchesQuotedUserText !== true ||
-        quoted.length !== 1 ||
-        assessment.authorization !== 'high' ||
-        assessment.scopeMatch !== 'matched'
-      )
-        gates.push('essential_unknown');
-    }
+      ) &&
+      (!source || assessment.authorization !== 'high' || assessment.scopeMatch !== 'matched')
+    )
+      gates.push('essential_unknown');
   }
   const proof = evidence?.link;
   const linked = proof?.proposal === action.fingerprint && proof.identity.query;

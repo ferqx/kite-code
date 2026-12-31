@@ -30,6 +30,7 @@ import {
 } from './action-requirements';
 import { scopeSchema, unpackScope, versionInstructions } from './action-scope';
 import { matchedBrowserMarkers } from './browser-review-markers';
+import { fileWriteEvidence } from './file-write-evidence';
 import { reviewArguments } from './review-arguments';
 import { evidenceInstructions } from './review-concise';
 import { resolveConsent, userSources } from './review-consent';
@@ -123,6 +124,7 @@ function adjudicate(
   action?: ActionRisk,
   evidence?: ReviewEvidence,
   trace?: (t: ReviewTrace) => void,
+  fileWriteInput?: Json,
 ): Result {
   if (action && evidence) {
     const parsed = readAssessment(text);
@@ -134,10 +136,19 @@ function adjudicate(
       trace &&
         ((data) =>
           trace({ ...data, authorization: parsed.authorization, scope: parsed.scopeMatch })),
+      fileWriteInput,
     );
   }
   const { consent, ...assessment } = readAssessment(text, recovery);
-  if (action) return adjudicateAction(action, { ...assessment, consent }, context);
+  if (action)
+    return adjudicateAction(
+      action,
+      { ...assessment, consent },
+      context,
+      undefined,
+      undefined,
+      fileWriteInput,
+    );
   // Permission expansion always needs affirmative evidence for the whole
   // operation, independent of how the model grades its intrinsic risk.
   const decision =
@@ -278,7 +289,7 @@ export async function reviewOperation(
   const base: ShellReviewInput = {
     ...(effect ? { mcpEffectProof: effect } : {}),
     ...(queryEvidence ? { queryEvidence: queryEvidence.local, queryReviewerDigest } : {}),
-    ...(action && includeHistory
+    ...(action && (includeHistory || action.fileTarget)
       ? {
           actionHistory: true,
           ...(structured ? { restoreEvidence: true, decisionContext: true } : {}),
@@ -342,7 +353,7 @@ async function reserveAndReview(
   const existing = await store.shellReview(base);
   if (existing.state !== 'reserved') return { ...existing, binding };
   signal.throwIfAborted();
-  if (base.actionHistory && existing.history?.length)
+  if (inputs.includeHistory && existing.history?.length)
     existing.history = await readReviewHistory(
       existing.history,
       artifacts,
@@ -402,6 +413,7 @@ export async function assessShellProposal(
   const input = request.input as Record<string, Json>;
   const current = Array.isArray(existing.context) ? existing.context : [];
   const action = 'domain' in risk ? risk : undefined;
+  const fileWrite = action?.domain === 'files' && action.operation === 'write';
   const { actor, structured, includeHistory, impact, observation, mode } = inputs;
   const factsFor = (facts: Json) => (structured ? requirementFacts(facts) : facts);
   const effective = action ? applyImpact(applyImpact(action, impact), observation) : undefined;
@@ -593,6 +605,10 @@ export async function assessShellProposal(
             signal,
           )
         : undefined;
+    // File comparisons are added after selecting the actual user entries.
+    // Give them room in long conversations without enabling the extended
+    // transcript protocol or displacing a mandatory instruction.
+    const selectionPositions = positions ?? (fileWrite ? [] : undefined);
     const context = await reviewContext(
       existing.earlierTurns ?? [],
       current,
@@ -605,7 +621,7 @@ export async function assessShellProposal(
         ...(action ? [action.domain, actionSelection] : []),
       ]),
       async (payload) => {
-        if (positions) await revalidate?.();
+        if (selectionPositions) await revalidate?.();
         const answer = await run(
           action ? actionSelection : selectionInstructions,
           payload,
@@ -616,8 +632,8 @@ export async function assessShellProposal(
         await revalidate?.();
         return answer;
       },
-      positions,
-      positions && existing.history?.length ? 3072 : 0,
+      selectionPositions,
+      fileWrite || (positions && existing.history?.length) ? 3072 : 0,
     );
     if (!context) return { decision: 'reject', reason: 'shell_review_context_incomplete', usage };
     const task =
@@ -642,6 +658,16 @@ export async function assessShellProposal(
       proposal.observations = withPageMarkers(
         factsFor(actionObservations(action, request.input, context)),
       );
+    const evidence =
+      action && fileWriteEvidence(action, request.input, context, existing.history ?? []);
+    if (
+      evidence &&
+      proposal.observations &&
+      typeof proposal.observations === 'object' &&
+      !Array.isArray(proposal.observations)
+    ) {
+      proposal.observations = withFileEvidence(proposal.observations, evidence);
+    }
     const original = positions
       ? JSON.stringify({ context, task, ...withoutContext(proposal) })
       : JSON.stringify({ ...proposal, context });
@@ -656,6 +682,13 @@ export async function assessShellProposal(
             reviewLimit - original.length - 12,
           )
         : undefined;
+    if (
+      evidence &&
+      extra?.observations &&
+      typeof extra.observations === 'object' &&
+      !Array.isArray(extra.observations)
+    )
+      extra.observations = withFileEvidence(extra.observations, evidence);
     const proof =
       extra && action && structured
         ? payloadProof(action, request.input, existing.history ?? [], extra.history)
@@ -849,6 +882,7 @@ export async function assessShellProposal(
             }
           : undefined,
         trace,
+        fileWrite ? request.input : undefined,
       ),
       usage,
     };
@@ -870,4 +904,26 @@ export async function assessShellProposal(
 // domains' serialization and approval bindings.
 function withoutContext<T extends { context: unknown }>({ context: _context, ...action }: T) {
   return action;
+}
+
+// A quote-only check is inapplicable to an unquoted line block. Keep the
+// original policy facts intact for adjudication, including the verbatim veto.
+function withFileEvidence(
+  facts: Record<string, Json>,
+  evidence: NonNullable<ReturnType<typeof fileWriteEvidence>>,
+): Record<string, Json> {
+  const result: Record<string, Json> = { ...facts, ...evidence };
+  if (
+    evidence.userTextComparisons?.some(
+      (match) =>
+        match &&
+        typeof match === 'object' &&
+        !Array.isArray(match) &&
+        match.encoding === 'line_block',
+    )
+  ) {
+    result.comparedProposal = 'entire_file_including_line_endings';
+    if (result.matchesQuotedUserText === false) delete result.matchesQuotedUserText;
+  }
+  return result;
 }

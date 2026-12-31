@@ -52,6 +52,7 @@ import type {
 import { createPermissionManagement } from './permission-management';
 import { inspectExecutionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import { withSkillFileReads } from './skill-file-reads';
+import { verifiedFileBackup } from './verified-file-backup';
 
 const maxBytes = 16 * 1024 * 1024;
 const maxMessages = 8192;
@@ -192,7 +193,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     };
   }
 
-  async function workspaceMutationPolicy(request: AuthorizationRequest) {
+  async function workspaceMutationPolicy(request: AuthorizationRequest, command?: unknown) {
     const write = request.definitionId === 'files.write' && request.definitionVersion === '3';
     const edit = request.definitionId === 'files.edit' && request.definitionVersion === '2';
     const input = object(request.input);
@@ -202,12 +203,19 @@ export function createDefaultFileCheckpointConfiguration(options: {
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
     const native = createWorkspaceFiles(await workspaceFileOptions(root, binding));
     try {
-      const identity = await native.inspectIdentity(native.relativePath(input.path), true);
+      const workspacePath = native.relativePath(input.path);
+      const identity = await native.inspectIdentity(workspacePath, true);
+      const backup =
+        write && command
+          ? await verifiedFileBackup(native, workspacePath, identity, command, request.signal)
+          : undefined;
       request.signal.throwIfAborted();
       return {
         autoReview: 'none' as const,
         mutationEvidence: {
           bytes: identity.version?.size ?? null,
+          ...(backup ? { backup } : {}),
+          ...(write ? { workspacePath, ...(identity.file ? { file: identity.file } : {}) } : {}),
           stamp: createHash('sha256')
             .update(JSON.stringify([binding, identity]))
             .digest('hex'),

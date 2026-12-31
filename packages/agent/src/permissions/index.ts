@@ -59,7 +59,13 @@ export interface PermissionPolicySnapshot {
 }
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
-  readonly mutationEvidence?: { bytes: number | null; stamp: string };
+  readonly mutationEvidence?: {
+    bytes: number | null;
+    stamp: string;
+    file?: { device: string; inode: string };
+    workspacePath?: string;
+    backup?: import('./action-risk').ActionRisk['fileBackup'];
+  };
   readonly actionRisk?: import('./action-risk').ActionRisk;
   readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */

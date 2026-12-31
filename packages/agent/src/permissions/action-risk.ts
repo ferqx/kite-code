@@ -25,6 +25,10 @@ export interface ActionRisk {
   readonly unverifiedTargets?: string[];
   /** Internal provenance, only set by a registered adapter for a classified observation. */
   readonly observation?: 'registered-query';
+  /** Private subset of the native mutation stamp. Never sent to a reviewer. */
+  readonly fileTarget?: { device: string; inode: string };
+  /** Private host-verified current backup; projected only against the original read receipt. */
+  readonly fileBackup?: { path: string; bytes: number; sourceHash: string; stamp: string };
   readonly fingerprint: string;
   readonly effect: string;
 }
@@ -45,6 +49,8 @@ export function actionRisk(
     unverifiedTargets?: string[];
     effect?: Json;
     identity?: Json;
+    fileTarget?: ActionRisk['fileTarget'];
+    fileBackup?: ActionRisk['fileBackup'];
   } = {},
 ): ActionRisk {
   const effect = digest(options.effect ?? { domain, operation, facts });
@@ -62,6 +68,8 @@ export function actionRisk(
       ? { unverifiedTargets: options.unverifiedTargets }
       : {}),
     effect,
+    ...(options.fileTarget ? { fileTarget: options.fileTarget } : {}),
+    ...(options.fileBackup ? { fileBackup: options.fileBackup } : {}),
   };
   return { ...proposal, fingerprint: digest({ ...proposal, identity: options.identity ?? null }) };
 }

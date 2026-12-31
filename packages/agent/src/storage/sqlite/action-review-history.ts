@@ -1,3 +1,5 @@
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { IssuingRequest } from '../../execution/review-decision';
 import {
   privateHistoryText,
@@ -10,7 +12,7 @@ import type { Json } from '../types';
 import { selectedSources } from './authorization-check-user-evidence';
 import { filter, selected } from './context-ranges';
 import { verifyModelBody } from './model-body';
-import { verifyModelOutput } from './model-output';
+import { matchesCompactModelToolCall, verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
 import { hash, type Row } from './operations/contracts';
 import { checkpointSources } from './review-checkpoint';
@@ -55,22 +57,87 @@ function connection(catalogue: Json, server: string, definition: Row) {
   ]);
 }
 
+// Map native workspace receipts only through their own sealed execution root.
+// External paths stay absolute, even when their suffix matches a workspace file.
+function filePaths(root: string, path: string) {
+  const local = isAbsolute(path) ? relative(root, path) : path;
+  if (!local || isAbsolute(local) || local.split(sep).some((part) => part === '..' || part === '.'))
+    return { native: path, absolute: path };
+  return { native: local.split(sep).join('/'), absolute: join(root, local) };
+}
+
+function fileScope(target: Row) {
+  if (target.adapter_id !== 'files.write') return;
+  const write = object(json(target.intent_json));
+  const root = object(object(json(target.decision_source_json))?.executionRoot);
+  if (
+    !write ||
+    typeof write.path !== 'string' ||
+    write.baseRef !== undefined ||
+    write.base !== undefined ||
+    !root ||
+    root.sessionId !== target.session_id ||
+    !root.identity ||
+    typeof root.effectiveRootUri !== 'string'
+  )
+    return;
+  try {
+    const directory = fileURLToPath(root.effectiveRootUri);
+    return { directory, sealed: canonicalJson(root), ...filePaths(directory, write.path) };
+  } catch {
+    return;
+  }
+}
+
 // Only structured scalar identifiers from a single complete object may
 // contribute a link. Remote prose and unrelated fields never enter history.
 function toolItem(
+  db: SqliteOperations,
   row: Row,
   after: number,
   server: string | undefined,
   binding: string | undefined,
   restore = false,
+  fileRoot?: string,
 ): ReviewHistoryItem | undefined {
   const call = object(json(row.call_json));
   const args = object(json(row.intent_json));
   const raw = typeof call?.arguments === 'string' ? object(json(call.arguments)) : undefined;
-  if (!call || !args || !raw || canonicalJson(raw) !== canonicalJson(args)) return;
+  if (!args) return;
   const id = String(row.adapter_id);
   const remote = proxy.exec(id)?.[1];
-  const name = object(call.model)?.name;
+  if (call) {
+    if (!raw || canonicalJson(raw) !== canonicalJson(args)) return;
+  } else {
+    // The same SQL join already proved the selected issuing Model, exact
+    // Step/session/run, ordering, registered tool binding, and message.
+    // A compact Model has no inline arguments. Verify its actual saved
+    // immutable call manifest against this same Tool intent instead.
+    // Remote operations retain their original native-call alias requirement.
+    if (remote || typeof row.issued_by !== 'string') return;
+    const model = db.row(
+      `SELECT * FROM execution WHERE id=? AND kind='model' AND state='succeeded'
+       AND session_id=? AND run_id=? AND origin_store_id=?`,
+      row.issued_by,
+      row.session_id!,
+      row.run_id!,
+      row.origin_store_id!,
+    );
+    try {
+      if (
+        !model ||
+        !matchesCompactModelToolCall(db, model, {
+          id: row.call_id,
+          name: row.adapter_id,
+          intent: row.intent_json,
+        })
+      )
+        return;
+    } catch {
+      return;
+    }
+  }
+  const name = object(call?.model)?.name;
   const operation = remote && typeof name === 'string' ? name : id;
   const dispatched = !!row.dispatched;
   const success =
@@ -187,6 +254,34 @@ function toolItem(
       }
     }
   }
+  // Keep only the metadata of a complete native inspection or publication.
+  // The source and the copy must each be tied to their own successful call.
+  const paths =
+    fileRoot && typeof args.path === 'string' ? filePaths(fileRoot, args.path) : undefined;
+  if (
+    paths &&
+    data.executionId === row.id &&
+    data.runId === row.run_id &&
+    typeof data.path === 'string' &&
+    data.path === paths.native &&
+    data.path === item.result.path &&
+    ((id === 'files.read' && item.contentHash) ||
+      (id === 'files.write' && typeof args.content === 'string'))
+  ) {
+    const baseline = object(data.baseline);
+    const content = id === 'files.read' ? data.content : args.content;
+    if (
+      baseline &&
+      typeof content === 'string' &&
+      typeof baseline.device === 'string' &&
+      typeof baseline.inode === 'string' &&
+      baseline.size === Buffer.byteLength(content) &&
+      baseline.hash === textHash(content)
+    ) {
+      const { hash, size, device, inode } = baseline;
+      item.fileReceipt = { path: data.path, absolute: paths.absolute, hash, size, device, inode };
+    }
+  }
   return item;
 }
 
@@ -245,6 +340,23 @@ export function actionReviewHistory(
       )
     : undefined;
   const visible = checkpoints?.all ?? sources;
+  // implicitFileBaseline scans the issuing request newest-first. An omitted
+  // or partial later receipt must not let an older full read stand in for it.
+  const scope = fileScope(target);
+  const baselineSource = scope
+    ? db.row(
+        `SELECT e.id FROM json_each(?) source JOIN execution e ON e.id=source.value
+           WHERE e.session_id=? AND e.origin_store_id=? AND e.kind='tool'
+             AND e.adapter_id IN ('files.read','files.write','files.edit')
+             AND e.state='succeeded' AND e.dispatched=1 AND json_extract(e.intent_json,'$.path') IN (?,?)
+           ORDER BY source.key DESC LIMIT 1`,
+        sources,
+        target.session_id!,
+        target.origin_store_id!,
+        scope.native,
+        scope.absolute,
+      )?.id
+    : undefined;
   // Only an original instruction from this session can anchor an earlier
   // event. A reused session may also contain an unrelated branch.
   const admitted = JSON.stringify(origins);
@@ -275,10 +387,12 @@ export function actionReviewHistory(
   const rows: Row[] = [];
   let before = anchor.seq!;
   let gap = false;
+  let fileGap = false;
   for (let page = 0; page < 4; page++) {
     const chunk = db.rows(
       `SELECT m.id AS message_id,m.seq,m.role,e.id,e.kind,e.run_id,e.origin_command_id,e.origin_store_id,e.session_id,
     e.adapter_id,e.definition_version,e.call_id,e.attempt,e.result_revision,e.state,e.dispatched,e.cancel_requested,p.id AS issued_by,
+    CASE WHEN e.adapter_id IN ('files.read','files.write') THEN json_extract(e.decision_source_json,'$.executionRoot') END AS file_root,
     json_extract(e.result_json,'$.outcome') AS outcome,
     json_extract(e.result_json,'$.modelOutput') AS archive,
     json_extract(e.result_json,'$.content') AS content,
@@ -321,7 +435,7 @@ export function actionReviewHistory(
         AND json_type(e.result_json,'$.modelContent') IS NULL
         AND EXISTS (SELECT 1 FROM json_each(p.decision_source_json,'$.toolBindings') b
            WHERE json_extract(b.value,'$.id')=e.adapter_id AND json_extract(b.value,'$.version')=e.definition_version
-             AND (e.adapter_id<>'files.read' OR json_extract(b.value,'$.extensionId')='builtin.files'))))
+             AND (e.adapter_id NOT IN ('files.read','files.write') OR json_extract(b.value,'$.extensionId')='builtin.files'))))
     ORDER BY m.seq DESC LIMIT 49`,
       effect ?? null,
       session.context_selection_id!,
@@ -339,7 +453,10 @@ export function actionReviewHistory(
     );
     rows.push(...chunk.slice(0, 48));
     if (chunk.length <= 48) break;
-    if (page === 3) gap = true;
+    if (page === 3) {
+      gap = true;
+      fileGap = chunk[48]?.run_id === target.run_id;
+    }
     before = chunk[47]!.seq!;
   }
   const items: ReviewHistoryItem[] = [];
@@ -350,19 +467,44 @@ export function actionReviewHistory(
     const prev = userPositions.find((o) => BigInt(o.seq!) < BigInt(row.seq!));
     if (!prev) {
       gap = true;
+      if (row.run_id === target.run_id) fileGap = true;
       continue;
     }
     const after = indices.get(String(prev.origin)) ?? indices.get(String(prev.original));
     if (!after) {
       gap = true;
+      if (row.run_id === target.run_id) fileGap = true;
       continue;
     }
     if (row.kind === 'model') issued.set(String(row.id), { after, position });
     let item: ReviewHistoryItem | undefined;
     if (row.kind === 'tool') {
-      item = toolItem(row, after, server, binding, restore);
+      item = toolItem(
+        db,
+        row,
+        after,
+        server,
+        binding,
+        restore,
+        baselineSource &&
+          scope &&
+          row.run_id === target.run_id &&
+          canonicalJson(json(row.file_root)) === scope.sealed
+          ? scope.directory
+          : undefined,
+      );
+      if (
+        item?.kind === 'tool' &&
+        item.fileReceipt &&
+        item.fileReceipt.path === scope?.native &&
+        row.id !== baselineSource
+      )
+        delete item.fileReceipt;
       const issuance = issued.get(String(row.issued_by));
-      if (!item || !issuance) gap = true;
+      if (!item || !issuance) {
+        gap = true;
+        if (row.run_id === target.run_id) fileGap = true;
+      }
       if (item?.kind === 'tool') {
         if (issuance) item.callPosition = issuance;
         else item.callTimeUnknown = true;
@@ -405,6 +547,9 @@ export function actionReviewHistory(
     );
   }
   if (gap && items.length) items[0]!.historyGap = true;
+  // The copy comparison is run-local. Older missing context still matters
+  // to the multi-turn reviewer, but does not invalidate current receipts.
+  if (fileGap) for (const item of items) if (item.kind === 'tool') delete item.fileReceipt;
   let decision: IssuingRequest | undefined;
   if (reuse) {
     const input = verifyModelBody(db, json(model.intent_json), model);

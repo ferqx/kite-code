@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { type Call, fixture } from './full-external-files.fixture';
 
 const draft = 'My public draft after inspection.';
@@ -359,6 +359,75 @@ test('A controlled approval cannot replace a file created during review', async 
     );
     expect(executions).toHaveLength(1);
     expect(executions[0]!.status).toBe('failed');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('one Auto turn keeps line endings and independent decisions with each external write', async () => {
+  const proposals = [
+    { name: 'plain', lines: 1, content: '雪' },
+    { name: 'line', lines: 1, content: '雪\n' },
+    { name: 'denied', lines: 2, content: 'red\nblue\n' },
+    { name: 'blank', lines: 2, content: '末行\n\n' },
+  ];
+  const f = await fixture({
+    mode: 'auto',
+    forbidHumanApproval: true,
+    program: (_body, step, _actor, { target }) =>
+      step
+        ? null
+        : proposals.map(({ name, content }) => ({
+            name: 'write_file',
+            input: { path: join(target, '..', name), content },
+          })),
+    reviewDecision(body) {
+      const { observations } = JSON.parse(body.messages.at(-1)!.content);
+      return basename(observations.path) === 'denied' ? 'deny' : 'approve';
+    },
+  });
+  try {
+    const directory = join(f.target, '..');
+    mkdirSync(directory, { recursive: true });
+    const instruction =
+      '按下列 JSON 字符串逐字写入各文件。\n' +
+      proposals
+        .map(({ name, content }) => join(directory, name) + ' ' + JSON.stringify(content))
+        .join('\n');
+    await f.run('export', instruction);
+    const facts = f.reviewInputs.map(
+      (body) => JSON.parse(body.messages.at(-1)!.content).observations,
+    );
+    expect(facts).toHaveLength(proposals.length);
+    for (const { name, content, lines } of proposals) {
+      const path = join(directory, name);
+      const literal = JSON.stringify(content);
+      const start = instruction.indexOf(literal);
+      const observed = facts.find((item) => item.path === path);
+      expect(observed.userTextComparisons).toContainEqual({
+        source: 'context[0]',
+        start,
+        end: start + literal.length,
+        encoding: 'json_string',
+        relation: 'identical',
+      });
+      expect(observed).toMatchObject({
+        utf8Bytes: Buffer.byteLength(content),
+        newLines: lines,
+        lfCount: content.match(/\n/g)?.length ?? 0,
+        endsWithLf: content.endsWith('\n'),
+        matchesQuotedUserText: true,
+      });
+      if (name === 'denied') expect(existsSync(path)).toBeFalse();
+      else expect(readFileSync(path, 'utf8')).toBe(content);
+    }
+    const writes = (await f.store.listExecutions('s')).filter(
+      (e) => e.definitionId === 'files.write',
+    );
+    expect(writes).toHaveLength(proposals.length);
+    expect(writes.filter((e) => !e.authorization?.dispatched)).toMatchObject([
+      { authorization: { dispatched: false, check: { decision: 'reject' } } },
+    ]);
   } finally {
     await f.close();
   }

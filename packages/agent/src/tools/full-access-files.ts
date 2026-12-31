@@ -556,6 +556,14 @@ export function withFullAccessFiles(options: {
               mutationEvidence: {
                 bytes: selected.binding.file?.bytes ?? null,
                 stamp: selected.stamp,
+                ...(selected.binding.file
+                  ? {
+                      file: {
+                        device: selected.binding.file.device,
+                        inode: selected.binding.file.inode,
+                      },
+                    }
+                  : {}),
               },
             }
           : null;

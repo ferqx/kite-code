@@ -14,6 +14,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { desktopHistoryOptions } from '../../src/evaluation-profile';
 import { routeId } from '../../src/user-configuration';
 import { assignmentReply } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -66,13 +67,18 @@ export async function fixture(options: {
     card: import('@kite-ai/agent/storage').InteractionRecord,
     paths: Paths,
   ) => 'approve' | 'deny' | 'hold';
+  reviewResponse?: (body: Body) => string;
+  reviewDecision?: (body: Body) => 'approve' | 'deny';
   decisionTool?: string;
   retryTimeouts?: number;
   reviewInputLimitStatus?: 400 | 413;
+  desktopHistory?: boolean;
+  shellComparison?: boolean;
   actionHistory?: boolean;
   verifySource?: boolean;
   beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
   assistantText?: (step: number) => string;
+  assistantReasoning?: (step: number) => string;
   businessFinish?: (body: Body, step: number) => 'length' | 'eof' | 403 | undefined;
   compressionSummary?: string;
   program: Program;
@@ -143,7 +149,7 @@ export async function fixture(options: {
           .find((candidate) => candidate?.target);
         const decision =
           !options.decisionTool || review?.target?.definitionId === options.decisionTool
-            ? options.decision
+            ? (options.reviewDecision?.(body) ?? options.decision)
             : 'approve';
         if (decision === 'timeout') await Bun.sleep(1800);
         if (decision === 'cancel') await Bun.sleep(300);
@@ -202,7 +208,7 @@ export async function fixture(options: {
                     reason: 'Controlled fixture decision',
                   });
         return new Response(
-          `${frame({ content: answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
+          `${frame({ content: options.reviewResponse?.(body) ?? answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
         );
       }
@@ -228,6 +234,9 @@ export async function fixture(options: {
         `${frame(
           call
             ? {
+                ...(options.assistantReasoning
+                  ? { reasoning_content: options.assistantReasoning(step) }
+                  : {}),
                 ...(finish === 'eof' || (options.verifySource && step === 2) ? { content } : {}),
                 tool_calls: (Array.isArray(call) ? call : [call as Call]).map(
                   (member: Call, index) => ({
@@ -260,7 +269,33 @@ export async function fixture(options: {
       },
     }),
   );
+  const supervisor =
+    options.shellComparison &&
+    (await Bun.build({
+      entrypoints: [
+        join(
+          import.meta.dir,
+          '../../../../packages/agent/src/platform/process/shell-supervisor.ts',
+        ),
+      ],
+      target: 'bun',
+      outdir: join(root, 'assets'),
+      naming: 'shell-supervisor.js',
+    }));
+  if (supervisor && !supervisor.success) throw new AggregateError(supervisor.logs);
   const host = createDefaultProcessConfiguration({
+    ...(supervisor
+      ? {
+          shell: {
+            platform: 'darwin' as const,
+            configurationId: 'workspace-file-comparison',
+            env: { PATH: '/usr/bin:/bin' },
+            supervisorPath: supervisor.outputs[0]!.path,
+            bunExecutable: process.execPath,
+            shellExecutable: '/bin/sh',
+          },
+        }
+      : {}),
     profile,
     userConfigurationPath: configurationPath,
     hostConfiguration: {
@@ -274,6 +309,7 @@ export async function fixture(options: {
               'task.spawn',
               'task.events',
               'task.list',
+              ...(supervisor ? ['shell.execute', 'shell.read', 'shell.stop'] : []),
               ...(options.images ? ['files.view_images'] : []),
             ]
         ).map((id) => ({ id })),
@@ -300,14 +336,22 @@ export async function fixture(options: {
         }
       : {}),
   });
-  const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+  const store = await openSqliteStore({
+    dataRoot: profile.dataRoot,
+    profile: profile.profile,
+    ...desktopHistoryOptions(!!options.desktopHistory, profile.dataRoot),
+  });
   const storeId = (await store.getMetadata()).storeId;
   paths.output = join(retiredOutputDirectory(profile.profilePath, storeId, 's'), 'report.txt');
   paths.foreignOutput = join(
     retiredOutputDirectory(profile.profilePath, storeId, 'foreign-session'),
     'report.txt',
   );
-  const artifacts = createArtifactStore({ profile, store });
+  const artifacts = createArtifactStore({
+    profile,
+    store,
+    compactModelBodies: !!options.desktopHistory,
+  });
   const locks = createWorkspaceSerialLocks(profile);
   host.bindWorkspaceSerialLocks?.(locks);
   let changedBeforeDispatch = false;
