@@ -18,7 +18,7 @@ Files 独立 leaf 在普通 write/edit 前后捕获 point/head/path，保存完�
 
 当前 observation/typed reader 使用实际 Store B；每个历史 point、Tool、Model、Command、Run 和 Artifact 保各自原 Store。live capture 只能来自当前 Store；历史 source 核原 point Store并逐项核实际 receipt。selected point 可以聚合原 A 与新 B 的连续文件链，每条 source 都单独验证；不能以同 Store 或 known ID 代替证明，不为恢复重标数据。
 
-恢复是当前 Store 的独立普通 Action。默认 full 仍单独请求人类 Ask，不重用 Model/Tool/旧 Store approval；原 context/group/records 的 final SQL guard 与 Workspace serial lock各自负责准确范围。原 baseline、完整 Artifact EOF/hash/size 和 current last baseline 都须匹配，逐文件 durable journal 在 I/O 前保存，发布后无法确认保 unknown。相同 restore ID/原 Command 的 cold 查询只读，不再写文件，不宣称批次原子。
+恢复是当前 Store 的独立普通 Action。默认 full 仍单独请求人类 Ask，不重用 Model/Tool/旧 Store approval；原 context/group/records 的 final SQL guard 核对准确范围。工具派发和恢复已移除工作区串行锁，避免锁服务不可用或长期占用阻止独立工具执行。保留同一批次同一路径的顺序与检查点元数据更新顺序。原 baseline、完整 Artifact EOF/hash/size 和 current last baseline 都须匹配，逐文件 durable journal 在 I/O 前保存，发布后无法确认保 unknown。相同 restore ID/原 Command 的 cold 查询只读，不再写文件，不宣称批次原子。
 
 POSIX anchored 调用保留 NUL 结尾 Buffer 作为实际 FFI 参数，由 Bun 在调用时取地址；不新增生命周期容器、重试或捕获来源状态。原 first/last/pending 与完整前像、基线、恢复授权规则保持。实现及真实 GC 回归归 [Files owner](../../../../packages/agent/src/tools/files/README.md)。
 
@@ -34,7 +34,7 @@ POSIX anchored 调用保留 NUL 结尾 Buffer 作为实际 FFI 参数，由 Bun 
 
 ## Consequences
 
-证明预算为8192完整selected Message、64MiB累计来源、8MiB单页、32层compression、16MiB单preimage；超限明确不可恢复，不裁剪成完整结果。捕获不归档Shell或外部editor。foreign scope、unknown capture、实际postimage漂移及不完整媒体拒绝物理写。Workspace锁不锁非合作编辑者，anchored FD不宣称跨文件或rename竞态原子。
+证明预算为8192完整selected Message、64MiB累计来源、8MiB单页、32层compression、16MiB单preimage；超限明确不可恢复，不裁剪成完整结果。捕获不归档Shell或外部editor。foreign scope、unknown capture、实际postimage漂移及不完整媒体拒绝物理写。并发会话间不保证互斥，anchored FD不宣称跨文件或rename竞态原子。
 
 真实macOS/Bun默认paired Main：两层显式compression/用户碰撞与恢复三文件6/259；公开offline backup/inspect/restore A→B、新B普通Run、两Store原来源/连续baseline、原184003字节BOM/CRLF preimage、早A点当前B独立Ask及两创建移除、cold零Provider/文件/cursor增长，单文件1/83，当前五文件19/506通过。foreign Session确切artifact_scope_denied/checkpoint_not_found，真实postimage漂移Command rejected且零Execution/Ask/journal/效果。失败日志保留；不替代跨Fork、automatic compression、全部客户端、一般Shell或平台资格。
 

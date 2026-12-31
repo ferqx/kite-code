@@ -313,7 +313,7 @@ test.each([
   const workspace = join(root, 'workspace');
   const document = join(workspace, 'guide/SKILL.md');
   const skill = (body: string) =>
-    `---\nname: Guide\ndescription: Original project guide\n---\n${body}\n`;
+    `---\nname: guide\ndescription: Original project guide\n---\n${body}\n`;
   mkdirSync(join(workspace, 'guide'), { recursive: true });
   writeFileSync(document, skill('Guide V1'));
   writeFileSync(join(workspace, 'AGENTS.md'), 'Original project instruction.');

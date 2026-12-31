@@ -1,0 +1,17 @@
+{
+  "name": "@kite-ai/office",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./skills": "./src/skills/catalog.ts",
+    "./officecli": "./src/officecli/runtime.ts",
+    "./build": "./scripts/build-assets.ts"
+  },
+  "scripts": {
+    "build": "bun build ./src/index.ts --target=node --outdir=dist && bun scripts/build-assets.ts dist",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun run ../../scripts/run-owned-tests.ts ."
+  }
+}

@@ -293,12 +293,8 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         ['files.read', 'files.edit', 'files.write'].includes(tool.id),
       ) ?? [];
     assert(
-      originals.length === 3 &&
-        originals.find((tool) => tool.id === 'files.edit')?.resources?.serial?.key ===
-          'files.mutation' &&
-        originals.find((tool) => tool.id === 'files.edit')?.resources?.serial?.scope ===
-          'workspace',
-      'real_default_file_definitions_and_shared_mutation_resource_retained',
+      originals.length === 3 && originals.every((tool) => !tool.resources?.serial),
+      'real_default_file_definitions_without_serial_locks',
     );
     const tools: ToolDefinition[] = originals.map((tool) => ({
       ...tool,

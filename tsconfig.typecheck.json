@@ -5,6 +5,7 @@
     { "path": "./packages/trajectory/tsconfig.json" },
     { "path": "./packages/trace-extension-sdk/tsconfig.json" },
     { "path": "./packages/ai/tsconfig.json" },
+    { "path": "./packages/office/tsconfig.json" },
     { "path": "./packages/agent/tsconfig.json" },
     { "path": "./packages/client/tsconfig.json" },
     { "path": "./packages/plugins/tsconfig.json" },

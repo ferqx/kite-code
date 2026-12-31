@@ -123,6 +123,8 @@ Files 的 observation 沿原 Tool 结果交给 [Agent 子取证预览](../../pac
 
 会话文件沿 Native 字节准备 → Service 流式导入 → Store 原消息事务绑定 → Files 精确对象权限 → Artifact／模型结果交接。Blob、可变工作文件和可重建缓存职责分开；会话路径不扩大 Shell／普通外部文件工具的 Profile 权限。Plan 文件编辑经原 Planning Action 保存新版本，文件事实不能替代原 Run／版本批准。PDF 页图由准确 Tool Execution 的不可变 Artifact 进入中立 tool 消息，协议视觉载体不产生人类授权。跨介质发布保留 pending／unknown；备份 v20 保存最新实际工作文件和明确缺失，恢复生成新 Store。详细合同分别归 [Files](../../packages/agent/src/tools/files/README.md)、[Planning](../../packages/agent/src/business/planning/README.md)、[维护](../../packages/agent/src/maintenance/README.md)和 [AI](../../packages/ai/README.md#图片消息)。
 
+[Office 工作区](../../packages/office/README.md)负责办公技能、资源和 OfficeCLI 发行资产。Agent 构建时接入资源，运行时通过[内置和外置技能共用的加载器](../../packages/agent/src/skills/loader.ts)管理技能身份、资源 ID 和访问检查，随包程序仍由宿主核对启动身份。Office 只依赖本包和 Node 标准库，AI 和 Loop 不引用 Office。构建入口只供资产准备使用。
+
 Desktop 办公文件预览仍由 Main 校验当前会话、文件及源版本。交付列表的内容识别只提供类型提示，Main 核验原件身份或完整快照后，按内容选择预览。大 PDF 在隔离帧内向 Main 请求当前已授权文件的字节区间，普通页接口沿用原来源校验。OOXML 在沙箱逐项核对容器结构和实际解压长度。 [类型识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取)文件卡的系统打开入口只接受原产物目标，Main 验证当前窗口和准入，按支持的文件格式将独立校验副本交给系统应用。沙箱 iframe 的资源地址仅绑定本次预览和准确子帧，取消／替换撤销资源资格。宿主将命中预览的触控板缩放增量单向传给该帧，接收侧核对直属父窗口，缩放只改变预览比例。选区只作描述证据，明确发送仍走可信输入和原命令身份。 [预览机制与验证](../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)
 
 用户消息的普通附件经 Main 核对原消息和附件身份后预览。配对 Service 可按已保存附件的原会话引用和摘要为 Desktop 生成 PDF 页图，沿用附件读取主体和范围。该读取只返回派生页图及文字层。 [附件私有存储边界](private-artifact-storage.md)
@@ -259,13 +261,15 @@ Native 原大Model正文将当前连接Store与封存出处分别核实。Servic
 
 验证：`bun run test:unified-agent`、`bun run check:unified-agent-boundary`、`bun run test:runtime:node`，实际运行范围见[实施证据](../plans/unified-agent-refactor-v1-progress.md)和[Node 回归](../../tests/README.md#electron-node-运行时回归)。
 
-总体设计按[V1.3](../plans/unified-agent-refactor-v1.md)实施。当前根 formal/default/CI 调度已使用精确十个 workspace；新链路不包装旧 Host/Kernel/State，不双写旧数据、不自动 fallback。除 `apps/kite-cli` 历史源码外，其他旧架构模块及其独占测试已删除；保留目录不具有运行依赖闭包，不进入正式产物或默认调度。旧实现与原验证证据通过删除前固定 revision 追溯。各能力完整保真、平台与 §35 最终退役仍须实际证据，静态退出不代表总体完成。
+总体设计按[V1.3](../plans/unified-agent-refactor-v1.md)实施。当前根 formal/default/CI 调度使用[工作区清单](../../scripts/runtime-workspaces.ts)；新链路不包装旧 Host/Kernel/State，不双写旧数据、不自动 fallback。除 `apps/kite-cli` 历史源码外，其他旧架构模块及其独占测试已删除；保留目录不具有运行依赖闭包，不进入正式产物或默认调度。旧实现与原验证证据通过删除前固定 revision 追溯。各能力完整保真、平台与 §35 最终退役仍须实际证据，静态退出不代表总体完成。
 
 正式命令/CI 中 `bun test` 明确列出的 `*.test/spec.*` 文件必须存在，包含 `--cwd` 解析后的输入；缺失由 [workspace 守卫](../../scripts/check-unified-workspaces.ts)以 `formal-test-file-missing` 拒绝。此检查不把 build 尚未生成的输出当测试输入，不改变运行预算、选择范围或原资格要求。
 
-质量作业、提交 hook 和 pre-release architecture 统一通过该 workspace 守卫执行一次默认源码及正式消费入口的边界检查；独立 `check:unified-agent-boundary`／`check:core-boundary` 仍可诊断。合并结果保留 source-boundary 拒绝、覆盖计数、pending 与未完成发布资格提示，不将源码缺失或计算夹具当作实际运行通过。`tsconfig.typecheck.json` 仅聚合原根和精确十 workspace，共十一份配置独立生效；清单守卫拒绝漏项、重复、越界及额外配置，文件和失败路径验证归[测试体系](../../tests/README.md#类型检查)。
+质量作业、提交 hook 和 pre-release architecture 统一通过该 workspace 守卫执行一次默认源码及正式消费入口的边界检查；独立 `check:unified-agent-boundary`／`check:core-boundary` 仍可诊断。合并结果保留 source-boundary 拒绝、覆盖计数、pending 与未完成发布资格提示，不将源码缺失或计算夹具当作实际运行通过。`tsconfig.typecheck.json` 按清单聚合根项目和各工作区，每份配置独立生效；清单守卫拒绝漏项、重复、越界及额外配置，文件和失败路径验证归[测试体系](../../tests/README.md#类型检查)。
 
 依赖解析只在一次守卫调用内缓存工作区 manifest 和候选文件的存在／类型／实际路径；不缓存跨入口策略的通过结论，不忽略条件导出的任何分支，也不沿越界链接继续寻找替代源码。下一次调用重新读取，包括新增／删除文件、清单修改及目录链接换向；原来源、循环依赖与 CLI 专属例外保持。quality 显式准备 Web 资产，缺失导出仍拒绝；禁用安装脚本只适用于该静态作业，不放宽运行时或发布的原生资产要求。相关[负例与冷安装记录](../../tests/README.md#质量作业冷安装与边界缓存)不表示三平台运行或发布资格。
+
+[执行调度](../../packages/agent/src/execution/resources.ts)只按模型与进程容量分配槽位。Tool、Action 和 Job 不再申请 Runtime、Session 或 Workspace 串行锁。旧的 `resources.serial` 只作兼容读取。文件占用等已知失败作为工具结果交回模型，不能确认副作用时保留结果未知。会话所有权、存储事务和 MCP 凭据更新的协调独立。
 
 单一 Loop 的完整 Model 工具批次沿现有资源并行调度，每项原输入、权限与决策来源独立核实。内置 Files 对同批读取、写入和编辑按[目标路径排序](../../packages/agent/src/runtime/file-call-order.ts)，在申请执行资源前等待同路径前项结算，恢复时已结算项也会释放后继。独立 Worker 结算通知回到宿主，Worker 退出时未派发的文件依赖随批次取消。连续文件调用按就绪顺序准入，不同路径可并行，不能越过进行中的审批或其他工具。单项编辑以当前精确匹配为准，整文件覆盖仍核模型已见的版本。两者分别执行权限检查。人工／自动拒绝、工具失败、adapter 异常及已保存的 unknown 作为准确 ToolResult 交回下一 Model；拒绝和 unknown 只停止本批后继效果，已启动调用先完成原结算，不取消整 Run。非法工具返回的快照／序列化失败仍属于adapter结果边界，保守结算原unknown；后续只使用独立纯JSON，不执行返回对象中的getter／toJSON。下一模型可以说明失败与未知，不能重投效果或换工具绕过拒绝；回复 completed 不解决原 unknown。用户明确取消仍停止；原终态保存失败或 authority 损坏不能编造消息继续。Run 收口与 lease release 等待全部已启动调用，真正持久化失败保原错误。显式接续复用非前缀的已结算结果，只有已声明的内部 continuation 可恢复监督，普通未知效果不能自动重放。当前实现与验证归[Agent owner](../../packages/agent/README.md#同一-step-的并行工具批次)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
 
@@ -619,7 +623,6 @@ Native 启动诊断只来自本次所属 Service 的闭合私有 stderr 帧，�
 
 [授权目录](../../apps/service/src/http/schema/contracts.ts)向根会话返回子任务签发的 MCP 共享查询许可时，使用可选的 `familyRootSessionId` 标识可查看与撤销的根。客户端核服务、定义、只读范围及工作区。该投影不改变原会话、范围摘要或执行资格，旧许可没有该标记时不得升级。
 
-
 桌面 Shell 的 Tool 和 Job 各自持有授权决定。符合直通条件的只读请求在各自派发时核对已读取的控制版本，等待资源、出现审核或审批时仍走对应的重新确认路径。Store 可只返回执行身份、交互关联与当前约束，执行确认或授权继承需要的原始证据仍按原绑定读取。参见[存储边界](../../packages/agent/src/storage/README.md#只读授权观察)和[派发回归](../../packages/agent/test/isolated/execution/tool-dispatch-admission.test.ts)。
 
 Native 的通用交互历史沿原公共只读页核相同 snapshotCursor、准确来源／展示关系和 EOF；明确 `origin=all` 只读该 Store 实际保存的恢复记录，默认当前查询与旧 origin 写入守卫保持；当前准入和原卡／附件出处分别核对，不补 Fork／Include 祖先后来的记录。它不建立新的原卡回答观察。完整历史附件与当前审批分别持有 reader／loaded proof，前者不能授权后者；关闭、刷新或切范围只释放所属读取。记录与受理、执行成功分开，当前接口的变化拒绝与恢复限制归 [Native owner](../../apps/desktop/docs/session-controls.md#原交互记录只读历史)。
@@ -752,7 +755,9 @@ Service 依据实际注册的知识源资格签发系统级内置 Skill 目录�
 
 默认客户端的 Service 按用户串行校验和发布内置技能，按应用内置清单在安装包首次启动、开发版技能内容变化或校验失败时全量替换 `skills/.system/`，技能直接按名称分目录，内置系统目录来源在现有会话前缀封存规则下提供 `directory`。目录只能定位已注册来源，不能注册工具、变更启用状态或授予执行权限。[发布与更新](../../apps/service/README.md#同源-skill-知识目录)由 Service 管理。
 
-新模型请求用 `load_skill` 加载正文。文件来源附带已核实的 SKILL.md 所在目录，只用于定位资源，读取和执行仍分别核验。`read_file` 读取技能资料时沿本次 Run 选择的准确来源、技能版本及声明路径核验，内置资料使用当前发布的绝对文件路径，免审仅适用于声明且通过完整性校验的单个文件。其他受管资料沿用原有地址。历史回执保留原归属，旧版专用资料读取工具不再执行。[Service 知识目录](../../apps/service/README.md#同源-skill-知识目录)
+本地技能只解析 [SKILL.md 入口](../../packages/agent/src/skills/entry.ts)的 YAML 头部。配套文件按真实路径读取，沿用 [Agent 文本分页](../../packages/agent/src/tools/files/text-window.ts)。
+
+成功执行 `load_skill` 后，[Service](../../apps/service/src/skill-directories.ts) 将技能目录绑定到当前 Run。已启用的文件工具可读写、编辑该目录，普通外部路径、Shell 和远端资源权限独立。旧的专用工具回执保留历史来源，不生成虚拟文件路径。[Service 知识目录](../../apps/service/README.md#同源-skill-知识目录)
 
 Windows 受限 Git Bash 与 PowerShell 在 accept_edits 下由附着的 shell.command 承担实际进程审批，父工具仍受权限上限约束。新 Run 加载安装技能取得 Markdown 说明和固定脚本的资源引用，沿用现有文件与 Shell 工具及各自的权限。脚本不增加工具或授予文件、网络权限。禁止内建技能安装 CLI。桌面市场独立发布。个人安装默认使用用户目录，项目安装按明确请求写入项目的 `.kite-code/skills/`。Service 只读发现项目技能，显式配置优先，沿用目录信任和加载权限。会话核对安装文件，失败时保留无法确认归属的内容。不再注册或恢复对话安装和登记工具。历史执行不重放。[技能安装与恢复](../../apps/service/README.md#桌面技能安装与历史注册)
 

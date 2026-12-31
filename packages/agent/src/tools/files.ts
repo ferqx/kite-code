@@ -9,6 +9,7 @@ import { AgentError, type SessionExecutionRoot } from '../storage/types';
 import { createProjectDirectory, projectStamp } from './files/project-io';
 import type { ProjectSnapshot } from './files/project-snapshot';
 import * as readScope from './files/read-scope';
+import { createTextWindow } from './files/text-window';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
 import { changedInWindow, createWorkspaceFileIo } from './files-io';
 
@@ -569,31 +570,8 @@ export function createProjectFiles(
       const buffer = Buffer.alloc(64 * 1024);
       const digest = createHash('sha256');
       const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-      const parts: string[] = [];
+      const { accept, finish } = createTextWindow(selection);
       let count = 0;
-      let line = 1;
-      let characters = 0;
-      let finalNewline = false;
-      const lastLine =
-        selection?.limit === undefined ? Infinity : selection.offset + selection.limit - 1;
-      function accept(text: string) {
-        if (!selection) {
-          parts.push(text);
-          return;
-        }
-        characters += text.length;
-        if (text.length) finalNewline = text.endsWith('\n');
-        let from = 0;
-        for (;;) {
-          const newline = text.indexOf('\n', from);
-          const end = newline === -1 ? text.length : newline + 1;
-          if (line >= selection.offset && line <= lastLine && end > from)
-            parts.push(text.slice(from, end));
-          if (newline === -1) break;
-          line++;
-          from = end;
-        }
-      }
       while (true) {
         const read = io.read(fd, buffer);
         if (!read) break;
@@ -626,30 +604,16 @@ export function createProjectFiles(
         BigInt(count) !== after.size
       )
         fail('file_changed');
-      let content: string;
+      let window: ReturnType<typeof finish>;
       try {
         accept(decoder.decode());
-        content = parts.join('');
+        window = finish();
       } catch {
         return fail('file_encoding_invalid');
       }
       return {
         path: logical,
-        content,
-        ...(selection
-          ? {
-              selection: {
-                fromLine: selection.offset,
-                toLine:
-                  characters === 0 || selection.offset > line - Number(finalNewline)
-                    ? null
-                    : Math.min(lastLine, line - Number(finalNewline)),
-                totalLines: characters === 0 ? 0 : line - Number(finalNewline),
-                nextOffset:
-                  characters !== 0 && lastLine < line - Number(finalNewline) ? lastLine + 1 : null,
-              },
-            }
-          : {}),
+        ...window,
         baseline: {
           hash: digest.digest('hex'),
           size: count,

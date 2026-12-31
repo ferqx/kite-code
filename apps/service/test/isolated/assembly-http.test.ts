@@ -20,7 +20,6 @@ import type { StartCommandRequest } from '@kite-ai/client';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
-import { skillFilePath } from '../../src/skill-file-reads';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
@@ -340,7 +339,7 @@ test.each([
     );
     const skill = join(f.workspace, 'guide');
     const guide = (description: string) =>
-      `---\nname: Guide\ndescription: ${description}\n---\nUnrelated Skill text`;
+      `---\nname: guide\ndescription: ${description}\n---\nUnrelated Skill text`;
     const marker = route === 'PDF attachment' ? 'Hello PDF' : 'EXACT FILE MARKER';
     const attachmentId = 'route-pdf';
     try {
@@ -673,7 +672,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
   try {
     const skill = join(f.workspace, 'skills/guide');
     const body =
-      '---\nname: Guide\ndescription: summary-only-marker\n---\nbody-on-demand-marker\n[project rules](../../AGENTS.md)\n[helper](scripts/helper.sh)\n';
+      '---\nname: guide\ndescription: summary-only-marker\n---\nbody-on-demand-marker\n[project rules](../../AGENTS.md)\n[helper](scripts/helper.sh)\n';
     const resource = `echo harmless > ${join(f.workspace, 'must-not-run')}\n`;
     mkdirSync(join(skill, 'scripts'), { recursive: true });
     writeFileSync(join(skill, 'SKILL.md'), body);
@@ -789,7 +788,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
     const receipt = {
       content: [
         `Skill directory: ${JSON.stringify(realpathSync(skill))}`,
-        'Resolve relative paths from this directory. For read_file, use the mapped paths below when provided.',
+        'Resolve relative paths from this directory. Use absolute paths with read_file.',
         '',
         body,
       ].join('\n'),
@@ -828,7 +827,7 @@ test('Skill dependency claims do not grant a host capability and duplicate tool 
     mkdirSync(skill);
     writeFileSync(
       join(skill, 'SKILL.md'),
-      '---\nname: Guide\ndescription: knowledge\nrequired-capabilities: files.write\n---\nrequires-file-write\n',
+      '---\nname: skill\ndescription: knowledge\nrequired-capabilities: files.write\n---\nrequires-file-write\n',
     );
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));
@@ -865,14 +864,13 @@ test('Skill dependency claims do not grant a host capability and duplicate tool 
 
 test('read_file reads selected installed Skill resources with no access to other private files', async () => {
   const skillId = 'user-skill.bound-guide';
-  const body = '---\nname: bound-guide\ndescription: Fixture skill\n---\nRead [guide](guide.md).\n';
-  const version = createHash('sha256').update(body).digest('hex');
-  const path = skillFilePath(skillId, version, 'guide.md');
-  const outside = skillFilePath(skillId, version, '../unrelated.md');
+  const body = '---\nname: bound-guide\ndescription: Fixture skill\n---\nUse available guides.\n';
+  const target = { path: '', offset: 2, limit: 1 };
+  const outside = { path: '' };
   const provider = endpoint([
     { name: 'load_skill', input: { skill_id: skillId } },
-    { name: 'read_file', input: { path, offset: 2, limit: 1 } },
-    { name: 'read_file', input: { path: outside } },
+    { name: 'read_file', input: target },
+    { name: 'read_file', input: outside },
   ]);
   const f = await setup(
     provider,
@@ -882,6 +880,8 @@ test('read_file reads selected installed Skill resources with no access to other
     undefined,
     (profile) => {
       const directory = join(profile, 'skills', 'bound-guide');
+      target.path = join(realpathSync(profile), 'skills', 'bound-guide', 'guide.md');
+      outside.path = join(realpathSync(profile), 'skills', 'unrelated.md');
       mkdirSync(directory, { recursive: true });
       writeFileSync(join(directory, 'SKILL.md'), body);
       writeFileSync(join(directory, 'guide.md'), 'First line.\nSecond line.\nThird line.\n');
@@ -891,13 +891,16 @@ test('read_file reads selected installed Skill resources with no access to other
       writeFileSync(join(invalid, 'SKILL.md'), body.replace('bound-guide', 'invalid_name'));
     },
   );
+  const path = target.path;
   try {
     await run(f);
     const view = await finished(f);
     expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain(skillId);
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('user-skill.invalid_name');
-    expect(JSON.stringify(provider.requests[1]!.messages)).toContain(path);
+    expect(JSON.stringify(provider.requests[1]!.messages)).toContain(
+      join(f.profile.profilePath, 'skills', 'bound-guide'),
+    );
     expect(JSON.stringify(provider.requests[1]!.messages)).not.toContain('Second line.');
     expect(JSON.stringify(provider.requests[2]!.messages)).toContain('Second line.');
     expect(JSON.stringify(provider.requests)).not.toContain('Unrelated private content.');
@@ -940,7 +943,10 @@ test.each([
   try {
     const skill = join(f.workspace, 'skill');
     mkdirSync(skill);
-    writeFileSync(join(skill, 'SKILL.md'), 'Skill body. [reference](reference.md)\n');
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      '---\nname: skill\ndescription: test\n---\nSkill body. [reference](reference.md)\n',
+    );
     writeFileSync(join(skill, 'reference.md'), 'Declared reference body.\n');
     const file = join(f.profile.profilePath, 'config.jsonc');
     const config = JSON.parse(readFileSync(file, 'utf8'));

@@ -85,7 +85,7 @@ test('registered Skill text can link outside its directory without declaring a r
   try {
     expect(await loadRegisteredSkillKnowledge(f.input)).toMatchObject({
       body: contents,
-      resources: [{ path: 'references/guide.md' }],
+      resources: [],
     });
   } finally {
     await f.dispose();

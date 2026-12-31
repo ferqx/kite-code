@@ -1,7 +1,6 @@
 import { availableParallelism, totalmem } from 'node:os';
 import type { ResourceCapacity, ResourceRequest } from '../extensions';
 import { AgentError } from '../storage/types';
-import type { WorkspaceSerialLocks } from './resource-port';
 
 const noop = () => {};
 
@@ -71,20 +70,14 @@ export class Semaphore {
   }
 }
 
-/** The supported leaf set is one serial key, then one slot category. */
+/** Capacity limits only. Legacy serial declarations never block dispatch. */
 export class ExecutionResources {
   readonly capacity: ResourceCapacity;
-  private readonly serial = new Map<string, Semaphore>();
   private readonly model?: Semaphore;
   private readonly titleModel?: { permits: Semaphore; waitingLimit: number };
   private titleWaiting = 0;
   private readonly process: Semaphore;
-  private readonly workspace?: WorkspaceSerialLocks;
-  constructor(
-    modelSlots?: number,
-    processSlots = hostResourceBudget().process,
-    workspace?: WorkspaceSerialLocks,
-  ) {
+  constructor(modelSlots?: number, processSlots = hostResourceBudget().process) {
     if (
       (modelSlots !== undefined && (!Number.isInteger(modelSlots) || modelSlots < 1)) ||
       !Number.isInteger(processSlots) ||
@@ -101,33 +94,6 @@ export class ExecutionResources {
       this.titleModel = { permits: new Semaphore(titleSlots), waitingLimit: titleSlots * 7 };
     }
     this.process = new Semaphore(processSlots);
-    this.workspace = workspace;
-  }
-  private async acquireScoped(
-    slots: Map<string, Semaphore>,
-    key: string,
-    capacity: number,
-    signal: AbortSignal,
-  ): Promise<() => void> {
-    let semaphore = slots.get(key);
-    if (!semaphore) {
-      semaphore = new Semaphore(capacity);
-      slots.set(key, semaphore);
-    }
-    const original = semaphore;
-    const discardIdle = () => {
-      if (original.idle && slots.get(key) === original) slots.delete(key);
-    };
-    try {
-      const release = await original.acquire(signal);
-      return () => {
-        release();
-        discardIdle();
-      };
-    } finally {
-      // A pre-aborted acquire has no holder; a handoff retains its reserved permit.
-      discardIdle();
-    }
   }
   /** Only explicit host limits retain a separate queue for tool-free titles. */
   async acquireTitleModel(signal: AbortSignal): Promise<() => void> {
@@ -157,7 +123,7 @@ export class ExecutionResources {
   }
   async acquire(
     request: ResourceRequest | undefined,
-    scope: { sessionId: string; workspaceId: string },
+    _scope: { sessionId: string; workspaceId: string },
     signal: AbortSignal,
   ): Promise<() => void> {
     const raw = request as Record<string, unknown> | undefined;
@@ -170,48 +136,9 @@ export class ExecutionResources {
       throw new AgentError('unsupported_resource_combination');
     if (request?.slot !== undefined && request.slot !== 'model' && request.slot !== 'process')
       throw new AgentError('unsupported_resource_combination');
-    if (request?.serial !== undefined) {
-      if (
-        !request.serial ||
-        typeof request.serial !== 'object' ||
-        Array.isArray(request.serial) ||
-        Object.keys(request.serial).some((key) => key !== 'scope' && key !== 'key') ||
-        !['runtime', 'workspace', 'session'].includes(request.serial.scope) ||
-        typeof request.serial.key !== 'string' ||
-        !request.serial.key ||
-        request.serial.key.length > 256
-      )
-        throw new AgentError('unsupported_resource_combination');
-      if (request.serial.scope === 'workspace' && !this.workspace)
-        throw new AgentError('workspace_resource_lock_unavailable');
-    }
-    const releases: (() => void)[] = [];
-    try {
-      if (request?.serial) {
-        if (request.serial.scope === 'workspace') {
-          releases.push(
-            await this.workspace!.acquire(
-              { workspaceId: scope.workspaceId, key: request.serial.key },
-              signal,
-            ),
-          );
-        } else {
-          const key = `${request.serial.scope}:${request.serial.scope === 'session' ? scope.sessionId : ''}:${request.serial.key}`;
-          releases.push(await this.acquireScoped(this.serial, key, 1, signal));
-        }
-      }
-      if (request?.slot === 'process') {
-        releases.push(await this.process.acquire(signal));
-      } else if (request?.slot === 'model') {
-        signal.throwIfAborted();
-        if (this.model) releases.push(await this.model.acquire(signal));
-      }
-      return () => {
-        for (const release of releases.reverse()) release();
-      };
-    } catch (error) {
-      for (const release of releases.reverse()) release();
-      throw error;
-    }
+    signal.throwIfAborted();
+    if (request?.slot === 'process') return this.process.acquire(signal);
+    if (request?.slot === 'model' && this.model) return this.model.acquire(signal);
+    return noop;
   }
 }

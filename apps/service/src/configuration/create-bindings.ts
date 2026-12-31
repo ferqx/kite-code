@@ -369,7 +369,7 @@ export function createBindings(
     {
       sessionId: string;
       owner: symbol;
-      read: Awaited<ReturnType<typeof createWorkspaceAssembly>>['readSkillFile'];
+      directory: Awaited<ReturnType<typeof createWorkspaceAssembly>>['skillDirectory'];
     }
   >();
   // Configuration data follows ordinary file policy. The host alone classifies
@@ -385,12 +385,9 @@ export function createBindings(
     profile: options.profile,
     isolatedRoots,
     runtimeAssets,
-    systemResource: options.systemSkills?.resource,
-    readSkillFile(context, path) {
-      const reader = context.runId ? runFileBindings.get(context.runId) : undefined;
-      if (!reader || reader.sessionId !== context.sessionId)
-        throw new AgentError('skill_resource_denied');
-      return reader.read(path);
+    async skillDirectory(context, path) {
+      const binding = context.runId ? runFileBindings.get(context.runId) : undefined;
+      return binding?.sessionId === context.sessionId ? binding.directory(path) : undefined;
     },
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');

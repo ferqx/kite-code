@@ -19,12 +19,12 @@ test('ordered Skill reads after reconnect survive source changes without invalid
   for (const path of [guide, manual]) mkdirSync(path, { recursive: true });
   const instructions = join(workspace, 'AGENTS.md');
   const manualFile = join(manual, 'SKILL.md');
-  const manualHeader = '---\nname: Manual\ndescription: A manual\n---\n';
+  const manualHeader = '---\nname: manual\ndescription: A manual\n---\n';
   writeFileSync(instructions, 'Original project rule.');
   writeFileSync(manualFile, `${manualHeader}Original manual.`);
   writeFileSync(
     join(guide, 'SKILL.md'),
-    '---\nname: Guide\ndescription: A guide\n---\n[Note](note.txt)\n',
+    '---\nname: guide\ndescription: A guide\n---\n[Note](note.txt)\n',
   );
   writeFileSync(join(guide, 'note.txt'), 'Declared guide note.');
   writeFileSync(join(manual, 'private.txt'), 'Undeclared data.');
@@ -224,7 +224,7 @@ test('consecutive checkpoints preserve original Skill read order without replayi
   mkdirSync(skill, { recursive: true });
   writeFileSync(
     join(skill, 'SKILL.md'),
-    '---\nname: Guide\ndescription: A guide\n---\n[Note](note.txt)\n',
+    '---\nname: guide\ndescription: A guide\n---\n[Note](note.txt)\n',
   );
   const resource = join(skill, 'note.txt');
   writeFileSync(resource, 'Original resource text.');

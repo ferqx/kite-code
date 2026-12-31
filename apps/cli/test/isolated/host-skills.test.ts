@@ -112,17 +112,17 @@ async function fixture(duplicateNames = false) {
       },
       agent: { tools: { mode: 'selected', include: ['skills.load'] } },
       skillSources: [
-        { id: 'alpha', path: 'skills/alpha' },
-        { id: 'beta', path: 'skills/beta' },
+        { id: 'alpha', path: 'skills/alpha/alpha-skill' },
+        { id: 'beta', path: duplicateNames ? 'skills/beta/alpha-skill' : 'skills/beta/beta-skill' },
       ],
     }),
     { mode: 0o600 },
   );
   for (const [id, name] of [
-    ['alpha', 'AlphaSkill'],
-    ['beta', duplicateNames ? 'AlphaSkill' : 'BetaSkill'],
+    ['alpha', 'alpha-skill'],
+    ['beta', duplicateNames ? 'alpha-skill' : 'beta-skill'],
   ]) {
-    const path = join(workspace, 'skills', id!);
+    const path = join(workspace, 'skills', id!, name!);
     mkdirSync(join(path, 'scripts'), { recursive: true });
     writeFileSync(
       join(path, 'SKILL.md'),
@@ -227,7 +227,7 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
       '--task',
       'load first',
       '--skill',
-      'AlphaSkill',
+      'alpha-skill',
       '--skill',
       'alpha',
       '--full',
@@ -237,13 +237,13 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
     expect(one.stderr).toBe('');
     expect(f.calls()).toBe(2);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[0]!.join('\n')).not.toContain('AlphaSkill');
-    expect(f.observed[0]!.join('\n')).not.toContain('BetaSkill');
+    expect(f.observed[0]!.join('\n')).not.toContain('alpha-skill');
+    expect(f.observed[0]!.join('\n')).not.toContain('beta-skill');
     expect(f.observed[0]!.join('\n')).not.toContain('ALPHA_FULL_BODY_');
-    expect(f.observed[1]!.join('\n')).toContain('AlphaSkill');
+    expect(f.observed[1]!.join('\n')).toContain('alpha-skill');
     expect(f.observed[1]!.join('\n')).toContain('ALPHA_FULL_BODY_');
     expect(f.observed[1]!.join('\n')).toContain('_TAIL');
-    const body = readFileSync(join(f.workspace, 'skills/alpha/SKILL.md'), 'utf8');
+    const body = readFileSync(join(f.workspace, 'skills/alpha/alpha-skill/SKILL.md'), 'utf8');
     expect(
       f.observed[1]!.some(
         (content) => content.includes(body) || content.includes(JSON.stringify(body).slice(1, -1)),
@@ -272,7 +272,7 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
     expect(sealed.snapshot.actualCapabilities.skills).toEqual([
       {
         id: 'alpha',
-        version: hash(readFileSync(join(f.workspace, 'skills/alpha/SKILL.md'))),
+        version: hash(readFileSync(join(f.workspace, 'skills/alpha/alpha-skill/SKILL.md'))),
         requiredCapabilities: [],
       },
     ]);
@@ -289,7 +289,7 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
     expect(two.stderr).toBe('');
     expect(f.calls()).toBe(4);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[3]!.join('\n')).toContain('BetaSkill');
+    expect(f.observed[3]!.join('\n')).toContain('beta-skill');
     expect(f.observed[3]!.join('\n')).toContain('BETA_FULL_BODY_');
     expect(existsSync(join(f.root, 'script-effect'))).toBe(false);
     const secondIntent = JSON.parse(
@@ -378,11 +378,11 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
       expect(JSON.parse(configs[1]!.config_json).snapshot.actualCapabilities.skills).toEqual([
         {
           id: 'beta',
-          version: hash(readFileSync(join(f.workspace, 'skills/beta/SKILL.md'))),
+          version: hash(readFileSync(join(f.workspace, 'skills/beta/beta-skill/SKILL.md'))),
           requiredCapabilities: [],
         },
       ]);
-      expect(configs[0]!.config_json).not.toContain('BetaSkill');
+      expect(configs[0]!.config_json).not.toContain('beta-skill');
     } finally {
       reopened.close();
     }
@@ -427,7 +427,7 @@ test('selecting a known Skill alone does not grant workspace trust or Tool execu
     expect(result.code).toBe(0);
     expect(f.calls()).toBe(2);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[0]!.join('\n')).not.toContain('AlphaSkill');
+    expect(f.observed[0]!.join('\n')).not.toContain('alpha-skill');
     expect(f.observed[1]!.join('\n')).not.toContain('ALPHA_FULL_BODY_');
     const db = new Database(f.profile.databasePath, { readonly: true });
     try {
@@ -457,7 +457,7 @@ test('ambiguous discovered names persist original rejection and perform no Model
       '--task',
       'do not guess',
       '--skill',
-      'AlphaSkill',
+      'alpha-skill',
     ]);
     expect(result.code).toBe(1);
     expect(result.stderr).toBe('');

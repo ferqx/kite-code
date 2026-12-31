@@ -363,7 +363,6 @@ export class AgentRuntime {
       resources: new ExecutionResources(
         options.modelConcurrency,
         options.processConcurrency ?? budget.process,
-        options.workspaceSerialLocks,
       ),
       toolContext: (scope, definition, executionId, source) =>
         this.extensionHost.toolContext(scope, definition, executionId, source),

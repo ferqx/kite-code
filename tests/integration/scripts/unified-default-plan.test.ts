@@ -84,7 +84,9 @@ test('default selection covers current public safety and formal lifecycle files 
       { label: `exclusive:${file}`, files: [absolute], maxConcurrency: 1 },
     ]);
   }
-  expect(UNIFIED_RUNTIME_WORKSPACES).toHaveLength(12);
+  expect(UNIFIED_RUNTIME_WORKSPACES).toHaveLength(13);
+  expect(UNIFIED_RUNTIME_WORKSPACES).toContain('packages/office');
+  expect(files).toContain('packages/office/test/isolated/skills.test.ts');
   expect(UNIFIED_RUNTIME_WORKSPACES).toContain('packages/trace-extension-sdk');
   expect(UNIFIED_RUNTIME_WORKSPACES).toContain('packages/i18n');
   expect(

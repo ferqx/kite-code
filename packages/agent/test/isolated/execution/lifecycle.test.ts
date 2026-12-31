@@ -7,7 +7,6 @@ import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime, type RuntimeOptions } from '../../../src';
 import type { JobDefinition, JobEvent, ToolDefinition } from '../../../src/extensions';
 import { JobStartError } from '../../../src/extensions';
-import { createWorkspaceSerialLocks } from '../../../src/resources';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage';
 
@@ -820,12 +819,8 @@ test('confirmed stop with failed original Job disposal still retains its handle 
   }
 });
 
-test('unconfirmed Job retains binding until real stop/dispose and releases its OS permit before permit-dependent disposer', async () => {
+test('unconfirmed Job retains binding until real stop/dispose without requesting a workspace permit', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-lifecycle-permit-')));
-  const coordinator = createWorkspaceSerialLocks({
-    dataRoot: join(root, 'data'),
-    profile: 'temporary',
-  });
   const started = gate(),
     settled = gate(),
     stopEntered = gate(),
@@ -883,13 +878,8 @@ test('unconfirmed Job retains binding until real stop/dispose and releases its O
   const f = await fixture(
     {
       workspaceSerialLocks: {
-        async acquire(input, signal) {
-          const release = await coordinator.acquire(input, signal);
-          events.push('permit-acquired');
-          return () => {
-            release();
-            events.push('permit-released');
-          };
+        async acquire() {
+          throw Error('legacy lock must not run');
         },
       },
       async resolveRunConfiguration() {
@@ -901,7 +891,6 @@ test('unconfirmed Job retains binding until real stop/dispose and releases its O
           async dispose() {
             bindingDisposals++;
             events.push('binding-dispose');
-            await coordinator.close();
           },
         };
       },
@@ -916,24 +905,17 @@ test('unconfirmed Job retains binding until real stop/dispose and releases its O
     const close = f.runtime.close();
     await stopEntered.promise;
     expect(bindingDisposals).toBe(0);
-    expect(events).toEqual(['permit-acquired']);
+    expect(events).toEqual([]);
     expect(f.storeCloses()).toBe(0);
     confirmStop.release();
     await close;
-    expect(events).toEqual([
-      'permit-acquired',
-      'handle-stopped',
-      'handle-disposed',
-      'permit-released',
-      'binding-dispose',
-    ]);
+    expect(events).toEqual(['handle-stopped', 'handle-disposed', 'binding-dispose']);
     expect(bindingDisposals).toBe(1);
     expect(f.storeCloses()).toBe(1);
   } finally {
     settled.release();
     confirmStop.release();
     await f.close();
-    await coordinator.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

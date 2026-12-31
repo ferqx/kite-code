@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { officeLicense } from '@kite-ai/office/build';
 
 import { initializeDesktopBuildEnvironment } from '../../../scripts/development/windows-desktop-environment';
 
@@ -83,10 +84,7 @@ export function buildDesktopAssets(output: string, service = resolve(import.meta
       chmodSync(target, 0o755);
       desktop[name + ext] = hash;
     }
-    writeFileSync(
-      join(directory, 'agent-desktop-LICENSE'),
-      readFileSync(join(service, '../../packages/agent/assets/skills/office/LICENSE')),
-    );
+    writeFileSync(join(directory, 'agent-desktop-LICENSE'), officeLicense());
   }
   writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ desktop }));
 }

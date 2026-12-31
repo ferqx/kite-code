@@ -45,25 +45,11 @@ test('all file operations wait only on their own path, including restored calls'
   await done;
   expect(ready).toBe(true);
 });
-test('independent writes can hold the response permit together, restore waits for both', async () => {
+test('independent writes share checkpoint bookkeeping without a workspace permit', () => {
   const order = fileCallOrder([call('a', 'write'), call('b', 'edit', 'b.txt')], bindings())!;
-  let acquired = 0,
-    released = 0;
-  const take = async () => {
-    acquired++;
-    return () => {
-      released++;
-    };
-  };
-  const signal = new AbortController().signal;
-  const [a, b] = await Promise.all(
-    ['a', 'b'].map((id) => order.mutationBatch(id)!.acquire(take, signal)),
-  );
-  expect(acquired).toBe(1);
-  a!();
-  expect(released).toBe(0);
-  b!();
-  expect(released).toBe(1);
+  expect(order.captureGroup('a')).toBeDefined();
+  expect(order.captureGroup('a')).toBe(order.captureGroup('b'));
+  expect(order.waits.size).toBe(0);
 });
 
 test('physical aliases share the predecessor while different files stay independent', async () => {

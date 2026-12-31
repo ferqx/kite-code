@@ -194,13 +194,14 @@ test('scoped business context reaches Model as user data; same-decision record c
         // This case requires the source write before the dependent dispatch.
         tools: ext.tools!.map((tool) => ({
           ...tool,
-          resources: { serial: { scope: 'session' as const, key: 'business-context' } },
+          resources: { slot: 'process' as const },
         })),
       },
       peer,
     ],
     [[finish], calls('fixture.writer', 'fixture.effect'), [finish]],
     {
+      processConcurrency: 1,
       async initializeRunRequirements(input) {
         const key = `run/${input.run.id}/business`;
         keys.set(input.session.id, key);
@@ -529,7 +530,7 @@ test('checkpoint batches preserve distinct Tool inputs and refreshed business fa
         // This case requires the source write before the dependent dispatch.
         tools: ext.tools!.map((tool) => ({
           ...tool,
-          resources: { serial: { scope: 'session' as const, key: 'business-context' } },
+          resources: { slot: 'process' as const },
         })),
       },
     ],
@@ -546,6 +547,7 @@ test('checkpoint batches preserve distinct Tool inputs and refreshed business fa
       [finish],
     ],
     {
+      processConcurrency: 1,
       async initializeRunRequirements(input) {
         recordKey = `run/${input.run.id}/business`;
         await (await input.forExtension('fixture')).records.create({

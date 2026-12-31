@@ -23,7 +23,6 @@ import { Database } from '@kite-ai/agent/sqlite-database';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
-import { withSkillFileReads } from '../../src/skill-file-reads';
 import { initializeSystemSkills } from '../../src/system-skills';
 
 function fixture() {
@@ -79,10 +78,6 @@ test('development replaces changed skills at stable paths and preserves personal
     const installer = join(original, '../skill-installer');
     expect(readdirSync(installer).sort()).toEqual(['SKILL.md', 'scripts']);
     expect(readdirSync(join(installer, 'scripts'))).toEqual(['install.py']);
-    expect(a.resource(join(installer, 'scripts/install.py'))).toMatchObject({
-      id: 'kite.skill-installer',
-      path: 'scripts/install.py',
-    });
     const helper = a.installerScript!;
     expect(helper.path).toBe(join(installer, 'scripts/install.py'));
     const originalHelper = readFileSync(helper.path, 'utf8');
@@ -127,7 +122,7 @@ test('development replaces changed skills at stable paths and preserves personal
   }
 });
 
-test('system catalogue and load_skill use the same directory, preserve capability limits and reject edited resources', async () => {
+test('system catalogue and load_skill use the same directory, preserve capability limits and allow editing loaded directory files', async () => {
   const f = fixture();
   const context = { signal: new AbortController().signal } as ToolContext;
   const request = { workspaceId: 'w', sessionId: 's', definitionId: 'model', input: null };
@@ -163,66 +158,14 @@ test('system catalogue and load_skill use the same directory, preserve capabilit
     const reference = join(directory, 'FORMS.md');
     const originalForms = readFileSync(reference, 'utf8');
     expect(originalForms.length).toBeGreaterThan(0);
-    expect((await assembly.readSkillFile(reference)).body).toBe(originalForms);
-    await expect(
-      assembly.readSkillFile(`skill-resource:office.pdf/${version}/FORMS.md`),
-    ).rejects.toThrow('skill_resource_denied');
-    expect(systemSkills.resource(join(directory, 'SKILL.md'))).toBeUndefined();
-    expect(systemSkills.resource(join(directory, 'missing.md'))).toBeUndefined();
-    expect(
-      systemSkills.resource(join(directory, '../skill-installer/scripts/main.ts')),
-    ).toBeUndefined();
-    await expect(assembly.readSkillFile(join(directory, '../xlsx/verify-sum.ts'))).rejects.toThrow(
-      'skill_resource_denied',
-    );
-    const files = withSkillFileReads({
-      tools: assembly.extensions.flatMap((x) => x.tools ?? []),
-      systemResource: systemSkills.resource,
-      read: (_, path) => assembly!.readSkillFile(path),
+    expect(await assembly.skillDirectory(reference)).toEqual({ root: directory });
+    expect(await assembly.skillDirectory(join(directory, 'new-folder', 'unlisted.md'))).toEqual({
+      root: directory,
     });
-    const readRequest = {
-      kind: 'tool' as const,
-      definitionId: 'files.read',
-      definitionVersion: '1',
-      input: { path: reference },
-      sessionId: 's',
-      runId: 'r',
-      executionId: 'e',
-      signal: context.signal,
-    };
-    expect(await files.describeRequest(readRequest)).toMatchObject({
-      hardAllowed: true,
-      safeRead: true,
-      effects: ['read'],
-    });
-    for (const definitionId of ['files.write', 'files.edit']) {
-      expect(await files.describeRequest({ ...readRequest, definitionId })).toMatchObject({
-        hardAllowed: false,
-        safeRead: false,
-      });
-    }
-    for (const path of [
-      join(directory, 'other.md'),
-      join(f.workspaceRoot, 'FORMS.md'),
-      `${reference}/../FORMS.md`,
-    ]) {
-      expect(await files.describeRequest({ ...readRequest, input: { path } })).toBeNull();
-    }
-    writeFileSync(reference, 'Untrusted replacement');
-    expect(await files.describeRequest(readRequest)).toMatchObject({
-      hardAllowed: false,
-      safeRead: false,
-    });
-    const readTool = files.tools.find((t) => t.id === 'files.read')!;
-    expect(await readTool.execute(readRequest.input, context)).toMatchObject({
-      outcome: 'failed',
-      content: 'skill_version_changed',
-    });
-    await expect(assembly.readSkillFile(reference)).rejects.toThrow('skill_version_changed');
-    expect(await load.execute({ id }, context)).toMatchObject({
-      outcome: 'failed',
-      content: 'skill_version_changed',
-    });
+    expect(await assembly.skillDirectory(join(directory, '../xlsx/verify-sum.ts'))).toBeUndefined();
+    writeFileSync(reference, 'Edited reference');
+    expect(await load.execute({ id }, context)).toMatchObject({ outcome: 'succeeded' });
+    expect(readFileSync(reference, 'utf8')).toBe('Edited reference');
     const repaired = await initializeSystemSkills(f.home);
     const clean = repaired.directory(id, version);
     expect(clean).toBe(directory);

@@ -10,6 +10,7 @@ import type { InputFileImport } from '../storage/input-file-imports';
 import { AgentError, type Json } from '../storage/types';
 import { createWorkspaceFiles, type WorkspaceFiles } from './files';
 import { isEngineeringTextPath, unsupportedFileRead } from './files/read-scope';
+import { fileReadRange } from './files/text-window';
 import { createFileReadResult } from './files-tools';
 
 type InputReadRequest = Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>;
@@ -32,6 +33,7 @@ function inputName(input: InputFileImport) {
 /** Trusted exact-target adapter. It grants no directory capability to ordinary file tools. */
 export function withInputFileReads(options: {
   profilePath: string;
+  skillDirectory?(request: InputReadRequest, path: string): Promise<unknown>;
   workspaceRoot?(request: InputReadRequest): Promise<string>;
   tools: readonly ToolDefinition[];
   resolve(request: InputReadRequest, uri: string): Promise<InputFileImport | null>;
@@ -63,7 +65,7 @@ export function withInputFileReads(options: {
       options.workspaceRoot
         ? pathOf({ path: resolve(await options.workspaceRoot(request), requested) })
         : pathOf(input);
-    if (!path) return null;
+    if (!path || (await options.skillDirectory?.(request, path))) return null;
     const uri = pathToFileURL(path).href;
     const imported = await options.resolve(request, uri);
     request.signal.throwIfAborted();
@@ -128,7 +130,8 @@ export function withInputFileReads(options: {
         if (savedAttachmentOnly && !pathOf(request.input))
           throw new AgentError('input_file_scope_denied');
         if (request.definitionId !== 'files.read' || request.definitionVersion !== '5') {
-          if (!pathOf(request.input)) return null;
+          const path = pathOf(request.input);
+          if (!path || (await options.skillDirectory?.(request, path))) return null;
           throw new AgentError('input_file_read_only');
         }
         const resolved = await target(request, request.input);
@@ -187,8 +190,7 @@ export function withInputFileReads(options: {
                   });
                   const params = input as Record<string, Json>;
                   const value = await files.read(basename(selected.anchor), {
-                    offset: params.offset === undefined ? 1 : Number(params.offset),
-                    limit: params.limit === undefined ? 200 : Number(params.limit),
+                    ...fileReadRange(params),
                     signal: context.signal,
                   });
                   if (

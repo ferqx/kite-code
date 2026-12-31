@@ -17,6 +17,7 @@ import {
   isEngineeringTextPath,
   unsupportedFileRead,
 } from './files/read-scope';
+import { fileReadRange } from './files/text-window';
 
 /** Optional trusted host capture. Tokens and evidence never come from Model input. */
 export interface FileMutationCapture {
@@ -357,8 +358,7 @@ export function createFileTools(
       call: (i, context) =>
         files.read(string(i.path), {
           probeText: !isEngineeringTextPath(string(i.path)),
-          ...(i.offset === undefined ? {} : { offset: Number(i.offset) }),
-          limit: i.limit === undefined ? 200 : Number(i.limit),
+          ...fileReadRange(i),
           signal: context.signal,
         }),
     },
@@ -526,9 +526,6 @@ export function createFileTools(
             const { baseline: _baseline, base_ref: _reference, ...metadata } = value;
             return JSON.stringify(metadata);
           },
-    ...(capture && (d.name === 'write' || d.name === 'edit')
-      ? { resources: { serial: { scope: 'workspace' as const, key: 'files.mutation' } } }
-      : {}),
     version: d.name === 'read' ? '4' : d.name === 'write' ? '3' : '2',
     description: `${descriptions[d.name]} Paths are relative to the fixed workspace root, independent of the Shell working directory. Absolute paths are subject to the current file permissions.`,
     inputSchema: {

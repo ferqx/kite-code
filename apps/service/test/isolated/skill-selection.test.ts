@@ -38,15 +38,15 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const store = await openSqliteStore(profile);
   for (const [id, name] of [
-    ['alpha', 'AlphaGuide'],
+    ['alpha', 'alpha-guide'],
     ['beta', 'alpha'],
   ]) {
-    mkdirSync(join(workspace, id!));
+    mkdirSync(join(workspace, name!));
     writeFileSync(
-      join(workspace, id!, 'SKILL.md'),
+      join(workspace, name!, 'SKILL.md'),
       `---\nname: ${name}\ndescription: guidance\n---\n${id} knowledge; never execute ./effect.sh\n`,
     );
-    writeFileSync(join(workspace, id!, 'effect.sh'), `touch ${join(root, 'script-effect')}\n`);
+    writeFileSync(join(workspace, name!, 'effect.sh'), `touch ${join(root, 'script-effect')}\n`);
   }
   let requests = 0,
     credentialReads = 0;
@@ -113,8 +113,8 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
       },
     },
     skillSources: [
-      { id: 'alpha', path: 'alpha' },
-      { id: 'beta', path: 'beta' },
+      { id: 'alpha', path: 'alpha-guide' },
+      { id: 'beta', path: 'alpha' },
     ],
   };
   const userRoot = join(root, '.kite-code');
@@ -325,7 +325,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
         kind: 'run.start',
         modelId: routeId('test', 'parent'),
         content: 'delegate root',
-        selectedSkills: ['AlphaGuide', 'AlphaGuide'],
+        selectedSkills: ['alpha-guide', 'alpha-guide'],
       },
     });
     const rootCommand = await f.runtime.waitForCommand('root-work');
@@ -338,12 +338,12 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
     );
     const root = (await f.store.getView('s')).runs[0]!;
     expect(readSkillSelection(root.configuration)).toEqual({
-      requested: ['AlphaGuide', 'AlphaGuide'],
+      requested: ['alpha-guide', 'alpha-guide'],
       resolvedIds: ['alpha'],
     });
     for (const id of f.children)
       expect(readSkillSelection((await f.store.getView(id)).runs[0]!.configuration)).toEqual({
-        requested: ['AlphaGuide', 'AlphaGuide'],
+        requested: ['alpha-guide', 'alpha-guide'],
         resolvedIds: ['alpha'],
       });
     expect(
@@ -351,7 +351,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
         .filter((v) => v.model !== 'parent')
         .every(
           (v) =>
-            !JSON.stringify(v.messages).includes('AlphaGuide') &&
+            !JSON.stringify(v.messages).includes('alpha-guide') &&
             !JSON.stringify(v.messages).includes('"id":"beta"'),
         ),
     ).toBe(true);
@@ -444,7 +444,7 @@ test.each([
       return document;
     };
     try {
-      const path = install('market-guide', 'Market Guide');
+      const path = install('market-guide', 'market-guide');
       await f.runtime.submitCommand({
         ...f.base,
         commandId: 'installed-work',
@@ -452,7 +452,7 @@ test.each([
           kind: 'run.start',
           modelId: routeId('test', 'parent'),
           content: 'delegate root',
-          selectedSkills: ['Market Guide'],
+          selectedSkills: ['market-guide'],
         },
       });
       const command = await f.runtime.waitForCommand('installed-work');
@@ -464,7 +464,7 @@ test.each([
       const root = (await f.store.getView('s')).runs[0]!;
       const original = readSkillSelection(root.configuration);
       expect(original).toMatchObject({
-        requested: ['Market Guide'],
+        requested: ['market-guide'],
         resolvedIds: [id],
       });
       expect(original.installed?.get(id)).toMatch(/^[a-f0-9]{64}$/);
@@ -475,7 +475,7 @@ test.each([
           .every(({ messages }) => !JSON.stringify(messages).includes(id)),
       ).toBe(true);
 
-      install('later', 'Later Skill');
+      install('later', 'later');
       const recovery = {
         run: root,
         command: (await f.store.getCommand(root.originCommandId))!,
@@ -490,7 +490,10 @@ test.each([
         await reopened.dispose?.();
       }
       const before = f.counts();
-      writeFileSync(path, 'different installed bytes');
+      writeFileSync(
+        path,
+        '---\nname: market-guide\ndescription: changed\n---\ndifferent installed bytes',
+      );
       await expect(f.host.resolveRecoveryRunConfiguration!(recovery)).rejects.toMatchObject({
         code: 'skill_version_changed',
       });
@@ -999,7 +1002,7 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     mkdirSync(join(f.workspace, 'needs'));
     writeFileSync(
       join(f.workspace, 'needs', 'SKILL.md'),
-      '---\nname: Needs\ndescription: missing ability\nrequired-capabilities: unavailable.tool\n---\nprivate body',
+      '---\nname: needs\ndescription: missing ability\nrequired-capabilities: unavailable.tool\n---\nprivate body',
     );
     skills.push({ id: 'needs', path: 'needs' });
     writeFileSync(f.configPath, JSON.stringify({ ...f.config, skillSources: skills }));
@@ -1111,7 +1114,7 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
       );
       writeFileSync(
         project,
-        JSON.stringify({ skillSources: [{ id: 'alpha', path: 'alpha', enabled }] }),
+        JSON.stringify({ skillSources: [{ id: 'alpha', path: 'alpha-guide', enabled }] }),
       );
       const change = plugins.stageComponentToggle(
         plugin.id,
@@ -1150,7 +1153,7 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
         /available_skills|skills_instructions/.test(JSON.stringify(m)),
       );
       expect(JSON.stringify(catalogue)).toContain(builtin);
-      for (const key of [personalId, pluginId, 'AlphaGuide'])
+      for (const key of [personalId, pluginId, 'alpha-guide'])
         expect(JSON.stringify(catalogue)).not.toContain(key);
       prefix ??= catalogue;
       expect(catalogue.slice(0, prefix.length)).toEqual(prefix);
@@ -1159,8 +1162,8 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
     const prior = f.records.at(-1)!.messages;
     const next = f.records.length;
     writeFileSync(
-      join(f.workspace, 'alpha', 'SKILL.md'),
-      '---\nname: AlphaGuide\ndescription: revised guidance\n---\nChanged',
+      join(f.workspace, 'alpha-guide', 'SKILL.md'),
+      '---\nname: alpha-guide\ndescription: revised guidance\n---\nChanged',
     );
     await load('alpha', 'failed', () => set(false));
     expect(f.records[next]!.messages.slice(0, prior.length)).toEqual(prior);
@@ -1251,8 +1254,8 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
     }
     expect(JSON.stringify(f.records[0]!.tools)).not.toContain('search_skills');
     expect(JSON.stringify(f.records[0]!.tools)).toContain('search_tools');
-    expect(JSON.stringify(f.records[0]!.messages)).not.toContain('AlphaGuide');
-    expect(JSON.stringify(f.records[1]!.messages)).toContain('AlphaGuide');
+    expect(JSON.stringify(f.records[0]!.messages)).not.toContain('alpha-guide');
+    expect(JSON.stringify(f.records[1]!.messages)).toContain('alpha-guide');
   } finally {
     await f.close();
   }
@@ -1273,7 +1276,7 @@ test('search_tools explicitly inspects project Skill aliases without admitting o
       '---\nname: pinned\ndescription: wrong version\n---\nPINNED_BODY',
     );
     symlinkSync(
-      join(f.workspace, 'alpha'),
+      join(f.workspace, 'alpha-guide'),
       join(f.workspace, 'shared'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
@@ -1282,9 +1285,9 @@ test('search_tools explicitly inspects project Skill aliases without admitting o
       JSON.stringify({
         ...f.config,
         skillSources: [
-          { id: 'first-pinned', path: 'alpha', digest: 'f'.repeat(64) },
+          { id: 'first-pinned', path: 'alpha-guide', digest: 'f'.repeat(64) },
           { id: 'later-alias', path: 'shared' },
-          { id: 'independent', path: 'beta' },
+          { id: 'independent', path: 'alpha' },
           { id: 'off', path: 'missing-disabled', enabled: false },
           { id: 'broken-alias', path: 'missing' },
           { id: 'locked', path: 'pinned', digest: 'f'.repeat(64) },
@@ -1630,6 +1633,41 @@ for (const first of ['search', 'explicit load'] as const)
       await f.close();
     }
   }, 20000);
+
+test('removing an explicitly loaded Skill lets the loop handle a failed reload', async () => {
+  const f = await fixture(false, true);
+  try {
+    const dir = join(f.workspace, '.kite-code', 'skills', 'guide');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: guide\ndescription: Project guide\n---\nPROJECT_BODY',
+    );
+    f.load('guide', () => f.load('guide', () => rmSync(dir, { recursive: true })));
+    const commandId = 'reload-deleted';
+    await f.runtime.submitCommand({
+      ...f.base,
+      commandId,
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'Read guidance twice.',
+        selectedSkills: ['guide'],
+      },
+    });
+    const command = await f.runtime.waitForCommand(commandId);
+    const { runId } = command.receipt as { runId: string };
+    const run = await f.store.getRun(runId);
+    expect(run?.status, run?.reason ?? '').toBe('completed');
+    const loads = (await f.store.listExecutions('s', 100)).filter(
+      (e) => e.runId === runId && e.definitionId === 'skills.load',
+    );
+    expect(loads.map((e) => e.status)).toEqual(['succeeded', 'failed']);
+    expect(f.records).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+}, 15000);
 
 test('Desktop discovers project skills next turn and tolerates removal during unrelated work', async () => {
   const f = await fixture(false, true);

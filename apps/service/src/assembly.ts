@@ -36,7 +36,7 @@ import {
   isManagedPluginSkillId,
   type SealedPluginSkill,
 } from './installed-user-skills';
-import { skillFilePath, skillFileTarget } from './skill-file-reads';
+import { loadedSkillDirectories } from './skill-directories';
 import { skillSearch } from './skill-search';
 import { createConfiguredSkillSource } from './skill-source';
 
@@ -221,8 +221,8 @@ export async function createWorkspaceAssembly(options: {
     return {
       extensions: [] as Extension[],
       toolIds: selectedToolIds,
-      async readSkillFile(_path: string): Promise<never> {
-        throw new AgentError('skill_unavailable');
+      async skillDirectory(_path: string) {
+        return undefined;
       },
       sources,
       skillConfigurations: [],
@@ -264,6 +264,7 @@ export async function createWorkspaceAssembly(options: {
     const configured = (options.skills ?? []).filter((skill) => skill.enabled !== false);
     const skillSource = createConfiguredSkillSource(options);
     skills = skillSource;
+    const directories = loadedSkillDirectories(options, skillSource.knowledgeScope);
     const initial = await skillSource.list();
     const configuredId = (entry: SkillSummary) => skillSource.configuredId(entry);
     const failSelected = (selector: string) => {
@@ -480,82 +481,17 @@ export async function createWorkspaceAssembly(options: {
           availableCapabilities: allowed,
         });
         if (!entry.builtin || !options.systemSkills) return loaded;
-        options.systemSkills.verify(id, loaded.version);
+        const body = options.systemSkills.readEntry(id, loaded.version);
         const directory = options.systemSkills.directory(id, loaded.version);
-        return { ...loaded, location: join(directory, 'SKILL.md') };
+        return { ...loaded, body, location: join(directory, 'SKILL.md') };
       } catch (error) {
         if (error instanceof KnowledgeReadCleanupError) throw error;
         throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
       }
     }
-    const workspaceSkillDirectory = (
-      skill: Pick<SkillSummary, 'id' | 'location'>,
-    ): string | undefined => {
-      if (
-        !isAbsolute(skill.location) ||
-        skillSource.installedBinding(skill) ||
-        skill.id.startsWith('builtin:')
-      )
-        return;
-      const path = relative(root, skill.location);
-      if (path && !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`))
-        return dirname(skill.location);
-      return undefined;
-    };
-    function skillBodyContent(id: string, skill: SkillBody) {
-      if (skillSource.isBuiltin(skill)) {
-        if (!isAbsolute(skill.location)) return skill.body;
-        return `Skill directory: ${JSON.stringify(dirname(skill.location))}\nResolve relative paths from this directory. Use absolute paths with read_file.\n\n${skill.body}`;
-      }
-      const text = isAbsolute(skill.location)
-        ? `Skill directory: ${JSON.stringify(dirname(skill.location))}\nResolve relative paths from this directory. For read_file, use the mapped paths below when provided.\n\n${skill.body}`
-        : skill.body;
-      if (
-        !selectedToolIds.includes('files.read') ||
-        workspaceSkillDirectory(skill) ||
-        !skill.resources.length
-      )
-        return text;
-      const paths = Object.fromEntries(
-        skill.resources.map(({ path }) => [path, skillFilePath(id, skill.version, path)]),
-      );
-      return `${text}\n\nSkill file paths for read_file:\n${JSON.stringify(paths)}`;
-    }
-    async function readSkillFile(path: string) {
-      const system = options.systemSkills?.resource(path);
-      const target = system ?? skillFileTarget(path);
-      const refusal = await options.skillRefusal?.(target.id);
-      if (refusal)
-        throw new AgentError(
-          refusal.content === 'skill_disabled' ? 'skill_disabled' : 'skill_resource_denied',
-        );
-      const entry = await find(target.id);
-      if (entry.builtin) {
-        if (!system || !options.systemSkills || entry.version !== system.version)
-          throw new AgentError('skill_resource_denied');
-        try {
-          const content = options.systemSkills.verify(system.id, system.version, system.path);
-          if (content === undefined) throw new AgentError('skill_resource_not_declared');
-          return { body: content, version: digest(content) };
-        } catch (error) {
-          if (error instanceof SkillError) throw new AgentError(error.code);
-          throw error;
-        }
-      }
-      if (system) throw new AgentError('skill_resource_denied');
-      const skill = await body(target.id, target.version, [entry]);
-      if (workspaceSkillDirectory(skill)) throw new AgentError('skill_resource_denied');
-      try {
-        return await skillSource.readResource({
-          skillId: skill.id,
-          version: skill.version,
-          path: target.path,
-          availableCapabilities: allowed,
-        });
-      } catch (error) {
-        if (error instanceof KnowledgeReadCleanupError) throw error;
-        throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
-      }
+    function skillBodyContent(skill: SkillBody) {
+      if (!isAbsolute(skill.location)) return skill.body;
+      return `Skill directory: ${JSON.stringify(dirname(skill.location))}\nResolve relative paths from this directory. Use absolute paths with read_file.\n\n${skill.body}`;
     }
     const tools: ToolDefinition[] = [
       skillSearch(
@@ -564,7 +500,10 @@ export async function createWorkspaceAssembly(options: {
             .filter((entry) => !entry.builtin && !entry.replaced)
             .map((entry) => {
               const source = { id: entry.sourceId, location: entry.location };
-              const directory = workspaceSkillDirectory(source);
+              const directory =
+                isAbsolute(entry.location) && !skillSource.installedBinding(source)
+                  ? dirname(entry.location)
+                  : undefined;
               return {
                 ...entry,
                 directory,
@@ -624,7 +563,7 @@ export async function createWorkspaceAssembly(options: {
             if (context.signal.aborted)
               return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
             const sourceId = skillKnowledgeSourceId(value.id);
-            const content = skillBodyContent(value.id, selected);
+            const content = skillBodyContent(selected);
             const alreadyLoaded = await skillContentAlreadyVisible(
               context,
               'skills.load',
@@ -635,6 +574,9 @@ export async function createWorkspaceAssembly(options: {
             );
             if (context.signal.aborted)
               return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
+            // Shell may replace or delete a loaded local Skill before the next context capture.
+            if (isAbsolute(selected.location)) optionalCatalogueIds.add(value.id);
+            directories.loaded(value.id, selected.location);
             return {
               outcome: 'succeeded',
               content: alreadyLoaded
@@ -645,7 +587,7 @@ export async function createWorkspaceAssembly(options: {
                 version: selected.version,
                 sourceId,
                 catalogueDigest: digest(selected.id),
-                resources: selected.resources as unknown as Json,
+                resources: [],
                 ...(alreadyLoaded
                   ? { alreadyLoaded: true, verifiedModelContentDigest: digest(content) }
                   : {}),
@@ -707,6 +649,7 @@ export async function createWorkspaceAssembly(options: {
             typeof error === 'object' &&
             [
               'skill_not_discovered',
+              'invalid_skill_configuration',
               'skill_unavailable',
               'skill_version_changed',
               'skill_resource_not_declared',
@@ -761,7 +704,15 @@ export async function createWorkspaceAssembly(options: {
       const refusals = new Map<string, ToolResult | undefined>();
       for (const read of selection?.skillReads ?? []) {
         const entry = entries.get(read.skillId);
-        if (read.path !== undefined || !selectedToolIds.includes('skills.load') || !entry) continue;
+        if (read.path !== undefined || !selectedToolIds.includes('skills.load')) continue;
+        // A Shell edit must not rewrite the result of a completed load in this Run.
+        if (directories.has(read.skillId) && read.retainedContent !== undefined) {
+          const sourceId = skillKnowledgeSourceId(read.skillId);
+          if (!selection?.skillBodyIds || selection.skillBodyIds.has(sourceId))
+            result.push(source(sourceId, 'skill', read.retainedContent));
+          continue;
+        }
+        if (!entry) continue;
         if (read.catalogueDigest !== undefined) {
           if (read.catalogueDigest !== digest(entry.sourceId)) continue;
         } else if (read.version !== entry.version) {
@@ -790,7 +741,7 @@ export async function createWorkspaceAssembly(options: {
         const sourceId = skillKnowledgeSourceId(id);
         if (selection?.skillBodyIds && !selection.skillBodyIds.has(sourceId)) continue;
         const selected = await checkpointBody(id);
-        if (selected) result.push(source(sourceId, 'skill', skillBodyContent(id, selected)));
+        if (selected) result.push(source(sourceId, 'skill', skillBodyContent(selected)));
       }
       return result;
     };
@@ -949,7 +900,7 @@ export async function createWorkspaceAssembly(options: {
     return {
       extensions,
       toolIds: [...selectedToolIds],
-      readSkillFile,
+      skillDirectory: directories.resolve,
       sources,
       knowledgeScope: skillSource.knowledgeScope,
       skillConfigurations: [

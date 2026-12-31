@@ -450,7 +450,6 @@ export function withOutputCollection(extension: Extension, runtime: () => AgentR
         version: '1',
         description: 'Archive explicitly delivered Shell files.',
         inputSchema: schema,
-        resources: { serial: { scope: 'runtime', key: 'builtin.files.output-collection' } },
         async start(input, context) {
           const handle = { reference: input };
           handles.set(handle, {

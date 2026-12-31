@@ -157,8 +157,7 @@ export class ExtensionHost {
     if (
       (reviewer && mode !== 'live-control') ||
       (mode === 'live-control' && definition.runControl !== true) ||
-      (definition.runControl === true &&
-        (definition.resources?.slot || definition.resources?.serial))
+      (definition.runControl === true && definition.resources?.slot)
     )
       throw new AgentError('control_action_invalid');
     if (!this.validator.compile(definition.inputSchema)(request.input))

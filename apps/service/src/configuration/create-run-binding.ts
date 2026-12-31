@@ -1641,7 +1641,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             runFileBindings.set(input.run.id, {
               sessionId: input.session.id,
               owner: fileOwner,
-              read: bundle.assembly.readSkillFile,
+              directory: bundle.assembly.skillDirectory,
             });
             const step = await selectedMcp.readStepCapabilities({
               ...input,

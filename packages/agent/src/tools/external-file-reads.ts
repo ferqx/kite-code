@@ -15,6 +15,7 @@ import {
   pdfHeaderSearchBytes,
   unsupportedFileRead,
 } from './files/read-scope';
+import { fileReadRange, selectTextWindow } from './files/text-window';
 import { createFileReadResult, createMissingFileReadResult } from './files-tools';
 
 const normalized = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
@@ -110,15 +111,7 @@ export function withExternalFileReads(options: {
     if (!selected) return null;
     if (selected.exists && !readableText(selected)) throw unsupportedFileRead();
     const parameters = input as Record<string, Json>;
-    const offset = parameters.offset ?? 1,
-      limit = parameters.limit ?? 200;
-    if (
-      !Number.isSafeInteger(offset) ||
-      Number(offset) < 1 ||
-      !Number.isSafeInteger(limit) ||
-      Number(limit) < 1
-    )
-      throw new AgentError('file_input_invalid');
+    const range = fileReadRange(parameters);
     request.signal.throwIfAborted();
     // Even a metadata-missing target is opened: only an actual ENOENT establishes
     // absence. NONBLOCK prevents a substituted FIFO from blocking before fstat.
@@ -184,23 +177,9 @@ export function withExternalFileReads(options: {
       throw new AgentError('file_encoding_invalid');
     }
     if (bytes.subarray(0, 8192).includes(0)) throw new AgentError('file_binary');
-    const lines = text === '' ? [] : text.match(/[^\n]*\n|[^\n]+$/g)!;
-    const from = Number(offset) - 1,
-      through = Math.min(lines.length, from + Number(limit));
+    const window = selectTextWindow(text, range);
     request.signal.throwIfAborted();
-    return {
-      path: selected.path,
-      value: {
-        path: selected.path,
-        content: lines.slice(from, through).join(''),
-        selection: {
-          fromLine: Number(offset),
-          toLine: from >= lines.length ? null : through,
-          totalLines: lines.length,
-          nextOffset: through < lines.length ? through + 1 : null,
-        },
-      },
-    };
+    return { path: selected.path, value: { path: selected.path, ...window } };
   }
   return {
     readSnapshot,

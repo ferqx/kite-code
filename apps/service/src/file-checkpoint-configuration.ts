@@ -51,7 +51,7 @@ import type {
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
 import { inspectExecutionRoot, resolveSessionExecutionRoot } from './session-execution-root';
-import { withSkillFileReads } from './skill-file-reads';
+
 import { verifiedFileBackup } from './verified-file-backup';
 
 const maxBytes = 16 * 1024 * 1024;
@@ -164,9 +164,9 @@ export function createDefaultFileCheckpointConfiguration(options: {
   profile: ProfileSelection;
   isolatedRoots: readonly string[];
   runtime(): AgentRuntime;
-  readSkillFile?: Parameters<typeof withSkillFileReads>[0]['read'];
+  skillDirectory?: Parameters<typeof withFullAccessFiles>[0]['skillDirectory'];
   scratchRoot?: Parameters<typeof createImageFileReads>[0]['scratchRoot'];
-  systemResource?: import('./system-skills').SystemSkills['resource'];
+
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
 }) {
@@ -997,6 +997,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   const externalReads = withExternalFileReads({ tools: extension.tools ?? [], ...fileScope });
   const fullAccessFiles = withFullAccessFiles({
     tools: externalReads.tools,
+    skillDirectory: options.skillDirectory,
     ...fileScope,
     async preparationBinding(request, preparing) {
       const runtime = options.runtime();
@@ -1062,6 +1063,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     };
   }
   const inputFiles = withInputFileReads({
+    skillDirectory: options.skillDirectory,
     profilePath: options.profile.profilePath,
     tools: fullAccessFiles.tools,
     workspaceRoot: fileScope.workspaceRoot,
@@ -1293,13 +1295,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
   const fileScopeDescription =
     'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto allows verified ordinary workspace reads, writes and edits directly. External writes and edits require user authorization. Ordinary external text reads are privately captured first; known missing files can return directly, and existing bytes are released only with user authorization. Request Approval allows workspace operations and requests user approval for ordinary external paths. Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal, protected resource or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
   const fileDescriptions = new Map(extension.tools?.map((tool) => [tool.id, tool.description]));
-  const skillFiles =
-    options.readSkillFile &&
-    withSkillFileReads({
-      tools: planFiles.tools!,
-      read: options.readSkillFile,
-      systemResource: options.systemResource,
-    });
   function describeFilePath(schema: ToolDefinition['inputSchema']): ToolDefinition['inputSchema'] {
     const properties = object(schema.properties ?? null)!;
     return {
@@ -1314,7 +1309,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       },
     };
   }
-  const tools = [...(skillFiles?.tools ?? planFiles.tools!), images.tool].map((tool) => {
+  const tools = [...planFiles.tools!, images.tool].map((tool) => {
     const operation = fileDescriptions.get(tool.id);
     if (operation === undefined) return tool;
     return {
@@ -1444,7 +1439,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
         async grantOffers(request, mode) {
           if (
             mode !== 'accept_edits' ||
-            skillFiles?.matches(request.input) ||
             (await images.describeRequest(request)) ||
             (await planFiles.describeRequest(request)) ||
             (await inputFiles.describeRequest(request))
@@ -1456,7 +1450,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
           const input = object(request.input);
           if (
             typeof input?.path !== 'string' ||
-            skillFiles?.matches(request.input) ||
             (await images.describeRequest(request)) ||
             (await planFiles.describeRequest(request)) ||
             (await inputFiles.describeRequest(request)) ||
@@ -1487,7 +1480,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
         async prepareTool(request, decision) {
           // Scoped input/plan/image adapters keep their own authorization contracts.
           if (
-            skillFiles?.matches(request.input) ||
             (await images.describeRequest(request)) ||
             (await planFiles.describeRequest(request)) ||
             (await inputFiles.describeRequest(request))
@@ -1606,8 +1598,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
       policy?: Readonly<PermissionPolicySnapshot>,
       reviewExternal = false,
     ) {
-      const skillFile = await skillFiles?.describeRequest(request);
-      if (skillFile) return skillFile;
       // A separate Files grant to the job's private HTML is not required for
       // delivery. Never grant the profile, or trust a scratch-looking filename.
       if (

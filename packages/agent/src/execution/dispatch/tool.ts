@@ -624,8 +624,8 @@ export async function performTool(
       await (async () => {
         const toolContext: ToolContext = {
           ...context,
-          ...('run' in scope && scope.fileMutationBatch
-            ? { fileCaptureGroup: scope.fileMutationBatch.token }
+          ...('run' in scope && scope.fileCaptureGroup
+            ? { fileCaptureGroup: scope.fileCaptureGroup }
             : {}),
           ...(definition.id === 'mcp.sources.list' && scope.bindings?.capabilitySnapshot
             ? { mcpDirectorySnapshot: scope.bindings.capabilitySnapshot }

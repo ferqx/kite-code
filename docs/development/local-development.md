@@ -34,18 +34,18 @@ quality 仅缓存 `BUN_INSTALL_CACHE_DIR` 指定的下载目录，位于 runner 
 | 默认测试 | `bun run test` | 与 `test:unified-agent` 共用精确十 workspace 和有限 root safety 计划，最多四槽；独占场景串行 |
 | Linux Required 分片清单 | `KITE_TEST_SCOPE=required-agent bun run test --list` | 八分片运行 Agent、Service、Client SDK、可移植组件和打包合同；Windows/macOS 桌面检查及证据范围见[矩阵](../../tests/agent-ci-coverage.md)。 |
 | 本地 TUI 系统诊断 | `bun run test:tui:system` | 现有 TUI 旅程与宿主用例；支持 `--list` 和 `KITE_TUI_SYSTEM_SHARD=0/4` 至 `3/4`，详见测试 owner |
-| 类型检查 | `bun run typecheck` | Bun 1.4.4；单进程检查原根与精确十 workspace 的十一份配置 |
+| 类型检查 | `bun run typecheck` | Bun 1.4.4；单进程检查根项目与各工作区的独立配置 |
 | 工作区与依赖边界 | `bun run check:runtime-packages`、`bun run check:core-boundary` | 工作区清单、正式消费闭包与源代码依赖边界 |
 | 文档 | `bun run check:docs`、`bun run check:docs-impact` | 结构检查与实际影响语义核对 |
 | 首发证据 | `bun run check:plan-evidence` | 独立历史证据消费者，不代替当前 §35 资格 |
 
-类型检查执行 `bun check -b -p tsconfig.typecheck.json`；[聚合配置](../../tsconfig.typecheck.json)只含空 `files` 和原根／十 workspace 的有序 references，共十一份配置。每个项目仍用自己的 include/exclude、严格选项和类型环境；不把源码合成一个项目，也不递归发现目录。任一项目类型错误仍返回非零，聚合检查可以一起报告多个项目错误。各包的 `bun check -p tsconfig.json` 与[原 workspace runner](../../scripts/run-runtime-workspace-script.ts)仍可独立使用；pre-commit 仍只检查根配置。Bun 1.4.4 内置检查器标识为 TypeScript 7.0.2；保留项目的 TypeScript 5.9.3，供边界检查、测试发现使用 compiler API，并供编辑器使用，不再作为默认类型门禁。类型库语义差异、文件清单与失败路径对照归[测试体系](../../tests/README.md#类型检查)。
+类型检查执行 `bun check -b -p tsconfig.typecheck.json`；[聚合配置](../../tsconfig.typecheck.json)只含空 `files` 和根项目与[工作区清单](../../scripts/runtime-workspaces.ts)对应的有序 references。每个项目仍用自己的 include/exclude、严格选项和类型环境；不把源码合成一个项目，也不递归发现目录。任一项目类型错误仍返回非零，聚合检查可以一起报告多个项目错误。各包的 `bun check -p tsconfig.json` 与[原 workspace runner](../../scripts/run-runtime-workspace-script.ts)仍可独立使用；pre-commit 仍只检查根配置。Bun 1.4.4 内置检查器标识为 TypeScript 7.0.2；保留项目的 TypeScript 5.9.3，供边界检查、测试发现使用 compiler API，并供编辑器使用，不再作为默认类型门禁。类型库语义差异、文件清单与失败路径对照归[测试体系](../../tests/README.md#类型检查)。
 
 `check:runtime-packages` 检查十个工作区的清单、公开 exports、正式脚本、聚合类型检查清单和 CI 消费闭包，并调用与 `check:core-boundary` 相同的[依赖边界守卫](../../scripts/check-unified-agent-boundary.ts)，同时覆盖默认源码和额外正式入口。Required quality、pre-commit 与 `check:pre-release-architecture` 各只调用一次这一合并入口，独立边界命令保留。合并 CLI 输出原覆盖计数、pending 与未取得发布资格提示；拒绝条件保持，聚合清单缺少、重复、越界或覆盖项目设置也会失败。守卫仅在本次调用内复用已解析的模块图、workspace manifest、候选文件的存在／类型与实际路径结果，包括缺失候选；入口策略仍分别检查，每个条件导出分支仍解析，并核实际路径是否越界或指向旧模块。下一次调用重新读取源码、清单和链接，不跨运行缓存通过结论。回归覆盖[共享与循环依赖、入口策略及缓存失效](../../tests/isolated/scripts/unified-agent-boundary.test.ts)、[独立／合并拒绝对照](../../tests/integration/scripts/unified-workspaces.test.ts)和[CI 消费闭包](../../tests/integration/scripts/unified-ci.test.ts)。
 
 正式 Terminal 默认使用 `~/.kite-code/unified-agent/default`。CLI、TUI、Desktop 和 Web 开发入口的默认数据根为当前用户的 `~/.kite-code`，与 checkout 和启动工作目录无关；其 `development` profile 位于 `~/.kite-code/development`，数据库直接位于 `~/.kite-code/development/core.db`，会话、制品、草稿和偏好随 profile 保存。CLI/TUI/Web 可用 `--data-root <绝对路径>` 明确选择其他数据根，优先于默认值。原 checkout 的 `.kite-code/unified-development` 数据保持原位，不自动迁移；需要读取时显式选择该旧数据根。模型配置仍统一读取 `~/.kite-code/kite-code.jsonc`。测试必须使用所属临时 home/workspace/profile/endpoint，按 harness 清理。
 
-Desktop 服务热重载跟踪 `packages/agent/assets/skills/` 的 Markdown、脚本和资源清单。开发和生产构建均从当前 Office 资源清单校验并复制文件，修改 Office 文件需同步清单中的长度和 SHA-256。服务启动时核对用户的系统技能副本，见[技能目录](../handbook/features/extensions.md)。
+Desktop 服务热重载跟踪 `packages/agent/assets/skills/` 以及 [Office 工作区](../../packages/office/README.md)的源码、构建脚本和资源。开发和生产构建均从当前 Office 资源清单校验并复制文件，修改 Office 文件需同步清单中的长度和 SHA-256。服务启动时核对用户的系统技能副本，见[技能目录](../handbook/features/extensions.md)。
 
 Desktop 开发启动和热重载都在独立目录编译当前工作区导出、Node 模块解析器和 Service。[构建入口](../../scripts/development/desktop-reload.ts)不复制工作区的旧 `dist`。渲染界面由 Vite 热更新。[Office 隔离预览](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)独立重建并刷新空闲预览，编辑中的 PPT 请先保存再重新打开。修改 Main、preload、开发宿主、工具链或锁文件后重启 `desktop:dev`。
 
@@ -88,7 +88,7 @@ Windows 上，预检遇到原生私有权限拒绝时，`desktop:dev` 使用新�
 
 Vite 以 middleware 模式接入宿主拥有的 loopback HTTP／WebSocket 服务，不另接管 SIGTERM 或 stdin EOF。退出由开发宿主统一收尾，信号处理器保留到清理完成，等待所属 Electron 退出后再删除该次应用目录。Service 编译／加载检查失败时旧服务继续运行，修正代码再保存即可重试。启动、收尾或回执无法确认时终端报告失败，停止该实例的后续自动切换；请完全退出并重新运行开发命令后检查结果。Main／preload（包括由其导入打包的 `src` 共享 helper）、原生模块、构建脚本或依赖清单变更仍需退出后重新启动。Browser 隔离 Worker 和 SQLite Worker 随 Service 版本重建；其余 workspace Worker 沿所属资产要求重建。需要更新包资产时先执行 `npm run build`，依赖清单变更先安装依赖。UI／Service 热更新只属于显式开发入口，正式 Native 仍加载固定制品。实现与验证归[Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
-切换分支或 workspace 清单变更后，先重新执行 `bun install --frozen-lockfile`，确保 `node_modules/@kite-ai/*` 链接当前十个 workspace；缺少这些链接会在启动前报 `Cannot find module '@kite-ai/cli/host'`。
+切换分支或 workspace 清单变更后，先重新执行 `bun install --frozen-lockfile`，确保 `node_modules/@kite-ai/*` 链接当前工作区；缺少这些链接会在启动前报 `Cannot find module '@kite-ai/cli/host'`。
 
 Windows x64 的 Desktop 开发入口还会构建 Node 原生权限模块，需要已安装 [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc) 的 C++ 桌面开发工具和 Windows SDK。普通 PowerShell 可直接启动：
 

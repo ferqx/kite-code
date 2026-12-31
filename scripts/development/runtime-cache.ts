@@ -168,7 +168,10 @@ export async function prepareDevelopmentAssets(cache: string, service: string) {
         'packages/agent/src/jobs',
         'packages/agent/src/tools/documents',
         'packages/agent/assets/skills',
-        'packages/agent/scripts/copy-skill-assets.ts',
+        'packages/office/package.json',
+        'packages/office/src',
+        'packages/office/scripts',
+        'packages/office/assets',
         'packages/agent/src/platform',
         'packages/agent/src/permissions/shell.ts',
         ...(rust
@@ -190,6 +193,8 @@ export async function prepareDevelopmentAssets(cache: string, service: string) {
         'packages/agent/src',
         'packages/trajectory/src',
         'packages/ai/src',
+        'packages/office/src',
+        'packages/office/assets/manifest.json',
       ],
       [common()],
     );
@@ -252,7 +257,7 @@ export async function prepareDesktopHelpers(cache: string, service: string, dest
     [
       'apps/service/scripts/build-desktop-assets.ts',
       'scripts/development/windows-desktop-environment.ts',
-      'packages/agent/assets/skills/office/LICENSE',
+      'packages/office/assets/skills/LICENSE',
       ...(tools ? ['apps/service/native/windows-disclosure.cc'] : []),
     ],
     [

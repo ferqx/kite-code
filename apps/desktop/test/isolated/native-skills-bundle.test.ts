@@ -105,9 +105,18 @@ test.skipIf(process.platform !== 'darwin')(
       }
       const metadata = (path: string, name: string, description: string) => {
         privateDirectory(path);
+        const capabilities =
+          name.startsWith('skill-') && name !== 'skill-000'
+            ? 'required-capabilities: ' +
+              Array.from(
+                { length: 48 },
+                (_, i) => `fixture.long-read-capability-for-native-catalogue-byte-paging-${i}`,
+              ).join(',') +
+              '\n'
+            : '';
         writeFileSync(
           join(path, 'SKILL.md'),
-          `---\nname: ${name}\ndescription: ${description}\n---\nPRIVATE_SKILL_BODY\n`,
+          `---\nname: ${name}\ndescription: ${description}\n${capabilities}---\nPRIVATE_SKILL_BODY\n`,
           { mode: 0o600 },
         );
       };
@@ -116,31 +125,19 @@ test.skipIf(process.platform !== 'darwin')(
         const number = String(i).padStart(3, '0'),
           id = `skill-${number}`,
           path = `.agents/skills/${id}`;
-        // Keep each description within its limit while forcing at least three 1 MiB pages.
-        metadata(
-          join(userRoot, path),
-          `Skill ${number}`,
-          `${'完整的多语言目录摘要'.repeat(250)}LONG_DESCRIPTION_TAIL_${number}`,
-        );
+        // Keep each description within its limit while forcing multiple 1 MiB pages.
+        metadata(join(userRoot, path), id, `${'𠀀'.repeat(990)}LONG_DESCRIPTION_TAIL_${number}`);
         skills.push({ id, path });
       }
-      metadata(join(userRoot, '.kite-code/skills/kite'), 'Kite metadata', 'KITE_SOURCE_TAIL');
-      metadata(join(userRoot, 'configured'), 'Configured metadata', 'CONFIGURED_SOURCE_TAIL');
-      metadata(
-        join(profile.profilePath, 'skills/profile'),
-        'Profile metadata',
-        'PROFILE_SOURCE_TAIL',
-      );
+      metadata(join(userRoot, '.kite-code/skills/kite'), 'kite', 'KITE_SOURCE_TAIL');
+      metadata(join(userRoot, 'configured'), 'configured', 'CONFIGURED_SOURCE_TAIL');
+      metadata(join(profile.profilePath, 'skills/profile'), 'profile', 'PROFILE_SOURCE_TAIL');
       metadata(
         join(userRoot, '.agents/skills/disabled'),
         'Disabled metadata must not be read',
         'DISABLED_METADATA_PRIVATE',
       );
-      metadata(
-        join(secondWorkspace, '.kite-code/skills/second'),
-        'Second workspace',
-        'SECOND_SCOPE_TAIL',
-      );
+      metadata(join(secondWorkspace, '.kite-code/skills/second'), 'second', 'SECOND_SCOPE_TAIL');
       skills.push(
         { id: 'kite', path: '.kite-code/skills/kite' },
         { id: 'configured', path: 'configured' },

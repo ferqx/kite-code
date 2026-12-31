@@ -10,7 +10,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { createBuiltinSkillSources, officeSkillNotices, SkillError } from '@kite-ai/agent/skills';
+import {
+  createBuiltinSkillSources,
+  officeSkillNotices,
+  SkillError,
+  skillEntry,
+} from '@kite-ai/agent/skills';
 import { Database } from '@kite-ai/agent/sqlite-database';
 import { initializeDefaultSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 
@@ -138,12 +143,10 @@ function synchronize(userRoot: string, root: string, files: Files, development: 
   }
 }
 
-type SystemResource = Readonly<{ id: string; version: string; path: string }>;
-
 export type SystemSkills = {
   installerScript?: { path: string; read(): string | undefined };
-  resource(absolutePath: string): SystemResource | undefined;
   directory(id: string, version: string): string;
+  readEntry(id: string, version: string): string;
   verify(id: string, version: string, requested?: string): string | undefined;
 };
 
@@ -154,7 +157,6 @@ export async function initializeSystemSkills(
 ): Promise<SystemSkills> {
   const registry = createBuiltinSkillSources();
   const entries = new Map<string, Entry>();
-  const declared: SystemResource[] = [];
   const files = await officeSkillNotices();
   try {
     for (const { id, source } of registry) {
@@ -169,7 +171,6 @@ export async function initializeSystemSkills(
       for (const { path } of skill.resources) {
         const resource = await source.readResource({ ...input, skillId: summary.id, path });
         contents.set(path, resource.body);
-        declared.push({ id, version: summary.version, path });
       }
       if (!/^[a-z0-9-]+$/.test(summary.name)) throw new SkillError('skill_path_denied');
       for (const [path, body] of contents) {
@@ -196,14 +197,6 @@ export async function initializeSystemSkills(
     if (!entry || entry.version !== version) throw new SkillError('skill_version_changed');
     return entry;
   };
-  // Match only the exact native paths published for declared resources.
-  // SKILL.md and other releases are not grants.
-  const resources = new Map(
-    declared.map((target) => [
-      join(root, get(target.id, target.version).name, target.path),
-      Object.freeze(target),
-    ]),
-  );
   const installer = entries.get('kite.skill-installer');
   const script = 'scripts/install.py';
   return {
@@ -213,9 +206,17 @@ export async function initializeSystemSkills(
           read: () => verify(join(root, installer.name), installer.files, script),
         }
       : undefined,
-    resource: (path) => resources.get(path),
     directory(id, version) {
       return join(root, get(id, version).name);
+    },
+    readEntry(id, version) {
+      const entry = get(id, version);
+      const file = join(root, entry.name, 'SKILL.md');
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile())
+        throw new SkillError('skill_unavailable');
+      const body = readFileSync(file, 'utf8');
+      skillEntry(file, body);
+      return body;
     },
     verify(id, version, requested) {
       const entry = get(id, version);

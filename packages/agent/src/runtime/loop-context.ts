@@ -1542,7 +1542,7 @@ export function createLoopContext(
           checkFreshness: checkToolDecision,
           checkAcceptedChildFreshness: checkToolSources,
           onRequirementsRegistered,
-          fileMutationBatch: fileOrder?.mutationBatch(call.id),
+          fileCaptureGroup: fileOrder?.captureGroup(call.id),
           ...(cancelledFileDependency ? { fileDependencyCancelled: true as const } : {}),
           toolAdmission: liveRun.toolAdmission?.forCall(call.id),
           toolBatchSize: liveRun.toolBatchSize,

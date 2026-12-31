@@ -3,11 +3,11 @@ import { rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
-import { createRuntime } from '../../../src';
 import { semanticDigest } from '../../../src/json';
 import { createPermissionPolicy, type PermissionMode } from '../../../src/permissions';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { InteractionRecord, Store } from '../../../src/storage';
+import { createAdmissionRuntime } from '../../fixtures/process-admission';
 
 const finish = {
   type: 'finish',
@@ -175,7 +175,7 @@ async function fixture(
     },
     { ...finish, reason: 'tool_calls' },
   ];
-  const runtime = createRuntime({
+  const runtime = createAdmissionRuntime({
     store: proxy,
     model: createFixedModel([
       options.childDepth ? delegate(1) : effect,
@@ -187,8 +187,8 @@ async function fixture(
     permissions: policy,
     ...(options.holdResource
       ? {
-          workspaceSerialLocks: {
-            async acquire(_input: unknown, signal: AbortSignal) {
+          processAdmission: {
+            async acquire(signal: AbortSignal) {
               resource.arrive();
               await new Promise<void>((resolve, reject) => {
                 const abort = () => {
@@ -236,9 +236,7 @@ async function fixture(
             version: '1',
             description: 'Harmless counter representing external effect',
             inputSchema: { type: 'object' },
-            ...(options.holdResource
-              ? { resources: { serial: { scope: 'workspace' as const, key: 'effect' } } }
-              : {}),
+            ...(options.holdResource ? { resources: { slot: 'process' as const } } : {}),
             async execute(_input, context) {
               effects++;
               effectStarts.push({ executionId: context.executionId, signal: context.signal });

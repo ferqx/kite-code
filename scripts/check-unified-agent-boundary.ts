@@ -30,6 +30,7 @@ const workspacePaths: Readonly<Record<string, string>> = {
   trajectory: 'packages/trajectory',
   'trace-extension-sdk': 'packages/trace-extension-sdk',
   ai: 'packages/ai',
+  office: 'packages/office',
   agent: 'packages/agent',
   client: 'packages/client',
   plugins: 'packages/plugins',
@@ -155,12 +156,21 @@ export function checkUnifiedAgentBoundary(
   // File/manifest results belong to this invocation; later checks must observe edits and links.
   const localModules = createLocalModuleResolver(normalizedRoot);
   const targets = [
-    ...['trajectory', 'trace-extension-sdk', 'ai', 'agent', 'client', 'plugins', 'i18n', 'ui'].map(
-      (owner) => ({
-        owner,
-        directory: `packages/${owner}/src`,
-      }),
-    ),
+    ...[
+      'trajectory',
+      'trace-extension-sdk',
+      'ai',
+      'office',
+      'agent',
+      'client',
+      'plugins',
+      'i18n',
+      'ui',
+    ].map((owner) => ({
+      owner,
+      directory: `packages/${owner}/src`,
+    })),
+    { owner: 'office-build', directory: 'packages/office/scripts' },
     { owner: 'cli', directory: 'apps/cli/src' },
     { owner: 'desktop', directory: 'apps/desktop/src' },
     { owner: 'web', directory: 'apps/web/src' },
@@ -269,6 +279,29 @@ export function checkUnifiedAgentBoundary(
         const targetPath = target
           ? relative(normalizedRoot, target).replaceAll('\\', '/')
           : specifier.text;
+        if (
+          path.startsWith('packages/office/') &&
+          !specifier.text.startsWith('node:') &&
+          !(
+            specifier.text.startsWith('.') &&
+            relative(normalizedRoot, resolve(dirname(file), specifier.text))
+              .replaceAll('\\', '/')
+              .startsWith('packages/office/') &&
+            targets.every((value) =>
+              relative(normalizedRoot, value).replaceAll('\\', '/').startsWith('packages/office/'),
+            )
+          )
+        )
+          add(file, line, 'office-dependency', specifier.text);
+        if (
+          /^(?:packages|apps)\/[^/]+\/src\//.test(path) &&
+          ![
+            'packages/agent/src/jobs/prepare-shell-tools.ts',
+            'packages/agent/src/tools/documents/build-assets.ts',
+          ].includes(path) &&
+          targetPath.startsWith('packages/office/scripts/')
+        )
+          add(file, line, 'office-build-dependency', specifier.text);
         // Every entry uses the same source graph during this check; resolve each edge once.
         refs.push({ specifier: specifier.text, line, targets, targetPath });
         if (/^@kite-ai\//.test(specifier.text) && !legacy.test(specifier.text) && !target)
@@ -371,13 +404,16 @@ export function checkUnifiedAgentBoundary(
                     ? false
                     : policy === 'loop'
                       ? infrastructure.test(ref.specifier) ||
+                        targetPath.startsWith('packages/office/') ||
                         /packages\/agent\/src\/(?:tools|skills|mcp|platform|storage\/(?:sqlite|worker))\//.test(
                           targetPath,
                         ) ||
                         /^@kite-ai\/agent\/(?:sqlite|tools)/.test(ref.specifier)
                       : policy === 'ai'
-                        ? /^@kite-ai\/(?:agent|client|i18n|ui)(?:\/|$)/.test(ref.specifier) ||
-                          /packages\/(?:agent|client|i18n|ui)\//.test(targetPath) ||
+                        ? /^@kite-ai\/(?:agent|office|client|i18n|ui)(?:\/|$)/.test(
+                            ref.specifier,
+                          ) ||
+                          /packages\/(?:agent|office|client|i18n|ui)\//.test(targetPath) ||
                           /(?:^|\/)session(?:\/|$)/.test(targetPath)
                         : (/^@kite-ai\//.test(ref.specifier) &&
                             !/^@kite-ai\/(?:trajectory|client|plugins|i18n|ui)(?:\/|$)/.test(

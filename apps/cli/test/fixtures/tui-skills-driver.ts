@@ -96,7 +96,7 @@ try {
   await wait('Knowledge Skills');
   await wait(`total ${input.skillIds.length}`);
   await wait('Catalog read: verified');
-  await wait('Guide000 [available]');
+  await wait('a000 [available]');
   await wait('a001-disabled [disabled]');
   await wait('a002-broken [unavailable]');
   await wait('a003-missing [unavailable]');
@@ -106,7 +106,7 @@ try {
   await wait('g299 [available]');
   await key('\x1b[A'.repeat(lastFixtureIndex));
   await wait(`Entry 1/${input.skillIds.length}`);
-  await wait('Guide000 [available]');
+  await wait('a000 [available]');
   const original = rows().slice(firstPanelPage);
   assert.ok(original.length > 1);
   const entries = original.flatMap((page) => page.value.entries);
@@ -143,27 +143,28 @@ try {
   await wait('Session b · Idle');
   writeFileSync(
     join(input.workspace, 'a000', 'SKILL.md'),
-    '---\nname: ScopeFresh000\ndescription: refreshed real file\n---\nKnowledge only; never execute script.sh\n',
+    '---\nname: a000\ndescription: refreshed real file\n---\nKnowledge only; never execute script.sh\n',
   );
   await key('/skills');
   await wait('/skills');
   await key('\r');
   await wait('Catalog read: verified');
-  await wait('ScopeFresh000 [available]');
+  await wait('a000 [available]');
+  assert.notEqual(rows().at(-1)!.value.revision, original[0]!.value.revision);
   const release = await fetch(new URL('release-page', input.control), { signal: abort.signal });
   await release.arrayBuffer();
   await Bun.sleep(200);
   await key('\x1b[B');
-  await wait('ScopeFresh000 [available]');
+  await wait('a000 [available]');
   await key('\x1b[A');
-  await wait('ScopeFresh000 [available]');
+  await wait('a000 [available]');
   assert.deepEqual(counts(), baseline);
   await key('\x1b');
   await wait('Session b');
   await key('/skills');
   await wait('/skills');
   await key('\r');
-  await wait('ScopeFresh000 [available]');
+  await wait('a000 [available]');
   await wait('Read only');
   assert.deepEqual(counts(), baseline);
   assert.equal(existsSync(join(input.root, 'script-effect')), false);

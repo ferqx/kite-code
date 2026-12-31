@@ -1,16 +1,21 @@
 # Skills leaf
 
-产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`browser-use`、`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
+[`assets/skills`](../../assets/skills/) 中的浏览器、桌面操作、技能创作与安装说明随 Agent 模块构建。[Office 工作区](../../../office/README.md)维护办公技能和资源，按清单随包复制。
+
+内置和外置技能共用 [Agent 加载器](loader.ts)。加载器保存发现结果，核对版本、正文大小和调用能力，为构建发布提供内置资源 ID，并在同一次受管读取内完成资源核验与读取。预览只返回限长正文。关闭后停止接收请求，等待已准入的操作完成。见[双来源对照测试](../../test/isolated/skills/loader.test.ts)。
+
+[注册表](registry.ts)通过[内置适配器](builtin-source.ts)提供 `builtin:` 身份、固定版本和声明资源，列出摘要不读取 Office 文件。[外置适配器](index.ts)从可信位置发现技能，每次打开重新读取文件、解析元数据，不解析正文链接。两种来源保留各自的版本算法与资源顺序。见[内置技能回归](../../test/isolated/skills/builtin-source.test.ts)。
 
 [Service 系统技能初始化](../../../../apps/service/src/system-skills.ts)从内置来源提取标准目录和声明的资料，连同 Office 许可说明在安装包首次启动、开发版技能内容变化或校验失败时全量替换用户的 `skills/.system/`，技能目录直接按名称排列。随宿主变化的安装器命令在加载时附加。复用既有内置 ID、能力门禁与版本核验，用户目录不作为内置身份来源。模型目录和实际正文均提供本次发布的绝对目录。
 
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 
-`list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
+`list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文和入口位置。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
 
-`load` 原样返回 Markdown 正文。普通技能的资源列表仅收录符合路径要求的相对引用。显式通过 `readResource` 请求绝对路径或含 `..` 路径段的引用时返回 `skill_resource_denied`。
+[入口校验](entry.ts)只解析 `SKILL.md` 的 YAML 头部，检查名称、父目录、描述、可选字段与 Kite 能力要求。模型获得原正文，不从链接、反引号或文件名推导目录权限。内置资源清单用于发布系统副本。外置技能无需资源清单。
 
-Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取器。来源识别 Markdown 链接及行内代码中的包内父相对 Markdown 路径，按原路径发布有清单条目的资料。读取核包根、真实文件身份、单链接及原始字节摘要。清单不可用仍可读技能正文；明确资料请求保留未声明、路径越界、缺失、内容变化和快照不可核验各自的结果。普通 Skill 继续按自身来源读取。
+
+[Service](../../../../apps/service/src/skill-directories.ts) 按 Run 记录实际加载的技能目录。目录外的同包共享资料按插件快照只读核验。低层 `readResource` 兼容接口只能相对当前技能读取，模型统一使用文件工具。
 
 `readDocument({id,version,maxTextBytes})` 为人的只读预览返回已发现技能的准确正文，不读取引用资源，也不把正文加入模型上下文。版本变化继续拒绝，读取沿原可信根、文件身份与知识读取 owner；宿主必须提供正整数 UTF-8 字节预算，分配和读取前核对该预算及来源已有上限。它不要求执行依赖；`load/readResource` 的原能力门禁保持，预览不能扩大运行权限。
 
@@ -32,7 +37,7 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 [Service](../../../../apps/service/src/assembly.ts)在每轮开始时绑定已选项目技能的来源和正文版本。允许本轮新增的项目技能在首次核实后也绑定版本。原位置正文改变时，当前轮搜索跳过该项，明确加载返回 `skill_version_changed`，其他技能仍可读取。新轮次按当前选择重新发现。[自动发现与明确选择回归](../../../../apps/service/test/isolated/skill-selection.test.ts)
 
-模型用 `load_skill(skill_id)` 加载正文，并按任务需要用 `read_file` 读取资料。Service 在本地技能正文前提供已核实的绝对目录，首次加载和上下文恢复使用相同格式。目录仅供定位。项目技能按技能目录解析普通文件路径。内置技能声明的资料按发布目录中的绝对路径读取，Service 在授权和派发时验证本轮绑定及磁盘内容。用户安装及插件技能继续使用绑定版本的只读资料地址。封存 Model 请求已包含同一来源的完整正文时，重复加载返回 `already_loaded`。历史资料回执保留原始出处，不再恢复专用读取工具。
+模型用 `load_skill(skill_id)` 加载正文。Service 返回真实绝对目录。工作区内沿普通工作区路径处理，外部技能目录使用相同的原生文件读取和编辑实现。脚本执行和删除由 Shell 独立授权。见[手册](../../../../docs/handbook/features/extensions.md)。
 
 内置读取的派发判定来自[宿主注册的知识适配器](../execution/definition-owner.ts)。它按原调用选择目标，权限、当前能力与用户输入由 Runtime 核对，来源身份与实际字节由知识适配器核对。同批 Skill 结果和其他 Model 来源的变化分别由下一次组装消费。
 
@@ -52,15 +57,15 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [内置源测试](../../test/isolated/skills/builtin-browser-use.test.ts)核不可变摘要、正文／资源版本、声明资源范围和缺能力拒绝；[Service 全局内置测试](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)核跨 Workspace、缺项目／用户目录仍有元数据、原 Skill 读取入口、伪造依赖与调用者缩权。此处是受控知识装配证据；普通 Native 入口与真实模型／页面全过程资格归 Browser 和 Desktop owner。
 
-默认不按固定项目数、正文大小或引用数裁剪有效知识；宿主可通过正安全整数 `limits` 显式设置 `maxSkills`、`maxTextBytes`、`maxResources`。显式超限给局部错误，不截断正文；OS 内存分配和读取失败仍可能使该项不可用。摘要只取有限文本。读取验证规范目标属于可信 root、常规文件、no-follow open 与 inode/目标一致；非法 UTF-8、二进制、路径穿越或逃出 root 的 symlink 拒绝。此读取检查不是文件系统沙箱或与外部写者的原子事务。
+默认不按固定项目数、正文大小裁剪有效知识；宿主可通过正安全整数 `limits` 显式设置 `maxSkills`、`maxTextBytes`。显式超限给局部错误，不截断正文；OS 内存分配和读取失败仍可能使该项不可用。摘要只取有限文本。读取验证规范目标属于可信 root、常规文件、no-follow open 与 inode/目标一致；非法 UTF-8、二进制、路径穿越或逃出 root 的 symlink 拒绝。此读取检查不是文件系统沙箱或与外部写者的原子事务。
 
-加载 `.sh` 等文本仅返回内容，不执行脚本；需要执行时仍由宿主通过获准工具及 UnifiedExecution。Skill 文本和依赖字段不能改变文件、网络、Shell 或凭据权限。
+加载 `.sh` 等文本仅返回内容，不执行脚本；需要执行时仍由宿主通过获准工具及 UnifiedExecution。技能正文不能增加可用工具或授予网络、Shell、凭据权限。
 
-[内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
+[Office 适配器](office-source.ts)把[办公资源目录](../../../office/src/skills/catalog.ts)提供的读取方法和错误转换为内置技能接口。Office 按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
 
 [内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)随 Markdown 提供[固定文件传输脚本](../../assets/skills/skill-installer/scripts/install.py)，脚本原文参与技能版本计算，按声明资源发布。脚本使用 Python 3.9+ 标准库，仅读取标准输入中的结构化选择，在当前权限下按指定提交获取公开 GitHub 归档或读取本地来源，逐项在系统临时目录创建独立子目录并校验，正常返回或抛错时清理。校验通过后独占创建目标目录，跨盘复制并回读配套文件，最后写入 `SKILL.md` 并复核整套内容。禁止构建、分发或临时生成技能安装 CLI。列表默认读取 OpenAI 精选目录，实验目录按需读取。正文将[各类输入](../../../../docs/handbook/features/extensions.md)解析为原始来源、版本、目录和选择范围。命令、安装说明和插件清单只用于识别来源和依赖。单项、整套、子集和插件中的可移植技能均按独立技能目录安装，不执行第三方安装器或钩子。GitHub 下载和稀疏检出使用同一版本。列表和推荐请求只读，明确要求安装时使用当前可用的文件和 Shell 工具，沿用原审批。正文指导来源与依赖核实、冲突处理、默认个人安装和按明确请求安装到项目的 `.kite-code/skills/`、备份和中断后的复核。无法安全发布时停止。安装成功不代表已启用、已加载或已运行。[Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
-[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。目录摘要将创作和内容编辑交给创作技能，按已有来源升级、修复或处理冲突交给安装技能。模型按正文使用本轮文件工具创建或修改技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
+[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。目录摘要将创作和内容编辑交给创作技能，按已有来源升级、修复或处理冲突交给安装技能。模型按正文使用本轮文件工具创建或修改技能，按实际任务验证正文、相对资源和代表性用例。两个技能由 [Markdown 适配器](builtin-markdown.ts)注册。纯正文以正文的 SHA-256 作为版本，附带文件时按路径排序后与正文一起计算版本。
 
 实际文件资源由 Agent 的[知识读取作用域](../platform/knowledge-reads.ts)保有，factory 本身仍无 I/O。具体 Skill／项目 factory 提供 `dispose()`，可信宿主可显式传入同一 `knowledgeScope`；关闭封新操作、等待已准入的完整正文／资源读取，并缓存同一次结果。只有原 FileHandle／fd 关闭确认成功才释放，失败保原读取错误、关闭错误和全部原资源；`KnowledgeReadCleanupError` 不能降为目录局部错误或取消成功，不自动重试关闭。普通坏文本等错误在关闭成功后仍按原合同局部不可用。`ContextSources` 和持久来源身份不增加生命周期或取消字段。
 

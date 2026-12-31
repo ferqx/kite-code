@@ -37,6 +37,7 @@ export {
   type FileSnapshot,
   type WorkspaceFiles,
 } from './tools/files';
+export { fileReadRange, selectTextWindow } from './tools/files/text-window';
 export { createFileToolBehaviors } from './tools/files-approval';
 export { fileChangePreviewCounts } from './tools/files-diff';
 export type { FileMutationCapture } from './tools/files-tools';

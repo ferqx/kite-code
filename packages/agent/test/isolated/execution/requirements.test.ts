@@ -334,11 +334,12 @@ test('same Model decision cannot bypass new dispatch obligations; exact business
         // This case requires registration and evidence before the dependent dispatch.
         tools: ext.tools!.map((definition) => ({
           ...definition,
-          resources: { serial: { scope: 'session' as const, key: 'registered-evidence' } },
+          resources: { slot: 'process' as const },
         })),
       },
       [calls('fixture.register', 'fixture.effect'), [finish], calls('fixture.register'), [finish]],
       (store) => ({
+        processConcurrency: 1,
         conditions: {
           async evaluate(refs, phase) {
             return Promise.all(

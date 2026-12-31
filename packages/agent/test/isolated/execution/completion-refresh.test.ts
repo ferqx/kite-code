@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { fixtureGrant, fixtureScopeOption } from '../../../../../tests/fixtures/permission-grant';
-import { AgentError, createRuntime } from '../../../src';
+import { AgentError } from '../../../src';
 import { Semaphore } from '../../../src/execution/resources';
 import type { Extension, Json, ToolContext } from '../../../src/extensions';
 import { approvalOptions } from '../../../src/permission-grants';
 import { createProjectSources } from '../../../src/sources';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { InteractionRecord } from '../../../src/storage';
+import { createAdmissionRuntime } from '../../fixtures/process-admission';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -181,7 +182,7 @@ async function fixture(
         description: 'Establish actual original host record writer',
         inputSchema: { type: 'object' },
         ...(mode === 'foreground-resource-steer'
-          ? { resources: { serial: { scope: 'workspace' as const, key: 'completion-test' } } }
+          ? { resources: { slot: 'process' as const } }
           : {}),
         async execute(_input, context) {
           const state = (await context.records.get(recordKey))!;
@@ -232,9 +233,7 @@ async function fixture(
         id: 'fixture.complete',
         version: '1',
         description: 'Original scoped completion check',
-        ...(mode === 'resource-steer'
-          ? { resources: { serial: { scope: 'workspace' as const, key: 'completion-test' } } }
-          : {}),
+        ...(mode === 'resource-steer' ? { resources: { slot: 'process' as const } } : {}),
         inputSchema: {
           type: 'object',
           required: [
@@ -339,7 +338,7 @@ async function fixture(
     },
   };
   const sources = createProjectSources({ workspaceRoot: async () => root });
-  const runtime = createRuntime({
+  const runtime = createAdmissionRuntime({
     instanceId,
     store: runtimeStore,
     model,
@@ -347,8 +346,8 @@ async function fixture(
     sources,
     ...(resourceMode
       ? {
-          workspaceSerialLocks: {
-            async acquire(_input: { workspaceId: string; key: string }, signal: AbortSignal) {
+          processAdmission: {
+            async acquire(signal: AbortSignal) {
               resourceEntered.release();
               return resourceSemaphore.acquire(signal);
             },
@@ -898,7 +897,7 @@ test('steer accepted before the final dispatch transaction prevents the old appr
   }
 });
 
-test('steer retires an approved completion Tool while its original serial resource remains occupied', async () => {
+test('steer retires an approved completion Tool while its original process resource remains occupied', async () => {
   const f = await fixture('resource-steer');
   try {
     await f.submit();

@@ -756,7 +756,7 @@ for (const mode of [
       {
         ...tool('extra.effect', async () => {
           effects++;
-          expect(held).toBe(1);
+          expect(held).toBe(0);
           return { outcome: 'succeeded', content: 'harmless effect' };
         }),
         resources: { slot: 'process', serial: { scope: 'workspace', key: 'exact-child' } },

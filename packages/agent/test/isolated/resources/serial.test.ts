@@ -139,7 +139,7 @@ const call: ModelEvent[] = [
   { ...finish, reason: 'tool_calls' },
 ];
 
-test('ordinary serial Tool completion and cancellation preserve original cold results and release idle keys without breaking handoff', async () => {
+test('ordinary serial Tool completion and cancellation preserve original cold results and ignore legacy serial keys', async () => {
   const root = temporaryDirectory('kite-serial-resource-');
   let ownedStore: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let ownedRuntime: ReturnType<typeof createRuntime> | undefined;
@@ -207,7 +207,7 @@ test('ordinary serial Tool completion and cancellation preserve original cold re
       Reflect.get(Reflect.get(runtime, 'execution'), 'options'),
       'resources',
     ) as ExecutionResources;
-    const serial = Reflect.get(resources, 'serial') as Map<string, unknown>;
+
     const storeId = (await store.getMetadata()).storeId;
     await runtime.createWorkspace({
       expectedStoreId: storeId,
@@ -286,7 +286,7 @@ test('ordinary serial Tool completion and cancellation preserve original cold re
         .map((row) => row.status),
     ).toContain('outcome_unknown');
 
-    // Exercise the same Runtime owner, including a queued cancellation and reserved handoff.
+    // Exercise the same Runtime owner, without any serial coordinator.
     const scope = { sessionId: 's', workspaceId: 'w' };
     const request = {
       serial: { scope: 'runtime' as const, key: 'handoff' },
@@ -304,50 +304,20 @@ test('ordinary serial Tool completion and cancellation preserve original cold re
       void task.catch(() => {});
       return task;
     };
-    const held = await acquire(request);
-    const cancelled = new AbortController();
-    const waiting = acquire(request, cancelled.signal).catch((error: unknown) => error);
-    const reason = Error('original queued cancellation');
-    cancelled.abort(reason);
-    expect(await waiting).toBe(reason);
-    let admitted = false;
-    const next = acquire(request).then((release) => {
-      admitted = true;
-      return release;
-    });
-    void next.catch(() => {});
-    const other = await acquire({ serial: { scope: 'runtime', key: 'independent' } });
-    expect(admitted).toBe(false);
-    other();
-    held();
-    const handoff = await next;
-    let thirdAdmitted = false;
-    const third = acquire(request).then((release) => {
-      thirdAdmitted = true;
-      return release;
-    });
-    void third.catch(() => {});
-    held();
-    await Promise.resolve();
-    expect(thirdAdmitted).toBe(false);
-    handoff();
-    (await third)();
-    const fresh = await acquire(request);
-    held();
-    expect(serial.has('runtime::handoff')).toBe(true);
-    fresh();
-    const aborted = new AbortController();
-    aborted.abort(reason);
-    expect(
-      await acquire({ serial: { scope: 'session', key: 'aborted' } }, aborted.signal).catch(
-        (error: unknown) => error,
-      ),
-    ).toBe(reason);
+    for (const keyScope of ['runtime', 'workspace', 'session'] as const) {
+      const legacy = { serial: { scope: keyScope, key: 'handoff' } };
+      const first = await acquire(legacy);
+      const second = await acquire(legacy, AbortSignal.timeout(500));
+      second();
+      first();
+    }
+    const reason = Error('cancelled');
+    expect(await acquire(request, AbortSignal.abort(reason)).catch((error) => error)).toBe(reason);
     const original = await store.getView('s');
     const metadata = await store.getMetadata();
     expect(toolCalls).toBe(2);
     expect(model.requests).toHaveLength(3);
-    expect(serial.size).toBe(0);
+
     await runtime.close();
     cold = await openSqliteStore({ dataRoot: root, profile: 'test', mode: 'readonly' });
     expect(await cold.getMetadata()).toEqual(metadata);
@@ -437,3 +407,85 @@ for (const transport of ['static-stdio', 'scoped-source'] as const)
       await lifecycle.close();
     }
   });
+
+test('legacy serial requests never touch a broken lock backend and the loop continues after a busy file', async () => {
+  const root = temporaryDirectory('kite-unlocked-loop-');
+  const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const model = createFixedModel([
+    call,
+    [{ type: 'text_delta', text: 'File busy, no change.' }, finish],
+  ]);
+  let locks = 0,
+    calls = 0;
+  const runtime = createRuntime({
+    store,
+    model,
+    modelId: 'fixed',
+    workspaceSerialLocks: {
+      async acquire() {
+        locks++;
+        throw Error('lock unavailable');
+      },
+    },
+    permissions: {
+      async authorize() {
+        return { allowed: true, revision: 'test' };
+      },
+    },
+    extensions: [
+      {
+        id: 'fixture',
+        version: '1',
+        apiMajor: 1,
+        tools: [
+          {
+            id: 'fixture.serial',
+            version: '1',
+            description: 'File operation',
+            inputSchema: { type: 'object' },
+            resources: { serial: { scope: 'workspace', key: 'legacy' } },
+            async execute() {
+              calls++;
+              return { outcome: 'failed', content: 'EBUSY' };
+            },
+          },
+        ],
+      },
+    ],
+  });
+  try {
+    const identity = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'workspace',
+      rootUri: pathToFileURL(root).href,
+    });
+    await runtime.createSession({
+      ...identity,
+      workspaceId: 'w',
+      commandId: 'create',
+      title: 'unlocked',
+    });
+    await runtime.submitCommand({
+      ...identity,
+      commandId: 'work',
+      request: { kind: 'run.start', content: 'check file' },
+    });
+    await runtime.waitForCommand('work');
+    const view = await store.getView('s');
+    expect(locks).toBe(0);
+    expect(calls).toBe(1);
+    expect(view.runs[0]?.status).toBe('completed');
+    expect(view.executions.find((e) => e.kind === 'tool')).toMatchObject({
+      status: 'failed',
+      result: { content: 'EBUSY' },
+    });
+    expect(view.messages.at(-1)?.content).toBe('File busy, no change.');
+  } finally {
+    await runtime.close();
+    await store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

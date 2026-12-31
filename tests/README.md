@@ -70,7 +70,7 @@ Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/iso
 
 ## 类型检查
 
-`bun run typecheck` 通过[聚合配置](../tsconfig.typecheck.json)检查根项目和十个 workspace，各项目的检查范围由自身配置决定。文件数随源码变化，以当前命令输出为准。
+`bun run typecheck` 通过[聚合配置](../tsconfig.typecheck.json)检查根项目和[清单中的各工作区](../scripts/runtime-workspaces.ts)，各项目的检查范围由自身配置决定。文件数随源码变化，以当前命令输出为准。
 
 ## 用例结构
 

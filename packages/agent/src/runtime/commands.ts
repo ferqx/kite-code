@@ -271,7 +271,7 @@ export async function dispatchLiveControl(
         action.version === request.definitionVersion &&
         action.runControl === true,
     );
-  if (!definition || definition.resources?.slot || definition.resources?.serial) return undefined;
+  if (!definition || definition.resources?.slot) return undefined;
   const receipt = command.receipt;
   if (
     receipt &&
@@ -607,10 +607,7 @@ export async function dispatchNestedAction(
     release = this.trackLive(command, scope.owner, controller);
     await this.extensionHost.run(command, scope.owner, controller, {
       executionId: input.parentExecutionId,
-      resourcesHeld: !!(
-        bindings.tools.get(parent!.definitionId)?.resources?.slot ||
-        bindings.tools.get(parent!.definitionId)?.resources?.serial
-      ),
+      resourcesHeld: !!bindings.tools.get(parent!.definitionId)?.resources?.slot,
       bindings,
       assertFresh,
     });

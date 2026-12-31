@@ -116,10 +116,10 @@ async function fixture(mode: 'spawn' | 'followup') {
     },
   };
   for (const id of ['alpha', 'beta']) {
-    mkdirSync(join(workspace, id));
+    mkdirSync(join(workspace, id + '-guide'));
     writeFileSync(
-      join(workspace, id, 'SKILL.md'),
-      `---\nname: ${id === 'alpha' ? 'AlphaGuide' : 'BetaGuide'}\ndescription: guidance\n---\n${id} original knowledge\n`,
+      join(workspace, id + '-guide', 'SKILL.md'),
+      `---\nname: ${id === 'alpha' ? 'alpha-guide' : 'beta-guide'}\ndescription: guidance\n---\n${id} original knowledge\n`,
     );
   }
   writeFileSync(configPath, JSON.stringify(configuration), { mode: 0o600 });
@@ -149,7 +149,7 @@ async function fixture(mode: 'spawn' | 'followup') {
     hostConfiguration: {
       configuration: {
         tools: ['task.spawn', 'task.follow_up'].map((id) => ({ id, definitionVersion: '1' })),
-        skills: ['alpha', 'beta'].map((id) => ({ id, path: id })),
+        skills: ['alpha', 'beta'].map((id) => ({ id, path: id + '-guide' })),
       },
     },
     permissions: {
@@ -249,7 +249,7 @@ for (const mode of ['spawn', 'followup'] as const) {
           kind: 'run.start',
           modelId: routeId('local', 'parent'),
           content: 'initial delegate',
-          selectedSkills: ['AlphaGuide'],
+          selectedSkills: ['alpha-guide'],
         },
       });
       await f.runtime.waitForCommand('work', { timeoutMs: 7000 });
@@ -296,7 +296,7 @@ for (const mode of ['spawn', 'followup'] as const) {
             kind: 'run.start',
             modelId: routeId('local', 'parent'),
             content: 'New task: independently authorized new work',
-            selectedSkills: ['AlphaGuide'],
+            selectedSkills: ['alpha-guide'],
           },
         });
         const command = await f.runtime.waitForCommand('followup-work', { timeoutMs: 7000 });
@@ -413,11 +413,11 @@ for (const mode of ['spawn', 'followup'] as const) {
         ...(await f.store.getView(first.childSessionId!)).runs,
       ]) {
         expect(readSkillSelection(run.configuration)).toEqual({
-          requested: ['AlphaGuide'],
+          requested: ['alpha-guide'],
           resolvedIds: ['alpha'],
         });
       }
-      expect(JSON.stringify(f.calls)).not.toContain('BetaGuide');
+      expect(JSON.stringify(f.calls)).not.toContain('beta-guide');
       expect(JSON.stringify(f.calls)).not.toContain('beta original knowledge');
       const metadata = await f.store.getMetadata();
       await f.runtime.readModelInput({ ...f.identity, sessionId: target, executionId: model.id });

@@ -2,7 +2,6 @@ import { pathToFileURL } from 'node:url';
 import { UnifiedExecution } from '../../../src/execution';
 import { ExecutionResources } from '../../../src/execution/resources';
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
-import { createWorkspaceSerialLocks } from '../../../src/resources';
 import { openSqliteStore } from '../../../src/sqlite';
 
 const store = await openSqliteStore({ dataRoot: process.env.TEST_DATA_ROOT!, profile: 'test' });
@@ -30,10 +29,6 @@ await store.acceptCommand({
 });
 const owner = (await store.acquireSessionOwner('crashed', 'child'))!;
 const run = await store.startRun({ expectedStoreId, owner, commandId: 'work', configuration: {} });
-const locks = createWorkspaceSerialLocks({
-  dataRoot: process.env.TEST_DATA_ROOT!,
-  profile: 'test',
-});
 const execution = new UnifiedExecution({
   store,
   permissions: {
@@ -41,7 +36,7 @@ const execution = new UnifiedExecution({
       return { allowed: true, revision: '0' };
     },
   },
-  resources: new ExecutionResources(undefined, undefined, locks),
+  resources: new ExecutionResources(),
 });
 const scope = { run, owner, workspaceId: 'w', signal: new AbortController().signal };
 const hold = () =>
@@ -88,6 +83,5 @@ try {
   throw new Error(`files_capture_barrier_not_reached: ${result.outcome}: ${result.content}`);
 } finally {
   await files.close();
-  await locks.close();
   await store.close();
 }

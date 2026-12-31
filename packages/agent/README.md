@@ -173,7 +173,7 @@ Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 
 - [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。只接受当前完整 Core 结构、Desktop DB15 和 [manifest v21](src/maintenance/README.md#desktop-db15-与-manifest-v21)。维护资源关闭未确认时，保留临时目录及排他锁至宿主实际退出。
 - [Profile 使用权入口](src/platform/README.md)供 SQLite 等宿主显式取得共享使用权。Electron Node 宿主调用原生锁端口，Desktop 的可信一次性 helper 可把同一锁交给 Main 持有的继承 fd。纯身份入口只做规范路径和 Profile 标识解析。
 - [制品使用权入口](src/artifact-access.ts)：显式候选 shared/exclusive OS 使用锁，import 不 acquire，不授予 Profile/Store/执行权限；终端安装器与运行中的宿主共享此协议。
-- [资源入口](src/resources.ts)：`createWorkspaceSerialLocks(profile)` 显式建立同 profile/Workspace 的共享 OS 串行键后端，宿主注入 Runtime；import 不打开资源，普通扩展不取得锁对象。
+- [资源入口](src/resources.ts)保留给需要跨进程协调的宿主操作，如 MCP OAuth 更新。Agent 派发不使用工作区锁。
 - [执行资源](src/execution/resources.ts)发布冻结总容量，经 `ToolContext.resourceCapacity` 可信注入；它不是当前空闲量或授权。默认内置 Browser 的代码解释器和页面会话不占通用进程槽，也没有固定的全局执行环境／活动会话上限；每个 Session 仍独占其解释器和控制权，未确认清理时拒绝替换原 Session 的解释器。显式复用通用进程池的宿主仍要求至少 2 个进程槽。
 - [进程只读观察入口](src/process-observation.ts)：可信宿主在实际启动后显式读取原 PID 的 PPID、微秒出生和 kernel 状态；import 不加载 native 库，冷 decoder 不观察当前进程。观察不授予 spawn、信号、后代枚举或所有权，具体交接由 Shell／MCP／Service OAuth owner 保存。
 - [SQLite 入口](src/sqlite.ts)：显式打开新 profile、一个专用 Worker；macOS 的解析／Store 原 Worker 收尾通过[平台 owner](src/platform/README.md)等待原 Mach 权终态和准确释放，再交接原锁。具体字段和事务由[基线迁移](src/storage/migrations/0001-baseline.sql)、[具名操作](src/storage/sqlite/operations.ts)维护；三端与完整资源门禁仍按进度保留。
@@ -275,7 +275,7 @@ Model 的实际 Store 派发事务以 `cancelled_before_dispatch` 拒绝时，�
 
 接收实例最多保留 256 个待派发 Session，以 250ms 起测间隔等待正常 owner 交接；本 owner 从持久 Command/Execution 观察精确取消，再停止自己的对应句柄。取得安全派发边界失败后停止该 Session 的自动轮询，Command 查询显示带本实例身份的局部 `dispatchFailure`，不改写持久完成事实，也不隐式恢复或重放；其他 Session 可继续，准确取消仍可用。冻结 owner 不被抢占，网络订阅释放不参与这条路径。Worker 按控制/正文/查询加权调度，预留控制容量；可选 `onTiming` 观察实际排队、SQL 和 COMMIT，观察异常不能影响提交。
 
-已登记的根 Session 仍有本实例 hot operation 时，空 accepted 列表不删除其轮询登记；peer Service 后接纳的准确根 Session Command 继续交给原 owner 的 pump。后台 Job 等待 process/Workspace permit 不阻止主 Action 返回，但不允许第二 Job提前启动。原 generation、未提交 Action、cold/unknown和关闭守卫仍在现有派发路径核实；不扫描全 profile，也未取得跨 child Session 的新 intake 资格。[确定性交接测试](test/isolated/execution/owner-handoff.test.ts)在首个命令前安装真实空控制轮询屏障，核两个 Store/Runtime、原 owner 排他锁、同 generation、planned Job和各启动一次；当前 5 tests / 36 assertions，原[真实 Shell Service](../../tests/isolated/unified-agent/shell-service.test.ts)四场景 / 51 assertions通过。取舍与原 idle 交接边界见[同一 Note](../../.agents/notes/implemented/bug-fix/2026-10-03-idle-owner-intake-keeps-original-generation.md)。
+已登记的根 Session 仍有本实例 hot operation 时，空 accepted 列表不删除其轮询登记；peer Service 后接纳的准确根 Session Command 继续交给原 owner 的 pump。后台 Job 等待 process slot 不阻止主 Action 返回，但不允许第二 Job提前启动。原 generation、未提交 Action、cold/unknown和关闭守卫仍在现有派发路径核实；不扫描全 profile，也未取得跨 child Session 的新 intake 资格。[确定性交接测试](test/isolated/execution/owner-handoff.test.ts)在首个命令前安装真实空控制轮询屏障，核两个 Store/Runtime、原 owner 排他锁、同 generation、planned Job和各启动一次；当前 5 tests / 36 assertions，原[真实 Shell Service](../../tests/isolated/unified-agent/shell-service.test.ts)四场景 / 51 assertions通过。取舍与原 idle 交接边界见[同一 Note](../../.agents/notes/implemented/bug-fix/2026-10-03-idle-owner-intake-keeps-original-generation.md)。
 
 受控 Job 先按稳定 operation key 原子登记 Command 与 planned Execution，applied 回执只表示创建，实际 handle 由 `markRunning` 保存。普通 Tool 的 namespace 从原 Run 或准确成功 Model 的实际定义绑定核实；后者还核对 Model 请求中的工具版本、同 Store/Session/rootWork 和原 Run，受控无 Run 子操作核对有限父执行链。namespace 资格不替代实际工具授权。Job 继承来源、根工作和必要业务约束。attached/detached 只改变局部父取消边，根工作停止与删除仍有效。终态与目标 Session/contextSelection 的 pending 或 suppressed 投递事实同事务保存，不自动续轮或调用模型。
 
@@ -379,17 +379,16 @@ Run 的初始化三态与原 selection 保持。明确 root 接续可在同一 O
 
 Job 输出与终态分开保存：单 chunk 32 KiB，内容的 JSON 编码与固定行开销共用 1 MiB 保留预算；每 stream 至多一个合并丢失区间。生产方主动丢弃只关闭该 stream 的保留尾部，其他 stream 仍可使用剩余总预算；任何丢失与总预算耗尽分别记录。独立 64 位高水位不依赖输出行是否保留。每页先确定最多 200 条正常行的上界，再合入与该页相交的至多三条 gap；裁剪区间返回准确 `throughSeq` 和无法精确归属时的 null 字节量。跨 stream 的 gap 可以重叠并包含别的 stream 正常行，消费方保留各条事实并以本页最大 `throughSeq` 推进。纯读取不写回截断结果，终态不受输出预算限制。
 
-当前资源支持 Runtime/Session 单串行键与单类别槽位。显式 Workspace 后端用稳定 profile 协调区覆盖同 profile、同 Workspace 身份、同 key 的多个 Service；未注入后端时 Workspace 请求仍明确拒绝，不宣称不同 profile 对同一磁盘目录全局互斥。后端等待数与字节有界，取消移除候补；close 拒绝新申请、取消候补并等待活动许可正常释放，期间保留 profile 使用锁，不提前释放执行许可。持有资源的 Action 不能再嵌套获取子操作许可，明确返回不支持。Shell、child、Interaction、输入与结果选择已通过所列本机切片；完整权限/计划/Context、默认 MCP、备份维护、全量客户端与三平台发行资格继续按进度表推进。
+[执行资源](src/execution/resources.ts)提供模型与进程容量控制。Tool、Job 和 Action 不申请按运行时、会话或工作区划分的互斥锁。旧串行键仍可反序列化，不参与调度。工具调用时的错误进入原工具结果和 Loop，取消与副作用未知仍按原语义结算。
 
 MCP 连接 Job 的生命周期可能覆盖整个会话，与内置 Shell 一样不占通用 process slot；连接身份、scope admission 和真实停止证明仍归[MCP owner](src/mcp/README.md)。Workspace permit 仅在实际解锁成功后归还；失败保原 permit 的准确重试权并使等待中的 close 明确失败，不能标记成功或无限等待。Profile 解锁也先确认再标 closed；关闭失败后封住新 acquire，准确剩余清理可以重试。[原生故障回归](test/isolated/resources/workspace-release-fault.test.ts)验证 workspace/profile 两级锁真实仍 busy、无候补越过及重试后的维护准入。
 
 长期使用按历史累计与当前活动分别处理。Run 执行安全观察完整流式核历史及递归成员并增量计算原 revision，成功历史不再有4096条总量门槛；实际未确认的工具／Job 集合仍保有限安全诊断，不能以截断列表授予安全。Session/Run/Execution取消在原单事务中分页解析完整域，子树去重并核 root/Workspace，取消不再因256个历史子会话或4096项历史而被拒绝。child 创建不再按 root 的累计 Session 数拒绝，实际并发、父子资源顺序、权限、generation 和每 Run 30 分钟截止保持。[成功历史](test/isolated/storage/run-execution-safety-history.test.ts)、[完整取消](test/isolated/storage/cancellation-history.test.ts)和[真实子任务累计](test/isolated/child/history-runtime.test.ts)分别核这些边界，短时加速回归不代表已经运行数天或数周。
 
-Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍有 holder 或 waiter 的原 Semaphore。最后许可归还或没有取得许可的取消结束后，核空闲和 Map 中的原对象身份再删除键；handoff 继续保留预留许可，迟到重复 release 不能删除同 key 的新 owner。serial→slot 获取和逆序释放保持，未确认 Job 仍保留其原 permit。
 
 内置 Shell Job 不再使用逐会话或 Runtime 共用的并发槽，可信宿主显式设置的 `processConcurrency`（默认取可用逻辑处理器数的一半与内存限额的整 GiB 数中的较小值，向下取整且至少为 1）也不限制 Shell。该参数仍管理使用该资源的非 Shell 任务。默认内置浏览器不占此额度。跨轮次仍按持久 Job 的原会话和执行标识处理授权、取消与清理。[Shell 并行与资源隔离回归](test/isolated/tools/shell/process-capacity.test.ts)
 
-[真实串行资源回归](test/isolated/resources/serial.test.ts)沿公共 Runtime／SQLite 完成普通 Tool 的完整结果、第二 Run 取消后的原 unknown 事实和冷只读原 View／metadata／cursor，另用同一原 owner 核排队取消、独立键、handoff、旧 release 与新 owner。空闲索引归还不代表原 RSS 或整个 Runtime 资源资格。
+[资源回归](test/isolated/resources/serial.test.ts)核对旧串行请求不争用锁、容量控制、取消和冷读取，以及锁后端不可用时工具返回文件忙后模型继续执行。
 
 必要义务由[requirements owner](src/storage/sqlite/requirements/README.md)负责持久登记。普通 Tool 只能在自己的 namespace 和实际 Run 追加 refs；可信 initializer 在首个 Execution 前使用 `forExtension().records.create` 建立有界的不可变元数据，再由 Store 封存原来源。首个计划执行即关闭该创建窗口。派发与完成读取持久的当前 refs；后台 Job 保留创建时快照及原 permissions/conditions lease。原 Store seal、准确记录 revision 与 satisfied/waived 判定是必要条件，未封存或缺实现不能靠兼容路径放行。
 
@@ -429,7 +428,7 @@ Runtime 只接收直接输入。旧输入解释、归属决定和由此派生的
 
 [完成边界回归](test/isolated/execution/completion-refresh.test.ts)核可信 `completion_decision` 的未派发 Tool 在 Store 原事务内随新引导退休，原 Run 重新读取输入并准备准确新参数；普通模型工具批次仍完整收尾。迟到允许只保存到已取消的旧卡；新卡、原 revision 与准确调用保持 pending，零额外 Model 和工具效果。只有新卡获得自己的准确批准，原 Run 才能完成；实际执行授权和 interaction binding 均须指向新卡，不能从旧答复借权。最终派发事务也核尚未消费的引导；若旧调用先派发，引导暂缓至原效果结算，actual unknown 仍以 `operation_unverifiable` 收束且不重放。完成治理的结果保留原低信任 user 信封，没有孤立 tool 回执；事务与直接 Store 防线归[输入 owner](src/storage/sqlite/inputs/README.md)。
 
-同一回归另用真实串行资源锁核已批准完成调用在锁仍占用时接纳 steer、退出旧等待并重新请求审批，普通前台工具则保留原调用直至资源释放。已接纳的范围选项卡退休后只保原答案与接纳历史，其派生 grant 同事务撤销；参数相同的新调用也能正常重新授权，不能借旧卡取得批准。
+同一回归另用进程名额等待核实已批准完成调用在名额仍占用时接纳 steer、退出旧等待并重新请求审批，普通前台工具则保留原调用直至资源释放。已接纳的范围选项卡退休后只保原答案与接纳历史，其派生 grant 同事务撤销；参数相同的新调用也能正常重新授权，不能借旧卡取得批准。
 
 短模型输出的首个非空正文 delta 立即保存 partial，包含先前已有 reasoning 且距上次保存不足100ms的情况；后续增量按[共享保存条件](src/model-checkpoint.ts)合并。已保存前缀每增加 1024 个 UTF-16 码元，间隔从 100 ms 起增加 100 ms，最长 1 秒。收到新增内容时检查间隔，新增达到 32768 个码元立即保存，`firstOutput` 继续表示原首频道。否则在首字后网络暂停时，客户端可能一直只读到 reasoning 并显示思考状态。[真实 Runtime／SQLite 首正文回归](test/isolated/execution/model-content-progress.test.ts)在首字已被消费、没有 finish 和后续事件的准确暂停点，核实际 Message、`readModelOutput`、后续节流和最终完整正文；纯正文对照不重复保存首段。
 
@@ -445,11 +444,11 @@ Skill 回执与 Model 历史共享冻结上界，成功提交后进入下一份�
 
 默认产品权限通过可信配置 `toolDispatchOrder: model` 按声明顺序准入同批工具。前项等待人工决定时，后项继续排队。Worker 和进程内循环均在调用结算后释放同文件等待。Worker 退出时未派发的等待响应取消，已开始的宿主操作仍需结算。同批内置文件读取、写入和编辑按[目标路径排队](src/runtime/file-call-order.ts)，前项结算后再执行同路径后项。连续文件调用中，同路径后项就绪后再排队，其他路径可先执行。非文件调用仍按原顺序准入。人工拒绝只结算当前调用，后项继续各自的权限检查。该策略以原冻结 Run 配置为准并参与恢复核对。自定义 Permissions 可使用独立并行准入，仍遵循同一结算规则。
 
-[唯一 Loop](src/loop.ts)在完整 Model 回复后并行推进该批工具。Runtime 在任何工具派发前按原声明顺序登记全部 source requests，各调用冻结自己的完整输入、来源和 bindings，再沿现有权限、freshness、串行键与槽位检查执行。[派发核心](src/execution/dispatch/core.ts)对同一 Model Execution 的工具终态和配对消息最多同时提交两项。这样，一项等待提交时另一项仍可独立落库，整批大回执也不会同时进入存储队列。不同模型批次独立提交。单项写入失败时继续结算已尝试的其他调用，原错误向上传递，不重投写入。[48 个并发回执回归](test/isolated/business/task/child-tool-evidence.test.ts)覆盖整批同时返回。Loop 等整批调用完成结算，再发出下一次 Model 请求，按原调用顺序交回全部配对回执。自动审核拒绝由原工具返回权限失败，后续调用各自核对权限。已保存的未知结果会停止本批后续派发，已启动调用继续结算，Run 可继续解释结果。后发的持久化或 authority 失败仍终止推进，并报告独立失败。同一 abort reason 按一次失败记录。
+[唯一 Loop](src/loop.ts)在完整 Model 回复后并行推进该批工具。Runtime 在任何工具派发前按原声明顺序登记全部 source requests，各调用冻结自己的完整输入、来源和 bindings，再沿现有权限、freshness 与槽位检查执行。[派发核心](src/execution/dispatch/core.ts)对同一 Model Execution 的工具终态和配对消息最多同时提交两项。这样，一项等待提交时另一项仍可独立落库，整批大回执也不会同时进入存储队列。不同模型批次独立提交。单项写入失败时继续结算已尝试的其他调用，原错误向上传递，不重投写入。[48 个并发回执回归](test/isolated/business/task/child-tool-evidence.test.ts)覆盖整批同时返回。Loop 等整批调用完成结算，再发出下一次 Model 请求，按原调用顺序交回全部配对回执。自动审核拒绝由原工具返回权限失败，后续调用各自核对权限。已保存的未知结果会停止本批后续派发，已启动调用继续结算，Run 可继续解释结果。后发的持久化或 authority 失败仍终止推进，并报告独立失败。同一 abort reason 按一次失败记录。
 
 Message 和 Execution 保留实际保存顺序。modelMessages 排除未完成 Model 消息，只在同一 assistant 的结果位置按原 call ID 配对完整 Tool 结果。恢复保 planned A 与 settled B 的混合边界；B 不重放，A 保原身份与审批。提前封存的可信 continuation 可接回仍在监督的内部操作；普通有副作用 Tool、外部 Job 和 unknown 不能由此自动重试。
 
-除上述同路径文件调用外，原模型声明顺序不建立工具之间的执行依赖。同一串行键保护共享业务登记/证据与派发，按实际取得许可的队列互斥，不承诺按模型声明顺序取得许可；确需因果先后时先等待登记落定，再发依赖调用。后来新增义务只加强未来边界，不能倒溯修改已合法派发的效果。最终派发仍重读当前持久 refs，并由 SQL 复核全部已登记义务。[原义务整文件](test/isolated/execution/requirements.test.ts)为这两个相同准入路径的依赖工具声明同一 Session key，保留原拒绝/waiver/准确来源断言。
+除上述同路径文件调用外，原模型声明顺序不建立工具之间的执行依赖。确需因果先后时先等待登记落定，再发依赖调用。后来新增义务只加强未来边界，不能倒溯修改已合法派发的效果。最终派发仍重读当前持久 refs，并由 SQL 复核全部已登记义务。[原义务整文件](test/isolated/execution/requirements.test.ts)为这两个相同准入路径的依赖工具声明同一 Session key，保留原拒绝/waiver/准确来源断言。
 
 业务来源同样以实际派发边界为准。[原来源整文件](test/isolated/extensions/context-contributions.test.ts)中两例要求先更新自有记录，再阻止旧模型决策的依赖效果；这些共享记录的工具明确声明同一 Session key，freshness 在取得资源后重新捕获并比较原完整来源。精确 Store 时序已证明无资源声明时效果派发和回调先于记录写入提交，不能倒溯把它定为漏读更新。原 scope/namespace、不同输入、完整来源、拒绝效果和冷读零回调断言保持。
 

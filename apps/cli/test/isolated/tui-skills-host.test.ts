@@ -65,7 +65,7 @@ for (const mode of ['paired', 'shared'] as const)
       { id: 'a000', path: 'a000' },
       { id: 'a001-disabled', path: 'a001', enabled: false },
       { id: 'a002-broken', path: 'a002' },
-      { id: 'a003-missing', path: 'a003' },
+      { id: 'a003-missing', path: 'a003-missing' },
       ...Array.from({ length: 300 }, (_, i) => ({
         id: `g${String(i).padStart(3, '0')}`,
         path: `g${String(i).padStart(3, '0')}`,
@@ -77,7 +77,7 @@ for (const mode of ['paired', 'shared'] as const)
         join(workspace, skill.path, 'SKILL.md'),
         skill.id === 'a002-broken'
           ? 'invalid\0'
-          : `---\nname: ${skill.id === 'a000' ? 'Guide000' : skill.id}\ndescription: ${'metadata '.repeat(128)}\n${skill.id === 'a003-missing' ? 'required-capabilities: fixture.unavailable\n' : ''}---\nKnowledge only; never execute script.sh\n`,
+          : `---\nname: ${skill.path}\ndescription: ${'metadata '.repeat(110)}\n${skill.id === 'a003-missing' ? 'required-capabilities: fixture.unavailable\n' : ''}---\nKnowledge only; never execute script.sh\n`,
       );
       writeFileSync(
         join(workspace, skill.path, 'script.sh'),

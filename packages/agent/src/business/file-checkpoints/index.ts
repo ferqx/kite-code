@@ -202,7 +202,6 @@ const restoreDescriptor: Omit<ActionDefinition, 'prepare' | 'execute'> = {
       restoreId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
     },
   },
-  resources: { serial: { scope: 'workspace', key: 'files.mutation' } },
 };
 function checkpointExtension({
   tools,

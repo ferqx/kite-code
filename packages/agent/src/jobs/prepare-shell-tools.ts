@@ -9,8 +9,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { type OfficeCliPackageEntry, officeCliReleaseAsset } from './officecli-runtime';
-import { readOfficeCliRelease } from './prepare-officecli';
+import { readOfficeCliRelease } from '@kite-ai/office/build';
+import { type OfficeCliPackageEntry, officeCliReleaseAsset } from '@kite-ai/office/officecli';
 import { ripgrepCachePath, ripgrepReleaseAsset } from './ripgrep';
 
 function sha256(bytes: Uint8Array): string {

@@ -140,7 +140,7 @@ Windows 已核实停止的失败或取消 Shell 在原 Job 处置时可清理已
 
 运行时对 OfficeCLI 和 ripgrep 使用[分块文件身份校验](launch-identity.ts)，每次读取至多 1 MiB，核对完整 SHA-256 和读取前后的文件身份。
 
-Windows x64 和 macOS arm64／x64 将 OfficeCLI 1.0.161 与 ripgrep 15.2.0 同放在包内 `platform/process/tools`。其他平台不提供随包工具。源码安装和 Agent 构建共用资产准备入口，按平台选择上游发行资产并核对大小和 SHA-256。rg 解包后还会核对可执行文件的大小和 SHA-256，源码运行直接读取已校验的本地缓存。工具和许可证齐备后写入清单，macOS 签名后将实际摘要写回同一清单。Service 绑定包内文件。Windows 已确认不使用 rg 的只读计划跳过派发时的 rg 文件读取，不额外把工具目录加入 PATH。搜索、动态命令和未确认的计划仍验证 rg 后再提供工具路径，系统提示词记录由同一资产确认的 rg 版本。 [资产准备](prepare-shell-tools.ts) [本地开发](../../../../docs/development/local-development.md) [运行时](ripgrep.ts) [随包工具回归](../../test/isolated/jobs/ripgrep-package.test.ts)
+[Office 工作区](../../../office/README.md)维护平台发行资产和摘要校验，Agent 负责可信目录、启动身份与进程控制。Windows x64 和 macOS arm64／x64 将 OfficeCLI 1.0.161 与 ripgrep 15.2.0 同放在包内 `platform/process/tools`。其他平台不提供随包工具。源码安装和 Agent 构建共用资产准备入口，按平台选择上游发行资产并核对大小和 SHA-256。rg 解包后还会核对可执行文件的大小和 SHA-256，源码运行直接读取已校验的本地缓存。工具和许可证齐备后写入清单，macOS 签名后将实际摘要写回同一清单。Service 绑定包内文件。Windows 已确认不使用 rg 的只读计划跳过派发时的 rg 文件读取，不额外把工具目录加入 PATH。搜索、动态命令和未确认的计划仍验证 rg 后再提供工具路径，系统提示词记录由同一资产确认的 rg 版本。 [资产准备](prepare-shell-tools.ts) [本地开发](../../../../docs/development/local-development.md) [运行时](ripgrep.ts) [随包工具回归](../../test/isolated/jobs/ripgrep-package.test.ts)
 
 Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式。实机 Git Bash 的 `-c` 参数在约 8 KiB 时已经出现截断。完整命令行小于 8 KiB 的脚本作为一个 `bash -c` 参数传入。MSYS 会拆开未加引号的换行符，即使脚本只有几行不带参数的命令，也必须按完整脚本引用。其余脚本先通过本次私有标准输入管道完整接收，再由 Bash 执行。启动路径会核实脚本已送达。进入用户脚本时，标准输入已到 EOF，用户脚本可使用重定向、管道或 here-document 给子程序传入数据。实机回归覆盖短多行脚本中末条命令的失败状态、低于 Win32 上限的多字节 here-document，以及超长脚本中的引号、退出码和原 Job 清理。 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)
 

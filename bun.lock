@@ -141,6 +141,7 @@
         "zod": "4.3.6",
       },
       "devDependencies": {
+        "@kite-ai/office": "workspace:*",
         "@kite-ai/trace-extension-sdk": "workspace:*",
         "@modelcontextprotocol/server": "2.5.0",
         "@types/ws": "8.18.2",
@@ -200,6 +201,7 @@
         "yaml": "2.9.0",
       },
       "devDependencies": {
+        "@kite-ai/office": "workspace:*",
         "@modelcontextprotocol/server": "2.5.0",
         "@types/jsdom": "28.0.3",
         "@types/turndown": "5.0.6",
@@ -227,6 +229,10 @@
     },
     "packages/i18n": {
       "name": "@kite-ai/i18n",
+      "version": "0.0.0",
+    },
+    "packages/office": {
+      "name": "@kite-ai/office",
       "version": "0.0.0",
     },
     "packages/plugins": {
@@ -643,6 +649,8 @@
     "@kite-ai/desktop": ["@kite-ai/desktop@workspace:apps/desktop"],
 
     "@kite-ai/i18n": ["@kite-ai/i18n@workspace:packages/i18n"],
+
+    "@kite-ai/office": ["@kite-ai/office@workspace:packages/office"],
 
     "@kite-ai/plugins": ["@kite-ai/plugins@workspace:packages/plugins"],
 

@@ -16,7 +16,7 @@
 
 leaf 再核原 Tool 的 Session/Run/Store、`files.write@2|3`／`files.edit@2`、attempt/inputDigest 与活跃原 Run。dispatching/running 可捕获，planned 不可。每个 first/last/pending Source 保存实际 Tool/Run/definition/version/attempt/inputDigest 和原 Model ID/full input hash。context signal 和 namespace writer 继续核 owner/祖先，不扩大权限。
 
-capture 注入时 write/edit 声明 Workspace serial key `files.mutation`，宿主必须装配现有 public Workspace OS-lock backend；缺失明确 workspace_resource_lock_unavailable。同批不同路径的并行修改共享一次工作区锁，最后一项释放。各文件独立捕获和发布，[同一组](capture-group.ts)串行更新检查点元数据，最后一项结算才解除 pending，未知效果保持 unknown。其他批次与恢复仍独占工作区。锁覆盖捕获→mutation→封存，不锁任意外部 editor。普通未注入 Tools 不新增资源声明。可信 protectedPaths 使用 Files 原语的闭合相对路径组件 prefix，不由 Model/JSONC/HTTP提供。
+写入、编辑和恢复都不再申请工作区锁。同一模型批次对同路径按顺序执行，不同路径可并行。[同一组](capture-group.ts)按序写检查点元数据，最后一项结算才解除 pending。跨批次和跨会话不保证互斥，文件基线、版本冲突和最终事务检查继续生效。未知效果保持 unknown。可信 protectedPaths 由宿主指定。
 
 宿主另可传 `protectReads:true`，使普通 read/list/search/glob 与所有 mutation 共享准确 protected scope。默认 Service 用 canonical profile/协调路径、用户配置父目录和真实 loader 选择开启它；全局 `~/.kite-code/kite-code.jsonc` 即使位于当前 Workspace 内，也不能经 Files read 或 mutation 暴露/修改。纯 metadata 注册不读取 Runtime 或打开 Files FD。可信 scope 每次独立解析当前原 Workspace 并在完成或错误时关闭；不以猜测的 runtime 父目录误封任意 custom bundle 旁的整个项目。
 
@@ -54,7 +54,7 @@ recovery-boundary 只接收准确 pointId，返回当前 Store/Session/Workspace
 
 ## 显式 code-only restore
 
-`files.checkpoint.restore@1` input 只有 `{checkpointId,restoreId}`。Core 原授权 adapter 是 `builtin.files/files.checkpoint.restore`；独立普通 Action 审批由宿主权限控制，leaf 不回答或复用人类答案。资源仍为 `files.mutation`。
+`files.checkpoint.restore@1` input 只有 `{checkpointId,restoreId}`。Core 原授权 adapter 是 `builtin.files/files.checkpoint.restore`；独立普通 Action 审批由宿主权限控制，leaf 不回答或复用人类答案。
 
 prepare 重建完整 preview、读原 records/list，并调用 scoped `requireExecutionGroupQuiescent()` 登记通用 guard。Core 最后 dispatch SQL 同事务复核原完整 root group 静止、原 records/list 与 prepare 时固定 contextRevision，持久 carrier fence 在 dispatching/running/unknown 持续封闭新效果。contextRevision 包含原 root 与 descendants 的 selections/完整 Messages/parts，而非 next_seq 分配水位；Action/Ask 自身不会假装 Message 漂移。execute 前再次重建 planDigest 是额外检查，不能冒充 final SQL CAS。getView、单 Run bool、numeric seq、自报 root/exclusion 都不作许可。
 
@@ -77,7 +77,6 @@ prepare 重建完整 preview、读原 records/list，并调用 scoped `requireEx
 [真实默认 A→B](../../../../../apps/service/test/isolated/file-checkpoint-restored-profile.test.ts)用公开offline backup/inspect/restore，原point/Model/Tool/Command/Artifact保A，当前B独立mode/trust CAS后形成新B ordinary Run。A last与B first精确衔接，早A经B独立Ask恢复完整184003字节原像并移除两轮创建文件；cold原ID保持Provider8且零重写。此前单例1/83与五文件19/506是当时冻结的资格，当前时间线更新后的邻接另按实际运行记录。取舍见[原来源与当前授权](../../../../../.agents/notes/implemented/architecture/2026-10-03-file-checkpoint-original-source-and-current-restore.md)。
 
 [完整设计](../../../../../.agents/notes/implemented/architecture/2026-10-03-sealed-readonly-fork-sources-and-file-restore.md)已交付通用 sealed 来源、Files 完整 snapshot/confirmed baseline、Web 只读观察与 CLI/TUI/Native 开发路径的三种范围、持久两步骤及原 ID 冷查询。Client 的 fresh detail 必须完整覆盖原 Code journal 路径，全部 unchanged；外部编辑或后来已完成 Run 即使未改 selector 也会阻止第二步，保留 Code 成功/Fork 未开始。正式入口与完整 Native 发行安装资格独立维护。原Run历史选择观察由[私有reader](../../storage/sqlite/context/README.md)按actual Run pin取得，当前selected资格独立核验；观察本身不是派发授权。
-
 
 ## 只读文本预览
 

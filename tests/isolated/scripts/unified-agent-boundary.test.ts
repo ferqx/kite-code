@@ -15,6 +15,7 @@ function fixture(sources: Record<string, string>): string {
   }
   for (const [name, path] of Object.entries({
     ai: 'packages/ai',
+    office: 'packages/office',
     agent: 'packages/agent',
     client: 'packages/client',
     i18n: 'packages/i18n',
@@ -711,4 +712,19 @@ test('desktop translation resources stay independent of UI and platform runtimes
       .sort(),
   ).toEqual(['../../ui/src/index', 'electron', 'react']);
   expect(violations.some((v) => v.file === 'apps/desktop/src/index.ts')).toBe(false);
+});
+
+test('Office is bundled by Agent without reverse dependencies or build code at runtime', () => {
+  const root = fixture({
+    'packages/office/src/index.ts': 'import "@kite-ai/agent";',
+    'packages/office/scripts/build.ts': 'import "node:fs";',
+    'packages/ai/src/index.ts': 'import "@kite-ai/office";',
+    'packages/agent/src/index.ts': 'import "../../office/scripts/build";',
+    'packages/agent/src/loop.ts': 'import "@kite-ai/office";',
+  });
+  const rules = checkUnifiedAgentBoundary(root).violations.map((v) => v.rule);
+  expect(rules).toContain('office-dependency');
+  expect(rules).toContain('office-build-dependency');
+  expect(rules).toContain('ai-dependency');
+  expect(rules).toContain('loop-dependency');
 });

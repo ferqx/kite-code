@@ -10,6 +10,7 @@ import type { ExtensionHost } from '../../../src/extensions/host';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
+import { createAdmissionRuntime } from '../../fixtures/process-admission';
 
 const stopped = '用户停止了上一轮，此工具未执行';
 const schema = { type: 'object', properties: {}, additionalProperties: false };
@@ -99,7 +100,7 @@ for (const phase of [
         description: 'Tool held before adapter entry',
         inputSchema: schema,
         ...(phase === 'approved and waiting for a resource'
-          ? { resources: { serial: { scope: 'workspace', key: 'held-test-lock' } } as const }
+          ? { resources: { slot: 'process' as const } as const }
           : {}),
         async execute() {
           attempts++;
@@ -120,8 +121,8 @@ for (const phase of [
       [call('focus', 'fixture.focus'), call('done', 'fixture.done'), batchEnd],
       [{ type: 'text_delta', text: 'Read the prior Tool receipts' }, finish],
     ]);
-    let lockReleases = 0;
-    const runtime = createRuntime({
+    let slotReleases = 0;
+    const runtime = createAdmissionRuntime({
       store: wrapped,
       artifacts: createArtifactStore({ profile, store: wrapped }),
       model,
@@ -132,17 +133,17 @@ for (const phase of [
             ? {
                 allowed: false,
                 revision: '1',
-                approval: { request: { title: 'Approve before lock' } },
+                approval: { request: { title: 'Approve before admission' } },
               }
             : { allowed: true, revision: '1' };
         },
       },
-      workspaceSerialLocks: {
+      processAdmission: {
         async acquire() {
           held.resolve();
           await release.promise;
           return () => {
-            lockReleases++;
+            slotReleases++;
           };
         },
       },
@@ -228,7 +229,7 @@ for (const phase of [
           },
         },
       });
-      if (phase === 'approved and waiting for a resource') await until(() => lockReleases === 1);
+      if (phase === 'approved and waiting for a resource') await until(() => slotReleases === 1);
       if (!approvalRace) await runtime.submitCommand(next);
       await runtime.waitForCommand('next', { timeoutMs: 5000 });
       expect(attempts).toBe(0);

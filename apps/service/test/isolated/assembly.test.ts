@@ -21,7 +21,6 @@ import type { ModelRequest } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
-import { skillFilePath } from '../../src/skill-file-reads';
 import * as skillSources from '../../src/skill-source';
 
 function fixture() {
@@ -262,7 +261,10 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
   try {
     const skill = join(f.workspace, 'skill');
     mkdirSync(skill);
-    writeFileSync(join(skill, 'SKILL.md'), 'Original body. [reference](reference.md)\n');
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      '---\nname: skill\ndescription: test\n---\nOriginal body. [reference](reference.md)\n',
+    );
     writeFileSync(join(skill, 'reference.md'), 'Original reference.\n');
     assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspace,
@@ -312,13 +314,13 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
   }
 });
 
-test('managed Skill tools read only the frozen body and declared ordinary resources', async () => {
+test('loaded Skill directories include unlisted files and exclude siblings', async () => {
   const f = fixture();
   const userRoot = join(f.root, 'user');
   const path = join(userRoot, 'skills', 'guide');
   const file = join(path, 'SKILL.md');
   mkdirSync(path, { recursive: true });
-  writeFileSync(file, 'Installed body. [guide](reference.md) [unsafe](link.md)');
+  writeFileSync(file, '---\nname: guide\ndescription: Test\n---\nInstalled body.');
   writeFileSync(join(path, 'reference.md'), 'Packaged reference');
   writeFileSync(join(userRoot, 'unrelated.md'), 'Outside the Skill');
   linkSync(join(userRoot, 'unrelated.md'), join(path, 'link.md'));
@@ -337,15 +339,11 @@ test('managed Skill tools read only the frozen body and declared ordinary resour
     const loaded = await load.execute({ id }, context);
     expect(loaded.outcome).toBe('succeeded');
     expect(loaded.content).toStartWith(`Skill directory: ${JSON.stringify(realpathSync(path))}\n`);
-    const version = assembly.snapshotFacts.skills.find((entry) => entry.id === id)!.version;
-    expect(loaded.content).toContain(skillFilePath(id, version, 'reference.md'));
-    const read = (path: string) => assembly!.readSkillFile(skillFilePath(id, version, path));
-    expect(await read('reference.md')).toMatchObject({ body: 'Packaged reference' });
-    await expect(read('link.md')).rejects.toMatchObject({ code: 'skill_resource_denied' });
-    await expect(read('unlisted.md')).rejects.toMatchObject({
-      code: 'skill_resource_not_declared',
-    });
-    writeFileSync(file, 'Updated body outside this Run');
+    expect(loaded.content).not.toContain('skill-resource:');
+    expect(await assembly.skillDirectory(join(path, 'reference.md'))).toEqual({ root: path });
+    expect(await assembly.skillDirectory(join(path, 'new.md'))).toEqual({ root: path });
+    expect(await assembly.skillDirectory(join(userRoot, 'unrelated.md'))).toBeUndefined();
+    writeFileSync(file, '---\nname: guide\ndescription: Test\n---\nUpdated body outside this Run');
     expect(await load.execute({ id }, context)).toMatchObject({
       outcome: 'failed',
       content: 'skill_version_changed',
@@ -364,7 +362,7 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
     mkdirSync(join(skill, 'scripts'), { recursive: true });
     writeFileSync(
       join(skill, 'SKILL.md'),
-      '---\nname: Guide\ndescription: Safe summary\n---\nprivate-body-marker\n[helper](scripts/helper.sh)\n',
+      '---\nname: guide\ndescription: Safe summary\n---\nprivate-body-marker\n[helper](scripts/helper.sh)\n',
     );
     writeFileSync(join(skill, 'scripts/helper.sh'), 'echo harmless > must-not-run\n');
     assembly = await createWorkspaceAssembly({
@@ -401,13 +399,13 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
     ).toBe('3');
     writeFileSync(
       join(skill, 'SKILL.md'),
-      '---\nname: Guide\ndescription: Safe summary\n---\nnew-body-marker\n',
+      '---\nname: guide\ndescription: Safe summary\n---\nnew-body-marker\n',
     );
     const current = await assembly.sources.capture(request);
     // An unchanged description cannot keep a replaced document in this Run's results.
     expect(await lookup('safe summary')).toEqual([]);
     expect(JSON.stringify(current)).not.toContain('new-body-marker');
-    writeFileSync(join(skill, 'SKILL.md'), '---\nname: Guide\ndescription: New summary\n---\n');
+    writeFileSync(join(skill, 'SKILL.md'), '---\nname: guide\ndescription: New summary\n---\n');
     expect(await lookup('safe summary')).toEqual([]);
     expect(await lookup('new summary')).toEqual([]);
   } finally {
@@ -495,11 +493,11 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
   let assembly: Awaited<ReturnType<typeof createWorkspaceAssembly>> | undefined;
   try {
     for (const id of ['alpha', 'beta']) {
-      const path = join(f.workspace, id);
-      mkdirSync(path);
+      const path = join(f.workspace, id, 'shared-name');
+      mkdirSync(path, { recursive: true });
       writeFileSync(
         join(path, 'SKILL.md'),
-        `---\nname: SharedName\ndescription: ${id}\n---\n${id}-body\n`,
+        `---\nname: shared-name\ndescription: ${id}\n---\n${id}-body\n`,
       );
     }
     const options = {
@@ -507,12 +505,12 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
       profile: f.profile,
       toolIds: ['skills.load'],
       skills: [
-        { id: 'alpha', path: 'alpha' },
-        { id: 'beta', path: 'beta' },
+        { id: 'alpha', path: 'alpha/shared-name' },
+        { id: 'beta', path: 'beta/shared-name' },
       ],
     };
     for (const [selector, code] of [
-      ['SharedName', 'skill_selection_ambiguous'],
+      ['shared-name', 'skill_selection_ambiguous'],
       ['../outside/SKILL.md', 'skill_not_discovered'],
     ]) {
       let failure: unknown;
@@ -524,7 +522,7 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
       expect((failure as { code: string }).code).toBe(code!);
     }
     assembly = await createWorkspaceAssembly({ ...options, selectedSkills: ['alpha', 'alpha'] });
-    expect(assembly.skillConfigurations).toEqual([{ id: 'alpha', path: 'alpha' }]);
+    expect(assembly.skillConfigurations).toEqual([{ id: 'alpha', path: 'alpha/shared-name' }]);
     expect(assembly.snapshotFacts.skills.map((entry) => entry.id)).toEqual(['alpha']);
     const sources = await assembly.sources.capture(request);
     expect(sources.some((entry) => entry.id === skillCatalogueSourceIds.external)).toBe(false);
@@ -533,7 +531,7 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
       .find((t) => t.id === 'skills.search')!;
     const page = await search.execute({}, { signal: AbortSignal.timeout(5000) } as ToolContext);
     expect(JSON.parse(page.content).items).toMatchObject([
-      { skill_id: 'alpha', name: 'SharedName' },
+      { skill_id: 'alpha', name: 'shared-name' },
     ]);
     expect(JSON.stringify(sources)).not.toContain('beta');
     await assembly.dispose();
@@ -554,12 +552,12 @@ test('unselected local errors do not gate default assembly; explicit selectors s
   try {
     for (const [id, name] of [
       ['good', 'guide'],
-      ['bad-name', 'Shared'],
-      ['other', 'Shared'],
+      ['bad-name', 'shared'],
+      ['other', 'shared'],
     ] as const) {
-      mkdirSync(join(f.workspace, id));
+      mkdirSync(join(f.workspace, id, name), { recursive: true });
       writeFileSync(
-        join(f.workspace, id, 'SKILL.md'),
+        join(f.workspace, id, name, 'SKILL.md'),
         `---\nname: ${name}\ndescription: summary\n---\nprivate body`,
       );
     }
@@ -569,10 +567,10 @@ test('unselected local errors do not gate default assembly; explicit selectors s
       toolIds: ['skills.load'],
       skills: [
         { id: 'guide', path: 'absent' },
-        { id: 'good', path: 'good' },
-        { id: 'bad-name', path: 'bad-name', digest: 'f'.repeat(64) },
-        { id: 'other', path: 'other' },
-        { id: 'bad-options', path: 'good', options: { x: true } },
+        { id: 'good', path: 'good/guide' },
+        { id: 'bad-name', path: 'bad-name/shared', digest: 'f'.repeat(64) },
+        { id: 'other', path: 'other/shared' },
+        { id: 'bad-options', path: 'good/guide', options: { x: true } },
       ],
     };
     assembly = await createWorkspaceAssembly(options);
@@ -597,7 +595,7 @@ test('unselected local errors do not gate default assembly; explicit selectors s
       createWorkspaceAssembly({ ...options, selectedSkills: ['bad-name'] }),
     ).rejects.toMatchObject({ code: 'skill_version_changed' });
     await expect(
-      createWorkspaceAssembly({ ...options, selectedSkills: ['Shared'] }),
+      createWorkspaceAssembly({ ...options, selectedSkills: ['shared'] }),
     ).rejects.toMatchObject({ code: 'skill_selection_ambiguous' });
     await expect(
       createWorkspaceAssembly({ ...options, inheritedSkillIds: ['guide'] }),
@@ -707,20 +705,25 @@ test.each([
     expect((await load(local)).content).toContain('Local marker');
     expect((await load(id)).content).toContain('Shared marker');
     const version = assembly.snapshotFacts.skills.find((s) => s.id === id)!.version;
-    const read = (path: string) => assembly.readSkillFile(skillFilePath(id, version, path));
-    expect(await read('references/doc.md')).toMatchObject({ body: 'reference' });
-    expect(await read('scripts/example.sh')).toMatchObject({ body: 'echo example' });
-    await expect(read('../outside.md')).rejects.toMatchObject({
-      code: 'skill_resource_not_declared',
+    expect(await assembly.skillDirectory(join(shared, 'references/doc.md'))).toEqual({
+      root: shared,
     });
-    if (change === 'update') writeFileSync(join(shared, 'SKILL.md'), 'New version');
+    expect(await assembly.skillDirectory(join(shared, 'scripts/example.sh'))).toEqual({
+      root: shared,
+    });
+    expect(await assembly.skillDirectory(join(shared, '../outside.md'))).toBeUndefined();
+    if (change === 'update')
+      writeFileSync(
+        join(shared, 'SKILL.md'),
+        '---\nname: guide\ndescription: test\n---\nNew version',
+      );
     else rmSync(join(shared, 'SKILL.md'));
     expect(await assembly.sources.capture(request)).toEqual(before);
     expect(await search()).toEqual([local]);
     expect((await load(local)).content).toContain('Local marker');
     expect(await load(id)).toMatchObject({ outcome: 'failed', content: 'skill_version_changed' });
-    await expect(read('references/doc.md')).rejects.toMatchObject({
-      code: 'skill_version_changed',
+    expect(await assembly.skillDirectory(join(shared, 'references/doc.md'))).toEqual({
+      root: shared,
     });
     await expect(strict.sources.capture(request)).rejects.toMatchObject({
       code: 'skill_version_changed',

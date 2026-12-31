@@ -1162,13 +1162,14 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 ## 同源 Skill 知识目录
 
-开发和生产客户端的默认进程在 [Service 初始化](src/process-service.ts)时通过[系统技能发布器](src/system-skills.ts)从应用注册表及已核验 Office 资源构造内容快照，发布到用户配置文件旁的 `skills/.system/<技能名>/`，不从该目录发现技能。正式版把安装包构建标识随技能一起写入 `.installed-build`，首次启动或标识变化时整套发布。开发版忽略构建标识，按技能文件集及内容判断变化，相同时保留正式版记录。同一用户的进程通过 `.system-skill-sync/lock.sqlite` 的 SQLite 写锁串行同步，最多等待 10 秒，取得锁后再校验完整目录，匹配时不重写技能，缺失或损坏时全量修复。发布时先在同卷临时目录写入并校验完整文件集，再移走旧目录并发布新目录，成功后清理旧副本。清理失败只记录警告，后续启动确认当前技能完整后重试清理受管工作目录。两次改名之间路径可能短暂不可用。发布失败且目标仍为空时尝试回滚，回滚失败保留备份。拒绝使用链接目录。安装器启动命令随当前宿主装配，不进入落盘版本。程序化注入的自定义宿主仍自行选择是否提供系统目录。
+开发和生产客户端的默认进程在 [Service 初始化](src/process-service.ts)时通过[系统技能发布器](src/system-skills.ts)从应用注册表及已核验的 [Office 资源](../../packages/office/README.md)构造内容快照，发布到用户配置文件旁的 `skills/.system/<技能名>/`，不从该目录发现技能。正式版把安装包构建标识随技能一起写入 `.installed-build`，首次启动或标识变化时整套发布。开发版忽略构建标识，按技能文件集及内容判断变化，相同时保留正式版记录。同一用户的进程通过 `.system-skill-sync/lock.sqlite` 的 SQLite 写锁串行同步，最多等待 10 秒，取得锁后再校验完整目录，匹配时不重写技能，缺失或损坏时全量修复。发布时先在同卷临时目录写入并校验完整文件集，再移走旧目录并发布新目录，成功后清理旧副本。清理失败只记录警告，后续启动确认当前技能完整后重试清理受管工作目录。两次改名之间路径可能短暂不可用。发布失败且目标仍为空时尝试回滚，回滚失败保留备份。拒绝使用链接目录。安装器启动命令随当前宿主装配，不进入落盘版本。程序化注入的自定义宿主仍自行选择是否提供系统目录。
 
-内置目录中的 `directory` 只与当次服务绑定的技能 ID 和版本配对。加载时复核磁盘上的正文、配套文本和脚本。已有受管资料地址继续按原来源校验，Shell 使用已核验的安装器和 Office 程序入口。见[安装、升级和恢复测试](test/isolated/system-skills.test.ts)。
+[Service](src/skill-source.ts) 将内置技能和外置技能绑定到同一套 [Agent 加载接口](../../packages/agent/src/skills/loader.ts)，继续按来源核对宿主能力、Profile 访问和安装快照。内置目录中的 `directory` 只与当次服务绑定的技能 ID 和版本配对。加载时校验本地入口，Shell 使用已核验的安装器和 Office 程序入口。见[安装、升级和恢复测试](test/isolated/system-skills.test.ts)。
 
-新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。加载本地技能时，正文前的 `Skill directory` 给出本次已核实的 SKILL.md 所在绝对目录，供解析相对引用。迁移后按本次绑定重新生成，技能版本仍取自原始正文。只有逻辑标识的内置技能省略此行。内置技能仅提供实际目录和正文。系统技能发布时按当前版本登记声明资料的绝对路径；[文件授权与读取](src/skill-file-reads.ts)按准确路径核对本 Run 的选择、能力及版本，复核整份技能后返回本次已校验的磁盘内容，禁止对这些资源写入或编辑。其他工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
+本地 `load_skill` 成功后，[装配](src/assembly.ts)返回原始正文与真实目录。[目录绑定](src/skill-directories.ts)由本次 Run 持有，搜索或预览不会建立绑定。工作区外已加载目录内的文件按绝对路径进入 [Files](../../packages/agent/src/tools/full-access-files.ts)，读取、写入和编辑按实际文件身份和版本处理，不生成 Markdown 资源映射。目录之外沿用普通权限。删除和脚本执行仍经 Shell。见[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)。
 
-受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
+
+受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能目录之外的共享资料按包内真实路径定位，核对清单和原始字节摘要，只允许读取。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
 [项目技能发现](src/project-skills.ts)在目录查询和运行绑定时检查项目 `.kite-code/skills/` 的直接子目录，以目录名为 ID。已有配置的 ID 或路径优先，跳过链接、隐藏目录和用户配置根，不写入配置。加载时复核当前来源与启用状态。[发现回归](test/isolated/project-skills.test.ts)
 
@@ -1584,7 +1585,6 @@ MCP Agent 工具由 [permission-configuration](src/permission-configuration.ts) 
 [请求压缩](src/model-request-compression.ts)仅对官方 OpenAI Responses 准确地址、至少 256 KiB 且未指定编码的 JSON POST 启用。zstd 体积未缩小或本地编码器失败时，未取消的原请求只发送一次。压缩请求收到未重定向的 HTTP 415 且响应明确声明 `Accept-Encoding: identity` 时，只回退一次，后续在该服务实例的同一会话内直接用原文。宿主只记录收到明确编码拒绝的会话 ID，普通会话不保留状态。Worker 启动时接收当前选择，发现编码拒绝时回报宿主。原文仍被拒绝（HTTP 415）时，以 `model_request_format_rejected` 结算，不进入传输重连。取消、含糊的 415、其他 HTTP 错误和网络异常不触发编码回退。见[回归](test/isolated/model-request-compression.test.ts)。远端明确 HTTP 413 与未知网络失败由 AI/Core 区分；Core 的[本地图窗口](../../packages/agent/src/model-body/README.md#工具视觉结果)不把传输压缩率当作供应商接收阈值。Files 工具仅按当前授权读取图片。
 
 手动 `context.compress`／`context.compression.reset` 在 Host 未显式选择模型时，只把当前上下文选择、同主体最近成功普通业务 Run 的模型 ID 和 effort 当偏好；由当前配置重新解析。历史快照须具备匹配的模型绑定摘要，缺失或不一致时拒绝读取。Service 核对当前 provider、协议、endpoint 和远端模型身份，身份改变或模型撤销时拒绝，不静默改投全局默认。原凭据、权限、transport、图片交付回执不继承；首 Run 协议锁仍独立检查，无可用历史时保留原默认行为。传输路由变化后旧图片回执仍可能不可用，这是保守隔离而非可由偏好解除的限制。
-
 
 ## 网页搜索与模型配置
 

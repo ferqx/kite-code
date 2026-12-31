@@ -1157,7 +1157,7 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
       for (const name of ['review.docx', 'sales.xlsx', 'launch-plan.pptx']) {
         const format = name.split('.')[1]!;
         const skill = readFileSync(
-          join(import.meta.dir, '../../../assets/skills/office', format, 'SKILL.md'),
+          join(import.meta.dir, '../../../../office/assets/skills', format, 'SKILL.md'),
           'utf8',
         );
         const recipe = skill

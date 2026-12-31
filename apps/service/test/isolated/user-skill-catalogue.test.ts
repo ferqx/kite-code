@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { AgentRuntime } from '@kite-ai/agent';
 import type { JsonObject } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -55,7 +55,7 @@ function fixture(userDirectory = 'user') {
     privateDirectory(parent);
     writeFileSync(
       join(parent, 'SKILL.md'),
-      `---\nname: ${name}\ndescription: metadata ${name}\n${required}---\nPRIVATE_SKILL_BODY\n`,
+      `---\nname: ${basename(parent)}\ndescription: metadata ${name}\n${required}---\nPRIVATE_SKILL_BODY\n`,
       { mode: 0o600 },
     );
   };
@@ -294,7 +294,7 @@ test('user Skill document HTTP preview is authenticated, version bound and reado
       code: 'skill_catalogue_changed',
     });
     const beforeInstall = await client.listUserSkills({ storeId: 'owned-store' });
-    expect(beforeInstall.entries.find((entry) => entry.id === 'guide')?.description).toBe('');
+    expect(beforeInstall.entries.find((entry) => entry.id === 'guide')?.description).toBeNull();
     const installedRoot = join(f.userRoot, 'skills');
     f.skill(join(installedRoot, '.install-staging'), 'stage');
     f.skill(join(installedRoot, 'browser-use'), 'forged builtin');

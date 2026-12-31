@@ -19,6 +19,7 @@ import type { PreparedToolExecution } from '../tool-behavior';
 import { withExternalFileReads } from './external-file-reads';
 import { createWorkspaceFiles, type FileSnapshot, type WorkspaceFiles } from './files';
 import { isEngineeringTextPath, unsupportedFileRead } from './files/read-scope';
+import { fileReadRange } from './files/text-window';
 import {
   createFileReadResult,
   createFileTools,
@@ -27,7 +28,9 @@ import {
   fileFailureAdvice,
 } from './files-tools';
 
-type Request = Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>;
+type Request = Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'> & {
+  runId?: string | null;
+};
 const versions: Readonly<Record<string, readonly string[]>> = {
   'files.read': ['4', '5'],
   'files.write': ['3'],
@@ -84,6 +87,10 @@ export function withFullAccessFiles(options: {
   tools: readonly ToolDefinition[];
   workspaceRoot(request: Request): Promise<string>;
   protectedRoots(): readonly string[];
+  skillDirectory?(
+    request: Request,
+    path: string,
+  ): Promise<{ root: string; digest?: string } | undefined>;
   workspaceScope?(request: Request): Promise<{ root: string; revision: string }>;
   preparationBinding?(request: AuthorizationRequest, preparing?: true): Promise<string>;
 }) {
@@ -101,6 +108,16 @@ export function withFullAccessFiles(options: {
     const workspace = resolve(await options.workspaceRoot(request));
     return within(path, workspace) ? null : { path, originalPath: input.path };
   }
+  async function loadedSkill(request: Request, input: Json) {
+    if (!options.skillDirectory || !request.runId) return;
+    const selected = await outside(request, input);
+    if (!selected) return;
+    const skill = await options.skillDirectory(request, selected.path);
+    if (!skill || !within(selected.path, skill.root)) return;
+    if (selected.path !== (await canonicalTarget(selected.path)))
+      throw new AgentError('skill_resource_denied');
+    return skill;
+  }
   async function prepare(request: Request, input: Json) {
     const selected = await outside(request, input);
     if (!selected) return null;
@@ -117,7 +134,8 @@ export function withFullAccessFiles(options: {
     )
       throw new AgentError('file_path_invalid');
     const actual = await canonicalTarget(selected.path);
-    for (const root of options.protectedRoots()) {
+    const skill = await loadedSkill(request, input);
+    for (const root of skill ? [] : options.protectedRoots()) {
       const logicalRoot = resolve(root),
         actualRoot = await canonicalTarget(logicalRoot);
       if (within(selected.path, logicalRoot) || within(actual, actualRoot))
@@ -150,6 +168,7 @@ export function withFullAccessFiles(options: {
       request.signal.throwIfAborted();
       return {
         ...selected,
+        skill,
         anchor,
         relativePath,
         binding,
@@ -162,6 +181,7 @@ export function withFullAccessFiles(options: {
           .update(
             canonicalJson({
               input,
+              ...(skill ? { skill } : {}),
               ...binding,
               file: binding.file
                 ? { device: binding.file.device, inode: binding.file.inode }
@@ -258,8 +278,7 @@ export function withFullAccessFiles(options: {
       let value: FileSnapshot | null = null;
       try {
         value = await files.read(selected.relativePath, {
-          offset: parameters.offset === undefined ? 1 : Number(parameters.offset),
-          limit: parameters.limit === undefined ? 200 : Number(parameters.limit),
+          ...fileReadRange(parameters),
           signal: request.signal,
         });
       } catch (error) {
@@ -311,6 +330,39 @@ export function withFullAccessFiles(options: {
   async function describeReadRequest(
     request: AuthorizationRequest,
   ): Promise<CapabilityDescription | null> {
+    if (
+      request.kind === 'tool' &&
+      request.definitionId === 'files.read' &&
+      options.skillDirectory
+    ) {
+      try {
+        if (await loadedSkill(request, request.input)) {
+          const selected = await prepare(request, request.input);
+          if (selected?.skill)
+            return {
+              kind: request.kind,
+              definitionId: request.definitionId,
+              definitionVersion: request.definitionVersion,
+              revision: selected.revision,
+              effects: ['read'],
+              safeRead: true,
+              hardAllowed: true,
+            };
+        }
+      } catch (error) {
+        request.signal.throwIfAborted();
+        return {
+          kind: request.kind,
+          definitionId: request.definitionId,
+          definitionVersion: request.definitionVersion,
+          revision: 'builtin.files:skill-read-unavailable',
+          effects: ['read'],
+          safeRead: false,
+          hardAllowed: false,
+          denialReason: codeOf(error),
+        };
+      }
+    }
     const current = await readScope.describeRequest(request);
     const prepared = preparations.get(request.executionId);
     if (!prepared) return current;
@@ -364,6 +416,7 @@ export function withFullAccessFiles(options: {
       )
     )
       return null;
+    if (await loadedSkill(request, request.input)) return null;
     const initial = await readScope.describeRequest(request);
     if (!initial || initial.safeRead) return null;
     if (!initial.hardAllowed)
@@ -564,7 +617,10 @@ export function withFullAccessFiles(options: {
           ? {
               ...base,
               revision: selected.revision,
-              hardAllowed: true,
+              hardAllowed: !selected.skill?.digest,
+              ...(selected.skill
+                ? { autoReview: 'none' as const, effects: ['workspace_write'] as const }
+                : {}),
               mutationEvidence: {
                 bytes: selected.binding.file?.bytes ?? null,
                 stamp: selected.stamp,
@@ -630,7 +686,8 @@ export function withFullAccessFiles(options: {
                   if (!authorized(context, tool)) {
                     throw new AgentError('file_dispatch_scope_unavailable');
                   }
-                  if (read) {
+                  const skill = await loadedSkill(context, input);
+                  if (read && !skill) {
                     const capability = await readScope.describeRequest({
                       ...context,
                       kind: 'tool',
@@ -655,7 +712,12 @@ export function withFullAccessFiles(options: {
                       selected.anchor !== dirname(selected.path))
                   )
                     throw new AgentError('file_dispatch_scope_changed');
-                  if (!read && !authorized(context, tool, selected.revision, selected.stamp))
+                  if ((skill && !selected.skill) || (!read && selected.skill?.digest))
+                    throw new AgentError('file_dispatch_scope_changed');
+                  if (
+                    (!read || skill) &&
+                    !authorized(context, tool, selected.revision, selected.stamp)
+                  )
                     throw new AgentError('file_dispatch_scope_changed');
                   files = createWorkspaceFiles({ root: selected.anchor, strictReads: true });
                   const native = files;
@@ -689,14 +751,15 @@ export function withFullAccessFiles(options: {
                     let snapshot: FileSnapshot | undefined;
                     try {
                       snapshot = await native.read(selected.relativePath, {
-                        offset: parameters.offset === undefined ? 1 : Number(parameters.offset),
-                        limit: parameters.limit === undefined ? 200 : Number(parameters.limit),
+                        ...fileReadRange(parameters),
                         signal: context.signal,
                       });
                     } catch (error) {
                       if (codeOf(error) !== 'ENOENT') throw error;
                       context.signal.throwIfAborted();
                     }
+                    if (selected.skill?.digest && snapshot?.baseline.hash !== selected.skill.digest)
+                      throw new AgentError('skill_resource_changed');
                     result = snapshot
                       ? await createFileReadResult(absolute(snapshot), context, {
                           fileScope: 'external_path',

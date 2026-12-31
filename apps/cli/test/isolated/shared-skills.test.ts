@@ -230,13 +230,13 @@ async function fixture() {
   try {
     privateDirectory(profile.profilePath);
     for (const id of skills) {
-      const directory = join(base, 'skills', id);
-      mkdirSync(join(directory, 'scripts'), { recursive: true });
       const name = id.startsWith('ambiguous')
-        ? 'SharedName'
+        ? 'shared-name'
         : id === 'alpha'
-          ? 'AlphaSkill'
-          : 'BetaSkill';
+          ? 'alpha-skill'
+          : 'beta-skill';
+      const directory = join(base, 'skills', id, name);
+      mkdirSync(join(directory, 'scripts'), { recursive: true });
       writeFileSync(
         join(directory, 'SKILL.md'),
         `---\nname: ${name}\ndescription: summary ${id}\n---\n${id.toUpperCase()}_FULL_BODY_${'正文'.repeat(5000)}_TAIL\n[helper](scripts/helper.sh)\n`,
@@ -260,7 +260,10 @@ async function fixture() {
         agent: {
           tools: { mode: 'selected', include: ['skills.load'] },
         },
-        skillSources: skills.map((id) => ({ id, path: `skills/${id}` })),
+        skillSources: skills.map((id) => ({
+          id,
+          path: `skills/${id}/${id.startsWith('ambiguous') ? 'shared-name' : id + '-skill'}`,
+        })),
       }),
       { mode: 0o600 },
     );
@@ -466,7 +469,7 @@ nativeTest(
       for (const id of ['a', 'b', 'bad', 'untrusted']) await f.session(id);
       for (const [id, choice, reason] of [
         ['unknown', '../outside/SKILL.md', 'skill_not_discovered'],
-        ['ambiguous', 'SharedName', 'skill_selection_ambiguous'],
+        ['ambiguous', 'shared-name', 'skill_selection_ambiguous'],
       ]) {
         await f.a.startRun('bad', f.intent(id!, [choice!]));
         const saved = await until(
@@ -497,7 +500,7 @@ nativeTest(
       await f.trust();
       const startA = f.a.startRun(
         'a',
-        f.intent('alpha', ['AlphaSkill', 'alpha'], 'New task: HOLD_ALPHA'),
+        f.intent('alpha', ['alpha-skill', 'alpha'], 'New task: HOLD_ALPHA'),
       );
       await until(
         async () =>
@@ -527,19 +530,25 @@ nativeTest(
       expect(facts(alpha)).toEqual([
         {
           id: 'alpha',
-          version: hash(readFileSync(join(f.base, 'skills/alpha/SKILL.md'))),
+          version: hash(readFileSync(join(f.base, 'skills/alpha/alpha-skill/SKILL.md'))),
           requiredCapabilities: [],
         },
       ]);
       expect(facts(beta)).toEqual([
         {
           id: 'beta',
-          version: hash(readFileSync(join(f.base, 'skills/beta/SKILL.md'))),
+          version: hash(readFileSync(join(f.base, 'skills/beta/beta-skill/SKILL.md'))),
           requiredCapabilities: [],
         },
       ]);
       for (const id of ['alpha', 'beta']) {
-        const body = readFileSync(join(f.base, `skills/${id}/SKILL.md`), 'utf8');
+        const body = readFileSync(
+          join(
+            f.base,
+            `skills/${id}/${id.startsWith('ambiguous') ? 'shared-name' : id + '-skill'}/SKILL.md`,
+          ),
+          'utf8',
+        );
         expect(
           f.requests.some((request) =>
             JSON.stringify(request.messages).includes(JSON.stringify(body).slice(1, -1)),
@@ -555,8 +564,8 @@ nativeTest(
       expect(sources.some((value) => value.decision_source_json.includes('skill.body:beta'))).toBe(
         true,
       );
-      expect(alpha).not.toContain('BetaSkill');
-      expect(beta).not.toContain('AlphaSkill');
+      expect(alpha).not.toContain('beta-skill');
+      expect(beta).not.toContain('alpha-skill');
       const lines: string[] = [];
       for (const [kind, skills] of [
         ['run', ['alpha']],
@@ -607,7 +616,14 @@ nativeTest(
         expect(defaults.filter((item: { id: string }) => item.id === id)).toEqual([
           expect.objectContaining({
             id,
-            version: hash(readFileSync(join(f.base, `skills/${id}/SKILL.md`))),
+            version: hash(
+              readFileSync(
+                join(
+                  f.base,
+                  `skills/${id}/${id.startsWith('ambiguous') ? 'shared-name' : id + '-skill'}/SKILL.md`,
+                ),
+              ),
+            ),
           }),
         ]);
       }

@@ -136,7 +136,6 @@ export class UnifiedExecution {
       ...this.interactionScope(scope, executionId),
       informationResourcesHeld: !!(
         resources?.slot ||
-        resources?.serial ||
         ('resourcesHeldByAncestor' in scope && scope.resourcesHeldByAncestor)
       ),
     });
@@ -154,7 +153,6 @@ export class UnifiedExecution {
         ...this.interactionScope(scope, executionId),
         informationResourcesHeld: !!(
           resources?.slot ||
-          resources?.serial ||
           ('resourcesHeldByAncestor' in scope && scope.resourcesHeldByAncestor)
         ),
       },
@@ -627,7 +625,7 @@ export class UnifiedExecution {
     // No adapter can run here. Assemble the host context ahead of the gate so
     // a direct read has no asynchronous preparation between authorization and commit.
     const immediate =
-      !resources &&
+      !resources?.slot &&
       !admit &&
       !hostAuthorization &&
       definitionVersion === '1' &&
@@ -635,13 +633,13 @@ export class UnifiedExecution {
         (kind === 'job' && definitionId === 'shell.command')) &&
       scope.bindings?.permissions?.immediateShellReads === true;
     for (;;) {
-      // No slot, serial key or host queue means there is no resource wait to observe.
+      // No slot, review or host queue means there is no resource wait to observe.
       const reviewAdmission =
         kind === 'tool' && 'run' in scope && scope.toolAdmission?.review
           ? scope.toolAdmission
           : undefined;
       const cursor =
-        !hostAuthorization && (resources || admit || reviewAdmission)
+        !hostAuthorization && (resources?.slot || admit || reviewAdmission)
           ? (await this.options.store.getMetadata()).lastChangeCursor
           : undefined;
       const request = {
@@ -703,7 +701,7 @@ export class UnifiedExecution {
         releaseAdmission = undefined;
       };
       try {
-        if (resources || admit || effectWait) {
+        if (resources?.slot || admit || effectWait) {
           const controller = new AbortController();
           const abort = () => controller.abort(scope.signal.reason);
           scope.signal.addEventListener('abort', abort, { once: true });
@@ -720,26 +718,11 @@ export class UnifiedExecution {
                 controller.signal.throwIfAborted();
                 releaseAdmission = await admit?.(controller.signal);
                 controller.signal.throwIfAborted();
-                const acquire = () =>
-                  this.options.resources.acquire(
-                    resources,
-                    {
-                      sessionId: work.sessionId,
-                      workspaceId: scope.workspaceId,
-                    },
-                    controller.signal,
-                  );
-                const group =
-                  'run' in scope &&
-                  kind === 'tool' &&
-                  resources?.serial?.scope === 'workspace' &&
-                  resources.serial.key === 'files.mutation' &&
-                  !resources.slot
-                    ? scope.fileMutationBatch
-                    : undefined;
-                releaseResources = group
-                  ? await group.acquire(acquire, controller.signal)
-                  : await acquire();
+                releaseResources = await this.options.resources.acquire(
+                  resources,
+                  { sessionId: work.sessionId, workspaceId: scope.workspaceId },
+                  controller.signal,
+                );
                 if (controller.signal.aborted) {
                   release();
                   controller.signal.throwIfAborted();

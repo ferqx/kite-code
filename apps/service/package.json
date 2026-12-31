@@ -53,6 +53,7 @@
     "@opentelemetry/resources": "3.1.0"
   },
   "devDependencies": {
+    "@kite-ai/office": "workspace:*",
     "@kite-ai/trace-extension-sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
     "@types/ws": "8.18.2",

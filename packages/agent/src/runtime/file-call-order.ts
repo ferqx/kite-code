@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import type { ScopedBindings } from '../execution';
 import type { ToolCall } from '../storage/types';
 import { imagePaths } from '../tool-image-paths';
-import { FileMutationBatch } from './file-mutation-batch';
 
 export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindings) {
   const files = bindings.extensions.find((extension) => extension.id === 'builtin.files');
@@ -56,7 +55,7 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
   // These observations stay in model order, outside the early file-review queue.
   const observations = new Set<string>();
   const mutations = new Set<string>();
-  const batch = new FileMutationBatch();
+  const batch = {};
   for (const call of calls) {
     if (call.model?.error) continue;
     const definition = bindings.tools.get(call.name);
@@ -183,7 +182,7 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
     },
     retire: (id: string) => exactRetirements.add(id),
     waits,
-    mutationBatch: (id: string) => (mutations.size > 1 && mutations.has(id) ? batch : undefined),
+    captureGroup: (id: string) => (mutations.size > 1 && mutations.has(id) ? batch : undefined),
     complete: (id: string) => releases.get(id)?.(),
   };
 }

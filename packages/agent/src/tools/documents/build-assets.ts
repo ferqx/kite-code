@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { copySkillAssets } from '../../../scripts/copy-skill-assets';
+import { copyOfficeSkillAssets } from '@kite-ai/office/build';
 import { desktopModulePlugin } from '../../../scripts/desktop-bundling';
 import { prepareDocumentFont } from './prepare-document-font';
 
@@ -29,4 +29,4 @@ writeFileSync(
 await prepareDocumentFont(destination);
 
 const skillsDestination = resolve(destination, '../../skills');
-copySkillAssets(resolve(import.meta.dir, '../../../assets/skills'), skillsDestination);
+copyOfficeSkillAssets(skillsDestination);

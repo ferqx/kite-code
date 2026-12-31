@@ -19,7 +19,7 @@ test('user settings HTTP works in an empty Store and never reads project configu
   privateDirectory(join(user, 'skills', 'global'));
   writeFileSync(
     join(user, 'skills', 'global', 'SKILL.md'),
-    '---\nname: User skill\ndescription: User metadata\n---\nPRIVATE_BODY',
+    '---\nname: global\ndescription: User metadata\n---\nPRIVATE_BODY',
     { mode: 0o600 },
   );
   const configPath = join(user, 'config.jsonc');
@@ -95,7 +95,7 @@ test('user settings HTTP works in an empty Store and never reads project configu
       'pdf',
       'pptx',
       'xlsx',
-      'User skill',
+      'global',
     ]);
     expect(skill.entries.find((entry) => entry.id === 'browser-use')).toMatchObject({
       source: null,

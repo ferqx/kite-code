@@ -11,6 +11,7 @@
 | [Trajectory](../../packages/trajectory/README.md) | 纯事件／Evidence／分页和可靠消费协议、运行时验证与确定性投影 |
 | [Trace SDK](../../packages/trace-extension-sdk/README.md) | 有限消费接口、ACK 与本地 bundle 模板 |
 | [AI](../../packages/ai/README.md) | 中立模型流与明确 SDK adapter |
+| [Office](../../packages/office/README.md) | 内置办公技能、资源校验与 OfficeCLI 平台资产 |
 | [Agent](../../packages/agent/README.md) | 唯一 Loop、Execution/Job、[独立权限模块](../../packages/agent/src/permissions/README.md)、业务记录、扩展及 I/O owner leaves |
 | [Client](../../packages/client/README.md) | 公开 HTTP/SSE 准入、原身份与未知回执查询 |
 | [UI](../../packages/ui/README.md) | 便携显示、公共表单与 TUI 组件 |
@@ -37,13 +38,17 @@
 
 | 用户目标或症状 | 产品定义 | 当前负责模块与验证入口 |
 | --- | --- | --- |
-| 提交任务、运行中引导或排队后续输入 | [执行与结果](../handbook/features/execution.md) | [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)、[CLI/TUI](../../apps/cli/README.md)；核原 Command/Run 与真实终态 |
+| 提交任务、运行中引导或排队后续输入 | [执行与结果](../handbook/features/execution.md) | [Office](../../packages/office/README.md) | 内置办公技能、资源校验与 OfficeCLI 平台资产 |
+| [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)、[CLI/TUI](../../apps/cli/README.md)；核原 Command/Run 与真实终态 |
 | 切换会话、历史串入后来选择 | [会话与历史](../handbook/features/sessions.md) | [Client](../../packages/client/README.md)、[UI TUI](../../packages/ui/src/tui/README.md)、[Desktop](../../apps/desktop/README.md)；核 scope、观察 generation 和读取取消 |
 | 模型选择、权限或配置与实际请求不同 | [模型与配置](../handbook/features/models-and-configuration.md)、[工具和授权](../handbook/features/tools-and-approvals.md) | [Service configuration](../../apps/service/src/configuration.ts)、[配置契约](../../packages/agent/src/config/README.md)、[AI](../../packages/ai/README.md)；活动配置与保存偏好分别核对，模型角色见模型与配置手册 |
-| 审批、问题或计划答复没有继续原工作 | [工具和授权](../handbook/features/tools-and-approvals.md)、[计划](../handbook/features/planning-and-tasks.md) | [Agent](../../packages/agent/README.md)、[Client](../../packages/client/README.md)、对应客户端 owner；核原 Interaction/attempt/决定版本 |
+| 审批、问题或计划答复没有继续原工作 | [工具和授权](../handbook/features/tools-and-approvals.md)、[计划](../handbook/features/planning-and-tasks.md) | [Office](../../packages/office/README.md) | 内置办公技能、资源校验与 OfficeCLI 平台资产 |
+| [Agent](../../packages/agent/README.md)、[Client](../../packages/client/README.md)、对应客户端 owner；核原 Interaction/attempt/决定版本 |
 | 取消后仍运行、未知结果或冷恢复 | [取消与恢复](../handbook/features/recovery.md) | [新执行边界](../active/unified-agent-boundary.md)、Agent/Service owner；核实际资源、取消域、原申请与零重放 |
-| Context 压缩、Fork 或 Files 三范围恢复 | [模型与配置](../handbook/features/models-and-configuration.md)、[会话](../handbook/features/sessions.md)、[恢复](../handbook/features/recovery.md) | [Agent](../../packages/agent/README.md)、[Files](../../packages/agent/src/business/file-checkpoints/README.md)、[CLI/TUI](../../apps/cli/README.md)；受理与实际 publication/Job 完成分开 |
-| MCP、Skills 或 Workflow | [扩展](../handbook/features/extensions.md) | [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)；目录、授权、实际装配及平台支持分别核对 |
+| Context 压缩、Fork 或 Files 三范围恢复 | [模型与配置](../handbook/features/models-and-configuration.md)、[会话](../handbook/features/sessions.md)、[恢复](../handbook/features/recovery.md) | [Office](../../packages/office/README.md) | 内置办公技能、资源校验与 OfficeCLI 平台资产 |
+| [Agent](../../packages/agent/README.md)、[Files](../../packages/agent/src/business/file-checkpoints/README.md)、[CLI/TUI](../../apps/cli/README.md)；受理与实际 publication/Job 完成分开 |
+| MCP、Skills 或 Workflow | [扩展](../handbook/features/extensions.md) | [Office](../../packages/office/README.md) | 内置办公技能、资源校验与 OfficeCLI 平台资产 |
+| [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)；目录、授权、实际装配及平台支持分别核对 |
 | 自然语言操控 Native 浏览器、授权/接管、统一执行与截图 | [桌面浏览器](../handbook/clients/desktop/README.md#agent-浏览器) | [实施方案](../plans/2026-10-28-browser-computer-use.md)为已确认设计；[Desktop](../../apps/desktop/README.md)、[Browser](../../packages/agent/src/tools/browser/README.md)、[Service](../../apps/service/README.md)记录实际；全局内置技能与统一入口候选已实现，修后完整实机验收仍在进行 |
 | Web 内容或敏感正文读取异常 | [Web](../handbook/clients/web/README.md) | [Web owner](../../apps/web/README.md)、[Client](../../packages/client/README.md)、[Service gateway](../../apps/service/src/development-web.ts)；只读不授予控制权限 |
 | 制品启动、安装登记、SQLite 或宿主退出 | [服务生命周期](../handbook/server/lifecycle.md)、[Desktop](../handbook/clients/desktop/README.md) | [发布边界](../active/release-control.md)、Terminal/Native owner；核完整闭包、实际引擎与所属 lease |

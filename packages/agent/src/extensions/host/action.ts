@@ -624,8 +624,7 @@ export function actionContext(
           (admission !== 'fail_if_full' || options.request.kind !== 'agent')
         )
           throw new AgentError('invalid_operation_admission');
-        if (definition.resources?.serial || definition.resources?.slot)
-          throw new AgentError('nested_resource_unsupported');
+        if (definition.resources?.slot) throw new AgentError('nested_resource_unsupported');
         const readAgentOperation = async () => {
           if (options.request.kind !== 'agent') return null;
           const prior = await this.options.store.getOperation({

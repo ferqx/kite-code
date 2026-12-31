@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { officeCliReleaseAsset } from './officecli-runtime';
+import type { officeCliReleaseAsset } from '../src/officecli/runtime';
 
-const cache = resolve(import.meta.dir, '../../../../.cache/officecli-assets');
+const cache = resolve(import.meta.dir, '../../../.cache/officecli-assets');
 
 export async function readOfficeCliRelease(
   asset: ReturnType<typeof officeCliReleaseAsset>,

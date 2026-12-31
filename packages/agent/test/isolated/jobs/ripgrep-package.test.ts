@@ -15,11 +15,8 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  officeCliReleaseAsset,
-  packagedOfficeCliRelease,
-} from '../../../src/jobs/officecli-runtime';
-import { readOfficeCliRelease } from '../../../src/jobs/prepare-officecli';
+import { readOfficeCliRelease } from '@kite-ai/office/build';
+import { officeCliReleaseAsset, packagedOfficeCliRelease } from '@kite-ai/office/officecli';
 import { prepareShellTools } from '../../../src/jobs/prepare-shell-tools';
 import { ripgrepAsset, ripgrepReleaseAsset } from '../../../src/jobs/ripgrep';
 
@@ -32,6 +29,13 @@ packagedTest(
     const target = join(root, 'agent');
     try {
       cpSync(resolve(import.meta.dir, '../../../dist'), target, { recursive: true });
+      // The Shell imports trajectory externally. Office must work without a separate package.
+      const trajectory = await Bun.build({
+        entrypoints: [resolve(import.meta.dir, '../../../../trajectory/src/index.ts')],
+        outdir: join(root, 'node_modules/@kite-ai/trajectory'),
+        target: 'node',
+      });
+      expect(trajectory.success).toBe(true);
       const source = JSON.parse(
         readFileSync(resolve(import.meta.dir, '../../../package.json'), 'utf8'),
       );
@@ -62,7 +66,7 @@ if((Bun.which('officecli',{PATH:env.PATH})??undefined)!==officecli)throw Error('
 const office=officecli && Bun.spawnSync([officecli,'--version'],{env,cwd:${JSON.stringify(root)}});
 if(office && office.exitCode!==0)throw Error(office.stderr.toString());
 console.log(JSON.stringify({executable,rgVersion,officecli,officeCliVersion:office?.stdout.toString().trim(),path:env.PATH,output:result.stdout.toString()}));`;
-      const child = Bun.spawn([process.execPath, '-e', code], {
+      const child = Bun.spawn([process.execPath, '--no-install', '-e', code], {
         cwd: root,
         env: { SystemRoot: process.env.SystemRoot ?? '', PATH: '' },
         stdout: 'pipe',
@@ -210,23 +214,6 @@ test.skipIf(process.platform === 'linux')(
   },
   20000,
 );
-
-test.each([
-  ['win32', 'x64', 'officecli-win-x64.exe'],
-  ['darwin', 'arm64', 'officecli-mac-arm64'],
-  ['darwin', 'x64', 'officecli-mac-x64'],
-] as const)('selects the OfficeCLI release for %s %s', (platform, arch, name) => {
-  const asset = officeCliReleaseAsset(platform, arch);
-  expect(asset.name).toBe(name);
-  expect(asset.url).toEndWith(`/v${asset.version}/${name}`);
-  expect(asset.sha256).toMatch(/^[0-9a-f]{64}$/u);
-});
-
-test.each(['x64', 'arm64'] as const)('does not supply OfficeCLI for Linux %s', (arch) => {
-  expect(() => officeCliReleaseAsset('linux', arch)).toThrow(
-    'officecli_target_unsupported:linux-' + arch,
-  );
-});
 
 test.each([
   ['win32', 'x64', 'x86_64-pc-windows-msvc', 'zip', 'rg.exe'],

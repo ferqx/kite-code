@@ -459,14 +459,17 @@ export async function assembleProcessService(
             throw error;
           process.stderr.write(`${JSON.stringify({ code: 'artifact_platform_unsupported' })}\n`);
         }
-        if (!runtimeConfiguration.workspaceSerialLocks)
-          workspaceSerialLocks = createWorkspaceSerialLocks(selected);
+        // Only a host OAuth credential update still coordinates across processes.
         bindWorkspaceSerialLocks?.(
-          (runtimeConfiguration.workspaceSerialLocks ?? workspaceSerialLocks)!,
+          runtimeConfiguration.workspaceSerialLocks ?? {
+            acquire(input, signal) {
+              workspaceSerialLocks ??= createWorkspaceSerialLocks(selected);
+              return workspaceSerialLocks.acquire(input, signal);
+            },
+          },
         );
         runtime = createRuntime({
           ...runtimeConfiguration,
-          workspaceSerialLocks: runtimeConfiguration.workspaceSerialLocks ?? workspaceSerialLocks,
           artifacts,
           workingInputFiles: createWorkingInputFiles({
             protectedPaths: [selected.coordinationPath, ...runtimeAssets],

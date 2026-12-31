@@ -21,7 +21,6 @@ import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
 import { controlSettings } from '../../src/control-settings';
 import { inheritEnabledPluginSkills } from '../../src/installed-user-skills';
-import { skillFilePath } from '../../src/skill-file-reads';
 import { createConfiguredSkillSource } from '../../src/skill-source';
 
 test('an installed plugin exposes its declared shared files from the original verified package', async () => {
@@ -82,17 +81,20 @@ test('an installed plugin exposes its declared shared files from the original ve
       expect(loaded).toMatchObject({
         outcome: 'succeeded',
         details: {
-          resources: [{ path: linked }, { path: shared }],
+          resources: [],
         },
       });
       expect(loaded.content).toStartWith(`Skill directory: ${JSON.stringify(binding.path)}\n`);
       expect(loaded.content).toEndWith(body);
       const read = async (path: string) => {
         try {
-          const resource = await assembly.readSkillFile(
-            skillFilePath(id, (loaded.details as { version: string }).version, path),
-          );
-          return { outcome: 'succeeded', content: resource.body };
+          const target = resolve(binding.path, path);
+          const scope = await assembly.skillDirectory(target);
+          if (!scope) return { outcome: 'failed', content: 'skill_resource_denied' };
+          const bytes = readFileSync(target);
+          if (scope.digest && scope.digest !== createHash('sha256').update(bytes).digest('hex'))
+            return { outcome: 'failed', content: 'skill_resource_changed' };
+          return { outcome: 'succeeded', content: bytes.toString() };
         } catch (error) {
           return { outcome: 'failed', content: (error as { code: string }).code };
         }
@@ -116,13 +118,13 @@ test('an installed plugin exposes its declared shared files from the original ve
         .flatMap(({ tools }) => tools ?? [])
         .find(({ id }) => id === 'skills.load')!;
       const currentBody = await currentLoad.execute({ id }, context);
-      const path = skillFilePath(id, loadedDetails.version, shared);
-      expect(currentBody.content).toContain(path);
+      const path = resolve(binding.path, shared);
+      expect(currentBody.content).not.toContain('skill-resource:');
       expect(currentBody.content).not.toContain('read_skill_resource');
-      expect(await current.readSkillFile(path)).toMatchObject({ body: 'Shared first step.' });
-      await expect(
-        current.readSkillFile(skillFilePath(id, loadedDetails.version, outside)),
-      ).rejects.toMatchObject({ code: 'skill_resource_denied' });
+      expect(await current.skillDirectory(path)).toMatchObject({
+        root: binding.pluginResourceSnapshot!.root,
+      });
+      expect(await current.skillDirectory(resolve(binding.path, outside))).toBeUndefined();
       const toggle = (enabled: boolean) =>
         store.prepareMarketplaceWithdrawal(
           store.stageComponentToggle(installed.id, installed.revision, 'skill', 'guide', enabled)!,
@@ -135,7 +137,7 @@ test('an installed plugin exposes its declared shared files from the original ve
         content: 'skill_disabled',
       });
       expect(await read(shared)).toMatchObject({ outcome: 'failed', content: 'skill_disabled' });
-      await expect(current.readSkillFile(path)).rejects.toMatchObject({ code: 'skill_disabled' });
+      await expect(current.skillDirectory(path)).rejects.toMatchObject({ code: 'skill_disabled' });
       const retained = await assembly.sources.capture(
         {
           sessionId: 's',
@@ -150,7 +152,9 @@ test('an installed plugin exposes its declared shared files from the original ve
         retained.some((source) => source.kind === 'skill_catalogue' && source.content.includes(id)),
       ).toBe(false);
       toggle(true);
-      expect(await current.readSkillFile(path)).toMatchObject({ body: 'Shared first step.' });
+      expect(await current.skillDirectory(path)).toMatchObject({
+        root: binding.pluginResourceSnapshot!.root,
+      });
       const knowledge = await assembly.sources.capture(
         {
           sessionId: 's',
@@ -171,14 +175,22 @@ test('an installed plugin exposes its declared shared files from the original ve
         store.recoverSkills([{ id, path: binding.pluginSnapshotPath!, digest: binding.digest! }])[0]
           ?.pluginResourceSnapshot,
       ).toEqual(binding.pluginResourceSnapshot);
-      for (const [path, code] of [
-        ['references/pre-flight.md', 'skill_resource_not_declared'],
-        ['../../references/unlisted.md', 'skill_resource_not_declared'],
-        [absent, 'skill_resource_missing'],
-        [outside, 'skill_resource_denied'],
-        ['../../.kite-plugin/marketplace.json', 'skill_resource_denied'],
-      ] as const)
-        expect(await read(path)).toMatchObject({ outcome: 'failed', content: code });
+      expect(await read('../../references/unlisted.md')).toMatchObject({
+        outcome: 'succeeded',
+        content: 'No reference in the guide.',
+      });
+      expect(await read(absent)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_missing',
+      });
+      expect(await read(outside)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_denied',
+      });
+      expect(await read('../../.kite-plugin/marketplace.json')).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_denied',
+      });
       const snapshot = binding.pluginResourceSnapshot!;
       const manifest = readFileSync(snapshot.manifestPath);
       // JSON whitespace preserves the file list and digest; only the byte budget should reject it.
@@ -204,9 +216,9 @@ test('an installed plugin exposes its declared shared files from the original ve
       });
       const target = join(snapshot.root, 'references', 'pre-flight.md');
       writeFileSync(target, 'Modified after installation.');
-      await expect(current.readSkillFile(path)).rejects.toMatchObject({
-        code: 'skill_resource_changed',
-      });
+      expect((await current.skillDirectory(path))?.digest).not.toBe(
+        createHash('sha256').update(readFileSync(path)).digest('hex'),
+      );
       expect(await read(shared)).toMatchObject({
         outcome: 'failed',
         content: 'skill_resource_changed',
@@ -390,8 +402,15 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         ]);
         const auxiliary = join(restoredDirectory, 'data.md');
         const resourceCapture = () => restored.sources.capture(request, select);
-        const readAuxiliary = () =>
-          restored.readSkillFile(skillFilePath(saved.id, entry.version, 'data.md'));
+        const readAuxiliary = async () => {
+          const loaded = await restored.extensions
+            .flatMap((e) => e.tools ?? [])
+            .find((t) => t.id === 'skills.load')!
+            .execute({ id: saved.id }, { signal: AbortSignal.timeout(5000) } as ToolContext);
+          expect(loaded.outcome).toBe('succeeded');
+          expect(await restored.skillDirectory(auxiliary)).toEqual({ root: restoredDirectory });
+          return { body: readFileSync(auxiliary, 'utf8') };
+        };
         expect((await readAuxiliary()).body).toBe('Original auxiliary knowledge');
         unlinkSync(auxiliary);
         await expect(readAuxiliary()).rejects.toThrow();

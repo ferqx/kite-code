@@ -3,6 +3,7 @@ export const UNIFIED_WORKSPACES = Object.freeze([
   'packages/trajectory',
   'packages/trace-extension-sdk',
   'packages/ai',
+  'packages/office',
   'packages/agent',
   'packages/client',
   'packages/plugins',

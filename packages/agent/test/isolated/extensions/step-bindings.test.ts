@@ -4,16 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
-import {
-  createRuntime,
-  type RunConfiguration,
-  type RuntimeOptions,
-  type StepCapabilitiesReader,
-} from '../../../src';
+import type { RunConfiguration, RuntimeOptions, StepCapabilitiesReader } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension, JobEvent, OperationRef, ToolDefinition } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage';
+import { type AdmissionFixture, createAdmissionRuntime } from '../../fixtures/process-admission';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -63,12 +59,12 @@ const extension = (version: string, tools: ToolDefinition[]): Extension => ({
 async function fixture(
   responses: ModelEvent[][],
   configuration: (model: ReturnType<typeof createFixedModel>) => RunConfiguration,
-  options: Partial<RuntimeOptions> = {},
+  options: Partial<RuntimeOptions> & AdmissionFixture = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-step-bindings-'))),
     store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' }),
     model = createFixedModel(responses);
-  const runtime = createRuntime({
+  const runtime = createAdmissionRuntime({
     store,
     artifacts: createArtifactStore({
       profile: { dataRoot: join(root, 'data'), profile: 'new' },
@@ -275,9 +271,7 @@ test('catalogue changes while awaiting approval or a resource reject the origina
               effects.push(version);
               return { outcome: 'succeeded', content: version };
             }),
-            ...(waiting === 'resource'
-              ? { resources: { serial: { scope: 'workspace' as const, key: 'fixture' } } }
-              : {}),
+            ...(waiting === 'resource' ? { resources: { slot: 'process' as const } } : {}),
           },
         ]),
       ]),
@@ -308,8 +302,8 @@ test('catalogue changes while awaiting approval or a resource reject the origina
         },
         ...(waiting === 'resource'
           ? {
-              workspaceSerialLocks: {
-                async acquire(_input, signal) {
+              processAdmission: {
+                async acquire(signal: AbortSignal) {
                   if (!blocked) {
                     blocked = true;
                     entered.release();
@@ -865,7 +859,7 @@ test('a trusted behavior configuration change invalidates a waiting Tool even wi
       effects++;
       return { outcome: 'succeeded', content: 'actual fresh behavior' };
     }),
-    resources: { serial: { scope: 'workspace', key: 'same' } },
+    resources: { slot: 'process' as const },
   };
   const ext = extension('1', [definition]);
   const f = await fixture(
@@ -895,8 +889,8 @@ test('a trusted behavior configuration change invalidates a waiting Tool even wi
       },
     }),
     {
-      workspaceSerialLocks: {
-        async acquire(_input, signal) {
+      processAdmission: {
+        async acquire(signal: AbortSignal) {
           if (!held) {
             held = true;
             entered.release();

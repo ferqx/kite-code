@@ -16,10 +16,8 @@ import {
 } from '@kite-ai/agent/sources';
 import {
   type InstalledUserSkill,
-  installedPluginResourceManifest,
   installedUserSkillDocument,
   pluginSkillSnapshotIdentity,
-  verifyInstalledUserSkillResource,
 } from './installed-user-skills';
 
 export interface ConfiguredSkillState {
@@ -93,9 +91,7 @@ export function createConfiguredSkillSource(
     options.toolIds.includes(id),
   );
   const builtins = createBuiltinSkillSources();
-  type KnowledgeSource =
-    | ReturnType<typeof createSkillSource>
-    | ReturnType<typeof createBuiltinSkillSources>[number]['source'];
+  type KnowledgeSource = ReturnType<typeof createSkillSource>;
   const builtinSources = new Set<KnowledgeSource>(builtins.map((entry) => entry.source));
   const profileSources = new WeakSet<KnowledgeSource>();
   async function checkProfile(source: KnowledgeSource) {
@@ -368,7 +364,6 @@ export function createConfiguredSkillSource(
                     !roots.some((trusted) => inside(trusted, target))
                   )
                     throw new AgentError('skill_path_denied');
-                  const pluginSnapshot = installed?.pluginResourceSnapshot;
                   const source = createSkillSource({
                     trustedRoots: roots,
                     locations: [installed ? target : path],
@@ -376,15 +371,6 @@ export function createConfiguredSkillSource(
                     ...(installed?.pluginSnapshotPath
                       ? {
                           sealedIdentity: pluginSkillSnapshotIdentity(installed.pluginSnapshotPath),
-                        }
-                      : {}),
-                    ...(pluginSnapshot
-                      ? {
-                          sharedResources: {
-                            root: pluginSnapshot.root,
-                            manifest: (files) =>
-                              installedPluginResourceManifest(pluginSnapshot, files),
-                          },
                         }
                       : {}),
                   });
@@ -497,19 +483,7 @@ export function createConfiguredSkillSource(
       const { source, installed } = binding;
       return admitted(async () => {
         await checkProfile(source);
-        if (installed) {
-          await installedUserSkillDocument(installed);
-          if (!(installed.pluginResourceSnapshot && input.path.split(/[\\/]/).includes('..'))) {
-            const skill = await source.load({
-              id: input.skillId,
-              version: input.version,
-              availableCapabilities: input.availableCapabilities,
-            });
-            if (!skill.resources.some((resource) => resource.path === input.path))
-              throw new SkillError('skill_resource_not_declared');
-            await verifyInstalledUserSkillResource(installed, input.path);
-          }
-        }
+        if (installed) await installedUserSkillDocument(installed);
         return source.readResource(
           builtinSources.has(source)
             ? {

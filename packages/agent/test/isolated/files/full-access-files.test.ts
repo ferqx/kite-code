@@ -34,7 +34,10 @@ import type { Json } from '../../../src/storage/types';
 
 function fixture(
   options: Partial<
-    Pick<Parameters<typeof withFullAccessFiles>[0], 'workspaceScope' | 'preparationBinding'>
+    Pick<
+      Parameters<typeof withFullAccessFiles>[0],
+      'workspaceScope' | 'preparationBinding' | 'skillDirectory'
+    >
   > = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-full-files-'))),
@@ -83,7 +86,7 @@ function fixture(
   });
   async function context(req: AuthorizationRequest, mode: PermissionMode = 'full') {
     const capability =
-      (await api.describeRequest(req, { mode })) ?? (await reads.describeRequest(req));
+      (await api.describeRequest(req, { mode })) ?? (await api.describeReadRequest(req));
     return {
       sessionId: req.sessionId,
       runId: req.runId,
@@ -121,6 +124,32 @@ function fixture(
     },
   };
 }
+
+test('loaded Skill files can be created and read throughout the directory tree', async () => {
+  let root = '';
+  const f = fixture({
+    async skillDirectory() {
+      return { root };
+    },
+  });
+  try {
+    root = f.root;
+    const path = join(f.protectedRoot, 'nested.md');
+    const write = await f.execute(
+      'files.write',
+      { path, base: null, content: 'nested guide' },
+      {},
+      'auto',
+    );
+    expect(write.outcome).toBe('succeeded');
+    expect(readFileSync(path, 'utf8')).toBe('nested guide');
+    const read = await f.execute('files.read', { path }, {}, 'auto');
+    expect(read.outcome).toBe('succeeded');
+    expect(read.content).toContain('nested guide');
+  } finally {
+    await f.close();
+  }
+});
 
 test('Full direct external write, baseline read, replace and edit retain original tools without workspace capture', async () => {
   const f = fixture();

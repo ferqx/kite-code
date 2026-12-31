@@ -373,7 +373,6 @@ export function createVisualizeExtension(runtime: () => Runtime): Extension {
         },
         description,
         inputSchema,
-        resources: { serial: { scope: 'session', key: 'visualize' } },
         async execute(input, context) {
           try {
             return await execute(input, context, runtime());

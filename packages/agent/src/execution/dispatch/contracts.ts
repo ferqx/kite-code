@@ -179,7 +179,7 @@ export interface ExecutionScope {
   imageArchiveDirectory?: true;
   /** Core-owned interpretation of one durable human input, never a business grant. */
   toolAdmission?: ToolDispatchAdmission;
-  fileMutationBatch?: import('../../runtime/file-mutation-batch').FileMutationBatch;
+  fileCaptureGroup?: object;
   fileDependencyCancelled?: true;
   fileEditBatch?: FileEditBatchPlan;
   releaseFileEditBatch?: (executions: ReadonlyMap<string, ExecutionRecord>) => void;

@@ -92,15 +92,6 @@ async function fixture(
     store,
     model,
     permissions,
-    ...(paths
-      ? {
-          workspaceSerialLocks: {
-            async acquire() {
-              return () => {};
-            },
-          },
-        }
-      : {}),
     extensions: [{ id: paths ? 'builtin.files' : 'fixture', version: '1', apiMajor: 1, tools }],
   });
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -484,9 +475,6 @@ for (const threaded of [false, true])
             required: ['path'],
             additionalProperties: false,
           },
-          ...(index < 2
-            ? { resources: { serial: { scope: 'workspace', key: 'files.mutation' } } }
-            : {}),
         }),
       );
       const f = await fixture(

@@ -153,6 +153,9 @@ const serviceWorkspaces = [
 const serviceSources = [
   ...serviceWorkspaces.map((workspace) => `${workspace}/src`),
   'packages/agent/assets/skills',
+  'packages/office/src',
+  'packages/office/scripts',
+  'packages/office/assets',
   'packages/agent/native/files/src',
   'apps/service/native',
   ...(process.platform === 'win32'
@@ -207,6 +210,18 @@ async function buildDevelopmentWorkspaceGeneration(
     const built = await Bun.build({
       entrypoints: Object.values(manifest.exports).map((entry) => join(packageRoot, entry)),
       root: join(packageRoot, 'src'),
+      // Office is bundled into Agent in both development and distribution.
+      plugins: [
+        {
+          name: 'bundled-office',
+          setup(build) {
+            build.onResolve({ filter: /^@kite-ai\/office(?:\/|$)/ }, ({ path }) => ({
+              path: Bun.resolveSync(path, packageRoot),
+              external: false,
+            }));
+          },
+        },
+      ],
       outdir: destination,
       target: 'node',
       packages: 'external',
@@ -518,7 +533,11 @@ if (import.meta.main) await runServiceProcess(workerOptions);
 
 export function isDevelopmentServiceSource(root: string, file: string): boolean {
   const path = relative(root, file).replaceAll('\\', '/');
-  if (path.startsWith('packages/agent/assets/skills/')) return true;
+  if (
+    path.startsWith('packages/agent/assets/skills/') ||
+    path.startsWith('packages/office/assets/')
+  )
+    return true;
   return serviceSources.some((source) => path.startsWith(`${source}/`)) && sourceFile.test(path);
 }
 

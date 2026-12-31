@@ -2,6 +2,8 @@
 
 模型使用 `read_file(path,offset?,limit?)`、`write_file(path,content)` 或 `edit_file(path,old_string,new_string,replace_all?)`。编辑默认要求唯一匹配，显式 `replace_all:true` 可替换全部匹配。工作区、获准的外部文件和 Plan 私有路径由各自负责适配器执行。
 
+[文本分页](text-window.ts)对工作区分块解码、外部只读文本和技能资源使用相同的物理行规则。工具默认从第 1 行读 200 行，保留原始换行和最后一行，超出文件末尾时不返回下一页。只保留窗口内的文本片段，文件身份、完整内容摘要、授权和可编辑基线仍由各读取入口管理。[分块与整段对照](../../../test/isolated/files/text-window.test.ts)
+
 `edit_file` 在授权后按当前文件精确匹配，默认要求唯一命中（包括重叠位置），显式 `replace_all` 替换非重叠匹配。发布前核对本次读取的完整版本，保留内部显式版本约束。同批按目标路径依次执行读写，不要求先有读取回执。仅 `write_file` 覆盖已有文件需要从封存模型请求选取同路径最近的有效读取或修改回执。即使只读取数行，写入也核整个文件的原身份和字节摘要。最近一次成功读取确认同一路径不存在时，不复用更早的基线；新建仍核目标不存在。已存在路径缺少可用基线时先读取；文件变化时返回冲突，以新读核实后再决定是否修改。显式 `write_plan` 仍从读取结果取得原 `file_base_ref`。
 
 默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 按真实路径读写。是否收集为附件取决于[最终回复链接、文件类型和本轮时间](../../business/output-collection.README.md#shell-文件交付)。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。

@@ -81,6 +81,7 @@
     "yaml": "2.9.0"
   },
   "devDependencies": {
+    "@kite-ai/office": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
     "@types/jsdom": "28.0.3",
     "@types/ws": "8.18.2",

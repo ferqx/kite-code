@@ -183,10 +183,10 @@ try {
     await entry.waitFor({ state: 'hidden' });
   }
   await complete(306);
-  await details('Skill 000', ['Skill 000', 'LONG_DESCRIPTION_TAIL_000', '来源：个人 · .agents']);
-  await details('Kite metadata', ['Kite metadata', '来源：个人 · .kite-code']);
-  await details('Profile metadata', ['Profile metadata', '来源：个人 · Profile Skills']);
-  await details('Configured metadata', ['Configured metadata', '来源：个人 · 自定义位置']);
+  await details('skill-000', ['skill-000', 'LONG_DESCRIPTION_TAIL_000', '来源：个人 · .agents']);
+  await details('kite', ['kite', '来源：个人 · .kite-code']);
+  await details('profile', ['profile', '来源：个人 · Profile Skills']);
+  await details('configured', ['configured', '来源：个人 · 自定义位置']);
   await details('disabled', ['disabled', '无描述', '来源：个人 · .agents'], '已禁用');
   await details('missing', ['missing', '来源：个人 · 自定义位置'], '需处理');
   const first = await app!.evaluate(() =>
@@ -213,13 +213,11 @@ try {
   stage('complete_byte_paged_directory', { count: 306, pages: first.length, pagesEvidence: first });
   writeFileSync(
     join(userRoot, '.agents/skills/skill-000/SKILL.md'),
-    '---\nname: Refreshed metadata\ndescription: OWNED_FILE_REFRESH_TAIL\n---\nPRIVATE_SKILL_BODY',
+    '---\nname: skill-000\ndescription: OWNED_FILE_REFRESH_TAIL\n---\nPRIVATE_SKILL_BODY',
   );
   await refresh(306);
-  await panel()
-    .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
-    .waitFor();
-  await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
+  await panel().getByRole('button', { name: '查看 skill-000 详情', exact: true }).waitFor();
+  await details('skill-000', ['OWNED_FILE_REFRESH_TAIL']);
   const edited = JSON.parse(originalUser);
   edited.skillSources.push({ id: 'config-refresh', path: 'absent-refresh' });
   writeFileSync(userConfiguration, JSON.stringify(edited));
@@ -235,9 +233,7 @@ try {
     .first()
     .waitFor();
   assert.equal(await userRows().count(), 307);
-  await panel()
-    .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
-    .waitFor();
+  await panel().getByRole('button', { name: '查看 skill-000 详情', exact: true }).waitFor();
   writeFileSync(
     join(workspace, '.kite-code', 'kite-code.jsonc'),
     JSON.stringify({ skillSources: [] }),
@@ -268,10 +264,10 @@ try {
   await select('Second Skills Window', 'second-skills-window', 'w2');
   await skills();
   await complete(306);
-  await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
+  await details('skill-000', ['OWNED_FILE_REFRESH_TAIL']);
   const secondSkill = () =>
     panel().getByRole('button', {
-      name: '查看 Second workspace 详情，来源：Second Skills 项目',
+      name: '查看 second 详情，来源：Second Skills 项目',
       exact: true,
     });
   await secondSkill().waitFor();
@@ -279,9 +275,7 @@ try {
   await select('Skills Window', 'skills-window', 'w');
   await skills();
   await complete(306);
-  await panel()
-    .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
-    .waitFor();
+  await panel().getByRole('button', { name: '查看 skill-000 详情', exact: true }).waitFor();
   await page.getByRole('tab', { name: '应用', exact: true }).click();
   assert.equal(await panel().count(), 0);
   await skills();
@@ -302,9 +296,7 @@ try {
   page = await launch();
   await skills();
   await complete(306);
-  await panel()
-    .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
-    .waitFor();
+  await panel().getByRole('button', { name: '查看 skill-000 详情', exact: true }).waitFor();
   const coldPhysical = await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical);
   assert.equal(coldPhysical.filter((row) => row.method !== 'GET').length, 0);
   const persisted = await app!.evaluate((_, home) => {

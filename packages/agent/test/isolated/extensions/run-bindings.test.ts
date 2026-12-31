@@ -250,7 +250,7 @@ test('actual model schemas and persisted manifest use per-Run clones: active v1 
       },
     ]);
     expect(effects).toEqual(['v2', 'v1']);
-    expect(acquired).toEqual(['original-key']);
+    expect(acquired).toEqual([]);
     expect(disposals1).toBe(1);
     expect(disposals2).toBe(1);
     const executions = await f.store.listExecutions('s', 100);

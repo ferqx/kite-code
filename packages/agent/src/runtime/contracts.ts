@@ -456,6 +456,7 @@ export interface RuntimeOptions {
   processConcurrency?: number;
   /** Maximum simultaneous context preparations per main or child Worker lane. */
   modelPreparationConcurrency?: number;
+  /** Compatibility with older hosts. Dispatch never acquires a serial lock. */
   workspaceSerialLocks?: WorkspaceSerialLocks;
   sources?: ContextSources;
   artifacts?: ArtifactContentStore;

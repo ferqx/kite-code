@@ -59,7 +59,7 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
   mkdirSync(join(workspace, 'needs'));
   writeFileSync(
     join(workspace, 'needs', 'SKILL.md'),
-    '---\nname: Needs\ndescription: requires authority\nrequired-capabilities: files.write\n---\nprivate-needs',
+    '---\nname: needs\ndescription: requires authority\nrequired-capabilities: files.write\n---\nprivate-needs',
   );
   skills.push(
     { id: 'missing', path: 'absent' },
@@ -248,7 +248,10 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
     expect((await client.listAllSkills('w', { storeId })).entries).toEqual(all);
     const installed = join(userRoot, 'skills', 'installed-guide');
     mkdirSync(installed, { recursive: true });
-    writeFileSync(join(installed, 'SKILL.md'), '---\nname: installed-guide\n---\nPrivate guide');
+    writeFileSync(
+      join(installed, 'SKILL.md'),
+      '---\nname: installed-guide\ndescription: Personal guide\n---\nPrivate guide',
+    );
     const withInstall = await client.listAllSkills('w', { storeId });
     expect(withInstall.revision).not.toBe(first.revision);
     expect(withInstall.entries).toHaveLength(all.length + 1);
@@ -282,7 +285,7 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
     ).toBe(400);
     writeFileSync(
       join(workspace, 'skill-100', 'SKILL.md'),
-      '---\nname: Changed\ndescription: changed\n---\nchanged body',
+      '---\nname: skill-100\ndescription: changed\n---\nchanged body',
     );
     expect(
       (
@@ -435,7 +438,10 @@ test('configured aliases keep the first configured identity and reject both bind
       'skill_not_discovered',
     );
     const independent = listed.entries[0]!;
-    writeFileSync(join(workspace, 'independent', 'SKILL.md'), 'changed body');
+    writeFileSync(
+      join(workspace, 'independent', 'SKILL.md'),
+      '---\nname: independent\ndescription: changed\n---\nchanged body',
+    );
     await expect(source.load({ id: independent.id, version: independent.version })).rejects.toThrow(
       'skill_version_changed',
     );
@@ -483,7 +489,7 @@ test('configured Skill source reports bounded location facts and never reads dis
   try {
     writeFileSync(
       join(workspace, 'SKILL.md'),
-      '---\nname: root-skill\ndescription: Root skill\n---\nBody',
+      '---\nname: workspace\ndescription: Root skill\n---\nBody',
     );
     for (const location of locations) {
       mkdirSync(location.path, { recursive: true });
@@ -551,7 +557,7 @@ test('configured Skill source reports bounded location facts and never reads dis
     });
     expect(listed.states.find((row) => row.id === 'explicit-root')).toMatchObject({
       state: 'available',
-      name: 'root-skill',
+      name: 'workspace',
     });
     expect(listed.entries).toHaveLength(5 + availableBuiltinSkillIds.length);
     expect(JSON.stringify(listed.states)).not.toContain(root);

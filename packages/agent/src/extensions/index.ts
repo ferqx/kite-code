@@ -91,6 +91,7 @@ export interface ResourceCapacity {
   readonly process: number;
 }
 export interface ResourceRequest {
+  /** Legacy snapshot field. No longer schedules an exclusive lock. */
   serial?: { scope: 'runtime' | 'workspace' | 'session'; key: string };
   slot?: 'model' | 'process';
 }

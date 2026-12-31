@@ -66,9 +66,11 @@ test('the same packaged browser-use skill is discoverable in different workspace
       expect(loaded.content).toContain('Answer from the matching evidence');
       const resourcePath = 'references/browser-api.md';
       const bodyReceipt = loaded.details as { version: string; catalogueDigest: string };
-      const { body: content } = await assembly.readSkillFile(
-        join(systemSkills.directory('browser-use', bodyReceipt.version), resourcePath),
-      );
+      const directory = systemSkills.directory('browser-use', bodyReceipt.version);
+      expect(await assembly.skillDirectory(join(directory, resourcePath))).toEqual({
+        root: directory,
+      });
+      const content = readFileSync(join(directory, resourcePath), 'utf8');
       const resource = { content };
       expect(resource.content).toContain('browser.finish({result}) releases on completion');
       expect(resource.content).not.toContain('page.requestHuman');
@@ -133,7 +135,8 @@ test('fresh browser-use instructions advertise the Browser API through read_file
     expect(tools.some(({ id }) => id === 'skills.resource')).toBe(false);
     const directory = systemSkills.directory('browser-use', version);
     expect(loaded.content).toStartWith(`Skill directory: ${JSON.stringify(directory)}`);
-    const reference = (await assembly.readSkillFile(path)).body;
+    expect(await assembly.skillDirectory(path)).toEqual({ root: directory });
+    const reference = readFileSync(path, 'utf8');
     expect(reference).toContain('# Scripted browser API');
     expect(reference).toBe(readFileSync(join(directory, 'references/browser-api.md'), 'utf8'));
   } finally {
