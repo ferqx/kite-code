@@ -1,9 +1,11 @@
 export default {
   'activity': {
     'filesReadCount': 'Read {count} files',
-    'filesModifiedCount': 'Modified {count} files',
-    'filesCreatedCount': 'Created {count} files',
     'commandsRunCount': 'Ran {count} commands',
+    'filesEditedCount': 'Edited {count} files',
+    'filesWrittenCount': 'Wrote {count} files',
+    'mcpToolsCalledCount': 'Called {count} MCP tools',
+    'skillsLoadedCount': 'Loaded {count} skills',
     'expandPlanProgress': 'Expand plan steps for {title}. {progress}',
     'collapsePlanProgress': 'Collapse plan steps for {title}. {progress}',
     'planHistoryVersion': 'Version {version}',

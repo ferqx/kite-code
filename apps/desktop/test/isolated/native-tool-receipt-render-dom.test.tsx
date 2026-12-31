@@ -1580,7 +1580,7 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
     await f.flush();
     await f.openTurn();
     const aggregate = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(aggregate.textContent).toBe('已修改 1 个文件');
+    expect(aggregate.textContent).toBe('已写入 1 个文件');
     await act(async () => aggregate.click());
     await f.flushTargets();
     expect(f.host.querySelector('.conversation-trace-trigger') === aggregate).toBe(true);
@@ -1721,7 +1721,7 @@ test('Native grouped edits on the same path retain one file row per verified rec
     await f.flush();
     await f.openTurn();
     const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace > button')!;
-    expect(trace.textContent).toBe('已修改 1 个文件');
+    expect(trace.textContent).toBe('已编辑 1 个文件');
     await act(async () => trace.click());
     const files = [
       ...f.host.querySelectorAll<HTMLButtonElement>(

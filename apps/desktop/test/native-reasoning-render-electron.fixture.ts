@@ -940,9 +940,7 @@ try {
     latestReadTitle,
     missingFirst ? '已读取文件 read-only.txt' : '文件不存在 missing-read.txt',
   );
-  const readSummary = missingFirst
-    ? '检查了文件 · 已读取 1 个文件'
-    : '已读取 1 个文件 · 检查了文件';
+  const readSummary = '已读取 1 个文件';
   const liveTrace = page.locator('.conversation-trace').nth(1);
   const missingTool = activeToolSteps.filter({ hasText: 'missing-read.txt' });
   const missingDisclosure = missingTool.locator('button.tool-activity-summary');

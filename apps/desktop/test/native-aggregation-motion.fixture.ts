@@ -440,7 +440,10 @@ export async function verifyMotion(sample: {
   assert.equal(toolsSettled.progress, true);
   assert.equal(toolsSettled.title, '已编辑 src/entry.ts');
   assert.equal(finished.progress, false);
-  assert.equal(finished.title, '已运行 1 条命令 · 已修改 2 个文件 · 已读取 1 个文件');
+  assert.equal(
+    finished.title,
+    '已运行 1 条命令 · 已写入 1 个文件 · 已编辑 1 个文件 · 已读取 1 个文件',
+  );
   assert.equal(typeof before.sweep, 'number');
   assert.equal(finished.sweep, undefined);
   for (const frame of measured.filter((frame) => frame.progress)) {

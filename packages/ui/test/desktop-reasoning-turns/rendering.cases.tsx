@@ -1736,6 +1736,7 @@ export function registerRenderingTests() {
       turnId: 'run',
       role: 'tool',
       toolName: 'read_file',
+      target: 'read.txt',
       text: '',
       status: 'completed',
       settled: true,
@@ -1806,7 +1807,7 @@ export function registerRenderingTests() {
         expect(headings).toHaveLength(2);
         const thinking = status === 'running' && !executionUnconfirmed;
         expect(headings.map((heading) => heading.textContent)).toEqual([
-          '读取了文件',
+          '已读取 1 个文件',
           thinking ? '思考中' : '已思考',
         ]);
         expect(headings[0]!.getAttribute('data-status')).not.toBe('running');

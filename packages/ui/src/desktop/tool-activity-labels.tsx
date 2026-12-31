@@ -934,9 +934,11 @@ export function toolTextFailed(message: Message): boolean {
 
 type CountedAction =
   | 'filesReadCount'
-  | 'filesModifiedCount'
-  | 'filesCreatedCount'
-  | 'commandsRunCount';
+  | 'filesEditedCount'
+  | 'filesWrittenCount'
+  | 'commandsRunCount'
+  | 'mcpToolsCalledCount'
+  | 'skillsLoadedCount';
 type CompletedAction = { label: string; countKey?: CountedAction };
 
 function phrase(key: TranslationKey<'activity'>, countKey?: CountedAction): CompletedAction {
@@ -969,10 +971,10 @@ function completedAction(message: Message): CompletedAction | undefined {
   }
   if (!confirmedToolSuccess(message)) return;
   if (message.toolSummaryCategory === 'mcp' || message.toolName === 'mcp_tool')
-    return phrase('calledMcpTool');
+    return phrase('calledMcpTool', 'mcpToolsCalledCount');
   if (message.toolName === 'search_skills') return phrase('searchedSkillsTitle');
   if (message.toolSummaryCategory === 'skill' || message.toolName === 'load_skill')
-    return phrase('loadedSkill');
+    return phrase('loadedSkill', 'skillsLoadedCount');
   switch (message.toolName) {
     case 'read_file':
       return message.fileMissing
@@ -980,10 +982,10 @@ function completedAction(message: Message): CompletedAction | undefined {
         : phrase('toolActivityLabelsReadFile', 'filesReadCount');
     case 'write_file':
       return message.fileCreated
-        ? phrase('createdFile', 'filesCreatedCount')
-        : phrase('wroteFile', 'filesModifiedCount');
+        ? phrase('createdFile', 'filesWrittenCount')
+        : phrase('wroteFile', 'filesWrittenCount');
     case 'edit_file':
-      return phrase('editedFile', 'filesModifiedCount');
+      return phrase('editedFile', 'filesEditedCount');
     case 'view_images':
       return (message.toolImageCount ?? 0) > 0 ? phrase('viewedImage') : undefined;
     case 'web_fetch': {
@@ -1033,36 +1035,36 @@ export function completedToolActions(
   ended = true,
   cache?: WeakMap<Message, CompletedAction | undefined>,
 ): string {
-  const actions = new Map<string, CountedAction | undefined>();
   const counts = new Map<CountedAction, Set<string> | null>();
   for (const message of messages) {
     if (ended && !message.settled) continue;
     const action = cache?.has(message) ? cache.get(message) : completedAction(message);
     cache?.set(message, action);
-    if (!action) continue;
-    const { label, countKey } = action;
-    actions.set(label, countKey);
-    if (!ended || !countKey) continue;
-    const identities = counts.get(countKey);
+    const key = action?.countKey;
+    // Only the six counted categories contribute to a group heading.
+    // Discovery, questions, web/image operations and other activities remain individual trace steps.
+    if (!key) continue;
+    const identities = counts.get(key);
     if (identities === null) continue;
-    const command = countKey === 'commandsRunCount';
-    const id = command
-      ? (message.shell?.jobExecutionId ?? message.presentationKey ?? message.id)
-      : toolTarget(message);
-    // Missing or clipped paths make even a partial file total misleading.
-    if (!id?.trim() || (!command && id.endsWith('…'))) {
-      counts.set(countKey, null);
+    const executionCount = key === 'commandsRunCount' || key === 'mcpToolsCalledCount';
+    const id =
+      key === 'commandsRunCount'
+        ? (message.shell?.jobExecutionId ?? message.presentationKey ?? message.id)
+        : key === 'mcpToolsCalledCount'
+          ? (message.presentationKey ?? message.id)
+          : toolTarget(message);
+    // A missing or clipped identity makes a unique file/skill total unreliable.
+    if (!id?.trim() || (!executionCount && id.endsWith('…'))) {
+      counts.set(key, null);
       continue;
     }
-    counts.set(countKey, (identities ?? new Set<string>()).add(id));
+    counts.set(key, (identities ?? new Set<string>()).add(id));
   }
-
-  const labels = new Set<string>();
-  for (const [label, key] of actions) {
-    const count = key && counts.get(key)?.size;
-    labels.add(key && count ? displayText('activity', key, { count }) : label);
+  const labels: string[] = [];
+  for (const [key, identities] of counts) {
+    if (identities?.size) labels.push(displayText('activity', key, { count: identities.size }));
   }
-  return actionList(labels, ended ? 'completedActionPair' : 'actionPair');
+  return actionList(labels, 'completedActionPair');
 }
 
 /** New adapters emit checking; saved UI snapshots may still carry reviewing. */

@@ -1,9 +1,11 @@
 export default {
   'activity': {
     'filesReadCount': '파일 {count}개 읽음',
-    'filesModifiedCount': '파일 {count}개 수정함',
-    'filesCreatedCount': '파일 {count}개 생성함',
     'commandsRunCount': '명령 {count}개 실행함',
+    'filesEditedCount': '파일 {count}개 편집함',
+    'filesWrittenCount': '파일 {count}개 쓰기 완료',
+    'mcpToolsCalledCount': 'MCP 도구 {count}개 호출함',
+    'skillsLoadedCount': '스킬 {count}개 불러옴',
     'expandPlanProgress': '{title} 계획 단계 펼치기. {progress}',
     'collapsePlanProgress': '{title} 계획 단계 접기. {progress}',
     'planHistoryVersion': '버전 {version}',

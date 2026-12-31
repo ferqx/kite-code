@@ -1,9 +1,11 @@
 export default {
   'activity': {
     'filesReadCount': '已讀取 {count} 個檔案',
-    'filesModifiedCount': '已修改 {count} 個檔案',
-    'filesCreatedCount': '已建立 {count} 個檔案',
     'commandsRunCount': '已執行 {count} 個命令',
+    'filesEditedCount': '已編輯 {count} 個檔案',
+    'filesWrittenCount': '已寫入 {count} 個檔案',
+    'mcpToolsCalledCount': '呼叫了 {count} 個 MCP 工具',
+    'skillsLoadedCount': '已載入 {count} 個技能',
     'expandPlanProgress': '展開計畫步驟：{title}，{progress}',
     'collapsePlanProgress': '收合計畫步驟：{title}，{progress}',
     'planHistoryVersion': '第 {version} 版',

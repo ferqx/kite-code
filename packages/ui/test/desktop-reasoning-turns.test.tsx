@@ -404,7 +404,7 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
       host.querySelectorAll('.conversation-trace-steps .tool-activity-kind-icon')[2]?.innerHTML,
     ).toBe(icon);
     await draw([{ ...skill, target: 'another-skill' }, action]);
-    expect(heading().textContent).toBe('加载了技能');
+    expect(heading().textContent).toBe('已加载 1 个技能');
     await draw([skill, { ...action, executionUnconfirmed: true }]);
     expect(heading().textContent).not.toBe('已使用浏览器');
     await draw([skill, { ...action, status: 'failed' }]);
@@ -1530,6 +1530,7 @@ test('separate completed traces keep category order, ordinary summaries and orig
     status: 'completed',
     toolSummaryCategory: category,
     title: category === 'mcp' ? `MCP · provider · ${id}` : '加载技能',
+    target: category === 'skill' ? id : undefined,
   });
   const boundary: Message = {
     id: 'boundary',
@@ -1561,7 +1562,7 @@ test('separate completed traces keep category order, ordinary summaries and orig
           tool('sources', 'mcp'),
           tool('connect', 'mcp'),
           tool('remote', 'mcp'),
-          { ...tool('read'), title: '读取', toolName: 'read_file' },
+          { ...tool('read'), title: '读取', toolName: 'read_file', target: 'read.txt' },
           boundary,
           { ...thinking('run'), id: 'second-thought', settled: true },
           tool('skill-one', 'skill'),
@@ -1573,8 +1574,8 @@ test('separate completed traces keep category order, ordinary summaries and orig
   );
   const summaries = [...dom.window.document.querySelectorAll('.conversation-trace > button')];
   expect(summaries.map((node) => node.textContent)).toEqual([
-    '调用了 MCP 工具 · 读取了文件',
-    '加载了技能 · 调用了 MCP 工具',
+    '调用了 3 个 MCP 工具 · 已读取 1 个文件',
+    '已加载 2 个技能 · 调用了 1 个 MCP 工具',
   ]);
   expect(summaries.every((node) => !node.textContent?.includes('provider'))).toBe(true);
   const details = dom.window.document.querySelectorAll('.conversation-trace-steps');
@@ -1753,31 +1754,31 @@ test('completed Trace summaries preserve original single-step disclosure and det
     );
     dom.window.close();
   }
+  const edit = (id: string) => completed(id, 'edit_file', { target: id + '.txt' });
   const recovered = renderSummary([
     completed('failed', 'read_file', { status: 'failed' }),
-    completed('changed', 'edit_file'),
+    edit('changed'),
   ]);
   const heading = traceHeadings(recovered.window.document)[0]!;
-  expect(heading.textContent).toBe('编辑了文件');
+  expect(heading.textContent).toBe('已编辑 1 个文件');
   expect(heading.querySelector('[data-tool-glyph="edit"]')).toBeTruthy();
   recovered.window.close();
-  const edits = renderSummary([completed('one', 'edit_file'), completed('two', 'edit_file')]);
-  expect(edits.window.document.querySelector('.conversation-trace > button')?.textContent).toBe(
-    '编辑了文件',
-  );
+  const edits = renderSummary([edit('one'), edit('two')]);
+  const editsHeading = edits.window.document.querySelector('.conversation-trace > button');
+  expect(editsHeading?.textContent).toBe('已编辑 2 个文件');
   edits.window.close();
   const mixed = renderSummary(
     [
       { ...thinking('run'), settled: true },
       completed('edit', 'edit_file', { title: '修改', target: 'first.ts', changeConfirmed: true }),
       completed('edit-other', 'edit_file', { title: '修改', target: 'second.ts' }),
-      completed('read', 'read_file'),
+      completed('read', 'read_file', { target: 'read.txt' }),
       completed('images', 'view_images', { toolImageCount: 2 }),
     ],
     true,
   );
   expect(mixed.window.document.querySelector('.conversation-trace > button')?.textContent).toBe(
-    '已修改 2 个文件 · 读取了文件',
+    '已编辑 2 个文件 · 已读取 1 个文件',
   );
   const details = mixed.window.document.querySelector('.conversation-trace-steps');
   expect(details?.textContent).toContain('已编辑');

@@ -191,7 +191,7 @@ test('mixed Trace keeps first-seen search, Skill, MCP category order and both se
       ),
     );
     const group = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(group.textContent).toBe('搜索了网页 · 加载了技能 · 调用了 MCP 工具');
+    expect(group.textContent).toBe('已加载 1 个技能 · 调用了 1 个 MCP 工具');
     expect(f.host.textContent).not.toContain('sources:exec-');
     await act(async () => group.click());
     const find = (q: string) =>
@@ -211,7 +211,7 @@ test('mixed Trace keeps first-seen search, Skill, MCP category order and both se
     await act(async () => find('查询 B').click());
     expect(f.host.textContent).toContain('sources:exec-a');
     expect(f.host.textContent).not.toContain('sources:exec-b');
-    expect(group.textContent).toBe('搜索了网页 · 加载了技能 · 调用了 MCP 工具');
+    expect(group.textContent).toBe('已加载 1 个技能 · 调用了 1 个 MCP 工具');
   } finally {
     await f.close();
   }
