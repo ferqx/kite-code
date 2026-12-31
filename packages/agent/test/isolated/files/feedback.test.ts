@@ -310,3 +310,32 @@ test('only actual parent-creation attempts report possible residue, and close un
   expect(unknown.result.content).toContain('original parent close failure');
   expect(unknown.result.content).toContain('Do not repeat the write');
 });
+
+test('workspace text recognition checks actual bytes beyond the selected lines', async () => {
+  const f = fixture();
+  try {
+    for (const path of ['app.log', 'app.conf', 'app.text', 'app.custom']) {
+      writeFileSync(join(f.workspace, path), '雪\nnext');
+      const result = await f.call('read', { path, limit: 1 });
+      expect(result.outcome).toBe('succeeded');
+      expect(JSON.parse(result.content)).toMatchObject({
+        content: '雪\n',
+        baseline: expect.any(Object),
+      });
+    }
+    for (const bytes of [
+      Buffer.from('text\nsecret\0tail'),
+      Buffer.from([255]),
+      Buffer.alloc(8 * 1024 * 1024 + 1, 65),
+      Buffer.from('%PDF-1.7\n'),
+    ]) {
+      writeFileSync(join(f.workspace, 'bad.log'), bytes);
+      expect((await f.call('read', { path: 'bad.log', limit: 1 })).outcome).toBe('failed');
+    }
+    expect((await f.call('read', { path: 'protected/a.log' })).details).toMatchObject({
+      code: 'file_path_protected',
+    });
+  } finally {
+    await f.close();
+  }
+});

@@ -62,3 +62,24 @@ export function checkTextSample(bytes: Uint8Array): void {
   }
   if (nonText > size * 0.3) throw new AgentError('file_binary');
 }
+
+// Known binary containers stay outside the workspace text fallback even with ASCII contents.
+export function canProbeWorkspaceText(path: string): boolean {
+  return !/\.(?:bin|pdf|docx?|xlsx?|pptx?|zip|gz|tar|7z|rar|png|jpe?g|gif|webp|bmp|ico|exe|dll|so|dylib|wasm|sqlite|db)$/i.test(
+    path,
+  );
+}
+
+const workspaceTextProbeLimit = 8 * 1024 * 1024;
+
+export function checkWorkspaceTextProbeSize(size: bigint): void {
+  if (size > BigInt(workspaceTextProbeLimit)) throw unsupportedFileRead();
+}
+
+export function checkWorkspaceTextProbeBytes(count: number, bytes: Uint8Array): void {
+  if (
+    count > workspaceTextProbeLimit ||
+    bytes.some((byte) => byte === 127 || (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13))
+  )
+    throw unsupportedFileRead();
+}

@@ -12,7 +12,11 @@ import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import type { FileBaseline, FileSnapshot, WorkspaceFiles } from './files';
 import { formatFileReadResult } from './files/model-result';
-import { isEngineeringTextPath, unsupportedFileRead } from './files/read-scope';
+import {
+  canProbeWorkspaceText,
+  isEngineeringTextPath,
+  unsupportedFileRead,
+} from './files/read-scope';
 
 /** Optional trusted host capture. Tokens and evidence never come from Model input. */
 export interface FileMutationCapture {
@@ -352,6 +356,7 @@ export function createFileTools(
       },
       call: (i, context) =>
         files.read(string(i.path), {
+          probeText: !isEngineeringTextPath(string(i.path)),
           ...(i.offset === undefined ? {} : { offset: Number(i.offset) }),
           limit: i.limit === undefined ? 200 : Number(i.limit),
           signal: context.signal,
@@ -564,7 +569,8 @@ export function createFileTools(
           if (
             d.name === 'read' &&
             typeof selected.path === 'string' &&
-            !isEngineeringTextPath(selected.path)
+            !isEngineeringTextPath(selected.path) &&
+            !canProbeWorkspaceText(selected.path)
           ) {
             const identity = await files.inspectIdentity(selected.path);
             context.signal.throwIfAborted();

@@ -6,6 +6,8 @@
 
 默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 按真实路径读写。是否收集为附件取决于[最终回复链接、文件类型和本轮时间](../../business/output-collection.README.md#shell-文件交付)。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。
 
+工作区内未知文本扩展名可按实际字节进行有限 UTF-8 验证（最多 8 MiB），同时拒绝非法编码、控制字节和已知二进制容器；只读取授权路径，外部文件权限及格式规则不变。
+
 [外部文件审批](../files-approval.ts)分开签发准确位置读取和编辑许可。新卡只签发所示路径的许可。旧任务在已核实外部目录直接新建 TXT／CSV 的范围仍可匹配。[写入适配器](../full-access-files.ts)核父目录及目标，用不存在基线发布，避免审批后出现的同名文件被覆盖。[外部图片](../images/reader.ts)按整批路径与文件身份绑定，任一外部成员需审批时整批等待。见[外部文件回归](../../../../../apps/service/test/isolated/external-file-approval.test.ts)和[混合图片回归](../../../../../apps/service/test/isolated/tool-action-risk.test.ts)。
 
 ## 同文件连续编辑批次

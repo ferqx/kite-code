@@ -8,7 +8,7 @@ import type { FileChangeWindow } from '../output-files';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
 import { createProjectDirectory, projectStamp } from './files/project-io';
 import type { ProjectSnapshot } from './files/project-snapshot';
-import { checkTextSample, hasPdfHeader, unsupportedFileRead } from './files/read-scope';
+import * as readScope from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
 import { changedInWindow, createWorkspaceFileIo } from './files-io';
 
@@ -163,7 +163,7 @@ export interface WorkspaceFiles {
   remove(input: { path: string; base: FileBaseline; maxBytes: number }): Promise<FileRemoval>;
   read(
     path: string,
-    options?: { offset?: number; limit?: number; signal?: AbortSignal },
+    options?: { offset?: number; limit?: number; signal?: AbortSignal; probeText?: boolean },
   ): Promise<FileSnapshot>;
   glob(
     input: {
@@ -529,7 +529,7 @@ export function createProjectFiles(
     name: string,
     logical: string,
     signal?: AbortSignal,
-    selection?: { offset: number; limit?: number },
+    selection?: { offset: number; limit?: number; probeText?: boolean },
   ): Promise<FileSnapshot> {
     signal?.throwIfAborted();
     const checkpoint = queryCheckpoint(signal);
@@ -554,7 +554,7 @@ export function createProjectFiles(
     name: string,
     logical: string,
     expectedLinks = 1n,
-    selection?: { offset: number; limit?: number },
+    selection?: { offset: number; limit?: number; probeText?: boolean },
   ): Generator<void, FileSnapshot, void> {
     const fd = io.openAt(path, name, 'read');
     try {
@@ -565,6 +565,7 @@ export function createProjectFiles(
         if (before.nlink !== expectedLinks) fail('file_owner_invalid');
       }
       if (max !== undefined && before.size > BigInt(max)) fail('file_too_large');
+      if (selection?.probeText) readScope.checkWorkspaceTextProbeSize(before.size);
       const buffer = Buffer.alloc(64 * 1024);
       const digest = createHash('sha256');
       const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -600,14 +601,15 @@ export function createProjectFiles(
         if (!Number.isSafeInteger(count) || (max !== undefined && count > max))
           fail('file_too_large');
         const bytes = buffer.subarray(0, read);
-        if (count === read && hasPdfHeader(bytes)) throw unsupportedFileRead();
+        if (selection?.probeText) readScope.checkWorkspaceTextProbeBytes(count, bytes);
+        if (count === read && readScope.hasPdfHeader(bytes)) throw readScope.unsupportedFileRead();
         digest.update(bytes);
         try {
           accept(decoder.decode(bytes, { stream: true }));
         } catch {
           fail('file_encoding_invalid');
         }
-        if (count === read) checkTextSample(bytes);
+        if (count === read) readScope.checkTextSample(bytes);
         yield;
       }
       const after = io.stat(fd);
@@ -674,7 +676,7 @@ export function createProjectFiles(
       fail('file_too_large');
     if (Buffer.from(input.content).toString('utf8') !== input.content)
       fail('file_encoding_invalid');
-    checkTextSample(Buffer.from(input.content.slice(0, 8192)));
+    readScope.checkTextSample(Buffer.from(input.content.slice(0, 8192)));
     return withParent(
       input.path,
       (parent, name) => {
@@ -1549,7 +1551,7 @@ export function createProjectFiles(
         fail('file_read_range_invalid');
       return trackRead(() =>
         withReadParent(path, (parent, name) =>
-          readAtAsync(parent, name, path, options.signal, { offset, limit: options.limit }),
+          readAtAsync(parent, name, path, options.signal, { ...options, offset }),
         ),
       );
     },
