@@ -1,4 +1,5 @@
 export default {
+  'skillSearchAvailable': '可用',
   'searchedSkillsTitle': '已搜尋技能',
   'skillSearchTitle': '搜尋技能',
   'skillSearchFailure': '技能搜尋失敗',

@@ -80,7 +80,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `task.list` | `list_agents` | `list_agents()` 返回直接子 Agent 的名称、稳定 `target` 和当前状态，每个子 Agent 一行 |
 | `planning.write/review/update` | `write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run；模型使用已保存回执或运行时提供的准确计划和进度引用，宿主核对原版本、摘要与进度修订 |
 | `browser.execute` | `browser_execute` | 隔离脚本使用 `code` 和可选的 `description`；大结果使用原回执 `resultRef`、`offset` 分页，不重放动作。桌面浏览器操作只使用这个常驻入口。 |
-| `skills.search` | `search_tools` 的 `type=skill` 分支，技能单独开放时用 `search_skills` | 可选 `query`、`limit`、`cursor`，只返回已选且可用的外部技能摘要。统一入口用 `skill_guides` 标识结果，另列当前仍待加载的内置函数名，提示切回工具搜索时不沿用技能游标和页长。 |
+| `skills.search` | `search_tools` 的 `type=skill` 分支，独立开放技能时仅声明该类型 | 可选 `query`、`limit`、`cursor`，只返回已选且可用的外部技能摘要。统一入口用 `skill_guides` 标识结果，动态搜索可用时另列当前仍待加载的内置函数名，提示切回工具搜索时不沿用技能游标和页长。 |
 | `skills.load` | `load_skill` | `id → skill_id`，版本由宿主选定并核验。资料统一由 `read_file` 读取。 |
 | 统一工具发现 | `search_tools` | `query` 按用途排序，`name` 精确选择，`source` 筛选 builtin、mcp 或 plugin。 `type` 默认 tool，另支持 source、resource、prompt。对资源或提示词目录按 connection_ref 定位，先绑定原位置再过滤结果。 |
 | MCP 资源和提示词 | `call_tool` | 必须指定 `type` 为 resource 或 prompt。将原 resource_ref 或 prompt_ref 放入 name，只有提示词接受字符串参数。 |

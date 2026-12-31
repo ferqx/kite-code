@@ -970,9 +970,41 @@ test('skill guides share discovery only when selected, keep their own cursor and
   expect(
     surface(new SessionPrefix(), d.slice(0, 1), scope).result.decode(lookup).model?.error,
   ).toBe('invalid_tool_arguments');
-  expect(surface(new SessionPrefix(), d.slice(1)).result.tools.map((t) => t.id)).toEqual([
-    'search_skills',
-  ]);
+  const skills = surface(new SessionPrefix(), d.slice(1));
+  expect(skills.result.tools.map((t) => t.id)).toEqual(['search_tools']);
+  expect(skills.result.tools[0]!.inputSchema).toMatchObject({
+    properties: { type: { type: 'string', enum: ['skill'] } },
+  });
+  expect(skills.result.decode(lookup).name).toBe('skills.search');
+  expect(skills.result.decode(call({ type: 'tool', query: 'guide' })).model?.error).toBe(
+    'tool_not_available',
+  );
+  expect(
+    skills.result.decode({ id: 'old', name: 'search_skills', arguments: '{}' }).model?.error,
+  ).toBe('tool_not_available');
+  const skillsRestored = new SessionPrefix();
+  skillsRestored.restore(skills.snapshot);
+  expect(surface(skillsRestored, d.slice(1)).result.decode(lookup).name).toBe('skills.search');
+  const metadata = skills.snapshot.metadata;
+  if (!metadata.context) throw new Error('missing fixture context');
+  const oldSnapshot: ModelInputSnapshot = {
+    ...skills.snapshot,
+    metadata: {
+      ...metadata,
+      context: {
+        ...metadata.context,
+        toolBindingIds: ['skills.search'],
+        toolSurface: [{ ...skills.result.tools[0]!, id: 'search_skills' }],
+      },
+    },
+  };
+  const original = JSON.stringify(oldSnapshot);
+  const legacy = new SessionPrefix();
+  legacy.restore(oldSnapshot);
+  const migrated = surface(legacy, d.slice(1)).result;
+  expect(migrated.tools.map((t) => t.id)).toEqual(['search_tools']);
+  expect(migrated.decode(lookup).name).toBe('skills.search');
+  expect(JSON.stringify(oldSnapshot)).toBe(original);
 });
 
 test('a full remote page survives local discovery; an evicted name is marked for exact lookup and can be reloaded', async () => {

@@ -122,6 +122,26 @@ function makeSearch(skills: boolean): ModelTool {
 }
 const search = makeSearch(false);
 const withSkills = makeSearch(true);
+// The same synthetic entry can exist without any MCP discovery binding. Only
+// advertise the capabilities that are selected; the leaf still owns execution.
+const skillOnly: ModelTool = {
+  id: search.id,
+  definitionVersion: search.definitionVersion,
+  description:
+    'Find available SKILL.md workflow guides by ID, name or description. Use type=skill, optional query, limit and cursor. Pass an exact returned skill_id to load_skill for instructions. For explicit project catalogue inspection use inspect=project. Built-in Skills are listed separately.',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['type'],
+    properties: {
+      type: { type: 'string', enum: ['skill'] },
+      query: { type: 'string', minLength: 1, maxLength: 256 },
+      limit: { type: 'integer', minimum: 1, maximum: 100 },
+      cursor: { type: 'string', minLength: 1, maxLength: 80 },
+      inspect: { type: 'string', enum: ['project'] },
+    },
+  },
+};
 const invoke: ModelTool = {
   id: 'call_tool',
   definitionVersion: '1',
@@ -145,9 +165,13 @@ function supportsSkillLookup(tool: ModelTool | undefined) {
   const type = record(record(tool?.inputSchema?.properties as Json).type);
   return Array.isArray(type.enum) && type.enum.includes('skill');
 }
-export function restoredGateway(binding: string, tool: ModelTool) {
-  if (binding === searchBinding && tool.id === search.id)
-    return supportsSkillLookup(tool) ? withSkills : search;
+export function restoredGateway(binding: string, tool: ModelTool, mergeLegacySkill = false) {
+  if (binding === searchBinding && tool.id === 'search_skills') return skillOnly;
+  if (binding === searchBinding && tool.id === search.id) {
+    const types = record(record(tool.inputSchema?.properties as Json).type).enum;
+    if (Array.isArray(types) && types.length === 1 && types[0] === 'skill') return skillOnly;
+    return supportsSkillLookup(tool) || mergeLegacySkill ? withSkills : search;
+  }
   if (binding === callBinding && tool.id === invoke.id) return invoke;
   return tool;
 }
@@ -167,11 +191,7 @@ export function projectMcp(
     const id = live.bindingIds[index]!;
     const owner = owners.get(id);
     if (owner?.startsWith('builtin.mcp.remote.')) return;
-    if (
-      (id !== 'skills.search' || canSearch) &&
-      Object.hasOwn(routes, id) &&
-      owner === routes[id as Route][0]
-    ) {
+    if (Object.hasOwn(routes, id) && owner === routes[id as Route][0]) {
       enabled.add(id);
       return;
     }
@@ -200,6 +220,7 @@ export function projectMcp(
     )
   )
     add(enabled.has('skills.search') ? withSkills : search, searchBinding);
+  else if (enabled.has('skills.search')) add(skillOnly, searchBinding);
   if (enabled.has('mcp.resources.read') || enabled.has('mcp.prompts.get')) add(invoke, callBinding);
   return { tools, ids };
 }
@@ -276,6 +297,10 @@ export function decodeMcp(
     (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 256)
   )
     return reject();
+  // A skill-only declaration must not acquire an MCP discovery capability.
+  const types = record(record(gateway?.inputSchema?.properties as Json).type).enum;
+  if (Array.isArray(types) && types.length === 1 && types[0] === 'skill' && type !== 'skill')
+    return reject('tool_not_available');
   if (type === 'skill') {
     if (
       !supportsSkillLookup(gateway) ||

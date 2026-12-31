@@ -134,13 +134,26 @@ export class SessionPrefix {
     for (const tool of workspace.request.tools) this.originals.set(tool.id, tool);
     for (const binding of workspace.metadata.assembly?.tools ?? [])
       this.owners.set(binding.id, binding.extensionId);
-    this.tools = context.toolSurface.map((tool, index) =>
-      restoredGateway(context.toolBindingIds![index]!, tool),
+    // Normalize only the verified legacy built-in Skill search declaration.
+    // The stored ModelInput and historical tool calls remain unchanged.
+    const legacySkill = context.toolSurface.findIndex(
+      (tool, index) =>
+        tool.id === 'search_skills' &&
+        context.toolBindingIds![index] === 'skills.search' &&
+        this.owners.get('skills.search') === 'builtin.skills',
     );
+    const gateway = context.toolBindingIds.indexOf(searchBinding);
+    const restored = context.toolSurface.flatMap((tool, index) => {
+      if (index === legacySkill && gateway >= 0) return [];
+      const id = index === legacySkill ? searchBinding : context.toolBindingIds![index]!;
+      return [{ id, tool: restoredGateway(id, tool, legacySkill >= 0 && index === gateway) }];
+    });
+    this.tools = restored.map(({ tool }) => tool);
+    const ids = restored.map(({ id }) => id);
     if (new Set(this.tools.map((tool) => tool.id)).size !== this.tools.length)
       throw new AgentError('model_tool_name_collision');
-    this.baseline = { ids: context.toolBindingIds, tools: this.tools };
-    this.advertised = new Map(context.toolBindingIds.map((id, index) => [id, this.tools![index]!]));
+    this.baseline = { ids, tools: this.tools };
+    this.advertised = new Map(restored.map(({ id, tool }) => [id, tool]));
     const latest = previous?.metadata.context;
     if (
       latest?.toolSurface &&
@@ -314,6 +327,7 @@ export class SessionPrefix {
     const loaded = this.loadedNames();
     this.catalogue = {
       ...catalogue,
+      toolSearchAvailable: available.has('mcp.tools.search'),
       loaded,
       loadedDescriptions: new Map(
         tools

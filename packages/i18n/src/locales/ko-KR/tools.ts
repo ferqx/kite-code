@@ -1,4 +1,5 @@
 export default {
+  'skillSearchAvailable': '사용 가능',
   'searchedSkillsTitle': '스킬 검색 완료',
   'skillSearchTitle': '스킬 검색',
   'skillSearchFailure': '스킬 검색 실패',

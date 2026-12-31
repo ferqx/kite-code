@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { traceActionSummaries } from '../../src/desktop/tool-activity-labels';
+import { describeTextOutput, traceActionSummaries } from '../../src/desktop/tool-activity-labels';
 import type { Message } from '../../src/desktop/types';
 import {
   completedToolActions,
@@ -1297,4 +1297,53 @@ test('completed trace headings count only the six user-visible actions and retai
   expect(completedToolActions([search])).toBe('');
   expect(toolTraceTitle(search)).toContain('已搜索技能');
   expect(completedToolActions(messages, false)).toBe(completedToolActions(messages));
+});
+
+test('skill searches display readable results without rewriting saved JSON receipts', () => {
+  const text = JSON.stringify({
+    source: 'project_skill_diagnostics',
+    items: [
+      { scope: 'project', alias: 'note-sort', state: 'available', reason: null },
+      { scope: 'project', alias: 'paused', state: 'disabled', reason: null },
+    ],
+    next_cursor: null,
+  });
+  const message = { ...tool('skill-search', 'completed'), toolName: 'search_skills', text };
+  expect(describeTextOutput(message).text).toBe('note-sort · 可用\npaused · 已禁用');
+  expect(message.text).toBe(text);
+  expect(describeTextOutput({ ...message, status: 'failed' }).text).toBe(text);
+  expect(describeTextOutput({ ...message, toolName: 'mcp_tool' }).text).toBe(text);
+  expect(
+    describeTextOutput({
+      ...message,
+      text: JSON.stringify({
+        source: 'skill_guides',
+        items: [{ skill_id: 'local-guide', name: 'Local Guide' }],
+      }),
+    }).text,
+  ).toBe('local-guide · Local Guide');
+});
+
+test('cold skill search disclosure formats the persisted project diagnostic rather than raw JSON', async () => {
+  const text = JSON.stringify({
+    source: 'project_skill_diagnostics',
+    items: [{ scope: 'project', alias: 'note-sort', state: 'available', reason: null }],
+    next_cursor: null,
+  });
+  await withConversation(async ({ host, render, click }) => {
+    const search = {
+      ...tool('cold-skill-search', 'completed'),
+      toolName: 'search_skills',
+      target: 'note-sort',
+      text,
+    };
+    await render([search]);
+    await click(summary(host));
+    const detail = host.querySelector('.tool-activity-steps .tool-activity-summary');
+    expect(detail).not.toBeNull();
+    await click(detail!);
+    expect(host.textContent).toContain('note-sort · 可用');
+    expect(host.textContent).not.toContain('project_skill_diagnostics');
+    expect(search.text).toBe(text);
+  });
 });

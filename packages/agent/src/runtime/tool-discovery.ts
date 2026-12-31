@@ -4,6 +4,7 @@ import type { Json } from '../storage/types';
 export interface DiscoveryCatalogue {
   local: { tool: ModelTool; source: 'builtin' | 'plugin'; available: boolean; deferred: boolean }[];
   plugins: Set<string>;
+  toolSearchAvailable?: boolean;
   loaded?: ReadonlyMap<string, boolean>;
   loadedDescriptions?: ReadonlyMap<string, string>;
 }

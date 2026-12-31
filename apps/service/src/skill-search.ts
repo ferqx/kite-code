@@ -184,7 +184,9 @@ export function skillSearch(
                   (items.length
                     ? 'Use load_skill with a returned skill_id to read instructions.'
                     : 'No matching SKILL.md guide. This says nothing about function availability.') +
-                  ' For an action, use search_tools again with type=tool, not skill. Deferred built-ins need a lookup by name before use. For apps use server_name. Omit the previous cursor and limit (tool limit is 1–20).',
+                  (context.discovery?.toolSearchAvailable === false
+                    ? ''
+                    : ' For an action, use search_tools again with type=tool, not skill. Deferred built-ins need a lookup by name before use. For apps use server_name. Omit the previous cursor and limit (tool limit is 1–20).'),
               }
             : {}),
         }),

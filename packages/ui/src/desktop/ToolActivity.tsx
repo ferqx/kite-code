@@ -1129,8 +1129,7 @@ export function ToolActivity({
                     ? missingFile
                       ? undefined
                       : (textOutput?.failure ?? toolDetailText(message))
-                    : (textOutput?.text ??
-                      (message.toolResult?.stderr || message.toolResult?.stdout || message.text))
+                    : (textOutput?.text ?? describeTextOutput(message).text)
                   : undefined;
               return (
                 <>

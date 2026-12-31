@@ -1450,9 +1450,56 @@ export function describeShellOutput(message: Message) {
   };
 }
 
+function skillSearchResultText(message: Message, text: string): string {
+  if (message.toolName !== 'search_skills' || !confirmedToolSuccess(message)) return text;
+  try {
+    const receipt = JSON.parse(text);
+    if (!receipt || !Array.isArray(receipt.items)) return text;
+    const project = receipt.source === 'project_skill_diagnostics';
+    if (!project && receipt.source !== 'skill_guides' && receipt.source !== undefined) return text;
+    const rows: string[] = [];
+    for (const item of receipt.items) {
+      if (project) {
+        if (typeof item?.alias !== 'string' || item.scope !== 'project') return text;
+        const state =
+          item.state === 'available'
+            ? displayText('activity', 'skillSearchAvailable')
+            : item.state === 'disabled'
+              ? displayText('settings', 'skillsSettingsDisabled')
+              : item.state === 'unavailable'
+                ? displayText('activity', 'unavailable')
+                : undefined;
+        if (!state) return text;
+        rows.push(
+          [item.alias, state, typeof item.reason === 'string' ? item.reason : '']
+            .filter(Boolean)
+            .join(' · '),
+        );
+      } else {
+        if (typeof item?.skill_id !== 'string') return text;
+        rows.push(
+          [
+            item.skill_id,
+            item.name !== item.skill_id && typeof item.name === 'string' ? item.name : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        );
+      }
+    }
+    if (!rows.length) rows.push(displayText('settings', 'noMatchingSkills'));
+    if (receipt.complete === false)
+      rows.push(displayText('settings', 'skillsDirectoryUnavailable').replace(/[:：]$/, ''));
+    return rows.join('\n');
+  } catch {
+    return text;
+  }
+}
+
 export function describeTextOutput(message: Message) {
+  const text = message.toolResult?.stderr || message.toolResult?.stdout || message.text;
   return {
-    text: message.toolResult?.stderr || message.toolResult?.stdout || message.text,
+    text: skillSearchResultText(message, text),
     failure: needsResultDetails(message) ? toolDetailText(message) : undefined,
   };
 }

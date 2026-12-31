@@ -667,8 +667,8 @@ test('turning off a loaded skill preserves only its verified history and denies 
             yield {
               type: 'tool_call',
               id: 'search-' + step,
-              name: 'search_skills',
-              arguments: '{"query":"guide"}',
+              name: 'search_tools',
+              arguments: '{"type":"skill","query":"guide"}',
             };
           } else yield { type: 'text_delta', text: 'Done.' };
           yield {
@@ -683,6 +683,12 @@ test('turning off a loaded skill preserves only its verified history and denies 
   try {
     await f.start(runtime, 'Read guide and note.');
     expect(requests).toHaveLength(4);
+    for (const request of requests) {
+      expect(request.tools.map((tool) => tool.id)).not.toContain('search_skills');
+      expect(request.tools.find((tool) => tool.id === 'search_tools')?.inputSchema).toMatchObject({
+        properties: { type: { enum: ['skill'] } },
+      });
+    }
     const [before, after] = requests.slice(2);
     expect(JSON.stringify(before!.messages)).toContain('original instructions');
     expect(JSON.stringify(before!.messages)).not.toContain('original note');

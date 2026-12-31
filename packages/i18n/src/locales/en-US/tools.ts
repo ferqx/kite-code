@@ -1,4 +1,5 @@
 export default {
+  'skillSearchAvailable': 'Available',
   'searchedSkillsTitle': 'Searched skills',
   'skillSearchTitle': 'Search skills',
   'skillSearchFailure': 'Skill search failed',
