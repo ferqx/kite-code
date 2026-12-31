@@ -347,6 +347,74 @@ test('cancellation control first await is busy and remains admitted during host 
   }
 });
 
+test('explicit host shutdown interrupts every live session without a manual stop receipt', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-update-close-')));
+  const entered = [gate(), gate()];
+  const signals: AbortSignal[] = [];
+  const f = await fixture(
+    {
+      model: {
+        async *stream(_request, { signal }) {
+          const index = signals.push(signal) - 1;
+          yield { type: 'text_delta', text: 'partial reply' };
+          entered[index]!.release();
+          if (!signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+          // A transport that rejects with a generic error must not change who stopped the Run.
+          throw new Error('transport closed');
+        },
+      },
+    },
+    root,
+  );
+  try {
+    const other = crypto.randomUUID();
+    await f.runtime.createSession({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: other,
+      workspaceId: f.sessionId,
+      commandId: 'create-other',
+      subjectId: 'owner',
+      title: 'second active session',
+    });
+    await f.submit('update-work-a');
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: other,
+      commandId: 'update-work-b',
+      subjectId: 'owner',
+      request: { kind: 'run.start', content: 'update-work-b' },
+    });
+    await Promise.all(entered.map((gate) => gate.promise));
+    const active = (
+      await Promise.all([f.runtime.getView(f.sessionId), f.runtime.getView(other)])
+    ).map((view) => view.runs.find((run) => run.isActive)!);
+    expect(active.every(Boolean)).toBe(true);
+    const shutdown = f.runtime.tryBeginShutdown('cancel');
+    expect(shutdown.accepted).toBe(true);
+    if (!shutdown.accepted) throw new Error('shutdown rejected');
+    await shutdown.completion;
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    const reopened = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'temporary' });
+    try {
+      for (const run of active) {
+        expect(await reopened.getRun(run.id)).toMatchObject({
+          status: 'cancelled',
+          isActive: false,
+          reason: 'service_shutdown',
+        });
+      }
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await f.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('two Runtime instances on one profile cancel only their own live group', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-lifecycle-peers-')));
   const entered = [gate(), gate()];
