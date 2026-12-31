@@ -4,7 +4,8 @@ import { Fragment, type ReactNode, type RefObject, useContext, useMemo, useRef }
 import { BrowserTaskCard, BrowserTasksContext } from '../BrowserTaskCard';
 import {
   ConversationTrace,
-  isComputerStep,
+  computerTraceIssue,
+  isComputerTraceStep,
   isConversationTraceStep,
   isImageGenerationTool,
   isImageViewTool,
@@ -687,22 +688,10 @@ export function useConversationProjection(
           // A running or unsuccessful turn opens its process automatically.
           // Superseded drafts belong only in an explicitly opened history.
           if (message.interruptedReplyInActivity && !completed) continue;
-          // As with browser actions, intermediate reasoning keeps its own place
-          // without splitting successive operations on the same application.
-          const computer = isComputerStep(message);
-          // A parallel read can settle on either side of the first application
-          // action. Keep its own row without splitting the application group.
-          const completedRead = group.every(
-            (row) =>
-              row.role === 'tool' &&
-              row.toolName === 'read_file' &&
-              row.status === 'completed' &&
-              row.settled &&
-              !row.approval &&
-              !row.executionUnconfirmed &&
-              row.dispatchCommitted !== false,
-          );
-          if (!computer && !completedRead && message.role !== 'thinking' && !message.tracePending)
+          // Computer actions and adjacent reasoning keep their original order.
+          // An independent tool or a different app starts a new trace.
+          const computer = isComputerTraceStep(message);
+          if (!computer && message.role !== 'thinking' && !message.tracePending)
             computerSteps = undefined;
           const card = browserOwner.get(message.id);
           if (card && group.length === 1) {
@@ -748,13 +737,17 @@ export function useConversationProjection(
             computerSteps.push(...group);
             continue;
           }
+          if (computerSteps && message.role === 'thinking' && !message.tracePending) {
+            computerSteps.push(...group);
+            continue;
+          }
           const previous = blocks.at(-1);
           if (
             Array.isArray(previous) &&
             previous[0] &&
             ((isConversationTraceStep(message) &&
               isConversationTraceStep(previous[0]) &&
-              !isComputerStep(previous[0])) ||
+              !isComputerTraceStep(previous[0])) ||
               (isImageGenerationTool(message) &&
                 isImageGenerationTool(previous[0]) &&
                 message.turnId === previous[0].turnId &&
@@ -781,7 +774,7 @@ export function useConversationProjection(
             (message.role !== 'assistant' || message.interruptedReplyInActivity === true) &&
             message.systemKind !== 'model_connection' &&
             !isImageGenerationTool(message) &&
-            !isComputerStep(message);
+            !isComputerTraceStep(message);
           const previous = segments.at(-1);
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });
@@ -1004,7 +997,8 @@ export function useConversationProjection(
                 render={(image) => renderGroup([image], 'process')}
               />
             );
-          if (!isConversationTraceStep(first)) return renderBody(block, first === reply);
+          if (!isComputerTraceStep(first) && !isConversationTraceStep(first))
+            return renderBody(block, first === reply);
           const steps = block.filter((item) => !item.tracePending);
           const tools = steps.filter((item) => item.role === 'tool');
           const currentTrace =
@@ -1040,12 +1034,18 @@ export function useConversationProjection(
               ? headingTool.toolName === 'browser_execute'
               : !!browserIssue ||
                 (!hasBrowserTask && !activeReasoning && completedBrowserTrace(tools)));
-          const computer = isComputerStep(first);
+          const computer = isComputerTraceStep(first);
           const outcome = mcpLoginTraceOutcome(tools, interaction);
           const parts =
             !computer && !outcome && headingTool ? toolTraceParts(headingTool) : undefined;
+          const computerIssue =
+            computer && !runningTool && !activeReasoning
+              ? (interaction ?? computerTraceIssue(tools))
+              : undefined;
           const summary = computer
-            ? [commonText('computerControl'), computerTargetLabel(first.target)].join(' · ')
+            ? [commonText('computerControl'), computerTargetLabel(first.target), computerIssue]
+                .filter(Boolean)
+                .join(' · ')
             : (outcome ??
               parts?.[0] ??
               (activeReasoning
@@ -1085,7 +1085,7 @@ export function useConversationProjection(
               headingTool={summaryTool}
               chainActive={currentTrace && turnActive && !activity?.unavailable}
               running={running}
-              showProgress={computer ? !!runningTool : showProgress}
+              showProgress={showProgress}
               activeReasoning={activeReasoning}
               interactionTitle={interaction}
               summarizeTools={completedSummary}
@@ -1496,7 +1496,7 @@ export function useConversationProjection(
           traceKey(row),
           `activity:${key}`,
           `activity-group:${row.presentationGroupId ?? key}`,
-          ...(isComputerStep(row) ? [`activity-group:${key}`] : []),
+          ...(isComputerTraceStep(row) ? [`activity-group:${key}`] : []),
         ])
           keys.add(id);
         for (const step of row.steps ?? []) keys.add(`subagent-step:${step.id}`);

@@ -475,11 +475,7 @@ export function computerTargetLabel(target: string | undefined) {
 }
 
 export function toolTarget(message: Message): string | undefined {
-  if (
-    message.toolName === 'computer_execute' &&
-    message.computerDescription?.trim() &&
-    message.status !== 'failed'
-  )
+  if (message.toolName === 'computer_execute' && message.computerDescription?.trim())
     return message.computerDescription.trim();
   if (message.toolName === 'computer_execute') return computerTargetLabel(message.target);
   if (message.toolName === 'follow_up_agent') return undefined;

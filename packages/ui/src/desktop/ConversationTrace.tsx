@@ -24,7 +24,8 @@ import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
 import { completedToolSummary } from './ToolActivity';
 import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
-import { isToolMoving } from './tool-activity-labels';
+import { approvalLabel, executionResult, isToolMoving } from './tool-activity-labels';
+import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
 
 export const traceKey = (boundary: Message) =>
@@ -52,6 +53,25 @@ export const isImageViewTool = (message: Message) =>
 
 export const isImageGenerationTool = (message: Message) =>
   message.role === 'tool' && message.toolName === 'generate_image';
+
+// A known app identifies the trace, not the result renderer. Denied and
+// uncertain operations keep their original receipt UI inside the same trace.
+export function isComputerTraceStep(message: Message | undefined) {
+  return !!(message?.role === 'tool' && message.toolName === 'computer_execute' && message.target);
+}
+
+export function computerTraceIssue(steps: readonly Message[]) {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index]!;
+    if (!isComputerTraceStep(step) || !step.settled || !canDisplayToolOutcome(step)) continue;
+    if (step.approval?.state === 'rejected' || step.approval?.state === 'cancelled')
+      return approvalLabel(step);
+    if (step.status === 'completed') continue;
+    const outcome = executionResult(step, false);
+    if (outcome.kind !== 'hidden') return outcome.label;
+  }
+  return undefined;
+}
 
 export function isComputerStep(message: Message | undefined) {
   return (
@@ -225,7 +245,7 @@ export function ConversationTrace({
   // Late reads can temporarily hide a step. Once this segment has a group
   // disclosure it owns that disclosure until the segment itself is retired.
   const committedGroup = useRef(false);
-  const grouped = steps.length > 1 || committedGroup.current || isComputerStep(first);
+  const grouped = steps.length > 1 || committedGroup.current || isComputerTraceStep(first);
   useLayoutEffect(() => {
     if (steps.length > 1) committedGroup.current = true;
   }, [steps.length]);

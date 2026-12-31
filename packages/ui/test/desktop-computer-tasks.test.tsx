@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { Conversation } from '../src/desktop/Conversation';
-import { isComputerStep } from '../src/desktop/ConversationTrace';
+import { isComputerStep, isComputerTraceStep } from '../src/desktop/ConversationTrace';
 import type { Message } from '../src/desktop/types';
 import { terminal, user, withConversationRoot } from './desktop-reasoning-turns/fixture';
 
@@ -182,7 +182,16 @@ test('computer groups have their own disclosure and keep ordered titles across c
       status: 'completed',
     };
     await draw([first, other, second]);
-    expect(groups()).toEqual([button]);
+    // Independent tools retain their own chronological place instead of
+    // drawing a later computer action before the intervening read.
+    expect(groups()).toHaveLength(2);
+    expect(groups()[0]).toBe(button);
+    const traces = [...host.querySelectorAll('.conversation-trace')];
+    expect(traces).toHaveLength(3);
+    expect(traces[0]?.contains(groups()[0]!)).toBe(true);
+    expect(traces[2]?.contains(groups()[1]!)).toBe(true);
+    if (groups()[1]!.getAttribute('aria-expanded') !== 'true')
+      await act(async () => groups()[1]!.click());
     expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 点击「加」']);
     await draw([first, { ...other, status: 'failed' }, second]);
     expect(groups()).toHaveLength(2);
@@ -347,7 +356,12 @@ test('computer actions stay separate from skill loading across Auto review and r
         computerDescription: '检查登录提示',
       },
     );
-    expect(host.textContent).toContain('电脑操控 · 默认浏览器');
+    expect(host.textContent).toContain('电脑操控 · 默认浏览器 · 结果未知');
+    const unknownGroup = [
+      ...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger'),
+    ].find((button) => button.textContent?.includes('电脑操控 · 默认浏览器'))!;
+    if (unknownGroup.getAttribute('aria-expanded') !== 'true')
+      await act(async () => unknownGroup.click());
     expect(host.textContent).toContain('电脑操作 · 结果未知');
     expect(host.textContent).not.toContain('default-browser');
     expect(isComputerStep({ ...step, approval: { source: 'user', state: 'awaiting_user' } })).toBe(
@@ -356,5 +370,85 @@ test('computer actions stay separate from skill loading across Auto review and r
     expect(isComputerStep({ ...step, approval: { source: 'auto', state: 'rejected' } })).toBe(
       false,
     );
+  });
+});
+
+test('computer trace includes same-app thoughts and failure/approval receipts in order', async () => {
+  await withConversationRoot(async (host, root) => {
+    const thought: Message = {
+      role: 'thinking',
+      id: 'thought',
+      turnId: 'run',
+      text: '检查下一步',
+      settled: true,
+    };
+    const denied: Message = {
+      ...first,
+      id: 'denied',
+      status: 'rejected',
+      text: '用户拒绝操作',
+      computerDescription: '点击提交',
+      approval: { source: 'user', state: 'rejected' },
+      dispatchCommitted: false,
+    };
+    const failure: Message = {
+      ...first,
+      id: 'failure',
+      status: 'failed',
+      computerDescription: '检查结果',
+      failureTitle: '工具执行失败',
+      text: 'computer_execution_failed',
+      dispatchCommitted: true,
+    };
+    const unknown: Message = {
+      ...first,
+      id: 'unknown',
+      status: 'unknown',
+      computerDescription: '保存结果',
+      text: 'outcome_unknown',
+    };
+    const draw = (steps: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={[user('start'), ...steps]}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const groups = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger')].filter(
+        (button) => button.textContent?.includes('电脑操控'),
+      );
+    await draw([first, { ...thought, settled: false }]);
+    expect(groups()).toHaveLength(1);
+    const header = groups()[0]!;
+    await act(async () => header.click());
+    expect(header.parentElement?.textContent).toContain('思考中');
+    await draw([first, thought, failure]);
+    expect(groups()).toEqual([header]);
+    expect(header.textContent).toContain('失败');
+    let trace = header.parentElement!.textContent!;
+    expect(trace.indexOf('检查计算器')).toBeLessThan(trace.indexOf('已思考'));
+    expect(trace.indexOf('已思考')).toBeLessThan(trace.indexOf('电脑操作失败'));
+    expect(trace).toContain('检查结果');
+    expect(trace).not.toContain('工具执行失败');
+    await draw([first, thought, failure, denied, unknown, terminal('run', 'completed')]);
+    expect(groups()).toEqual([header]);
+    trace = header.parentElement!.textContent!;
+    expect(trace).toContain('结果未知');
+    expect(trace).toContain('点击提交');
+    expect(trace.indexOf('电脑操作失败')).toBeLessThan(trace.indexOf('点击提交'));
+    expect(trace.indexOf('点击提交')).toBeLessThan(trace.lastIndexOf('结果未知'));
+    expect(host.querySelectorAll('.computer-tool-step')).toHaveLength(1);
+    expect(host.querySelectorAll('.computer-tool-result')).toHaveLength(0);
+    expect(isComputerTraceStep(denied)).toBe(true);
+    expect(isComputerStep(denied)).toBe(false);
+    expect(isComputerTraceStep(unknown)).toBe(true);
+    expect(isComputerStep(unknown)).toBe(false);
   });
 });
