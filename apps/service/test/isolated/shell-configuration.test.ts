@@ -37,9 +37,11 @@ nativeTest(
       persistentPermissions: true,
       hostBoundary: true,
       review: 'reject',
+      runtimeAssets: 'bundled',
       office: { bin },
       fileReads: true,
       commands: [
+        'officecli help',
         `export OFFICECLI_NO_AUTO_RESIDENT=1
 FILE="年度报告.pptx"
 officecli create "$FILE" || exit $?
@@ -56,9 +58,10 @@ JSON`,
       ],
     });
     try {
+      f.a.workdir(f.workspace);
       f.a.reply('[ppt](年度报告.pptx) [again](./年度报告.pptx)');
       await f.submit();
-      // This one command runs two real Jobs, including cold OfficeCLI
+      // This one command runs three real Jobs, including cold OfficeCLI
       // startup. Leave cleanup time inside the 30s test deadline.
       await f.runtime.waitForCommand('work', { timeoutMs: 25000 });
       const jobs = (await f.store.listExecutions('s')).filter(
@@ -77,7 +80,7 @@ JSON`,
       expect(
         jobs.map((j) => j.status),
         JSON.stringify(output),
-      ).toEqual(['succeeded', 'succeeded']);
+      ).toEqual(['succeeded', 'succeeded', 'succeeded']);
       expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
         '年度报告.pptx',
       ]);
@@ -158,6 +161,20 @@ ${scenario === 'conflict' ? 'time.sleep(2)' : scenario === 'nonzero' ? 'raise Sy
         expect(job!.status, JSON.stringify(job!.result).slice(0, 450)).toBe(
           scenario === 'success' ? 'succeeded' : 'failed',
         );
+        if (scenario === 'conflict' || scenario === 'deletion' || scenario === 'link') {
+          expect(job?.result).toMatchObject({
+            details: {
+              exitCode: 0,
+              publicationFailure:
+                scenario === 'conflict'
+                  ? 'conflict'
+                  : scenario === 'deletion'
+                    ? 'structure'
+                    : 'unsupported',
+            },
+          });
+          expect(JSON.stringify(f.a.requests)).toContain('changes were not saved to the workspace');
+        }
         expect(readFileSync(text, 'utf8')).toBe(
           scenario === 'success'
             ? 'transformed'

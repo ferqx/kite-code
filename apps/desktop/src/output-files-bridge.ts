@@ -132,7 +132,11 @@ export type OfficePreviewInteraction = {
   slideEditor?: boolean;
   zoom?: number | 'fit';
 };
-export type LocalOfficePreviewInteraction = Omit<OfficePreviewInteraction, 'target'> & {
+export type LocalOfficePreviewInteraction = Omit<
+  OfficePreviewInteraction,
+  'target' | 'sourceHash'
+> & {
+  sourceHash?: string;
   handleId: string;
 };
 export type LocalOfficeRequest = { handleId: string; previewId: string; requestId: string };
@@ -189,6 +193,7 @@ export type NativeOutputRequest =
     } & LocalOfficeRequest)
   | {
       method: 'localPreview.interaction';
+      requireSourceHash?: boolean;
       generation: number;
       handleId: string;
       previewId: string;
@@ -457,7 +462,6 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
       q.pageBasis === 'pdf-rendered' &&
       Number.isSafeInteger(q.page) &&
       Number(q.page) >= 1 &&
-      Number(q.page) <= 500 &&
       ['page', 'region', 'text'].includes(String(q.scope)) &&
       Object.keys(q).sort().join(',') ===
         (q.scope === 'text'
@@ -489,7 +493,6 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
         q.pageBasis === 'html-preview' &&
         Number.isSafeInteger(q.page) &&
         Number(q.page) >= 1 &&
-        Number(q.page) <= 500 &&
         Number.isSafeInteger(q.layoutGeneration) &&
         Number(q.layoutGeneration) >= 1 &&
         Array.isArray(q.blocks) &&
@@ -580,7 +583,6 @@ export function isOfficeEditContext(value: unknown): value is OfficeEditContext 
       Object.keys(q).every((k) => ['kind', 'slide', 'objectPath', 'text'].includes(k)) &&
       Number.isSafeInteger(q.slide) &&
       Number(q.slide) >= 1 &&
-      Number(q.slide) <= 10000 &&
       (q.objectPath === undefined || path(q.objectPath)) &&
       (q.text === undefined || str(q.text))
     );

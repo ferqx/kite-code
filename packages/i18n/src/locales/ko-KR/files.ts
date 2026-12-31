@@ -218,7 +218,8 @@ export default {
   'binaryPreviewUnsupported': '바이너리 미리 보기 미지원',
   'unsupportedImageEncodingOrStructure': '지원하지 않는 이미지 인코딩 또는 구조',
   'unsupportedTextEncoding': '지원하지 않는 텍스트 인코딩',
-  'fileExceedsPreviewLimit': '미리 보기 크기 초과',
+  'openOriginalFile': '원본 파일 열기',
+  'imageDimensionsUnsupported': '이 이미지의 픽셀 크기는 미리 보기에서 지원되지 않습니다',
   'cannotReadFileStructure': '파일 구조를 읽을 수 없습니다',
   'unreadablePDFFontUseAVersionWith':
     'PDF 글꼴을 읽을 수 없습니다. 유효한 글꼴이 포함된 버전을 사용하세요.',

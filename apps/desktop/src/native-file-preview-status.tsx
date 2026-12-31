@@ -39,14 +39,8 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
       return { key: 'unsupportedImageEncodingOrStructure' };
     case 'preview_text_encoding_unavailable':
       return { key: 'unsupportedTextEncoding' };
-    case 'preview_image_budget':
     case 'native_image_display_dimensions_exceeded':
-    case 'native_image_display_source_too_large':
-    case 'preview_file_source_budget':
-    case 'preview_pdf_source_budget':
-    case 'preview_office_archive_budget':
-    case 'preview_office_source_budget':
-      return { key: 'fileExceedsPreviewLimit' };
+      return { key: 'imageDimensionsUnsupported' };
     case 'preview_office_archive_invalid':
       return { key: 'cannotReadFileStructure' };
     case 'pdf_font_invalid':
@@ -59,10 +53,12 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
 export function NativeFilePreviewStatus({
   state,
   onRetry,
+  originalAction,
   onEditWholeFile,
 }: {
   state: FilePreviewState;
   onRetry(): void;
+  originalAction?: React.ReactNode;
   onEditWholeFile?(): void;
 }) {
   const localize = useTranslation('content');
@@ -78,6 +74,10 @@ export function NativeFilePreviewStatus({
           <p role="status">
             {state.displayIssue ? activity(state.displayIssue) : localize(state.key)}
           </p>
+          {(state.key === 'imageDimensionsUnsupported' ||
+            state.key === 'binaryPreviewUnsupported') &&
+            !state.sourceUnavailable &&
+            originalAction}
           {state.retry && (
             <Button variant="secondary" size="sm" onClick={onRetry}>
               {localize('retry')}

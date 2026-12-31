@@ -3,7 +3,7 @@ import { imageDisplayDocument } from './image-display-document';
 import { nativeText } from './native-copy';
 import { previewDocument } from './static-file-preview';
 
-const route = /^tiff-([1-9]\d{0,2})\.(html|webp)$/;
+const route = /^tiff-([1-9]\d*)\.(html|webp)$/;
 
 /** TIFF navigation is confined to pages of one previously verified snapshot. */
 export function createTiffFilePreview(

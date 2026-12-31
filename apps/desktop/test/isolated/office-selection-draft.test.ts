@@ -183,7 +183,7 @@ test('initial PPT view accepts only bounded page and zoom data', () => {
   for (const patch of [
     { initialSlide: 0 },
     { initialSlide: 1.5 },
-    { initialSlide: 1001 },
+    { initialSlide: Number.MAX_SAFE_INTEGER + 1 },
     { initialZoom: 0 },
     { initialZoom: Infinity },
     { initialZoom: 'auto' },
@@ -272,6 +272,7 @@ test('Word preview page scope encodes bounded complete blocks and explicit HTML 
   const valid = (patch: object) =>
     isOfficeEditContext({ sourceHash: hash, selection: { ...selection, ...patch } });
   expect(valid({})).toBe(true);
+  expect(valid({ page: 501 })).toBe(true);
   expect(officeSelectionLabel(selection)).toBe('预览第 2 页正文');
   expect(
     composeBrowserDraft({
@@ -282,7 +283,7 @@ test('Word preview page scope encodes bounded complete blocks and explicit HTML 
   for (const patch of [
     { pageBasis: 'native-word' },
     { page: 0 },
-    { page: 501 },
+    { page: 1.5 },
     { layoutGeneration: 0 },
     { layoutGeneration: 1.5 },
     { blocks: [] },

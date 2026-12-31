@@ -44,8 +44,9 @@ test('failed render is retryable and does not consume successful page budget', a
   await expect(load(2)).rejects.toThrow('read_failed');
   expect(await load(2)).toEqual(bytes);
   expect(calls).toBe(2);
-  await expect(load(3)).rejects.toThrow('preview_pdf_budget');
+  expect(await load(3)).toEqual(bytes);
   expect(await load(2)).toEqual(bytes);
+  expect(calls).toBe(4);
   owner.abort();
 });
 test('closing during render cannot cache or return late page content', async () => {

@@ -1,5 +1,7 @@
+import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isReadablePreviewText } from '@kite-ai/trajectory';
+import { fileIdentity } from './file-preview-range';
 import { nativeText } from './native-copy';
 import { escapePreviewText, previewDocument } from './static-file-preview';
 
@@ -75,10 +77,23 @@ export function delimitedPreviewType(name: string, mediaType: string) {
 }
 
 /** Only generated navigation can access these bounded windows of the admitted snapshot. */
-export async function createPagedTextPreview(path: string, size: number, tableType?: string) {
+export async function createPagedTextPreview(
+  path: string,
+  size: number,
+  tableType?: string,
+  expectedIdentity?: string,
+) {
   async function read(position: number, length: number) {
-    const file = await open(path, 'r');
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
+      const verify = async () => {
+        if (
+          expectedIdentity &&
+          fileIdentity(await file.stat({ bigint: true })) !== expectedIdentity
+        )
+          throw Error('local_preview_changed');
+      };
+      await verify();
       const bytes = Buffer.alloc(length);
       let offset = 0;
       while (offset < length) {
@@ -86,6 +101,7 @@ export async function createPagedTextPreview(path: string, size: number, tableTy
         if (!bytesRead) throw Error('preview_integrity_failed');
         offset += bytesRead;
       }
+      await verify();
       return bytes;
     } finally {
       await file.close();
@@ -108,7 +124,7 @@ export async function createPagedTextPreview(path: string, size: number, tableTy
   const total = Math.max(1, Math.ceil((size - start) / pageBytes));
   const tableOffsets: number[] = [start];
   const initial = separator ? 'table-0.html' : 'text-0.html';
-  const entryPattern = /^(text|table)-(0|[1-9]\d{0,5})\.html$/;
+  const entryPattern = /^(text|table)-(0|[1-9]\d*)\.html$/;
   const allows = (entry: string) => {
     const match = entryPattern.exec(entry);
     return !!match && Number(match[2]) < (match[1] === 'text' ? total : tableOffsets.length);

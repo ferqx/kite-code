@@ -1009,6 +1009,7 @@ async function packagedShellAssets(
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
     env,
+    bundledToolDirectory: ripgrep.root,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',

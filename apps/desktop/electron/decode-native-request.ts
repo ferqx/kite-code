@@ -205,6 +205,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     typeof input.consumeRequest !== 'boolean'
   )
     throw Error('invalid_native_request');
+  if (
+    method === 'localPreview.interaction' &&
+    input.requireSourceHash !== undefined &&
+    typeof input.requireSourceHash !== 'boolean'
+  )
+    throw Error('invalid_native_request');
   if (method === 'outputs.preview.request.result' || method === 'localPreview.request.result') {
     if (typeof input.requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.requestId))
       throw Error('invalid_native_request');
@@ -244,7 +250,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   }
   if (
     method === 'outputs.pdf.page' &&
-    (!Number.isSafeInteger(input.page) || Number(input.page) < 1 || Number(input.page) > 100000)
+    (!Number.isSafeInteger(input.page) || Number(input.page) < 1)
   )
     throw Error('invalid_native_request');
   if (method === 'outputs.retry') {

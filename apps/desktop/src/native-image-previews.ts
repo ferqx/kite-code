@@ -1,4 +1,3 @@
-import { nativeImageDisplaySourceByteLimit } from './native-image-display-bridge';
 import { createNativeImagePreviewTask } from './native-image-preview-worker';
 
 export type ImagePreview = {
@@ -274,12 +273,7 @@ export class NativeImagePreviews {
 
   prepare(source: Blob, hash: string, signal: AbortSignal): Promise<ImagePreview> {
     signal.throwIfAborted();
-    if (
-      !/^[a-f0-9]{64}$/.test(hash) ||
-      source.size < 1 ||
-      source.size > nativeImageDisplaySourceByteLimit ||
-      !originalMediaTypes.has(source.type)
-    )
+    if (!/^[a-f0-9]{64}$/.test(hash) || source.size < 1 || !originalMediaTypes.has(source.type))
       return Promise.reject(Error('image_preview_source_invalid'));
     // Only full-content identities established by the original reader enter the cache.
     const key = JSON.stringify(['preview-512-webp-v1', hash, source.type, source.size]);

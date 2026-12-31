@@ -154,6 +154,43 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
     !isDeepStrictEqual(operation.result, observed.result)
   )
     return;
+  const original = object(object(observed.result)?.details);
+  if (original?.code === 'project_changes_not_published' && original.exitCode === 0) {
+    const prefix =
+      'The command exited successfully in a private copy. Its changes were not saved to the workspace. ';
+    switch (original.publicationFailure) {
+      case 'storage':
+        return (
+          prefix +
+          'The storage volume ran out of space or quota. Check available space before continuing.'
+        );
+      case 'limit':
+        return (
+          prefix +
+          'The file count or directory depth exceeded the copy or save budget. Check existing files and reduce the batch.'
+        );
+      case 'conflict':
+        return (
+          prefix +
+          'An input or destination changed. Recheck the current files before making further edits.'
+        );
+      case 'structure':
+        return (
+          prefix +
+          'The batch included a deletion or unsupported directory change. Check the destination layout.'
+        );
+      case 'unsupported':
+        return (
+          prefix +
+          'The batch included a file or change that cannot be published from this copy. Check the intended outputs.'
+        );
+      default:
+        return (
+          prefix +
+          'Check the destination before continuing. Do not report the private copy as a saved file.'
+        );
+    }
+  }
   const scope = object(object(operation.reference)?.confinement);
   if (
     !scope ||
@@ -166,7 +203,6 @@ function shellFailureGuidance(operation: ExecutionRecord, observed: Record<strin
     (scope.networkAccess === 'public' || scope.networkAccess === 'localhost')
       ? `The command ran with ${scope.networkAccess === 'public' ? 'public HTTPS proxy access' : 'loopback connections only, without listeners'}.`
       : `The command ran with filesystem:${JSON.stringify(scope.filesystem)} and network:${JSON.stringify(scope.network)}.`;
-  const original = object(object(observed.result)?.details);
   if (
     scope.backend === 'macos-gui-user-process' &&
     scope.gui === true &&

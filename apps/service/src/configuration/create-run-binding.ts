@@ -22,7 +22,7 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '@kite-ai/agent/files';
-import { ProjectChangeBudget } from '@kite-ai/agent/jobs/shell';
+import { ProjectPublicationScope } from '@kite-ai/agent/jobs/shell';
 import {
   createMcpResourceModelSource,
   mcpReadToolIds,
@@ -844,7 +844,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined;
       const previewId = crypto.randomUUID();
       const fileOwner = Symbol();
-      const projectBudget = new ProjectChangeBudget();
+      const projectPublication = new ProjectPublicationScope();
       const makeShell = async (workspaceRoot: string, selection: typeof rootSelection) => {
         if (workspaceRoots && selection && runShellOptions && processBindings.policyRuntime) {
           await rememberShellCheckout(
@@ -861,7 +861,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           reviewComputer: defaultAutoReview === 'dangerous_shell',
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
-          projectBudget,
+          projectPublication,
           ...shellInputs(() => processBindings.policyRuntime, command, options.profile.profilePath),
           computerExecutor: browser.computerExecutor,
           desktopVisual: publish
@@ -903,6 +903,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                           workspaceRoots,
                           workspaceContext?.projectRoot,
                           options.macosTools,
+                          runShellOptions.bundledToolDirectory,
                         )
                       : runShellOptions.env,
                   ),
@@ -1158,7 +1159,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const dispose = () =>
         (disposal ??= Promise.allSettled([
           Promise.resolve().then(async () => {
-            projectBudget.closeBudget();
+            projectPublication.closePublication();
             for (const runId of ownedRuns)
               if (runFileBindings.get(runId)?.owner === fileOwner) runFileBindings.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));

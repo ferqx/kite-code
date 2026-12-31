@@ -42,3 +42,23 @@ export function hasPdfHeader(bytes: Uint8Array): boolean {
 export function unsupportedFileRead(): AgentError {
   return new AgentError('unsupported_file_type', '不支持该文件格式读取');
 }
+
+export function checkTextSample(bytes: Uint8Array): void {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return;
+  const size = Math.min(bytes.byteLength, 8192);
+  let nonText = 0;
+  for (let index = 0; index < size; index++) {
+    const byte = bytes[index]!;
+    if (
+      !(
+        byte === 9 ||
+        byte === 10 ||
+        byte === 13 ||
+        (byte >= 32 && byte <= 126) ||
+        (byte >= 128 && byte <= 253)
+      )
+    )
+      nonText++;
+  }
+  if (nonText > size * 0.3) throw new AgentError('file_binary');
+}

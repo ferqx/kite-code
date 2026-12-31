@@ -138,7 +138,7 @@ export function previewZipDirectory(tail: Uint8Array, fileSize = tail.byteLength
   const offset = view.getUint32(end + 16, true);
   const size = view.getUint32(end + 12, true);
   if (
-    count > 20000 ||
+    count * 46 > size ||
     (!count && size !== 0) ||
     count !== view.getUint16(end + 8, true) ||
     offset + size !== fileSize - tail.byteLength + end
@@ -190,6 +190,45 @@ export function officeTypeFromZipDirectory(directory: Uint8Array, count: number)
   }
   if (offset !== directory.byteLength) return undefined;
   return officeTypeFromZipParts(members);
+}
+
+/** Read only the footer and a sliding window of the central directory. */
+export async function readOfficeParts(
+  read: (length: number, position: number) => Promise<Uint8Array>,
+  size: number,
+  signal: AbortSignal,
+) {
+  const tailOffset = Math.max(0, size - zipFooterBytes);
+  const tail = await read(size - tailOffset, tailOffset);
+  const directory = previewZipDirectory(tail, size);
+  if (!directory) throw Error('preview_office_archive_invalid');
+  const end = directory.offset + directory.size;
+  let window = tail;
+  let windowStart = tailOffset;
+  const directoryBytes = async (position: number, length: number) => {
+    if (position + length > end) throw Error('preview_office_archive_invalid');
+    if (position < windowStart || position + length > windowStart + window.length) {
+      window = await read(Math.min(64 * 1024, end - position), position);
+      windowStart = position;
+    }
+    return window.subarray(position - windowStart, position - windowStart + length);
+  };
+  const decoder = new TextDecoder();
+  const members = new Set<string>();
+  let cursor = directory.offset;
+  for (let i = 0; i < directory.count; i++) {
+    signal.throwIfAborted();
+    const header = await directoryBytes(cursor, zipDirectoryEntryBytes);
+    const entry = previewZipDirectoryEntry(header);
+    if (!entry || cursor + entry.length > end) throw Error('preview_office_archive_invalid');
+    if (entry.nameLength <= officePartNameLimit)
+      members.add(
+        decoder.decode(await directoryBytes(cursor + zipDirectoryEntryBytes, entry.nameLength)),
+      );
+    cursor += entry.length;
+  }
+  if (cursor !== end) throw Error('preview_office_archive_invalid');
+  return members;
 }
 
 export const textPreviewByteLimit = 2 * 1024 * 1024;

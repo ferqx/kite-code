@@ -29,7 +29,6 @@ import {
 } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { GeneratedImagePreviewSettled } from './native-generated-image';
-import { nativeImageDisplaySourceByteLimit } from './native-image-display-bridge';
 import {
   type NativeImageOriginalScope,
   type NativeImagePreviews,
@@ -150,8 +149,7 @@ async function readImage(
       opened.mediaType !== image.reference.mediaType ||
       opened.size !== Number(image.reference.size) ||
       !Number.isSafeInteger(opened.size) ||
-      opened.size < 1 ||
-      opened.size > nativeImageDisplaySourceByteLimit
+      opened.size < 1
     )
       throw Error('input_image_metadata_invalid');
     const identity = {

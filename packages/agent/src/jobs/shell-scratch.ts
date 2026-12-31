@@ -20,23 +20,21 @@ function contains(root: string, path: string) {
   return !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`);
 }
 
-export class ProjectChangeBudget {
+export class ProjectPublicationScope {
   protected closed = false;
-  closeBudget() {
+  // A private input is reusable only when this binding published its exact bytes.
+  readonly publishedDatabases = new Map<string, string>();
+  closePublication() {
+    this.publishedDatabases.clear();
     this.closed = true;
   }
-  private remainingFiles = 32;
-  private remainingBytes = 4 * 1024 * 1024;
-  consumeProjectChanges(files: number, bytes: number) {
-    if (this.closed || files > this.remainingFiles || bytes > this.remainingBytes)
-      throw Error('project_change_limit');
-    this.remainingFiles -= files;
-    this.remainingBytes -= bytes;
+  checkPublication() {
+    if (this.closed) throw Error('shell_scratch_closed');
   }
 }
 
 /** One instance per command binding. Never derive paths from session IDs or command text. */
-export class ShellScratch extends ProjectChangeBudget {
+export class ShellScratch extends ProjectPublicationScope {
   private entries = new Map<string, Entry>();
   private readonly owner?: ScratchOwner;
   constructor(owner?: ScratchOwner) {
@@ -104,7 +102,7 @@ export class ShellScratch extends ProjectChangeBudget {
   }
 
   async dispose() {
-    this.closed = true;
+    this.closePublication();
     const idle = [...this.entries.values()].filter((entry) => !entry.users);
     this.entries.clear();
     // An unconfirmed process tree keeps its directory until a late stop proof.

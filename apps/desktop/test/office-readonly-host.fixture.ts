@@ -1,4 +1,5 @@
 /** Isolated real Chromium; original workbook path, no Service, business sends or clipboard. */
+
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -18,6 +19,7 @@ import { readPreviewApplicationIcons } from '../electron/preview-application-ico
 import { NativeUploadedFilePreview } from '../electron/uploaded-file-preview';
 import { parseNativePreviewLayout } from '../src/native-preview-layout-bridge';
 import type { NativeOutputRequest } from '../src/output-files-bridge';
+import { writeLargePdf } from './large-pdf.fixture';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
 import { verifyWordPages } from './office-word-pages.fixture';
 
@@ -113,6 +115,7 @@ void app
     const associatedHandoffs: string[][] = [];
     const bytes = await readFile(join(root, 'fixture.xlsx'));
     const notes = await readFile(join(root, 'fixture.docx'));
+    let rangePdf = false;
     const pdfSource = Buffer.from('%PDF-1.4\n% view fixture');
     const pdfWidth = 384;
     const pdfHeight = 768;
@@ -246,6 +249,7 @@ void app
                 bounds: request.bounds,
                 check() {},
                 async renderPdfPage() {
+                  assert.equal(rangePdf, false);
                   return {
                     data: pdfPage,
                     totalPages: 12,
@@ -253,6 +257,7 @@ void app
                   };
                 },
                 async materialize(path) {
+                  if (rangePdf && request.target.fileId === 'pdf') return writeLargePdf(path);
                   await writeFile(path, original(request.target.fileId), { flag: 'wx' });
                   return info(request.target.fileId);
                 },
@@ -1914,6 +1919,7 @@ void app
         (status) => status === '预览已中断',
       );
       assert.equal(pdf.isDestroyed(), true);
+      rangePdf = true;
       assert.equal(window.contentView.children.length, 1);
       await click('.native-file-preview-error button');
       await until(
@@ -1925,6 +1931,17 @@ void app
       );
       assert.ok(doc());
       checks.push('interrupted-iframe-releases-input-and-retries');
+      const ranged = doc()!;
+      const width = () =>
+        ranged.executeJavaScript('document.querySelector("main img")?.naturalWidth');
+      await until(width, (n) => n === 450);
+      await until(
+        () => ranged.executeJavaScript('document.querySelector(".text").textContent'),
+        (text) => text === '你好',
+      );
+      await ranged.executeJavaScript('document.querySelector("nav button:nth-child(2)").click()');
+      await until(width, (n) => n === 600);
+      checks.push('range-pdf-second-page');
       passed = true;
     } catch (error) {
       failure = String(error);

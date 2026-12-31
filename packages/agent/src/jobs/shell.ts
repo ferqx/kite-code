@@ -38,6 +38,38 @@ import {
 } from './shell-process-evidence';
 import { spawnSupervisor, startCode, startPhase } from './shell-start';
 
+// Only host-known categories leave settlement. Never forward native errors,
+// paths or child output as an explanation for a failed publication.
+function publicationFailure(error: unknown) {
+  if (
+    error instanceof Error &&
+    'code' in error &&
+    (error.code === 'ENOSPC' || error.code === 'EDQUOT')
+  )
+    return 'storage';
+  const code =
+    error instanceof AgentError ? error.code : error instanceof Error ? error.message : '';
+  switch (code) {
+    case 'project_view_limit':
+    case 'project_change_limit':
+    case 'file_too_large':
+      return 'limit';
+    case 'operand_changed':
+    case 'file_baseline_conflict':
+    case 'project_conflict':
+      return 'conflict';
+    case 'project_removal_or_directory_change':
+      return 'structure';
+    case 'file_path_protected':
+    case 'project_change_unsupported':
+    case 'project_view_unsupported':
+    case 'unadmitted_result':
+      return 'unsupported';
+    default:
+      return 'unavailable';
+  }
+}
+
 export { windowsGuardStatus } from '../files-native-binding';
 export type { MacosHostPaths } from './host-preparation';
 export {
@@ -60,7 +92,7 @@ export {
   type ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
-export { ProjectChangeBudget, ShellScratch } from './shell-scratch';
+export { ProjectPublicationScope, ShellScratch } from './shell-scratch';
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export {
@@ -1015,7 +1047,13 @@ function shellJob(
                           ? 'cancelled'
                           : 'failed',
                       content: code,
-                      details: { ...details(), code },
+                      details: {
+                        ...details(),
+                        code,
+                        ...(code === 'project_changes_not_published'
+                          ? { publicationFailure: publicationFailure(error) }
+                          : {}),
+                      },
                     },
                     true,
                   );

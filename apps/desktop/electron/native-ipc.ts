@@ -782,9 +782,11 @@ export function registerNativeIpc(options: {
           request.generation,
           request.handleId,
           request.method === 'localPreview.interaction' && request.consumeRequest !== false,
+          request.method !== 'localPreview.interaction' || request.requireSourceHash === true,
         );
         if (request.method === 'localPreview.interaction') {
           if (interaction.inlineRequest?.draft) {
+            if (!interaction.sourceHash) throw Error('local_preview_request_replaced');
             const source = await file.reference(interaction.sourceHash);
             if ('path' in source) interaction.inlineRequest.path = source.path;
           }
@@ -803,6 +805,7 @@ export function registerNativeIpc(options: {
             !inline ||
             inline.draft ||
             inline.requestId !== request.requestId ||
+            !interaction.sourceHash ||
             inline.context.sourceHash !== interaction.sourceHash ||
             !inline.context.selection
           )

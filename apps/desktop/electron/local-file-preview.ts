@@ -5,17 +5,19 @@ import { basename, dirname, join, relative } from 'node:path';
 import {
   filePreviewHeaderBytes,
   filePreviewHeaderType,
+  hasSvgPreviewRoot,
+  mp4PreviewMediaType,
   officeKindFromMediaType,
   pdfPreviewMediaType,
+  svgPreviewMediaType,
+  textPreviewByteLimit,
 } from '@kite-ai/trajectory';
+import { fileIdentity as identity } from './file-preview-range';
 import { previewSnapshotType } from './file-preview-source';
 
-const localPreviewSourceLimit = 64 * 1024 * 1024;
-const localPreviewSnapshotLimit = 256 * 1024 * 1024;
+// Only the legacy in-memory reference transport uses this bound.
+export const pdfSnapshotTransportLimit = 64 * 1024 * 1024;
 
-type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
-const identity = (value: Identity) =>
-  [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':');
 type Authorize = (consume: (path: string) => Promise<void>) => Promise<void>;
 /** Only the current PPTX canvas may advance the admitted file's baseline. */
 export class LocalFilePreview {
@@ -25,6 +27,7 @@ export class LocalFilePreview {
   /** Stable location/inode identity; each new handle independently checks fresh full stat. */
   readonly sourceIdentity: string;
   private released = false;
+  private verifiedHash?: { baseline: string; digest: string };
   private readonly path: string;
   private baseline: string;
   private slideSession?: AbortSignal;
@@ -200,10 +203,13 @@ export class LocalFilePreview {
       try {
         const file = await handle.stat({ bigint: true });
         if (!file.isFile()) throw Error('local_preview_unavailable');
-        const header = Buffer.alloc(filePreviewHeaderBytes);
+        const header = Buffer.alloc(32 * 1024);
         const { bytesRead } = await handle.read(header, 0, header.length, 0);
         const mediaType =
-          filePreviewHeaderType(header.subarray(0, bytesRead)) ?? 'application/octet-stream';
+          filePreviewHeaderType(header.subarray(0, Math.min(filePreviewHeaderBytes, bytesRead))) ??
+          (hasSvgPreviewRoot(header.subarray(0, bytesRead))
+            ? svgPreviewMediaType
+            : 'application/octet-stream');
         result = new LocalFilePreview(path, identity(file), mediaType, authorize, scope);
       } finally {
         await handle.close();
@@ -231,14 +237,17 @@ export class LocalFilePreview {
     await this.authorize(async (path) => {
       this.check();
       if (path !== this.path) throw Error('local_preview_changed');
-      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const file = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       try {
         if (identity(await file.stat({ bigint: true })) !== this.baseline)
           throw Error('local_preview_changed');
         const size = Number((await file.stat({ bigint: true })).size);
         // Whole-buffer consumers (PDF/reference) keep their original budget. Images
         // use the streaming materialize path and do not allocate the source in Main.
-        if (size > localPreviewSourceLimit) throw Error('local_preview_unavailable');
+        if (size > pdfSnapshotTransportLimit) throw Error('local_preview_unavailable');
         const buffer = Buffer.alloc(size + 1);
         let offset = 0;
         while (offset < buffer.length) {
@@ -249,7 +258,7 @@ export class LocalFilePreview {
         if (offset !== size) throw Error('local_preview_changed');
         bytes = buffer.subarray(0, size);
         if (
-          bytes.length > localPreviewSourceLimit ||
+          bytes.length > pdfSnapshotTransportLimit ||
           identity(await file.stat({ bigint: true })) !== this.baseline
         )
           throw Error('local_preview_changed');
@@ -262,10 +271,77 @@ export class LocalFilePreview {
     if (!bytes) throw Error('local_preview_unavailable');
     return bytes;
   }
+  /** A local video or paged document can be read without a second full file.
+   * These values stay in Main. Every subsequent read rechecks the source. */
+  async rangeSource() {
+    return this.withOriginal(async (path) => {
+      const stat = statSync(path, { bigint: true });
+      const size = Number(stat.size);
+      if (identity(stat) !== this.baseline || !Number.isSafeInteger(size))
+        throw Error('local_preview_changed');
+      const unknown = this.mediaType === 'application/octet-stream';
+      const video =
+        this.mediaType === mp4PreviewMediaType || (unknown && /\.mp4$/iu.test(this.name));
+      const text = unknown && size > textPreviewByteLimit && !/\.(svg|zip)$/iu.test(this.name);
+      if (
+        !video &&
+        !text &&
+        !(this.mediaType === pdfPreviewMediaType && size > pdfSnapshotTransportLimit)
+      )
+        return;
+      return {
+        path,
+        identity: this.baseline,
+        name: this.name,
+        size: String(size),
+        mediaType: video ? mp4PreviewMediaType : this.mediaType,
+      };
+    });
+  }
+
   /** Main-only original reference: no upload, delivery identity, or write capability. */
+  async contentHash(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const baseline = this.baseline;
+    if (this.verifiedHash?.baseline === baseline) {
+      const { digest } = this.verifiedHash;
+      await this.verifyAccess();
+      signal?.throwIfAborted();
+      if (this.baseline !== baseline) throw Error('local_preview_changed');
+      return digest;
+    }
+    const sourceHash = await this.withOriginal(async (path) => {
+      const source = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        if (identity(await source.stat({ bigint: true })) !== this.baseline)
+          throw Error('local_preview_changed');
+        const hash = createHash('sha256');
+        const buffer = Buffer.allocUnsafe(65536);
+        for (;;) {
+          if (this.released) throw Error('local_preview_released');
+          signal?.throwIfAborted();
+          const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+          if (!bytesRead) break;
+          hash.update(buffer.subarray(0, bytesRead));
+        }
+        if (identity(await source.stat({ bigint: true })) !== this.baseline)
+          throw Error('local_preview_changed');
+        return hash.digest('hex');
+      } finally {
+        await source.close();
+      }
+    });
+    await this.verifyAccess();
+    signal?.throwIfAborted();
+    if (this.baseline !== baseline) throw Error('local_preview_changed');
+    this.verifiedHash = { baseline, digest: sourceHash };
+    return sourceHash;
+  }
   async reference(expectedHash: string) {
-    const bytes = await this.read();
-    const sourceHash = createHash('sha256').update(bytes).digest('hex');
+    const sourceHash = await this.contentHash();
     if (sourceHash !== expectedHash) throw Error('local_preview_changed');
     return { path: this.path, name: this.name, sourceHash };
   }
@@ -279,20 +355,13 @@ export class LocalFilePreview {
         this.check();
         signal?.throwIfAborted();
         if (path !== this.path) throw Error('local_preview_changed');
-        const source = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const source = await open(
+          path,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
         try {
           const stat = await source.stat({ bigint: true });
           if (identity(stat) !== this.baseline) throw Error('local_preview_changed');
-          const previewLimit =
-            this.mediaType === pdfPreviewMediaType
-              ? localPreviewSourceLimit
-              : localPreviewSnapshotLimit;
-          if (!exportOriginal && stat.size > BigInt(previewLimit))
-            throw Error(
-              this.mediaType === pdfPreviewMediaType
-                ? 'preview_pdf_source_budget'
-                : 'preview_file_source_budget',
-            );
           const destinationFile = await open(destination, 'wx', 0o600);
           created = true;
           try {
@@ -301,7 +370,7 @@ export class LocalFilePreview {
             let offset = 0;
             while (true) {
               signal?.throwIfAborted();
-              this.check();
+              if (this.released) throw Error('local_preview_released');
               const { bytesRead } = await source.read(buffer, 0, buffer.length, offset);
               if (!bytesRead) break;
               offset += bytesRead;

@@ -41,8 +41,22 @@ test('PDF navigation is isolated read-only chrome, lazy and counter-scaled', () 
   expect(w.eval('kiteOfficeInteraction.read().selection')).toBeNull();
   dom.window.close();
 });
+test('long PDFs navigate past 500 without constructing every thumbnail', () => {
+  const dom = new JSDOM(pdfPreviewHtml(5001), { runScripts: 'outside-only' });
+  const w = dom.window;
+  w.eval(pdfPreviewInstallScript());
+  expect(w.document.querySelectorAll('nav button').length).toBe(64);
+  const rail = w.document.querySelector('nav')!;
+  rail.scrollTop = 5000 * 144;
+  rail.dispatchEvent(new w.Event('scroll'));
+  expect(rail.lastElementChild?.getAttribute('data-page')).toBe('5001');
+  expect(rail.children.length).toBe(64);
+  w.eval('kitePdfPreview.control({kind:"reference-page",value:5001})');
+  expect(w.document.querySelector('main img')?.getAttribute('src')).toBe('page-5001.png');
+  dom.window.close();
+});
 test('PDF rejects unreasonable page counts before creating resources', () => {
-  for (const count of [0, -1, 1.5, 501, Infinity])
+  for (const count of [0, -1, 1.5, Infinity])
     expect(() => pdfPreviewHtml(count)).toThrow('preview_pdf_page_budget');
 });
 

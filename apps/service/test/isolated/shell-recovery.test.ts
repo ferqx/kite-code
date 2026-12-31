@@ -738,7 +738,7 @@ nativeTest(
 );
 
 nativeTest(
-  'a large project validation is reviewed before the only native launch',
+  'a deep project validation is reviewed before the only native launch',
   async () => {
     const f = await fixture({
       ...options,
@@ -754,7 +754,7 @@ nativeTest(
         }),
       );
       f.a.workdir(f.workspace);
-      for (let i = 0; i < 4100; i++) writeFileSync(join(f.workspace, 'file-' + i), '');
+      mkdirSync(join(f.workspace, 'nested/'.repeat(64)), { recursive: true });
       await f.submit();
       await confirmRecovery(f, 'native_start');
       await f.runtime.waitForCommand('work', { timeoutMs: 30000 });

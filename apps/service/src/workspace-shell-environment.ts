@@ -111,6 +111,7 @@ export function workspaceShellEnvironment(
   registered: ReadonlySet<string> = new Set(),
   projectRoot?: string,
   macosTools?: MacToolDiscovery,
+  bundledToolDirectory?: string,
 ) {
   const windows = platform === 'win32';
   const aliases = windows ? windowsToolAliases(env) : macosTools?.aliases;
@@ -197,7 +198,11 @@ export function workspaceShellEnvironment(
       // prefix and exec_prefix are positional. Never promote the second one.
       if (!value.split(paths.delimiter).some(foreign)) scoped[key] = value;
     } else if (/^(?:.*PATH|INCLUDE|LIB|KITE_SHELL_TOOL_DIRS)$/.test(name)) {
-      const entries = value.split(paths.delimiter).filter((dir) => !foreign(dir));
+      // Only the exact host-supplied PATH entry has package provenance. Its
+      // checkout, sibling tools and other search variables remain scoped.
+      const entries = value
+        .split(paths.delimiter)
+        .filter((dir) => (name === 'PATH' && dir === bundledToolDirectory) || !foreign(dir));
       if (entries.length || name === 'PATH') scoped[key] = entries.join(paths.delimiter);
     } else if (!toolLocation(key) || !foreign(value)) {
       scoped[key] = value;

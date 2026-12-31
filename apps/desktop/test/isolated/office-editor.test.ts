@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NativeOfficeEditor } from '../../electron/office-editor';
@@ -82,4 +93,35 @@ test.skipIf(process.platform !== 'win32')(
       await rm(root, { recursive: true, force: true });
     }
   },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'history verifies a large retained source without an arbitrary document or slide cutoff',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-large-history-')));
+    const history = join(root, 'history');
+    const reader = new NativeOfficeEditor({ root: history });
+    try {
+      const f = historyFixture(history);
+      const file = join(f.dir, '1.pptx');
+      await truncate(file, 256 * 1024 * 1024 + 1);
+      const hash = createHash('sha256');
+      for await (const bytes of createReadStream(file)) hash.update(bytes);
+      const snapshot = {
+        ...f.snapshots[1]!,
+        sourceHash: hash.digest('hex'),
+        slideCount: 501,
+        notes: Array(501).fill(''),
+      };
+      for (const name of ['1.json', 'current.json'])
+        await writeFile(join(f.dir, name), JSON.stringify(snapshot));
+      expect(await reader.open({ sourceKey: f.sourceKey, name: 'deck.pptx', check() {} })).toEqual(
+        snapshot,
+      );
+    } finally {
+      await reader.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
 );

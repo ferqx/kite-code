@@ -14,7 +14,6 @@ import {
   type NativeImageDisplayResult,
   nativeGifAnimationEdge,
   nativeImageDisplayOutputByteLimit,
-  nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
 import {
   type ImageDisplayCodecEdge,
@@ -66,7 +65,10 @@ const endInput = (stream: Writable) =>
   new Promise<void>((resolve, reject) =>
     stream.end((cause?: Error | null) => (cause ? reject(cause) : resolve())),
   );
-async function openSource(input: ImageDisplayInput): Promise<ImageDisplaySource> {
+async function openSource(
+  input: ImageDisplayInput,
+  progress: () => void,
+): Promise<ImageDisplaySource> {
   input.signal.throwIfAborted();
   if ('bytes' in input.source) {
     const bytes = input.source.bytes;
@@ -77,6 +79,7 @@ async function openSource(input: ImageDisplayInput): Promise<ImageDisplaySource>
         for (let offset = 0; offset < bytes.byteLength; offset += 65536) {
           signal.throwIfAborted();
           await writeChunk(stream, bytes.subarray(offset, offset + 65536));
+          progress();
         }
         signal.throwIfAborted();
         await endInput(stream);
@@ -89,7 +92,6 @@ async function openSource(input: ImageDisplayInput): Promise<ImageDisplaySource>
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size <= 0) throw error('invalid');
-    if (stat.size > nativeImageDisplaySourceByteLimit) throw error('source_too_large');
     return {
       size: stat.size,
       close: () => handle.close(),
@@ -106,6 +108,7 @@ async function openSource(input: ImageDisplayInput): Promise<ImageDisplaySource>
           );
           if (!result.bytesRead) throw error('invalid');
           await writeChunk(stream, bytes.subarray(0, result.bytesRead));
+          progress();
           offset += result.bytesRead;
         }
         const after = await handle.stat();
@@ -148,7 +151,7 @@ export function createImageDisplayService(
   if (
     !Number.isSafeInteger(timeoutMs) ||
     timeoutMs < 1 ||
-    timeoutMs > 30_000 ||
+    timeoutMs > 0x7fffffff ||
     !Number.isSafeInteger(closeTimeoutMs) ||
     closeTimeoutMs < 1 ||
     closeTimeoutMs > 5000
@@ -180,7 +183,7 @@ export function createImageDisplayService(
         )
           throw error('unavailable');
         signal.throwIfAborted();
-        const source = await openSource({ ...work.input, signal });
+        const source = await openSource({ ...work.input, signal }, () => timer.refresh());
         let result: NativeImageDisplayResult;
         try {
           signal.throwIfAborted();
@@ -235,10 +238,8 @@ export function createImageDisplayService(
       const bytes = 'bytes' in input.source ? input.source.bytes : undefined;
       if (bytes && (!(bytes instanceof Uint8Array) || bytes.byteLength < 1))
         return Promise.reject(error('invalid'));
-      if (bytes && bytes.byteLength > nativeImageDisplaySourceByteLimit)
-        return Promise.reject(error('source_too_large'));
       const weight = bytes?.byteLength ?? 0;
-      if (queue.length >= 8 || retainedBytes + weight > nativeImageDisplaySourceByteLimit)
+      if (queue.length >= 8 || (active && retainedBytes + weight > 256 * 1024 * 1024))
         return Promise.reject(error('queue_full'));
       return new Promise((resolve, reject) => {
         const controller = new AbortController();

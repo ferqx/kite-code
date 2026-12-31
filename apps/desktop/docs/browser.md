@@ -28,6 +28,8 @@ macOS arm64 可用 `KITE_RUN_LIVE_ACCESS=1 bun apps/desktop/test/native-access-l
 
 [页面媒体](../electron/browser/page-media.ts)在网页隔离环境中按浏览器图像策略解码网站图标，未声明图标时尝试同源 `/favicon.ico`。Root 只接收固定 16×16 RGBA。[展示投影](../electron/browser/create-page-context.ts)在会话不匹配时去掉任务和图标。浏览器状态广播不携带预览像素。
 
+[原页指针](../electron/browser-decoration.ts)在隔离环境中复用同一 SVG 箭头，位置过渡与绕尖端摆动分开处理，连续释放事件保留按下动画。文字光标直接定位。[标签页](../electron/browser/create-tab-factory.ts)仅在可见且由 Agent 控制时为新坐标保留 1450 ms 展示时间，隐藏再打开不重放。[装饰回归](../test/isolated/native-browser-control.test.ts)检查节点复用、焦点、减少动态效果和清除。
+
 [预览](../electron/browser/task-preview.ts)在受控网页当前主文档提交且 DOM 就绪时尝试取首帧，不等待图片等资源加载结束。加载完成时仍可补取缺失的首帧，实际输入后继续取样。连续刷新仅由当前会话中可见的[网页卡片](../../../packages/ui/src/desktop/BrowserTaskPreview.tsx)触发。[私有读取](../electron/browser/register-pages.ts)在异步返回前后都核对窗口、Root 主帧、Store／Session 和选择代次、标签、页面令牌与任务序号。同一标签只同时取一帧，同一文档和任务内的两次取样至少相隔 220 毫秒。取样使用原生网页的 `capturePage` 并保持原有可见性、视口和滚动位置。完整视口按原比例缩放至 768×432 以内，必要时降至 512×288 以内，JPEG 的 Base64 不超过 96 KiB。指针按原视口和缩放计算相对位置，界面以等比缩放后的图像为参照，排除预览区的留白。缺少坐标时不生成指针，页面尺寸已改变时丢弃不适用的坐标。实际网页只短暂绘制发生在可见期间的手势，卡片单独绘制指针，保留帧避开网页手势绘制期间。
 
 [取帧回归](../test/isolated/native-browser-capture.test.ts)覆盖被替换的任务和文档、尺寸与缩放、隐藏页面、输入合并以及交还后的只读行为。交还后只返回原任务和文档最后成功取得的本机画面，不再取样。预览不写会话或链接来源缓存，不传给模型，不提供正式截图证明、坐标引用或重放资格。暂时取不到画面时保留同一来源的上次画面。等待实时首帧时，[预览区](../../../packages/ui/src/desktop/BrowserTaskPreview.tsx)中央只显示AI 浏览器图标。已有操作说明和任务结果显示在预览上方。

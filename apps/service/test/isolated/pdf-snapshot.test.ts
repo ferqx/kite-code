@@ -19,10 +19,11 @@ const runtime = {
 } as unknown as AgentRuntime;
 test('PDF snapshot strict schema rejects paths, invalid bounds and malformed base64', () => {
   expect(PdfSnapshotRequest.safeParse(input).success).toBe(true);
+  expect(PdfSnapshotRequest.safeParse({ ...input, page: 501 }).success).toBe(true);
   for (const invalid of [
     { ...input, path: '/etc/passwd' },
     { ...input, page: 0 },
-    { ...input, page: 501 },
+    { ...input, page: 1.5 },
     { ...input, sourceHash: 'bad' },
     { ...input, data: '!!!!' },
   ])

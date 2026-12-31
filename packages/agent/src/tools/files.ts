@@ -6,8 +6,9 @@ import ignore, { type Ignore } from 'ignore';
 import { Minimatch } from 'minimatch';
 import type { FileChangeWindow } from '../output-files';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
+import { createProjectDirectory, projectStamp } from './files/project-io';
 import type { ProjectSnapshot } from './files/project-snapshot';
-import { hasPdfHeader, unsupportedFileRead } from './files/read-scope';
+import { checkTextSample, hasPdfHeader, unsupportedFileRead } from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
 import { changedInWindow, createWorkspaceFileIo } from './files-io';
 
@@ -213,25 +214,6 @@ function compileFileGlob(pattern: unknown): { match(path: string): boolean } {
     return fail('file_glob_invalid');
   }
 }
-function checkTextSample(bytes: Uint8Array): void {
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return;
-  const size = Math.min(bytes.byteLength, 8192);
-  let nonText = 0;
-  for (let index = 0; index < size; index++) {
-    const byte = bytes[index]!;
-    if (
-      !(
-        byte === 9 ||
-        byte === 10 ||
-        byte === 13 ||
-        (byte >= 32 && byte <= 126) ||
-        (byte >= 128 && byte <= 253)
-      )
-    )
-      nonText++;
-  }
-  if (nonText > size * 0.3) fail('file_binary');
-}
 function segments(path: string): string[] {
   if (
     typeof path !== 'string' ||
@@ -269,6 +251,9 @@ export function createWorkspaceFiles(options: {
   const {
     readSiblings: _internal,
     projectEntries: _entries,
+    createProjectDirectory: _mkdir,
+    streamProjectFile: _stream,
+    publishProjectFile: _publish,
     ...files
   } = createProjectFiles(options);
   return files;
@@ -282,6 +267,20 @@ export function createProjectFiles(
 ): WorkspaceFiles &
   NativeFileEditBatch & {
     projectEntries(path: string): FileEntry[];
+    createProjectDirectory(path: string, parent: FileIdentity): FileIdentity;
+    streamProjectFile(
+      path: string,
+      signal: AbortSignal,
+      consume?: (block: Uint8Array) => void,
+    ): Promise<FileBaseline>;
+    publishProjectFile(input: {
+      path: string;
+      parent: FileIdentity;
+      base: FileBaseline | null;
+      expected: FileBaseline;
+      signal: AbortSignal;
+      produce: (write: (block: Uint8Array) => void) => Promise<FileBaseline>;
+    }): Promise<FileBaseline>;
     readSiblings(
       directory: string,
       names: readonly string[],
@@ -776,8 +775,9 @@ export function createProjectFiles(
     path: string,
     limit: number,
     strict = true,
+    consume?: (block: Uint8Array) => void,
   ): FileByteSnapshot {
-    const steps = readByteSteps(parent, name, path, limit, strict);
+    const steps = readByteSteps(parent, name, path, limit, strict, consume);
     for (;;) {
       const step = steps.next();
       if (step.done) return step.value;
@@ -789,6 +789,7 @@ export function createProjectFiles(
     path: string,
     limit: number,
     strict: boolean,
+    consume?: (block: Uint8Array) => void,
   ): Generator<void, FileByteSnapshot, void> {
     const fd = io.openAt(parent, name, 'read', strict);
     try {
@@ -804,12 +805,14 @@ export function createProjectFiles(
         fail('file_changed');
       // A project file is already bounded by its strict pre-read stat.
       // Read directly into its final storage, including large SWC images.
-      const dependency = strict && path.startsWith('node_modules/') ? snapshot : undefined;
+      const dependency =
+        !consume && strict && path.startsWith('node_modules/') ? snapshot : undefined;
       const image = path.endsWith('.node') ? undefined : dependency;
       const stamp = [before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs].join(':');
       const cached = image?.reuse(path, stamp, Number(before.size));
       const target =
-        cached?.bytes ?? (projectCapture ? Buffer.alloc(Number(before.size)) : undefined);
+        cached?.bytes ??
+        (projectCapture && !consume ? Buffer.alloc(Number(before.size)) : undefined);
       const chunks: Buffer[] = [];
       const digest = createHash('sha256');
       let count = cached?.bytes.length ?? 0;
@@ -824,7 +827,8 @@ export function createProjectFiles(
         if (target && count > target.length) fail('file_changed');
         const chunk = output.subarray(0, size);
         digest.update(chunk);
-        if (!target) chunks.push(Buffer.from(chunk));
+        if (consume) consume(chunk);
+        else if (!target) chunks.push(Buffer.from(chunk));
         yield;
       }
       const after = io.stat(fd);
@@ -840,7 +844,7 @@ export function createProjectFiles(
         BigInt(count) !== after.size
       )
         fail('file_changed');
-      const bytes = target ?? Buffer.concat(chunks, count);
+      const bytes = consume ? Buffer.alloc(0) : (target ?? Buffer.concat(chunks, count));
       const hash = cached?.hash ?? digest.digest('hex');
       if (!cached) dependency?.record(path, image ? stamp : '', hash, bytes);
       return {
@@ -857,6 +861,8 @@ export function createProjectFiles(
       io.closeHandle(fd);
     }
   }
+  // Streaming callers hash the same pinned bytes without retaining a second image.
+  const discard = () => {};
   function verifyBytes(
     parent: number,
     name: string,
@@ -865,7 +871,7 @@ export function createProjectFiles(
     limit: number,
   ): void {
     try {
-      const current = readBytesAt(parent, name, path, limit);
+      const current = readBytesAt(parent, name, path, limit, true, discard);
       if (base === null || !baselineEqual(current.baseline, base)) fail('file_baseline_conflict');
     } catch (error) {
       if (!(missing(error) && base === null)) throw error;
@@ -947,13 +953,50 @@ export function createProjectFiles(
       true,
     );
   }
-  function remove(input: { path: string; base: FileBaseline; maxBytes: number }): FileRemoval {
+  async function projectVersion(
+    path: string,
+    base: FileBaseline,
+    limit: number,
+    signal: AbortSignal,
+  ) {
+    return withReadParent(
+      path,
+      async (parent, name, verify) => {
+        const stamp = projectStamp(io, parent, name);
+        const actual = await readPinnedBytes(
+          parent,
+          name,
+          path,
+          limit,
+          true,
+          signal,
+          queryCheckpoint(signal),
+          discard,
+        );
+        verify();
+        if (!baselineEqual(actual.baseline, base)) fail('file_baseline_conflict');
+        return (current: number) => {
+          if (projectStamp(io, current, name) !== stamp) fail('file_baseline_conflict');
+        };
+      },
+      true,
+    );
+  }
+  async function remove(input: {
+    path: string;
+    base: FileBaseline;
+    maxBytes: number;
+  }): Promise<FileRemoval> {
     const limit = byteLimit(input.maxBytes);
     assertBaseline(input.base);
+    const confirm = projectCapture
+      ? await projectVersion(input.path, input.base, limit, new AbortController().signal)
+      : undefined;
     return withParent(
       input.path,
       (parent, name) => {
-        verifyBytes(parent, name, input.path, input.base, limit);
+        if (confirm) confirm(parent);
+        else verifyBytes(parent, name, input.path, input.base, limit);
         check();
         io.unlinkAt(parent, name, true);
         try {
@@ -1152,8 +1195,9 @@ export function createProjectFiles(
     strict: boolean,
     signal: AbortSignal,
     checkpoint: ReturnType<typeof queryCheckpoint>,
+    consume?: (block: Uint8Array) => void,
   ) {
-    const steps = readByteSteps(parent, name, path, limit, strict);
+    const steps = readByteSteps(parent, name, path, limit, strict, consume);
     try {
       for (;;) {
         signal.throwIfAborted();
@@ -1172,6 +1216,135 @@ export function createProjectFiles(
   }
   return {
     projectEntries: entries,
+    createProjectDirectory(path, expected) {
+      return withParent(
+        path,
+        (parent, name) => createProjectDirectory(io, parent, name, expected),
+        true,
+        true,
+      );
+    },
+    async streamProjectFile(path, signal, consume = discard) {
+      const limit = byteLimit(Number.MAX_SAFE_INTEGER);
+      return trackRead(() =>
+        withReadParent(
+          path,
+          async (parent, name, verify) => {
+            const { baseline } = await readPinnedBytes(
+              parent,
+              name,
+              path,
+              limit,
+              true,
+              signal,
+              queryCheckpoint(signal),
+              consume,
+            );
+            verify();
+            return baseline;
+          },
+          true,
+        ),
+      );
+    },
+    async publishProjectFile({ path, parent: expectedParent, base, expected, signal, produce }) {
+      // The producer streams from a verified host file. Never publish a child-owned inode.
+      const limit = byteLimit(Number.MAX_SAFE_INTEGER);
+      assertBaseline(expected);
+      if (base) assertBaseline(base);
+      let published = false;
+      try {
+        return await trackRead(() =>
+          withReadParent(
+            path,
+            async (parent, name, verify) => {
+              const checkParent = (id: number) => {
+                const stat = io.stat(id);
+                if (
+                  String(stat.dev) !== expectedParent.device ||
+                  String(stat.ino) !== expectedParent.inode
+                )
+                  fail('file_baseline_conflict');
+              };
+              checkParent(parent);
+              signal.throwIfAborted();
+              const temp = '.kite-write-' + randomUUID();
+              const fd = io.openAt(parent, temp, 'temporary');
+              let linked = true;
+              try {
+                const source = await produce((block) => {
+                  signal.throwIfAborted();
+                  io.write(fd, block);
+                });
+                if (
+                  source.hash !== expected.hash ||
+                  source.size !== expected.size ||
+                  source.size > limit
+                )
+                  fail('file_changed');
+                io.sync(fd);
+                verify();
+                const confirm = base ? await projectVersion(path, base, limit, signal) : undefined;
+                // Reopen the path after yielding to the producer. Pin the directory
+                // and recheck the original immediately before conditional publication.
+                withParent(
+                  path,
+                  (current) => {
+                    checkParent(current);
+                    if (confirm) confirm(current);
+                    signal.throwIfAborted();
+                    check();
+                    io.publishAt(current, temp, name, base === null);
+                    published = true;
+                    linked = base === null && io.createOnlyLeavesTemporary;
+                    if (linked) {
+                      io.unlinkAt(current, temp);
+                      linked = false;
+                    }
+                    io.sync(current);
+                  },
+                  true,
+                  true,
+                );
+                // Once visible, finish verification even on cancellation. The
+                // transaction owner can then compensate only the confirmed version.
+                const file = io.stat(fd);
+                const verifySignal = new AbortController().signal;
+                const { baseline: confirmed } = await readPinnedBytes(
+                  parent,
+                  name,
+                  path,
+                  limit,
+                  true,
+                  verifySignal,
+                  queryCheckpoint(verifySignal),
+                  discard,
+                );
+                if (
+                  confirmed.device !== String(file.dev) ||
+                  confirmed.inode !== String(file.ino) ||
+                  confirmed.hash !== expected.hash ||
+                  confirmed.size !== expected.size
+                )
+                  fail('file_changed');
+                check();
+                return confirmed;
+              } finally {
+                try {
+                  io.closeHandle(fd);
+                } finally {
+                  if (linked) io.unlinkAt(parent, temp);
+                }
+              }
+            },
+            true,
+          ),
+        );
+      } catch (error) {
+        if (published) throw new AgentError('file_publish_outcome_unknown');
+        throw error;
+      }
+    },
     async readSiblings(directory, names, signal, remaining) {
       signal.throwIfAborted();
       if (!Number.isSafeInteger(remaining) || remaining < 0 || names.length > 200)
@@ -1363,7 +1536,7 @@ export function createProjectFiles(
       return restore(input);
     },
     async remove(input) {
-      return remove(input);
+      return projectCapture ? trackRead(() => remove(input)) : remove(input);
     },
     async read(path, options = {}) {
       options.signal?.throwIfAborted();

@@ -179,13 +179,45 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
     expect(document.body.textContent).not.toContain('二进制');
     expect(document.querySelector('.native-file-preview-error button')).toBeNull();
     await act(async () => root.render(null));
-    failure = 'preview_office_source_budget';
+    failure = 'native_image_display_dimensions_exceeded';
     await show();
     expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(
-      '文件超出预览大小限制',
+      '暂不支持预览该图片的像素尺寸',
     );
-    expect(document.querySelector('.native-file-preview-error button')).toBeNull();
+    const openOriginal = document.querySelector<HTMLButtonElement>(
+      '.native-file-preview-error button',
+    )!;
+    expect(openOriginal.textContent).toBe('打开原文件');
+    const actionRequests = () => requests.filter((r) => r.method === 'localPreview.action');
+    expect(actionRequests()).toHaveLength(1);
+    await act(async () => openOriginal.click());
+    expect(actionRequests().at(-1)).toMatchObject({ action: 'default', handleId: 'handle' });
     await act(async () => root.render(null));
+    failure = 'preview_format_unavailable';
+    for (const uploaded of [false, true]) {
+      await act(async () =>
+        root.render(
+          <NativeLocalFilePreview
+            bridge={bridge}
+            generation={1}
+            target={{
+              ...target,
+              name: 'sample.raw',
+              mediaType: 'application/octet-stream',
+              ...(uploaded ? { uploaded: true as const } : {}),
+            }}
+          />,
+        ),
+      );
+      const reveal = document.querySelector<HTMLButtonElement>('.native-file-preview-error button');
+      if (uploaded) expect(reveal).toBeNull();
+      else {
+        expect(reveal?.textContent).toBe('打开所在文件夹');
+        await act(async () => reveal!.click());
+        expect(actionRequests().at(-1)).toMatchObject({ action: 'reveal', handleId: 'handle' });
+      }
+      await act(async () => root.render(null));
+    }
     failure = 'pdf_font_invalid';
     await show();
     expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(

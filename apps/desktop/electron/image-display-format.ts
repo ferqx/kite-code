@@ -2,7 +2,6 @@ import { filePreviewHeaderType, hasSvgPreviewRoot } from '@kite-ai/trajectory';
 import {
   isNativeImageDisplayEdge,
   type NativeImageDisplayEdge,
-  nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
 import { outputLibraryThumbnailEdge } from '../src/output-library-thumbnail-cache';
 
@@ -38,8 +37,6 @@ export function imageDisplaySignature(data: Buffer): DisplayFormat | undefined {
 /** Container validation runs in the codec process, before native pixel decoding. */
 export function imageDisplayContainer(bytes: Uint8Array): DisplayFormat {
   if (!bytes.length) invalid();
-  if (bytes.length > nativeImageDisplaySourceByteLimit)
-    throw Error('native_image_display_source_too_large');
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const format = imageDisplaySignature(data);
   if (format === 'png') {

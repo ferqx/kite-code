@@ -1282,7 +1282,9 @@ test('visible pointer feedback never burns into the saved image or replays on ta
     expect(paints.at(-1)).toBe(true);
     await Bun.sleep(240);
     expect(await f.preview(request)).toEqual(initial);
-    await Bun.sleep(230);
+    await Bun.sleep(600);
+    expect(paints.at(-1)).toBe(true);
+    await Bun.sleep(760);
     expect(paints.at(-1)).toBe(false);
     expect((await f.preview(request))?.cursor?.y).toBe(0.25);
     f.state.phase = 'human';

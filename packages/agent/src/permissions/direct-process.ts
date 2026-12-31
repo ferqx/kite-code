@@ -10,7 +10,7 @@ import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
 import type { LiteralRead } from './shell-command-policy';
-import { type commandRequest, isolatedProject } from './shell-invocation';
+import type { commandRequest } from './shell-invocation';
 import { textPlanner } from './text-sandbox';
 import { defaultShellScope, sensitive } from './workspace-shell-read';
 
@@ -61,7 +61,7 @@ export function planOperands(cwd: string, commands: Commands, protectedRoots: re
       if (
         !stat.isFile() ||
         stat.nlink !== 1n ||
-        bytes > limit ||
+        (process.platform === 'win32' && bytes > limit) ||
         realpathSync.native(path) !== path
       )
         return;
@@ -391,7 +391,7 @@ export function directPlanner(
         }
       } else if (
         process.platform === 'darwin' &&
-        !isolatedProject(value, dir.path === options[0]) &&
+        commands?.length &&
         dir.path === options[0] &&
         value.cancellation === null &&
         !value.gui &&
@@ -409,6 +409,15 @@ export function directPlanner(
 }
 export function publicConsole(plan: ReturnType<ReturnType<typeof directPlanner>>) {
   return !!plan && 'original' in plan && !!plan.original?.runner;
+}
+// Called both before consent and with the final Store-bound scope.
+export function confinedConsole(
+  mode: string | undefined,
+  scope: unknown,
+  proxy: boolean,
+  query: boolean,
+) {
+  return (mode === 'auto' || (mode === 'accept_edits' && query)) && consoleScope(scope, proxy);
 }
 export function consoleScope(scope: unknown, proxy: boolean) {
   return proxy

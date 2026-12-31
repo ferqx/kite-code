@@ -17,7 +17,7 @@ import { installationFile, toolchainRoots } from '../execution-runtime/toolchain
 import { type JobContext, JobStartError } from '../extensions';
 import { isWorkingInputRecord } from '../input-working-files';
 import type { FileSelection } from '../permissions/direct-process';
-import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
+import { projectOperation } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
 import { createWorkspaceFiles } from '../tools/files';
 import { inspectWorktreeExecutionRoot } from '../tools/git-worktree/execution-root';
@@ -43,7 +43,7 @@ import { creationParents } from './shell-access';
 
 export interface MacosHostPaths {
   /** Trusted host plan. Never inferred from shell command text. */
-  readonly projectBudget?: import('./shell-scratch').ProjectChangeBudget;
+  readonly projectPublication?: import('./shell-scratch').ProjectPublicationScope;
   readonly resourceRoot?: string;
   readonly selectedInputs?: (
     context: Pick<JobContext, 'executionId' | 'sessionId' | 'rootWorkCommandId' | 'signal'>,
@@ -389,24 +389,24 @@ export function captureMacosHostLaunch(
         !within(workspace.canonical, cwd.canonical))
     )
       throw Error('readonly_scope_unavailable');
-    const budget = options.projectBudget ?? options.scratch;
+    const publicationScope = options.projectPublication ?? options.scratch;
     const operands = options.operands;
     if (
       operands &&
       (!acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') ||
-        !budget ||
+        !publicationScope ||
         options.isolatedTest)
     )
       throw Error('invalid_operand_scope');
     const testView = options.isolatedTest || !!operands;
+    const operation = options.isolatedTest ? projectOperation(command) : undefined;
     const writing =
-      !!testView &&
-      projectScript(command) &&
-      !!budget &&
+      operation?.kind === 'write' &&
+      !!publicationScope &&
       acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto');
     if (
       testView &&
-      ((!operands && !projectTest(command) && !writing) ||
+      ((!operands && operation?.kind !== 'check' && !writing) ||
         readOnly ||
         publication !== undefined ||
         options.scratchOnly ||
@@ -812,8 +812,15 @@ export function captureMacosHostLaunch(
             tempBase.canonical,
             ...readonly.map((root) => root.canonical),
           ];
-          const before = await projectTree(workspace, launch.cwd, excluded, signal, operands);
-          const task = packageTask(command);
+          const before = await projectTree(
+            workspace,
+            launch.cwd,
+            excluded,
+            signal,
+            operands,
+            publicationScope?.publishedDatabases,
+          );
+          const task = operation?.task;
           // An adjacent private node_modules is visible through ordinary module
           // resolution and never enters the set eligible for publication.
           if (
@@ -847,7 +854,8 @@ export function captureMacosHostLaunch(
                 signal,
                 protectedPaths,
                 executionId: context.executionId,
-                consume: (count, size) => budget!.consumeProjectChanges(count, size),
+                checkPublication: () => publicationScope!.checkPublication(),
+                publishedDatabases: publicationScope!.publishedDatabases,
               });
           }
         };

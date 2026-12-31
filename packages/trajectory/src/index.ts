@@ -11,6 +11,7 @@ export * from './identity';
 export * from './inline-ai';
 export * from './input-budget';
 export * from './integrity';
+export * from './pdf-text-layer';
 export * from './presentation';
 export * from './projection';
 export * from './reader';

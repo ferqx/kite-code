@@ -25,9 +25,8 @@ export type PdfTextLayer = {
     hasEOL: boolean;
   }[];
 };
-export function pdfPreviewHtml(pages: number) {
-  if (!Number.isSafeInteger(pages) || pages < 1 || pages > 500)
-    throw Error('preview_pdf_page_budget');
+export function pdfPreviewHtml(pages: number, deferred = false) {
+  if (!Number.isSafeInteger(pages) || pages < 1) throw Error('preview_pdf_page_budget');
   const loader = `<style>
     ${spinnerCss}
     .pdf-preview-loading{position:fixed;top:calc(50% - 10px);left:calc(50% + 46px);--loading-ring-size:20px;--loading-ring-track:var(--office-border);--loading-ring-highlight:var(--office-muted)}
@@ -37,17 +36,18 @@ export function pdfPreviewHtml(pages: number) {
     ${isolatedOfficeDocumentCss}
     body{margin:0;background:var(--office-background);color:var(--office-foreground);font:13px var(--office-font)}
     nav{overflow-x:hidden;overflow-y:auto;box-sizing:border-box;padding:8px 4px;background:var(--office-background)}
-    nav button{font:13px var(--office-font);cursor:pointer;position:relative;display:block;box-sizing:border-box;width:100%;max-width:96px;padding:4px;margin:0 0 8px;border:1px solid transparent;border-radius:6px;background:var(--office-card);color:inherit}
+    nav button{font:13px var(--office-font);cursor:pointer;position:relative;display:block;box-sizing:border-box;width:100%;max-width:96px;padding:4px;height:136px;margin:0 0 8px;border:1px solid transparent;border-radius:6px;background:var(--office-card);color:inherit}
     nav button:hover{background:var(--office-hover)}
     nav button[aria-current=true]{border-color:var(--office-muted);background:var(--office-selected)}
     nav img{display:block;width:100%;height:110px;object-fit:contain}
     main{padding:16px;overflow:auto}.page{position:relative;width:fit-content;margin:auto}main img{display:block;max-width:none;background:white}.text{position:absolute;inset:0;overflow:hidden;line-height:1}.text span{position:absolute;white-space:pre;transform-origin:0 0;color:transparent;cursor:text}.text ::selection{background:#4094ff66}.region{position:absolute;pointer-events:none;border:1px solid #4285f4;background:#4285f422;box-sizing:border-box}
     .request{position:fixed;z-index:5}
     p{padding:12px}
-    </style><nav aria-label="${nativeText('pdfPreviewPages')}">${Array.from({ length: pages }, (_, i) => renderToStaticMarkup(createElement(OfficePdfPage, { page: i + 1, label: nativeText('previewPage', { n: i + 1 }) }))).join('')}</nav><main><p role="status"></p>${loader}<div class="page"><img alt="${nativeText('page', { n: 1 })}"><div class="text" title="${nativeText('selectTextOrArea')}" aria-label="${nativeText('pdfTextAndAreaSelection')}"></div><div class="region" hidden></div></div></main>${renderToStaticMarkup(createElement(OfficeButton, { className: 'request kite-office-request-trigger', variant: 'ghost', size: 'xs', hidden: true }, nativeText('requestChanges')))}`;
+    </style><nav data-count="${pages}" aria-label="${nativeText('pdfPreviewPages')}">${Array.from({ length: deferred ? 0 : Math.min(pages, 64) }, (_, i) => renderToStaticMarkup(createElement(OfficePdfPage, { page: i + 1, label: nativeText('previewPage', { n: i + 1 }) }))).join('')}</nav><template id="thumbnail">${renderToStaticMarkup(createElement(OfficePdfPage, { page: 1, label: nativeText('previewPage', { n: 1 }) }))}</template><main><p role="status"></p>${loader}<div class="page"><img alt="${nativeText('page', { n: 1 })}"><div class="text" title="${nativeText('selectTextOrArea')}" aria-label="${nativeText('pdfTextAndAreaSelection')}"></div><div class="region" hidden></div></div></main>${renderToStaticMarkup(createElement(OfficeButton, { className: 'request kite-office-request-trigger', variant: 'ghost', size: 'xs', hidden: true }, nativeText('requestChanges')))}`;
 }
 const pdfLabels = () => ({
   page: nativeText('page'),
+  thumbnail: nativeText('previewPage'),
   read: nativeText('pageUnavailableReopenThePreview'),
   layer: nativeText('textLayerUnavailableDragToSelectAnArea'),
 });
@@ -164,6 +164,34 @@ function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof 
         : `${image.naturalWidth * zoom}px`;
     draw();
   };
+  const count = Number(rail.dataset.count);
+  const template = document.querySelector<HTMLTemplateElement>('#thumbnail')!;
+  const fillRail = () => {
+    const compact = rail.matches('.kite-rail-compact:not(:hover):not(:focus-within)');
+    const step = compact ? 16 : 144;
+    const start = Math.max(0, Math.min(count - 64, Math.floor(rail.scrollTop / step) - 12));
+    const end = Math.min(count, start + 64);
+    rail.style.paddingTop = 8 + start * step + 'px';
+    rail.style.paddingBottom = 8 + (count - end) * step + 'px';
+    if (rail.firstElementChild?.getAttribute('data-page') === String(start + 1)) return;
+    const fragment = document.createDocumentFragment();
+    for (let n = start + 1; n <= end; n++) {
+      const button = template.content.firstElementChild!.cloneNode(true) as HTMLButtonElement;
+      button.dataset.page = String(n);
+      button.setAttribute('aria-label', labels.thumbnail.replace('{n}', String(n)));
+      button.setAttribute('aria-current', String(page === n));
+      button.querySelector('span')!.textContent = String(n);
+      button.querySelector('img')!.src = 'page-' + n + '.png';
+      fragment.append(button);
+    }
+    rail.replaceChildren(fragment);
+  };
+  fillRail();
+  if (count > 64) {
+    for (const event of ['scroll', 'mouseenter', 'mouseleave', 'focusin', 'focusout'])
+      rail.addEventListener(event, fillRail);
+    window.addEventListener('resize', fillRail);
+  }
   const show = (next: number, requestPage = false) => {
     if (request) return;
     pageRequest = requestPage;
@@ -345,7 +373,9 @@ function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof 
         !request &&
         typeof command.value === 'number' &&
         command.value !== page &&
-        rail.querySelector(`[data-page="${command.value}"]`)
+        Number.isSafeInteger(command.value) &&
+        command.value >= 1 &&
+        command.value <= count
       )
         show(command.value);
       if (command.kind === 'request-edit') begin();

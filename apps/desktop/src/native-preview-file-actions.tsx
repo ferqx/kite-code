@@ -57,7 +57,7 @@ function previewSourceFailure(code: string | undefined) {
   }
 }
 
-function actionFailure(action: FilePreviewAction, label: string, error: unknown) {
+export function actionFailure(action: FilePreviewAction, label: string, error: unknown) {
   const code = error instanceof Error ? error.message : undefined;
   const sourceFailure = previewSourceFailure(code);
   if (sourceFailure) return sourceFailure;

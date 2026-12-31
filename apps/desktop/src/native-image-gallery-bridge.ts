@@ -1,6 +1,7 @@
 import {
   isNativeImageDisplayRegion,
   type NativeImageDisplayRegion,
+  nativeImageDisplayDimensionLimit,
   nativeImageDisplayRegionFits,
 } from './native-image-display-bridge';
 /** Presentation-only bridge. No paths, URLs, file handles or application requests. */
@@ -164,7 +165,9 @@ export function isNativeImageGalleryPresentation(
       !['first', 'static'].includes(display.frame as string) ||
       ![display.sourceWidth, display.sourceHeight].every(
         (value) =>
-          Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 65535,
+          Number.isSafeInteger(value) &&
+          (value as number) > 0 &&
+          (value as number) <= nativeImageDisplayDimensionLimit,
       ))
   )
     return false;

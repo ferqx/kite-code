@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { GifEncoder } from '../../../../packages/agent/node_modules/@napi-rs/canvas';
+import { readBitmap } from '../../electron/bitmap-display';
 import { imageDisplayContainer } from '../../electron/image-display-format';
 import {
   createImageDisplayService,
@@ -19,7 +20,6 @@ import {
   isNativeImageDisplayRequest,
   type NativeImageDisplayMediaType,
   type NativeImageDisplayRegion,
-  nativeImageDisplaySourceByteLimit,
 } from '../../src/native-image-display-bridge';
 import {
   OutputLibraryThumbnailCache,
@@ -204,7 +204,7 @@ test('BMP and SVG render bounded derivatives, and TIFF selects exact pages of di
     });
     expect(bitmap).toMatchObject({ sourceWidth: 3, sourceHeight: 2, animated: false });
     const invalid = Buffer.from(bmp);
-    invalid.writeInt32LE(65536, 18);
+    invalid.writeInt32LE(0, 18);
     await expect(
       codec.render({
         source: { bytes: invalid },
@@ -214,7 +214,7 @@ test('BMP and SVG render bounded derivatives, and TIFF selects exact pages of di
       }),
     ).rejects.toThrow('native_image_display_dimensions_exceeded');
     const svg = await codec.render({
-      source: { bytes: svgSample },
+      source: { bytes: Buffer.concat([svgSample, Buffer.alloc(2 * 1024 * 1024, 32)]) },
       mediaType: 'image/svg+xml',
       edge: 512,
       signal: signal(),
@@ -524,7 +524,7 @@ test('spoofed MIME, corrupt CRC, truncated PNG JPEG WebP GIF and unsupported SVG
   }
 }, 15000);
 
-test('trusted snapshot path streams to child; original bytes unchanged and final symlink/empty/path over source budget denied', async () => {
+test('trusted snapshot path streams to child; original bytes unchanged and final symlink and empty input denied', async () => {
   const codec = service();
   const path = join(directory, 'source.png');
   await writeFile(path, png);
@@ -559,15 +559,10 @@ test('trusted snapshot path streams to child; original bytes unchanged and final
         signal: signal(),
       }),
     ).rejects.toThrow('native_image_display_invalid');
-    const huge = new Uint8Array(nativeImageDisplaySourceByteLimit + 1);
-    await expect(
-      codec.render({
-        source: { bytes: huge },
-        mediaType: 'image/png',
-        edge: 512,
-        signal: signal(),
-      }),
-    ).rejects.toThrow('native_image_display_source_too_large');
+    const huge = new Uint8Array(256 * 1024 * 1024 + 1);
+    expect(
+      isNativeImageDisplayRequest({ id: 'large', bytes: huge, mediaType: 'image/png', edge: 512 }),
+    ).toBe(true);
   } finally {
     await codec.dispose();
   }
@@ -598,20 +593,20 @@ test('large sources beyond previous display/tool limits use bounded tiers; dimen
       sourceHeight: 4000,
     });
     expect(result.bytes.length).toBeLessThan(1024 * 1024);
-    // Metadata guard stops this tiny compressed extreme dimension before pixel decode.
+    // A long, thin source is inexpensive to reduce to the requested tier.
     const extreme = await sharp({
       create: { width: 65536, height: 1, channels: 3, background: '#123456' },
     })
       .png()
       .toBuffer();
-    await expect(
-      codec.render({
+    expect(
+      await codec.render({
         source: { bytes: extreme },
         mediaType: 'image/png',
         edge: 512,
         signal: signal(),
       }),
-    ).rejects.toThrow('native_image_display_dimensions_exceeded');
+    ).toMatchObject({ sourceWidth: 65536, width: 512, height: 1 });
   } finally {
     await codec.dispose();
   }
@@ -1096,4 +1091,38 @@ test('superseded ROI cancellation waits for child exit and admits only the lates
   } finally {
     await codec.dispose();
   }
+});
+
+test('BMP overview averages alternating lines and preserves the exact requested region', () => {
+  const bytes = Buffer.alloc(54 + 1024 * 3);
+  bytes.write('BM');
+  bytes.writeUInt32LE(bytes.length, 2);
+  bytes.writeUInt32LE(54, 10);
+  bytes.writeUInt32LE(40, 14);
+  bytes.writeInt32LE(1024, 18);
+  bytes.writeInt32LE(1, 22);
+  bytes.writeUInt16LE(1, 26);
+  bytes.writeUInt16LE(24, 28);
+  for (let x = 0; x < 1024; x += 2) bytes.fill(255, 54 + x * 3, 57 + x * 3);
+  expect([...readBitmap(bytes, 512, null).data.subarray(0, 4)]).toEqual([128, 128, 128, 255]);
+  expect([...readBitmap(bytes, 512, { left: 1, top: 0, width: 1, height: 1 }).data]).toEqual([
+    0, 0, 0, 255,
+  ]);
+});
+
+test('BMP reduction excludes hidden RGB in transparent pixels', () => {
+  const bytes = Buffer.alloc(78);
+  bytes.write('BM');
+  bytes.writeUInt32LE(78, 2);
+  bytes.writeUInt32LE(70, 10);
+  bytes.writeUInt32LE(56, 14);
+  bytes.writeInt32LE(2, 18);
+  bytes.writeInt32LE(1, 22);
+  bytes.writeUInt16LE(1, 26);
+  bytes.writeUInt16LE(32, 28);
+  bytes.writeUInt32LE(3, 30);
+  [0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000, 0x00ff0000, 0xff0000ff].forEach((v, i) => {
+    bytes.writeUInt32LE(v, 54 + i * 4);
+  });
+  expect([...readBitmap(bytes, 1, null).data]).toEqual([0, 0, 255, 128]);
 });

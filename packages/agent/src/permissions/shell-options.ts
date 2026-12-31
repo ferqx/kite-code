@@ -4,6 +4,8 @@ export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
   readonly platform: 'darwin' | 'win32';
   readonly configurationId: string;
+  /** Host-selected search directory, independent of inherited project paths. */
+  readonly bundledToolDirectory?: string;
   readonly env: Readonly<Record<string, string>>;
   readonly supervisorPath: string;
   readonly bunExecutable: string;

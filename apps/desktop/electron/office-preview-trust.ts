@@ -81,12 +81,7 @@ export function readOfficeDescription(
   }
   for (const field of ['currentSlide', 'slideCount'] as const) {
     if (item[field] === undefined) continue;
-    if (
-      kind !== 'powerpoint' ||
-      !Number.isSafeInteger(item[field]) ||
-      Number(item[field]) < 1 ||
-      Number(item[field]) > 10000
-    )
+    if (kind !== 'powerpoint' || !Number.isSafeInteger(item[field]) || Number(item[field]) < 1)
       return fail();
     result[field] = Number(item[field]);
   }

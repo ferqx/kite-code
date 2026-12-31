@@ -463,7 +463,7 @@ export const schemas = {
   OutputPdfPageRequest: z.strictObject({
     expectedStoreId: id,
     target: OutputFileTargetSchema,
-    page: z.number().int().min(1).max(100000),
+    page: z.number().int().min(1),
   }),
   OutputPdfPage: z.strictObject({
     textLayer: PdfTextLayerSchema.optional(),

@@ -1,3 +1,4 @@
+import { freemem } from 'node:os';
 import { svgPreviewMediaType } from '@kite-ai/trajectory';
 import sharp, { type SharpOptions } from 'sharp';
 import {
@@ -9,9 +10,7 @@ import {
   nativeGifAnimationPixelLimit,
   nativeImageDisplayDimensionLimit,
   nativeImageDisplayOutputByteLimit,
-  nativeImageDisplayPixelLimit,
   nativeImageDisplayRegionFits,
-  nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
 import { readBitmap } from './bitmap-display';
 import { readHeic } from './heic-display';
@@ -48,22 +47,20 @@ async function main() {
     throw Error('native_image_display_invalid');
   if (region !== null && (!isNativeImageDisplayRegion(region) || edge > 2048))
     throw Error('native_image_display_invalid');
-  if (
-    !Number.isSafeInteger(expectedSize) ||
-    expectedSize < 1 ||
-    expectedSize >
-      (mediaType === svgPreviewMediaType
-        ? 2 * 1024 * 1024
-        : animateGif
-          ? nativeImageDisplayOutputByteLimit
-          : nativeImageDisplaySourceByteLimit)
-  )
-    throw Error('native_image_display_source_too_large');
+  if (!Number.isSafeInteger(expectedSize) || expectedSize < 1)
+    throw Error('native_image_display_invalid');
   let size = 0;
-  let input = Buffer.allocUnsafe(expectedSize);
+  let input = Buffer.allocUnsafe(Math.min(expectedSize, 1024 * 1024));
   for await (const value of process.stdin) {
     const part = value as Buffer;
     if (size + part.byteLength > expectedSize) throw Error('native_image_display_invalid');
+    if (size + part.length > input.length) {
+      const next = Buffer.allocUnsafe(
+        Math.min(expectedSize, Math.max(size + part.length, input.length * 2)),
+      );
+      input.copy(next, 0, 0, size);
+      input = next;
+    }
     input.set(part, size);
     size += part.byteLength;
   }
@@ -77,15 +74,20 @@ async function main() {
     // Passing bytes to librsvg provides no base file for resolving external resources.
     input = Buffer.from(renderSvgTextBoxes(svg));
   }
-  const raw =
-    format === 'bmp'
-      ? { ...readBitmap(input), premultiplied: false }
-      : format === 'heic'
-        ? await readHeic(input)
-        : undefined;
+  const bitmap = format === 'bmp' ? readBitmap(input, edge, region) : undefined;
+  const raw = bitmap
+    ? { ...bitmap, premultiplied: false }
+    : format === 'heic'
+      ? await readHeic(input)
+      : undefined;
   const options: SharpOptions = {
     failOn: 'warning' as const,
-    limitInputPixels: nativeImageDisplayPixelLimit,
+    // JPEG supports decoder-side shrinking. Interlaced PNG and tiled TIFF may
+    // still need the entire surface even when sequential reads are requested.
+    limitInputPixels:
+      (format === 'jpeg' && !region) || raw
+        ? false
+        : Math.max(1, Math.floor((process.availableMemory?.() ?? freemem()) / 4)),
     pages: 1,
     sequentialRead: true,
     ...(format === 'tiff' ? { page: page - 1 } : {}),
@@ -105,8 +107,8 @@ async function main() {
   const pageCount = format === 'tiff' ? (source.pages ?? 1) : undefined;
   if (pageCount !== undefined && (!isNativeImageDisplayPageIndex(pageCount) || page > pageCount))
     throw Error('native_image_display_format_unsupported');
-  const width = source.width!,
-    height = source.pageHeight ?? source.height!;
+  const width = bitmap?.sourceWidth ?? source.width!,
+    height = bitmap?.sourceHeight ?? source.pageHeight ?? source.height!;
   if (
     (format === 'avif'
       ? source.format !== 'heif' || source.compression !== 'av1'
@@ -117,7 +119,7 @@ async function main() {
     height < 1 ||
     width > nativeImageDisplayDimensionLimit ||
     height > nativeImageDisplayDimensionLimit ||
-    width * height > nativeImageDisplayPixelLimit
+    !Number.isSafeInteger(width * height)
   )
     throw Error('native_image_display_dimensions_exceeded');
   const sourceWidth = (source.orientation ?? 1) >= 5 ? height : width;
@@ -136,7 +138,7 @@ async function main() {
   let dimension: number = edge;
   for (let attempt = 0; attempt < 3; attempt++) {
     let pipeline = animateGif ? sharp(input, { ...options, pages: -1 }) : image().rotate();
-    if (region !== null) pipeline = pipeline.extract(region);
+    if (region !== null && !bitmap) pipeline = pipeline.extract(region);
     const { data, info } = await pipeline
       .resize({ width: dimension, height: dimension, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 90, alphaQuality: 100, effort: 3 })

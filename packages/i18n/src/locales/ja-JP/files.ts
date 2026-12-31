@@ -219,7 +219,8 @@ export default {
   'binaryPreviewUnsupported': 'バイナリはプレビューできません',
   'unsupportedImageEncodingOrStructure': '未対応の画像形式または構造',
   'unsupportedTextEncoding': '未対応の文字コード',
-  'fileExceedsPreviewLimit': 'プレビューのサイズ上限を超えています',
+  'openOriginalFile': '元のファイルを開く',
+  'imageDimensionsUnsupported': 'この画像のピクセル寸法はプレビューに対応していません',
   'cannotReadFileStructure': 'ファイル構造を読み取れません',
   'unreadablePDFFontUseAVersionWith':
     'PDF のフォントを読み取れません。有効な埋め込みフォントの版を使用してください。',

@@ -170,7 +170,7 @@ Windows 最大化时，原生内容视图可能在窗口 resize 事件之后才�
 
 全量读取与虚拟行调整后，在同一 Windows／Electron 环境以四个会话的 157 件产物复测。完整结果就绪时首屏挂载 17 行，键盘跨过首屏后挂载 23 行。滚动到底可预览最后一项，关闭预览后维持阅读位置。另核对来源会话搜索、窄窗布局与文件菜单。[桌面回归](../test/isolated/native-session-shell-dom.test.tsx)覆盖后续页失败时保留加载结果边界、重试后完整发布，以及滚动跨界时保留键盘焦点。
 
-历史与新交付的文件列表使用登记类型，不为显示图标读取文件正文。打开预览时，Main 从[已核验快照的内容](../electron/file-preview-source.ts)选择预览，分别识别 PDF 文件头、OOXML 中央目录、图片签名和可读文本。大 Office 文件按固定缓冲读取目录，确认类型后继续由原沙箱检查完整容器与解压预算。预览返回识别出的类型，工具栏据此显示对应控件。重新打开时仍需核验当前快照，只有签名／ZIP 目录的识别结果按已核验的内容摘要和大小在有界缓存中复用。普通本地文件链接进入同一预览路径，带行号的链接沿原编辑器入口定位。 [Office 与文本实窗](../test/output-preview-electron.fixture.ts) · [图片实窗](../test/image-display-electron-runner.fixture.ts) · [HTTP 文件列表与 PDF](../../service/test/isolated/output-files.test.ts)
+历史与新交付的文件列表使用登记类型，不为显示图标读取文件正文。打开预览时，Main 从[已核验快照的内容](../electron/file-preview-source.ts)选择预览，分别识别 PDF 文件头、OOXML 中央目录、图片签名和可读文本。大 Office 文件按固定缓冲读取目录，核验摘要后流式送入隔离页面，逐项核对容器和实际解压长度。预览返回识别出的类型，工具栏据此显示对应控件。重新打开时仍需核验当前快照，只有签名／ZIP 目录的识别结果按已核验的内容摘要和大小在有界缓存中复用。普通本地文件链接进入同一预览路径，带行号的链接沿原编辑器入口定位。 [Office 与文本实窗](../test/output-preview-electron.fixture.ts) · [图片实窗](../test/image-display-electron-runner.fixture.ts) · [HTTP 文件列表与 PDF](../../service/test/isolated/output-files.test.ts)
 
 2026-12-01，macOS arm64／Electron 44.3.0 的隔离窗口核对无后缀 Excel、后缀错误的 Word、PPT 和 PDF，以及伪装成 PDF 的纯文本。逐份打开、检查渲染内容并关闭后切换到下一份。可读文本中的 HTML 标签按字面展示。PDF 实窗核对预览帧，真实 PDF 页图和文本解析由 [HTTP 回归](../../service/test/isolated/output-files.test.ts) 验证。
 
@@ -185,6 +185,8 @@ PDF 分页预览收到 `pdf_font_invalid` 时在内容区提示换用嵌入可�
 三个 OOXML 格式在[沙箱 iframe](../electron/output-preview.ts)直接读取当前清单中的已校验原文件快照。Word 用 [docx-preview](../electron/docx-preview.ts)渲染，将可定位段落和表格文字对到源 XML。PPT 用 [PPTX Renderer](../electron/pptx-preview.ts)保留渲染页与原部件关系，按演示顺序绑定页码，并用原幻灯片的 `cNvPr` ID 定位对象。Excel 的[虚拟网格](../electron/xlsx-preview.tsx)用 ExcelJS、SSF 和 TanStack Virtual 解析数据与公式缓存，按工作表和源单元格生成选区。预览不执行公式；仅无缓存结果的公式单元格显示提示，该提示不写入文件或选区。随包 ExcelJS 保留显式的空字符串缓存。PDF 使用现有 PDF.js worker。
 
 四种预览在各自子帧隔离世界处理可信的键盘缩放和带修饰键的滚轮。Chromium 有时把 iframe 上的触控板捏合作为滚轮事件送给 Root，宿主命中当前可用子帧后只向该帧转发有界的滚动增量，隔离控制器仅接受直属父窗口发送的消息。Main 依据聚焦的子帧让出相应的原生菜单快捷键。交付和原路径工具栏用当前预览的交互回读显示比例，原路径 OOXML 回读按现有授权提供缩放、选区与编辑状态。 [输入控制](../electron/office-preview-zoom.ts) · [宿主命中](../src/native-office-frame.ts) · [窗口回归](../test/isolated/office-readonly-host.test.ts)
+
+[分段读取](../electron/file-preview-range.ts)在 Main 内绑定当前文件身份，按请求检查访问资格。每次分块读完都复核打开的文件版本，变化时中止响应。本地大文本、MP4 和超过整份传输阈值的 PDF 可使用原件。超过 64 MiB 的 PDF 由[隔离页面](../electron/pdf-range-preview.ts)按区间读取，复用缩略图、正文和文字选区。打开本地大 PDF 时不预扫全文，出现修改请求或引用标记时才校验完整摘要，缓存按原件版本复用且不替代授权检查。页轨按可见范围生成，页缓存满时淘汰旧页并允许重新渲染。文件大小不决定预览资格。
 
 办公预览在宿主视口中等待已准入子帧渲染就绪，期间保留宿主焦点并显示共享圆环。PDF 翻页在[独立文档](../electron/pdf-preview.ts)内嵌同一[样式](../../../packages/ui/src/desktop/spinner.css)，使用预览文档的主题色。隐藏或最小化的窗口在显示后继续等待渲染，避免消耗等待首个动画帧的超时预算。图片和普通文件的原生预览仍先在未附加到窗口的视图中完成首次导航。此前在独立视图实现中，原故障附件从文件卡打开呈现五页，并实测了翻到第 4 页、关闭重开、失败重试和忽略已关闭预览的晚到结果。
 

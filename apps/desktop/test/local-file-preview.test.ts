@@ -233,7 +233,7 @@ test('Main-only original reference verifies source hash and never creates output
   }));
 
 test(
-  'large snapshots stream while local PDF retains its byte-rendering budget',
+  'large snapshots stream and PDFs can use the authorized range source',
   async () =>
     fixture(async (root) => {
       const path = join(root, 'large.unrecognized');
@@ -268,8 +268,8 @@ test(
         () => {},
       );
       const pdfPreview = join(root, 'pdf-preview');
-      await expect(pdfHandle.materialize(pdfPreview)).rejects.toThrow('preview_pdf_source_budget');
-      await expect(access(pdfPreview)).rejects.toThrow();
+      expect((await pdfHandle.rangeSource())?.path).toBe(pdfPath);
+      expect((await pdfHandle.materialize(pdfPreview)).sourceHash).toBe(await hashFile(pdfPath));
       const saved = join(root, 'saved.pdf');
       await savePreviewOriginal(
         pdfHandle,
@@ -357,4 +357,42 @@ test('streaming cancellation and post-copy permission revocation remove only own
     await writeFile(existing, 'preserve');
     await expect(handle.materialize(existing)).rejects.toThrow();
     expect(await readFile(existing, 'utf8')).toBe('preserve');
+  }));
+
+test('a multi-gigabyte video can open at its original path without materializing a preview copy', async () =>
+  fixture(async (root) => {
+    const path = join(root, 'large.mp4');
+    const handle = await open(path, 'wx');
+    try {
+      await handle.truncate(5 * 1024 ** 3);
+    } finally {
+      await handle.close();
+    }
+    const file = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    const destination = join(root, 'snapshot');
+    const { createPreviewRangeSource, previewRangeResponse } = await import(
+      '../electron/file-preview-range'
+    );
+    const original = (await file.rangeSource())!;
+    const source = await createPreviewRangeSource(
+      original.path,
+      Number(original.size),
+      original.identity,
+    );
+    const response = await previewRangeResponse(
+      source,
+      new Request('https://preview/video.mp4', { headers: { Range: 'bytes=-8' } }),
+      new AbortController().signal,
+      '',
+    );
+    expect(response.headers.get('content-range')).toBe('bytes 5368709112-5368709119/5368709120');
+    expect((await response.arrayBuffer()).byteLength).toBe(8);
+    await expect(access(destination)).rejects.toThrow();
+    await file.withOriginal(async (actual) => {
+      expect(actual).toBe(path);
+    });
+    file.release();
   }));

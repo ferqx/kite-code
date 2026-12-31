@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filePreviewHeaderType, mp4PreviewMediaType } from '@kite-ai/trajectory';
-import { createMp4PreviewSource, mp4PreviewResponse } from '../electron/mp4-preview';
+import { createPreviewRangeSource, previewRangeResponse } from '../electron/file-preview-range';
 
 test('MP4 preview streams the requested range of the verified snapshot', async () => {
   const path = fileURLToPath(new URL('./fixtures/media/playback.mp4', import.meta.url));
   const bytes = await readFile(path);
   expect(filePreviewHeaderType(bytes)).toBe(mp4PreviewMediaType);
-  const source = await createMp4PreviewSource(path, bytes.length);
+  const source = await createPreviewRangeSource(path, bytes.length);
   const signal = new AbortController().signal;
   const read = (range?: string, method = 'GET') =>
-    mp4PreviewResponse(
+    previewRangeResponse(
       source,
       new Request('kite-preview://video/video.mp4', {
         method,
@@ -42,15 +42,38 @@ test('MP4 seeks refuse a snapshot changed to different bytes of the same length'
   try {
     const path = join(root, 'source');
     await writeFile(path, 'known');
-    const source = await createMp4PreviewSource(path, 5);
+    const source = await createPreviewRangeSource(path, 5);
     await writeFile(path, 'other');
     await utimes(path, 1, 1);
     const request = new Request('kite-preview://video/video.mp4', {
       headers: { Range: 'bytes=0-2' },
     });
     await expect(
-      mp4PreviewResponse(source, request, new AbortController().signal, "default-src 'none'"),
+      previewRangeResponse(source, request, new AbortController().signal, "default-src 'none'"),
     ).rejects.toThrow('preview_integrity_failed');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a file changed between range chunks cannot finish with bytes from another version', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kite-stream-'));
+  try {
+    const path = join(root, 'movie.mp4'),
+      size = 3 * 1024 * 1024;
+    await writeFile(path, Buffer.alloc(size));
+    const source = await createPreviewRangeSource(path, size);
+    const response = await previewRangeResponse(
+      source,
+      new Request('kite-preview://video/video.mp4'),
+      new AbortController().signal,
+      '',
+    );
+    const reader = response.body!.getReader();
+    expect((await reader.read()).done).toBe(false);
+    await writeFile(path, Buffer.alloc(size, 1));
+    await utimes(path, 1, 1);
+    await expect(reader.read()).rejects.toThrow('preview_integrity_failed');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

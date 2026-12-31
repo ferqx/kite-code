@@ -52,6 +52,9 @@ export function previewMime(path: string) {
 export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
   return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
 }
+export function removeEmptyProjectDirectory(parent: string[], name: string, identity: string[]) {
+  return load().removeEmptyProjectDirectory(parent, name, identity);
+}
 export function publishBuildDirectory(stage: string[], workspace: string[], name: string) {
   return load().publishBuildDirectory(stage, workspace, name);
 }
@@ -158,6 +161,7 @@ interface Binding {
       revokeMs: number;
     }>;
   };
+  removeEmptyProjectDirectory(parent: string[], name: string, identity: string[]): void;
   publishBuildDirectory(stage: string[], workspace: string[], name: string): void;
   processProfile(
     groups: string[][],

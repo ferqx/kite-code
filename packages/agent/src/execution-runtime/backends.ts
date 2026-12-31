@@ -14,7 +14,7 @@ import { hostFilesystemScope, type workerExecutionScopes } from './authority';
 import { bindShellEnvironment } from './toolchain';
 
 interface BackendBinding {
-  readonly projectBudget?: MacosHostPaths['projectBudget'];
+  readonly projectPublication?: MacosHostPaths['projectPublication'];
   readonly resourceRoot?: string;
   readonly selectedInputs?: MacosHostPaths['selectedInputs'];
   readonly scratchPrograms?: Readonly<Record<string, string>>;
@@ -158,7 +158,7 @@ export function createBackendFactory(binding: BackendBinding) {
             inspection,
             resourceRoot: binding.resourceRoot,
             selectedInputs: binding.selectedInputs,
-            projectBudget: binding.projectBudget,
+            projectPublication: binding.projectPublication,
             scratchOnly,
             workspaceReadOnly,
             isolatedTest: testView === true,

@@ -1,9 +1,10 @@
 import { fitsPromptBudget } from '@kite-ai/trajectory';
 import type { SessionFileTarget } from '@kite-ai/ui/desktop';
-import { exceedsMessageTokens } from '@kite-ai/ui/desktop';
+import { Button, exceedsMessageTokens } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { officeBlock } from './content-references';
+import { canOpenPreviewInDefaultApp } from './file-preview-actions';
 import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
 import {
@@ -14,7 +15,7 @@ import {
 import { NativeImageZoom } from './native-image-zoom';
 import { createOfficePreviewFrame } from './native-office-frame';
 import { NativeOfficeToolbar, NativePreviewToolbar } from './native-office-toolbar';
-import type { NativePreviewActions } from './native-preview-file-actions';
+import { actionFailure, type NativePreviewActions } from './native-preview-file-actions';
 import { type PreviewDisplayIssue, presentNativePreview } from './native-preview-presentation';
 import type {
   LocalOfficePreviewInteraction,
@@ -222,6 +223,7 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           handleId: target.handleId,
           previewId,
           consumeRequest: !!requestEdit.current,
+          ...(currentMarks.current ? { requireSourceHash: true } : {}),
         });
         if (
           cancelled ||
@@ -250,6 +252,7 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           evidence.mark &&
           evidence.markPoint &&
           viewport.current &&
+          evidence.sourceHash &&
           currentMarks.current?.sourceHash === evidence.sourceHash
         )
           currentMarks.current.onEdit?.(
@@ -381,10 +384,11 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
         );
     }
   };
+  const [opening, setOpening] = useState(false);
   const actions: NativePreviewActions | undefined = bridge
     ? {
         original: !target.uploaded,
-        disabled: typeof status === 'object' && status.sourceUnavailable,
+        disabled: opening || (typeof status === 'object' && status.sourceUnavailable),
         listApplications: async () => {
           const result = await bridge.request({
             method: 'localPreview.openApplications',
@@ -427,6 +431,9 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
         onError,
       }
     : undefined;
+  const openAction = canOpenPreviewInDefaultApp(target.name) ? 'default' : 'reveal';
+  const openLabel =
+    openAction === 'default' ? contentText('openOriginalFile') : uiText('openContainingFolder');
   return (
     <section className="native-file-preview" aria-label={uiText('preview', [target.name])}>
       {office ? (
@@ -483,7 +490,33 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
         </div>
       )}
       <div ref={viewport} className="native-file-preview-viewport">
-        <NativeFilePreviewStatus state={status} onRetry={() => setRetry((value) => value + 1)} />
+        <NativeFilePreviewStatus
+          state={status}
+          onRetry={() => setRetry((value) => value + 1)}
+          originalAction={
+            actions?.original && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={actions.disabled}
+                aria-busy={opening || undefined}
+                onClick={async (event) => {
+                  const button = event.currentTarget;
+                  setOpening(true);
+                  try {
+                    await actions.onAction(openAction);
+                  } catch (error) {
+                    if (button.isConnected) onError?.(actionFailure(openAction, openLabel, error));
+                  } finally {
+                    setOpening(false);
+                  }
+                }}
+              >
+                {openLabel}
+              </Button>
+            )
+          }
+        />
       </div>
     </section>
   );

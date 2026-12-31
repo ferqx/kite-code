@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { freemem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { nativeImageDisplayDimensionLimit } from '../src/native-image-display-bridge';
 
@@ -41,7 +42,8 @@ export async function readHeic(bytes: Uint8Array) {
       height < 1 ||
       width > nativeImageDisplayDimensionLimit ||
       height > nativeImageDisplayDimensionLimit ||
-      width * height > 64_000_000
+      !Number.isSafeInteger(width * height * 4) ||
+      width * height * 4 > (process.availableMemory?.() ?? freemem())
     )
       throw Error('native_image_display_dimensions_exceeded');
     const pixels = { width, height, data: new Uint8ClampedArray(width * height * 4) };

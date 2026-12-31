@@ -1,5 +1,7 @@
 # Ordinary Shell Tools
 
+[结果呈现](../shell-result-presentation.ts)分别反馈进程退出、工作区写回失败和结果未知。进程成功不能代替文件落盘证据。最终链接的自动归档另由 Service 判断。
+
 Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和文本重定向可自动进入项目副本。实际可用的副本、写回与联网条件见 [Job 边界](../jobs/README.md)。选择更宽的执行范围或更改命令必须重新核对授权。
 
 当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。[危险命令](../permissions/shell-hazards.ts)由原 Auto Job 做一次任务授权判断，其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。

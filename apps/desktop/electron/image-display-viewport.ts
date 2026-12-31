@@ -1,4 +1,7 @@
-import type { NativeImageDisplayRegion } from '../src/native-image-display-bridge';
+import {
+  isNativeImageDisplayRegion,
+  type NativeImageDisplayRegion,
+} from '../src/native-image-display-bridge';
 import { nativeText } from './native-copy';
 
 /** Top of the readable image viewport, including while the document is scrolled. */
@@ -7,7 +10,7 @@ export const imageDisplayToolbarHeight = 48;
 /** A closed coordinate resource family within one admitted preview, never a source locator. */
 export function imageDisplayRegionRequest(path: string, source: { width: number; height: number }) {
   const match =
-    /^\/region\/([1-9]\d{0,9})\/(\d{1,5})\/(\d{1,5})\/([1-9]\d{0,4})\/([1-9]\d{0,4})\.webp$/.exec(
+    /^\/region\/([1-9]\d{0,9})\/(\d{1,10})\/(\d{1,10})\/([1-9]\d{0,9})\/([1-9]\d{0,9})\.webp$/.exec(
       path,
     );
   if (!match) return undefined;
@@ -18,7 +21,12 @@ export function imageDisplayRegionRequest(path: string, source: { width: number;
     number,
     number,
   ];
-  if (left + width > source.width || top + height > source.height) return undefined;
+  if (
+    !isNativeImageDisplayRegion({ left, top, width, height }) ||
+    left + width > source.width ||
+    top + height > source.height
+  )
+    return undefined;
   return { serial, region: { left, top, width, height } satisfies NativeImageDisplayRegion };
 }
 

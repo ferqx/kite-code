@@ -1,4 +1,4 @@
-use crate::{DirectoryEntry, FileStat, consume_directory_entry, fail, io_error};
+use crate::{consume_directory_entry, fail, io_error, DirectoryEntry, FileStat};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{
     Dir, DirBuilder, DirBuilderExt, File, Metadata, MetadataExt, OpenOptions, OpenOptionsExt,
@@ -297,30 +297,39 @@ impl Owner {
                 .create_dir_with(&name, &builder)
                 .map_err(io_error)?;
         }
-        let dir = self.entry(parent)?.object.dir()?;
-        let object = if kind == "directory" || kind == "create-directory" {
-            Object::Directory(ManuallyDrop::new(
-                dir.open_dir_nofollow(&name).map_err(io_error)?,
-            ))
+        // mkdir itself can fail without changing the workspace. After it succeeds,
+        // a failed reopen or handle registration leaves an unconfirmed directory.
+        let opened = (|| {
+            let dir = self.entry(parent)?.object.dir()?;
+            let object = if kind == "directory" || kind == "create-directory" {
+                Object::Directory(ManuallyDrop::new(
+                    dir.open_dir_nofollow(&name).map_err(io_error)?,
+                ))
+            } else {
+                let mut options = OpenOptions::new();
+                options
+                    .follow(FollowSymlinks::No)
+                    .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                match kind.as_str() {
+                    "read" => {
+                        options.read(true);
+                    }
+                    "temporary" => {
+                        options.write(true).create_new(true).mode(0o600);
+                    }
+                    _ => return Err(fail("file_io_invalid")),
+                }
+                Object::File(ManuallyDrop::new(
+                    dir.open_with(&name, &options).map_err(io_error)?,
+                ))
+            };
+            self.add(object, kind == "temporary")
+        })();
+        if kind == "create-directory" {
+            opened.map_err(|_| fail("file_publish_outcome_unknown"))
         } else {
-            let mut options = OpenOptions::new();
-            options
-                .follow(FollowSymlinks::No)
-                .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
-            match kind.as_str() {
-                "read" => {
-                    options.read(true);
-                }
-                "temporary" => {
-                    options.write(true).create_new(true).mode(0o600);
-                }
-                _ => return Err(fail("file_io_invalid")),
-            }
-            Object::File(ManuallyDrop::new(
-                dir.open_with(&name, &options).map_err(io_error)?,
-            ))
-        };
-        self.add(object, kind == "temporary")
+            opened
+        }
     }
     pub fn read(&mut self, id: u32, bytes: &mut [u8]) -> Result<u32> {
         if bytes.is_empty() || bytes.len() > 65536 {

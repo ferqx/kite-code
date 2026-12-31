@@ -98,7 +98,7 @@ test('descriptive counters and controls remain bounded even with a valid selecti
   for (const extra of [
     { floatingRequest: 1 },
     { floatingRequest: NaN, floatingSelection: pptSelection },
-    { slideCount: 10001 },
+    { slideCount: Number.MAX_SAFE_INTEGER + 1 },
     { currentSlide: 0 },
     { presentation: 'true' },
     { slideEditor: 'true' },
@@ -173,6 +173,7 @@ function harness(
   });
   const preview = new Class() as {
     active?: ReturnType<typeof active>;
+    readLocalInteraction: NativeOutputPreview['readLocalInteraction'];
     readInteraction: NativeOutputPreview['readInteraction'];
     settleRequest: NativeOutputPreview['settleRequest'];
     close: NativeOutputPreview['close'];
@@ -817,6 +818,7 @@ test('PDF source text and current page are revalidated before opening request in
           : { selection: { ...selected, text } },
   });
   Reflect.set(h.preview.active!, 'pdf', true);
+  Reflect.set(h.preview.active!, 'pdfPageCount', 2);
   Reflect.set(h.preview.active!, 'officeKind', 'pdf');
   Reflect.set(h.preview.active!, 'pdfLayers', new Map([[1, { items: [{ text: 'Hello world' }] }]]));
   expect((await h.preview.readInteraction('A', 1, false)).selection).toEqual(selected);
@@ -851,6 +853,7 @@ test('PDF readers share the pending layer and recheck the installed page after n
   const read = () => h.preview.readInteraction('A', 1, false);
   Object.assign(h.preview.active!, {
     pdf: true,
+    pdfPageCount: 2,
     officeKind: 'pdf',
     pdfLayers: new Map([
       [1, { items: [] }],
@@ -897,4 +900,38 @@ test('PDF accepts large text selections and rejects invalid identities, coordina
     { ...page, scope: 'text', text: 'fake' },
   ])
     expect(() => readOfficeDescription({ selection: s }, 'pdf', hash)).toThrow();
+});
+
+test('large local PDF view polls skip full hashing until marks need the exact content', async () => {
+  let hashes = 0;
+  const h = harness({
+    evidence: async (code) =>
+      code?.includes('.layerState()')
+        ? { page: 1, installed: true }
+        : { selection: null, zoom: 'fit' },
+  });
+  Object.assign(h.preview.active!, {
+    target: undefined,
+    localHandleId: 'original',
+    pdf: true,
+    officeKind: 'pdf',
+    localEditRequests: true,
+    pdfPageCount: 2,
+    sourceHash: undefined,
+    resolvePdfHash: async () => {
+      hashes++;
+      return hash;
+    },
+  });
+  for (let n = 0; n < 3; n++)
+    expect(await h.preview.readLocalInteraction('A', 1, 'original')).toMatchObject({
+      selection: null,
+      zoom: 'fit',
+    });
+  expect(hashes).toBe(0);
+  for (let n = 0; n < 2; n++)
+    expect((await h.preview.readLocalInteraction('A', 1, 'original', true, true)).sourceHash).toBe(
+      hash,
+    );
+  expect(hashes).toBe(1);
 });

@@ -9,7 +9,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'localPreview.check': ['handleId'],
   'localPreview.action': ['handleId', 'action'],
   'localPreview.openApplications': ['handleId'],
-  'localPreview.interaction': ['handleId', 'previewId', 'consumeRequest'],
+  'localPreview.interaction': ['handleId', 'previewId', 'consumeRequest', 'requireSourceHash'],
   'localPreview.request.result': ['handleId', 'previewId', 'requestId', 'outcome'],
   'localPreview.submit': ['handleId', 'previewId', 'requestId', 'sessionId', 'intent'],
   'outputs.office.preview': [

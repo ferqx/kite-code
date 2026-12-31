@@ -341,6 +341,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
       expect(receipt.checks).toContain('excel-scrollbar-theme');
       expect(receipt.checks).toContain('word-scrollbar-theme');
       expect(receipt.checks).toContain('pdf-scrollbar-theme');
+      expect(receipt.checks).toContain('range-pdf-second-page');
       expect(receipt.checks).toContain('zoom-menu-over-iframe-without-moving-preview');
       expect(receipt.checks).toContain('pdf-wide-rail-and-compact-breakpoint');
       expect(receipt.checks).toContain('pdf-rail-fits-and-scrolls-vertically');

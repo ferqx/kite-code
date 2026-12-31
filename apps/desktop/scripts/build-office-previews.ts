@@ -10,9 +10,12 @@ export const xlsxPreviewRuntime = 'exceljs/dist/exceljs.js';
 
 export async function buildOfficePreviews(outdir: string, development = false) {
   const result = await Bun.build({
-    entrypoints: ['docx-preview.ts', 'xlsx-preview.tsx', 'pptx-preview.ts'].map((entry) =>
-      resolve(import.meta.dir, '../electron', entry),
-    ),
+    entrypoints: [
+      'docx-preview.ts',
+      'xlsx-preview.tsx',
+      'pptx-preview.ts',
+      'pdf-range-preview.ts',
+    ].map((entry) => resolve(import.meta.dir, '../electron', entry)),
     target: 'browser',
     format: 'iife',
     minify: true,
@@ -32,6 +35,7 @@ export async function buildOfficePreviews(outdir: string, development = false) {
       'process.platform': JSON.stringify(process.platform),
       // The PPT library probes native module resolution for its optional PDF fallback.
       'import.meta.resolve': 'undefined',
+      'import.meta.url': 'location.href',
     },
     plugins: [
       {
@@ -80,9 +84,20 @@ export async function buildOfficePreviews(outdir: string, development = false) {
       await writeFile(entry, `${library}\n;\n${view}${refresh}`);
     }),
   );
+  const pdf = dirname(require.resolve('pdfjs-dist/package.json'));
+  for (const name of ['cmaps', 'standard_fonts', 'wasm']) {
+    await cp(join(pdf, name), join(outdir, 'pdf-resources', name), {
+      recursive: true,
+      filter: (path) => !path.endsWith('.js'),
+    });
+  }
   const notices = join(outdir, 'office-preview-licenses');
   await mkdir(join(notices, 'pptx/scripts/ooxml-geometry'), { recursive: true });
   await Promise.all([
+    copyFile(
+      join(dirname(require.resolve('pdfjs-dist/package.json')), 'LICENSE'),
+      join(notices, 'pdfjs.txt'),
+    ),
     copyFile(join(dirname(dirname(zip)), 'LICENSE.markdown'), join(notices, 'jszip.txt')),
     copyFile(join(docx, 'LICENSE'), join(notices, 'docx-preview.txt')),
     copyFile(join(pptx, 'LICENSE'), join(notices, 'pptx/LICENSE')),

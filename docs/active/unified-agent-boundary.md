@@ -123,7 +123,7 @@ Files 的 observation 沿原 Tool 结果交给 [Agent 子取证预览](../../pac
 
 会话文件沿 Native 字节准备 → Service 流式导入 → Store 原消息事务绑定 → Files 精确对象权限 → Artifact／模型结果交接。Blob、可变工作文件和可重建缓存职责分开；会话路径不扩大 Shell／普通外部文件工具的 Profile 权限。Plan 文件编辑经原 Planning Action 保存新版本，文件事实不能替代原 Run／版本批准。PDF 页图由准确 Tool Execution 的不可变 Artifact 进入中立 tool 消息，协议视觉载体不产生人类授权。跨介质发布保留 pending／unknown；备份 v20 保存最新实际工作文件和明确缺失，恢复生成新 Store。详细合同分别归 [Files](../../packages/agent/src/tools/files/README.md)、[Planning](../../packages/agent/src/business/planning/README.md)、[维护](../../packages/agent/src/maintenance/README.md)和 [AI](../../packages/ai/README.md#图片消息)。
 
-Desktop 办公文件预览仍由 Main 校验当前会话、文件及源版本。交付列表的内容识别只提供类型提示，Main 按原来源校验完整快照，再选择对应的受限预览。PDF 页接口使用原归档权限和实际 PDF 内容，OOXML 继续在沙箱核完整容器和解压预算。 [类型识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取)文件卡的系统打开入口只接受原产物目标，Main 验证当前窗口和准入，按支持的文件格式将独立校验副本交给系统应用。沙箱 iframe 的资源地址仅绑定本次预览和准确子帧，取消／替换撤销资源资格。宿主将命中预览的触控板缩放增量单向传给该帧，接收侧核对直属父窗口，缩放只改变预览比例。选区只作描述证据，明确发送仍走可信输入和原命令身份。 [预览机制与验证](../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)
+Desktop 办公文件预览仍由 Main 校验当前会话、文件及源版本。交付列表的内容识别只提供类型提示，Main 核验原件身份或完整快照后，按内容选择预览。大 PDF 在隔离帧内向 Main 请求当前已授权文件的字节区间，普通页接口沿用原来源校验。OOXML 在沙箱逐项核对容器结构和实际解压长度。 [类型识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取)文件卡的系统打开入口只接受原产物目标，Main 验证当前窗口和准入，按支持的文件格式将独立校验副本交给系统应用。沙箱 iframe 的资源地址仅绑定本次预览和准确子帧，取消／替换撤销资源资格。宿主将命中预览的触控板缩放增量单向传给该帧，接收侧核对直属父窗口，缩放只改变预览比例。选区只作描述证据，明确发送仍走可信输入和原命令身份。 [预览机制与验证](../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)
 
 用户消息的普通附件经 Main 核对原消息和附件身份后预览。配对 Service 可按已保存附件的原会话引用和摘要为 Desktop 生成 PDF 页图，沿用附件读取主体和范围。该读取只返回派生页图及文字层。 [附件私有存储边界](private-artifact-storage.md)
 

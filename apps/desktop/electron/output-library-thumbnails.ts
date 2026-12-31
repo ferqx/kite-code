@@ -7,7 +7,6 @@ import {
   type OutputFileTarget,
   type OutputLibraryPage,
 } from '@kite-ai/client';
-import { nativeImageDisplaySourceByteLimit } from '../src/native-image-display-bridge';
 import { outputLibraryImageMediaType } from '../src/output-files-bridge';
 import {
   OutputLibraryThumbnailCache,
@@ -89,7 +88,7 @@ export class OutputLibraryThumbnails {
     const epoch = this.epoch;
     const id = identity(target);
     const file = this.admitted.get(id);
-    if (!file || BigInt(file.size) > BigInt(nativeImageDisplaySourceByteLimit)) return;
+    if (!file) return;
     checkConnection();
     const key = JSON.stringify([id, file.mediaType, file.size, file.contentHash]);
     const cached = this.cache.get(key);

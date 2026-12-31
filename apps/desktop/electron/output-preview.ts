@@ -37,7 +37,6 @@ import {
   isNativeImageDisplayMediaType,
   type NativeImageDisplayMediaType,
   nativeGifAnimationEdge,
-  nativeImageDisplayOutputByteLimit,
 } from '../src/native-image-display-bridge';
 import {
   type NativePreviewLayoutIdentity,
@@ -54,16 +53,17 @@ import type {
   OfficeRequestOutcome,
 } from '../src/output-files-bridge';
 import { officeSelectionLabel } from '../src/output-files-bridge';
-import { createPreviewSnapshotTypeCache, officePreviewSourceLimit } from './file-preview-source';
+import { createPreviewRangeSource, previewRangeResponse } from './file-preview-range';
+import { createPreviewSnapshotTypeCache } from './file-preview-source';
 import { imageDisplayDocument, imageDisplayReadingEdge } from './image-display-document';
 import { createImageDisplayRegionResource } from './image-display-region-resource';
 import { renderImageDisplay } from './image-display-service';
 import { imageDisplayViewportScript } from './image-display-viewport';
 import { type InlineEditor, runInlineEdit } from './inline-ai';
 import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
-import type { LocalFilePreview } from './local-file-preview';
+import { type LocalFilePreview, pdfSnapshotTransportLimit } from './local-file-preview';
 import { localPdfRegionPixels } from './local-preview-submit';
-import { createMp4PreviewSource, mp4PreviewDocument, mp4PreviewResponse } from './mp4-preview';
+import { mp4PreviewDocument } from './mp4-preview';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
 import { waitForNativeFrame } from './native-frame-readiness';
 import { nativeLocale } from './native-language-host';
@@ -109,7 +109,6 @@ export function registerOutputPreviewScheme() {
   ]);
 }
 type Resource = {
-  load?: () => Promise<Buffer>;
   path: string;
   absolutePath: string;
   mimeType: string;
@@ -148,6 +147,7 @@ export class NativeOutputPreview {
     hostedImage?: boolean;
     pdf?: boolean;
     pdfPageCount?: number;
+    resolvePdfHash?: () => Promise<string>;
     loadPdfPage?: (page: number) => Promise<Buffer>;
     pdfLayers?: Map<number, PdfTextLayer>;
     pdfLayerRead?: Promise<number>;
@@ -238,12 +238,20 @@ export class NativeOutputPreview {
     try {
       active.directory = await mkdtemp(join(tmpdir(), 'kite-output-preview-'));
       current();
-      const source = join(active.directory, 'source');
-      const file = await input.materialize(source, active.abort.signal);
+      const original = await input.localSlides?.rangeSource?.();
       current();
-      if (file.sourceHash && /^[a-f0-9]{64}$/.test(file.sourceHash))
+      const source = original?.path ?? join(active.directory, 'source');
+      const file = original ?? (await input.materialize(source, active.abort.signal));
+      current();
+      if ('sourceHash' in file && file.sourceHash && /^[a-f0-9]{64}$/.test(file.sourceHash))
         active.sourceHash = file.sourceHash;
-      else {
+      else if (original?.mediaType === pdfPreviewMediaType) {
+        let pending: Promise<string> | undefined;
+        active.resolvePdfHash = () =>
+          (pending ??= input.localSlides!.contentHash(active.abort.signal).finally(() => {
+            pending = undefined;
+          }));
+      } else if (!original) {
         const hash = createHash('sha256');
         for await (const chunk of createReadStream(source, { signal: active.abort.signal }))
           hash.update(chunk);
@@ -252,16 +260,24 @@ export class NativeOutputPreview {
       current();
       this.snapshotType ??= createPreviewSnapshotTypeCache();
       const archive = file.mediaType === zipPreviewMediaType || /\.zip$/i.test(file.name);
-      let mediaType: string | undefined = await this.snapshotType(
-        source,
-        Number(file.size),
-        active.sourceHash!,
-        active.abort.signal,
-      ).catch((error: unknown) => {
-        if (archive && error instanceof Error && error.message === 'preview_office_archive_invalid')
-          return zipPreviewMediaType;
-        throw error;
-      });
+      let mediaType: string | undefined = original
+        ? original.mediaType === 'application/octet-stream'
+          ? undefined
+          : original.mediaType
+        : await this.snapshotType(
+            source,
+            Number(file.size),
+            active.sourceHash!,
+            active.abort.signal,
+          ).catch((error: unknown) => {
+            if (
+              archive &&
+              error instanceof Error &&
+              error.message === 'preview_office_archive_invalid'
+            )
+              return zipPreviewMediaType;
+            throw error;
+          });
       if (!mediaType && archive) mediaType = zipPreviewMediaType;
       if (!mediaType && (file.mediaType === svgPreviewMediaType || /\.svg$/i.test(file.name)))
         mediaType = svgPreviewMediaType;
@@ -294,7 +310,7 @@ export class NativeOutputPreview {
       let files: Resource[], entry: string;
       let hostedImageScript: string | undefined;
       let animatedGif = false;
-      let videoSource: Awaited<ReturnType<typeof createMp4PreviewSource>> | undefined;
+      let videoSource: Awaited<ReturnType<typeof createPreviewRangeSource>> | undefined;
       let textPages: Awaited<ReturnType<typeof createPagedTextPreview>> | undefined;
       let firstTextPage: string | undefined;
       let tiffPages: ReturnType<typeof createTiffFilePreview> | undefined;
@@ -302,8 +318,29 @@ export class NativeOutputPreview {
       let imageSource:
         | { mediaType: NativeImageDisplayMediaType; width: number; height: number }
         | undefined;
+      const pdfSource =
+        mediaType === pdfPreviewMediaType && Number(file.size) > pdfSnapshotTransportLimit
+          ? await createPreviewRangeSource(source, Number(file.size), original?.identity)
+          : undefined;
+      type Render = NonNullable<typeof input.renderPdfPage>;
+      const bindPdf = (first: Awaited<ReturnType<Render>>, render: Render) => {
+        active.pdfPageCount = first.totalPages;
+        active.pdfLayers = new Map();
+        active.loadPdfPage = createPdfPageCache(
+          first,
+          render,
+          active.abort.signal,
+          current,
+          undefined,
+          (page, layer) =>
+            active.pdfLayers!.set(
+              page,
+              layer ?? { status: 'unavailable', width: 1, height: 1, items: [] },
+            ),
+          (page) => active.pdfLayers!.delete(page),
+        );
+      };
       if (office) {
-        if (officeSize > officePreviewSourceLimit) throw Error('preview_office_source_budget');
         const html = Buffer.from(
           `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-request-edit="${canRequestEdit}" data-editable="${canEditSlides}" data-save-original="${!!slides?.saveOriginal}"></div></body></html>`,
         );
@@ -327,15 +364,14 @@ export class NativeOutputPreview {
         ];
         entry = 'index.html';
       } else if (mediaType === pdfPreviewMediaType) {
-        if (!input.renderPdfPage) throw Error('preview_pdf_unavailable');
-        const render = input.renderPdfPage;
-        let textBytes = 0;
-        active.pdfLayers = new Map();
-        const first = await render(1, active.abort.signal);
-        current();
-        const html = Buffer.from(pdfPreviewHtml(first.totalPages));
+        if (!pdfSource) {
+          if (!input.renderPdfPage) throw Error('preview_pdf_unavailable');
+          const first = await input.renderPdfPage(1, active.abort.signal);
+          current();
+          bindPdf(first, input.renderPdfPage);
+        }
+        const html = Buffer.from(pdfPreviewHtml(active.pdfPageCount ?? 1, !!pdfSource));
         active.pdf = true;
-        active.pdfPageCount = first.totalPages;
         active.officeKind = 'pdf';
         const path = join(active.directory, 'index.html');
         await writeFile(path, html, { flag: 'wx' });
@@ -348,42 +384,9 @@ export class NativeOutputPreview {
             sha256: digest(html),
           },
         ];
-        const loadPage = createPdfPageCache(
-          first,
-          render,
-          active.abort.signal,
-          current,
-          undefined,
-          (page, value) => {
-            const source = value ?? {
-              status: 'unavailable' as const,
-              width: 1,
-              height: 1,
-              items: [],
-            };
-            const bytes = Buffer.byteLength(JSON.stringify(source));
-            const layer =
-              textBytes + bytes <= 16 * 1024 * 1024
-                ? source
-                : { ...source, status: 'unavailable' as const, items: [] };
-            textBytes += Buffer.byteLength(JSON.stringify(layer));
-            active.pdfLayers!.set(page, layer);
-          },
-        );
-        active.loadPdfPage = loadPage;
-        for (let page = 1; page <= first.totalPages; page++) {
-          files.push({
-            path: `page-${page}.png`,
-            absolutePath: '',
-            mimeType: 'image/png',
-            size: 0,
-            sha256: '',
-            load: () => loadPage(page),
-          });
-        }
         entry = 'index.html';
       } else if (mediaType === mp4PreviewMediaType) {
-        videoSource = await createMp4PreviewSource(source, Number(file.size));
+        videoSource = await createPreviewRangeSource(source, Number(file.size), original?.identity);
         entry = 'index.html';
         const html = Buffer.from(mp4PreviewDocument());
         const path = join(active.directory, entry);
@@ -398,7 +401,12 @@ export class NativeOutputPreview {
           },
         ];
       } else if (!mediaType && (Number(file.size) > textPreviewByteLimit || tableType)) {
-        textPages = await createPagedTextPreview(source, Number(file.size), tableType);
+        textPages = await createPagedTextPreview(
+          source,
+          Number(file.size),
+          tableType,
+          original?.identity,
+        );
         entry = textPages.initial;
         try {
           firstTextPage = await textPages.render(entry);
@@ -467,10 +475,7 @@ export class NativeOutputPreview {
           entry = tiffPages.initial;
         } else {
           imageSource = { mediaType, width: display.sourceWidth, height: display.sourceHeight };
-          animatedGif =
-            displayType === 'image/gif' &&
-            display.animated &&
-            Number(file.size) <= nativeImageDisplayOutputByteLimit;
+          animatedGif = displayType === 'image/gif' && display.animated;
           active.hostedImage = !!active.target || !!active.localHandleId;
           if (active.hostedImage) hostedImageScript = imageDisplayViewportScript(display, true);
           // Only the bounded display copy enters the preview manifest.
@@ -504,6 +509,22 @@ export class NativeOutputPreview {
       current();
       const framed = !!office || active.pdf === true;
       const origin = framed ? newOfficePreviewOrigin() : `kite-preview://${randomUUID()}`;
+      const pdfUrl = pdfSource ? `${origin}/document.pdf` : undefined;
+      const pdfResource = (url: string) => {
+        if (!pdfSource || !url.startsWith(origin + '/')) return;
+        const name = url.slice(origin.length + 1);
+        return /^(?:cmaps\/[A-Za-z0-9_-]+\.bcmap|standard_fonts\/[A-Za-z0-9_-]+\.(?:pfb|ttf)|wasm\/(?:jbig2|openjpeg|qcms_bg)\.wasm)$/.test(
+          name,
+        )
+          ? name
+          : undefined;
+      };
+      const pdfPage = (url: string) => {
+        if (!active.pdfPageCount || !url.startsWith(origin + '/')) return;
+        const match = /^page-([1-9]\d*)\.png$/.exec(url.slice(origin.length + 1));
+        if (match && Number(match[1]) <= active.pdfPageCount) return Number(match[1]);
+        return undefined;
+      };
       const videoUrl = videoSource ? `${origin}/video.mp4` : undefined;
       const animationUrl = animatedGif ? `${origin}/animation.webp` : undefined;
       let gifBytes: Uint8Array | undefined;
@@ -537,6 +558,9 @@ export class NativeOutputPreview {
       };
       const accepts = (url: string) =>
         manifest.has(url.split('#')[0]!) ||
+        url === pdfUrl ||
+        !!pdfResource(url) ||
+        !!pdfPage(url) ||
         url === videoUrl ||
         url === animationUrl ||
         !!regions?.accepts(url) ||
@@ -557,20 +581,68 @@ export class NativeOutputPreview {
         const resource = manifest.get(request.url.split('#')[0]!);
         const page = textEntry(request.url);
         const tiff = tiffEntry(request.url);
+        const pdf = pdfPage(request.url);
+        const asset = pdfResource(request.url);
         const video = request.url === videoUrl;
         const gif = request.url === animationUrl;
         if (
-          (!resource && !page && !tiff && !video && !gif && !regions?.accepts(request.url)) ||
+          (!resource &&
+            !pdf &&
+            !asset &&
+            request.url !== pdfUrl &&
+            !page &&
+            !tiff &&
+            !video &&
+            !gif &&
+            !regions?.accepts(request.url)) ||
           this.active !== active ||
           (request.method !== 'GET' && !(video && request.method === 'HEAD'))
         )
           return new Response(null, { status: 403 });
         try {
           current();
+          if (asset) {
+            const bytes = await readFile(join(app.getAppPath(), 'pdf-resources', asset));
+            current();
+            return new Response(new Uint8Array(bytes), {
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'Content-Security-Policy': resourcePolicy,
+                'Access-Control-Allow-Origin': 'null',
+                'X-Content-Type-Options': 'nosniff',
+              },
+            });
+          }
+          if (pdfSource && request.url === pdfUrl) {
+            await input.verifyAccess?.();
+            current();
+            return await previewRangeResponse(
+              pdfSource,
+              request,
+              active.abort.signal,
+              resourcePolicy,
+              'application/octet-stream',
+            );
+          }
+          if (pdf) {
+            await input.verifyAccess?.();
+            current();
+            const bytes = await active.loadPdfPage!(pdf);
+            current();
+            return new Response(new Uint8Array(bytes).buffer, {
+              headers: {
+                'Content-Type': 'image/png',
+                'Cache-Control': 'no-store',
+                'Content-Security-Policy': resourcePolicy,
+                'X-Content-Type-Options': 'nosniff',
+                'Access-Control-Allow-Origin': 'null',
+              },
+            });
+          }
           if (video && videoSource) {
             await input.verifyAccess?.();
             current();
-            return await mp4PreviewResponse(
+            return await previewRangeResponse(
               videoSource,
               request,
               active.abort.signal,
@@ -649,13 +721,27 @@ export class NativeOutputPreview {
             });
           }
           if (!resource) return new Response(null, { status: 403 });
-          const bytes = resource.load
-            ? await resource.load()
-            : await readFile(resource.absolutePath);
-          if (
-            !resource.load &&
-            (bytes.length !== resource.size || digest(bytes) !== resource.sha256)
-          )
+          if (office && resource.path === office.source) {
+            await input.verifyAccess?.();
+            current();
+            const snapshot = await createPreviewRangeSource(resource.absolutePath, resource.size);
+            const hash = createHash('sha256');
+            for await (const chunk of createReadStream(snapshot.path, {
+              signal: active.abort.signal,
+            }))
+              hash.update(chunk);
+            if (hash.digest('hex') !== resource.sha256) throw Error('preview_integrity_failed');
+            current();
+            return await previewRangeResponse(
+              snapshot,
+              request,
+              active.abort.signal,
+              resourcePolicy,
+              resource.mimeType,
+            );
+          }
+          const bytes = await readFile(resource.absolutePath);
+          if (bytes.length !== resource.size || digest(bytes) !== resource.sha256)
             throw Error('preview_integrity_failed');
           current();
           return new Response(new Uint8Array(bytes).buffer, {
@@ -737,13 +823,9 @@ export class NativeOutputPreview {
             await world.evaluate(script);
             const result =
               await world.evaluate(`Promise.resolve(globalThis.kiteOfficePreviewReady).catch(error =>
-              ['preview_office_archive_invalid', 'preview_office_archive_budget'].includes(error?.message)
+              error?.message === 'preview_office_archive_invalid'
                 ? error.message : false)`);
-            if (
-              result === 'preview_office_archive_invalid' ||
-              result === 'preview_office_archive_budget'
-            )
-              throw Error(result);
+            if (result === 'preview_office_archive_invalid') throw Error(result);
             if (result !== true) throw Error('preview_office_not_ready');
             const initialControls = input.initialControls ?? [];
             if (initialControls.length > 4) throw Error('preview_control_invalid');
@@ -752,6 +834,20 @@ export class NativeOutputPreview {
               await world.evaluate(officeInteractionControlScript(command));
             }
           } else {
+            if (pdfSource) {
+              const script = await readFile(join(app.getAppPath(), 'pdf-range-preview.js'), 'utf8');
+              current();
+              await world.evaluate(script);
+              const count = await world.evaluate<number>(
+                `globalThis.preparePdf(${pdfSource.size})`,
+              );
+              if (!Number.isSafeInteger(count) || count < 1) throw Error('preview_pdf_unavailable');
+              const render: Render = (page) => world.evaluate(`globalThis.renderPdf(${page})`);
+              const first = await render(1, active.abort.signal);
+              current();
+              bindPdf(first, render);
+              await world.evaluate(`document.querySelector('nav').dataset.count='${count}'`);
+            }
             await world.evaluate(pdfPreviewInstallScript());
           }
           current();
@@ -1267,6 +1363,7 @@ export class NativeOutputPreview {
     generation: number,
     handleId: string,
     consumeRequest = true,
+    requireSourceHash = false,
   ): Promise<LocalOfficePreviewInteraction> {
     const active = this.active;
     if (
@@ -1279,6 +1376,26 @@ export class NativeOutputPreview {
       active.pending
     )
       throw Error('local_preview_readonly');
+    if (active.resolvePdfHash && !active.sourceHash) {
+      // Ordinary display polls need only the page layer and zoom. Bind edits and
+      // existing document marks to verified content before exposing a selection.
+      active.pdfLayerRead ??= this.installCurrentPdfLayer(active).finally(() => {
+        active.pdfLayerRead = undefined;
+      });
+      await active.pdfLayerRead;
+      const state = await this.runPreview<{ zoom?: unknown; floatingRequest?: unknown }>(
+        active,
+        officeInteractionPeekScript,
+      );
+      if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
+      if (!requireSourceHash && !state?.floatingRequest) {
+        const { zoom } = readOfficeDescription({ zoom: state?.zoom }, active.officeKind, undefined);
+        return { selection: null, zoom, handleId, previewId: id, generation };
+      }
+      active.sourceHash = await active.resolvePdfHash();
+      if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
+      active.check?.();
+    }
     if (!active.localEditRequests && !active.pdf) {
       const evidence = await this.runPreview(active, officeInteractionPeekScript);
       if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
@@ -1337,7 +1454,7 @@ export class NativeOutputPreview {
       !state ||
       !Number.isSafeInteger(state.page) ||
       state.page < 1 ||
-      state.page > (active.pdfPageCount ?? 500) ||
+      state.page > (active.pdfPageCount ?? 0) ||
       typeof state.installed !== 'boolean'
     )
       throw Error('preview_selection_replaced');

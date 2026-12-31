@@ -54,7 +54,13 @@ import {
 } from '../tools/git-worktree/protocol';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import { consoleScope, directPlanner, publicConsole, startDirectJob } from './direct-process';
+import {
+  confinedConsole,
+  consoleScope,
+  directPlanner,
+  publicConsole,
+  startDirectJob,
+} from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -80,7 +86,6 @@ import {
   isolatedProject,
   managedEffects,
   managedShell,
-  projectTest,
   shellCommandKind,
   shellToolIds,
   unsupportedAccess,
@@ -127,7 +132,7 @@ export async function createShellConfiguration(input: {
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   scriptEngine?: ScriptEngine;
-  projectBudget?: import('../jobs/host-preparation').MacosHostPaths['projectBudget'];
+  projectPublication?: import('../jobs/host-preparation').MacosHostPaths['projectPublication'];
   selectedInputs?: import('../jobs/host-preparation').MacosHostPaths['selectedInputs'];
   resourceRoot?: string;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
@@ -422,6 +427,7 @@ export async function createShellConfiguration(input: {
       owner: Parameters<typeof previewFor>[2],
     ) {
       const { classified, inferred } = await classifyScope(value, signal, directory.path);
+      const managed = managedShell(value);
       const canRequestCheckout =
         queryGit &&
         checkRisk &&
@@ -433,7 +439,7 @@ export async function createShellConfiguration(input: {
         defaultShellScope(value.executionScope) &&
         value.workdir !== '$KITE_SCRATCH_DIR' &&
         !usesManagedScratch(value) &&
-        !managedShell(value) &&
+        !managed &&
         !usesDesktop(value.command);
       const checkout =
         canRequestCheckout && classified.checkout
@@ -485,15 +491,16 @@ export async function createShellConfiguration(input: {
           value.executionScope,
         );
       }
+      const commands =
+        classified.plainCommands ??
+        classified.groupedCommands ??
+        classified.powerShell?.operandCommands;
+      const operation = !windows && isolatedProject(value, directory.path === cwd);
       const candidate = directPlan(
         value,
         directory,
         mode,
-        read
-          ? null
-          : (classified.plainCommands ??
-              classified.groupedCommands ??
-              classified.powerShell?.operandCommands),
+        read || operation ? null : commands,
         windows && interpreter.digest
           ? {
               path: interpreter.path,
@@ -519,7 +526,6 @@ export async function createShellConfiguration(input: {
         value.cancellation === null &&
         !value.gui;
       let actions = classified.hazards;
-      const managed = managedShell(value);
       const proxy = publicConsole(candidate);
       const outside = (path: string) => {
         const rel = relative(cwd, path);
@@ -534,10 +540,7 @@ export async function createShellConfiguration(input: {
           scopeChange = 'requiresApproval' in managedEffects(value, true, false, sameTask);
         } else if (proxy) scopeChange = true;
         else if (!candidate && !read) {
-          const parsed =
-            classified.plainCommands ??
-            classified.groupedCommands ??
-            classified.powerShell?.operandCommands;
+          const parsed = commands;
           // The confined Windows launcher may receive a workspace script
           // instead of a literal program. Bind its file to the scope check.
           const scripts =
@@ -632,10 +635,9 @@ export async function createShellConfiguration(input: {
       // Only an independently approved native validation can leave a test copy.
       const projectCopy =
         automatic &&
-        !!(input.projectBudget ?? scratch) &&
-        !windows &&
+        !!(input.projectPublication ?? scratch) &&
         !read &&
-        isolatedProject(value, directory.path === cwd) &&
+        !!operation &&
         !usesDesktop(value.command) &&
         !jobOptions.trustedWorkerLaunch(value.command) &&
         !(
@@ -650,6 +652,9 @@ export async function createShellConfiguration(input: {
         direct,
         risk,
         projectCopy,
+        projectValidation: projectCopy && operation.kind === 'check',
+        managed,
+        project: automaticProject(value, !!windows && !!host && automatic),
         unattended,
         publication,
         checkout,
@@ -828,7 +833,7 @@ export async function createShellConfiguration(input: {
     const makeJob = createBackendFactory({
       resourceRoot: input.resourceRoot,
       selectedInputs: input.selectedInputs,
-      projectBudget: input.projectBudget,
+      projectPublication: input.projectPublication,
       scratchPrograms: documents.scratchPrograms,
       options,
       jobOptions,
@@ -1031,6 +1036,9 @@ export async function createShellConfiguration(input: {
               requiresHuman,
               read: verifiedRead,
               projectCopy,
+              projectValidation,
+              managed,
+              project,
               publication: eligiblePublication,
               checkout,
               direct,
@@ -1054,8 +1062,7 @@ export async function createShellConfiguration(input: {
               throw new AgentError('shell_approval_required');
             if (host) verifyShellRisk(context, risk?.fingerprint);
             diagnostic?.mark('classificationDone');
-            const project = automaticProject(parsed, !!windows && !!host, context);
-            if (project || managedShell(parsed)) {
+            if (project || managed) {
               if (!host || classified.hardDenied || directory.path !== cwd)
                 throw new AgentError('preview_unavailable');
               const { preview, engine } = previewFor(project ?? command, parsed.access, context);
@@ -1094,10 +1101,13 @@ export async function createShellConfiguration(input: {
               consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
-                  (leaf.mode === 'auto' ||
-                    (leaf.mode === 'accept_edits' && !!verifiedRead?.queryWorker)) &&
                   !leaf.nativeUserProcess &&
-                  consoleScope(leaf.executionScope, proxy),
+                  confinedConsole(
+                    leaf.mode,
+                    leaf.executionScope,
+                    proxy,
+                    !!verifiedRead?.queryWorker,
+                  ),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
             const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
@@ -1272,7 +1282,7 @@ export async function createShellConfiguration(input: {
               !fixedDelivery &&
               !checkout &&
               !broker &&
-              (!testView || (testView === true && projectTest(command))) &&
+              (!testView || projectValidation) &&
               defaultShellScope(scope) &&
               acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') &&
               !search &&
@@ -1685,6 +1695,8 @@ export async function createShellConfiguration(input: {
           unattended,
           checkout,
           projectCopy,
+          managed,
+          project,
           publication,
           direct,
           risk,
@@ -1717,8 +1729,7 @@ export async function createShellConfiguration(input: {
           documents.inspect(value, directory.path) === 'invalid-source'
         )
           return { hardAllowed: false, denialReason: 'document_delivery_source_invalid' };
-        const project = automaticProject(value, !!windows && !!host && policy?.mode === 'auto');
-        if (project || managedShell(value)) {
+        if (project || managed) {
           if (!host || classified.hardDenied || directory.path !== cwd)
             return { hardAllowed: false, denialReason: 'preview_unavailable' };
           try {
@@ -1773,8 +1784,7 @@ export async function createShellConfiguration(input: {
           (direct || plan?.queryWorker) &&
           host &&
           (proxy || request.kind === 'job' || !!plan?.queryWorker) &&
-          (policy?.mode === 'auto' || (policy?.mode === 'accept_edits' && !!plan?.queryWorker)) &&
-          consoleScope(value.executionScope, proxy);
+          confinedConsole(policy?.mode, value.executionScope, proxy, !!plan?.queryWorker);
         return {
           commandDigest: digestShellCommand(request, value, directory, classified, plan, {
             direct,

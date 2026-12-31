@@ -3,17 +3,11 @@ import {
   filePreviewHeaderBytes,
   filePreviewHeaderType,
   hasSvgPreviewRoot,
-  officePartNameLimit,
   officeTypeFromZipParts,
-  previewZipDirectory,
-  previewZipDirectoryEntry,
+  readOfficeParts,
   svgPreviewMediaType,
-  zipDirectoryEntryBytes,
-  zipFooterBytes,
   zipPreviewMediaType,
 } from '@kite-ai/trajectory';
-
-export const officePreviewSourceLimit = 128 * 1024 * 1024;
 
 function snapshotReader(file: FileHandle, signal: AbortSignal) {
   return async (length: number, position: number) => {
@@ -29,43 +23,6 @@ function snapshotReader(file: FileHandle, signal: AbortSignal) {
   };
 }
 
-async function readOfficeParts(
-  read: ReturnType<typeof snapshotReader>,
-  size: number,
-  signal: AbortSignal,
-) {
-  const tailOffset = Math.max(0, size - zipFooterBytes);
-  const tail = await read(size - tailOffset, tailOffset);
-  const directory = previewZipDirectory(tail, size);
-  if (!directory) throw Error('preview_office_archive_invalid');
-  const end = directory.offset + directory.size;
-  let window = tail;
-  let windowStart = tailOffset;
-  const directoryBytes = async (position: number, length: number) => {
-    if (position + length > end) throw Error('preview_office_archive_invalid');
-    if (position < windowStart || position + length > windowStart + window.length) {
-      window = await read(Math.min(64 * 1024, end - position), position);
-      windowStart = position;
-    }
-    return window.subarray(position - windowStart, position - windowStart + length);
-  };
-  const members = new Set<string>();
-  let cursor = directory.offset;
-  for (let i = 0; i < directory.count; i++) {
-    signal.throwIfAborted();
-    const header = await directoryBytes(cursor, zipDirectoryEntryBytes);
-    const entry = previewZipDirectoryEntry(header);
-    if (!entry || cursor + entry.length > end) throw Error('preview_office_archive_invalid');
-    if (entry.nameLength <= officePartNameLimit)
-      members.add(
-        (await directoryBytes(cursor + zipDirectoryEntryBytes, entry.nameLength)).toString('utf8'),
-      );
-    cursor += entry.length;
-  }
-  if (cursor !== end) throw Error('preview_office_archive_invalid');
-  return members;
-}
-
 /** Inspect only the header and, for ZIP, the directory of the exact admitted snapshot. */
 export async function previewSnapshotType(path: string, size: number, signal: AbortSignal) {
   const file = await open(path, 'r');
@@ -77,7 +34,6 @@ export async function previewSnapshotType(path: string, size: number, signal: Ab
       return svgPreviewMediaType;
     if (header !== zipPreviewMediaType) return header;
     const office = officeTypeFromZipParts(await readOfficeParts(read, size, signal));
-    if (office && size > officePreviewSourceLimit) throw Error('preview_office_source_budget');
     return office ?? zipPreviewMediaType;
   } finally {
     await file.close();

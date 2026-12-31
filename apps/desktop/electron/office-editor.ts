@@ -14,12 +14,7 @@ type Session = {
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 async function hashFile(path: string) {
   const digest = createHash('sha256');
-  let size = 0;
-  for await (const bytes of createReadStream(path)) {
-    size += bytes.length;
-    if (size > 256 * 1024 * 1024) throw Error('office_editor_document_invalid');
-    digest.update(bytes);
-  }
+  for await (const bytes of createReadStream(path)) digest.update(bytes);
   return digest.digest('hex');
 }
 /** Read-only retained Office history. Never initializes, edits or repairs stored copies. */
@@ -132,8 +127,8 @@ export class NativeOfficeEditor {
         stat.nlink !== 1 ||
         (process.platform !== 'win32' &&
           (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)) ||
-        stat.size < 1 ||
-        stat.size > 256 * 1024 * 1024
+        !Number.isSafeInteger(stat.size) ||
+        stat.size < 1
       )
         throw Error('office_editor_document_invalid');
       if ((await hashFile(path)) !== snapshot.sourceHash)
@@ -172,7 +167,6 @@ export class NativeOfficeEditor {
         metadata.name !== name ||
         !Number.isSafeInteger(metadata.slideCount) ||
         metadata.slideCount < 0 ||
-        metadata.slideCount > 500 ||
         !Array.isArray(metadata.notes) ||
         metadata.notes.length !== metadata.slideCount ||
         metadata.notes.some((note: unknown) => typeof note !== 'string') ||

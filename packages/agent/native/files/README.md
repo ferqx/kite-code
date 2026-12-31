@@ -1,5 +1,7 @@
 # Files Node-API 后端
 
+macOS 的[新目录发布](src/build_output.rs)同时服务构建输出及普通数据。调用方先检查内容和路径策略，原生层只接受单个非隐藏目录名，在固定父目录间独占改名，并同步目标目录。多目录事务逐级独占创建。回滚沿同一父目录核验本次新建目录的设备与 inode，只移除空目录。
+
 本 crate 由 Agent 的 [构建 companion](../../scripts/build-native-files.ts)编译；[唯一加载器](../../src/files-native-binding.ts)接回原 `WorkspaceFileIo`，不增加 Model Tool、权限来源或恢复状态。正式构建只携带原生资产，不携带或调用编译器。源码开发先运行根 `bun run build:files-native`；根安装脚本也构建该资产。
 
 [预览策略](src/preview.rs)仅接受固定静态目录和精确端口，资源白名单逐段排除隐藏路径、设备名、数据流、编码分隔符和源映射。文件内容通过同一 NativeFiles 后端读取。PowerShell 字面量创建支持 -LiteralPath、无通配的 -Path 和位置路径，可选 -NoNewline。省略编码时，只接受 PowerShell 7 或 5.1 的 ASCII 内容，7 另支持非 ASCII 文本。

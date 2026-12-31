@@ -466,7 +466,7 @@ export async function fixture(
     ...(options.missing
       ? { hostConfiguration: { configuration: { tools: configuration.tools } } }
       : {}),
-    ...(options.computer ? { ordinaryHostTools: true as const } : {}),
+    ...(options.computer || options.office ? { ordinaryHostTools: true as const } : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(options.codexHome ? { localCodex: createCodexLocalSource({ codexHome: sourceHome }) } : {}),
@@ -475,12 +475,15 @@ export async function fixture(
           shell: {
             platform: windows ? ('win32' as const) : ('darwin' as const),
             configurationId: 'qualified-fixture-1',
+            bundledToolDirectory: options.office?.bin,
             env: options.office
               ? {
                   PATH:
                     options.office.bin +
                     ':/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
 
+                  npm_config_local_prefix: join(options.office.bin, '../../..'),
+                  KITE_OFFICE_CLI: join(options.office.bin, 'officecli'),
                   OFFICECLI_SKIP_UPDATE: '1',
                 }
               : {

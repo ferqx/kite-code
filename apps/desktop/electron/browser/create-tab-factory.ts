@@ -661,7 +661,7 @@ export function createTabFactory(
               pointerTimer = setTimeout(() => {
                 pointerTimer = undefined;
                 paint();
-              }, 320);
+              }, 1450);
           }
           decoration = value;
           paint();

@@ -98,9 +98,7 @@ function installInteraction(
       });
     }
   }
-  const slides = Array.from(
-    document.querySelectorAll<HTMLElement>('.main > .slide-container'),
-  ).slice(0, 1000);
+  const slides = Array.from(document.querySelectorAll<HTMLElement>('.main > .slide-container'));
   let selected: OfficeSelection | null = null;
   let zoom: number | 'fit' = 'fit';
   let wordRange: Range | null = null;
@@ -1013,7 +1011,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       clickedAt = undefined;
       generation = next;
       const original = originalPages();
-      if (!original.length || original.length > 500) return;
+      if (!original.length) return;
       const paths = new Map<string, number>();
       for (const page of original)
         for (const node of page.querySelectorAll('.page-body [data-path]')) {
@@ -1369,7 +1367,7 @@ export function officeInteractionControlScript(command: OfficePreviewControl) {
             command.value <= 2)
         )
       : command.kind === 'slide'
-        ? !(Number.isInteger(command.value) && command.value >= 1 && command.value <= 1000)
+        ? !(Number.isSafeInteger(command.value) && command.value >= 1)
         : command.kind !== 'presentation' ||
           typeof command.value !== 'boolean' ||
           (command.first !== undefined && typeof command.first !== 'boolean') ||

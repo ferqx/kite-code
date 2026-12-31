@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { acceptedScopeLeaves } from '../execution-runtime/authority';
-import type { AuthorizationRequest, JobContext } from '../extensions';
+import type { AuthorizationRequest } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { editableProjectPath } from '../jobs/project-commit';
 import { absoluteAccessPath } from '../shell-access';
@@ -36,7 +35,7 @@ export function isolatedProject(
     value.executionScope.filesystem === 'workspace_write' &&
     value.executionScope.network === 'none' &&
     value.cancellation === null &&
-    (projectTest(value.command) || projectScript(value.command))
+    projectOperation(value.command)
   );
 }
 
@@ -130,24 +129,28 @@ function taskCommand(command: string) {
   return command.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[a-zA-Z0-9_.-]+[ \t]+)+/u, '');
 }
 
-export function packageTask(input: string) {
+// One classification for authorization and launch. The backend derives it
+// again from the accepted command, never from a caller-supplied write flag.
+export function projectOperation(input: string) {
   const command = taskCommand(input);
   const match = /^(?:npm|bun|pnpm|yarn) (?:run (build|format|test|lint|typecheck)|(test))$/u.exec(
     command,
   );
-  return match?.[0] === command ? (match[1] ?? match[2]) : undefined;
-}
-
-export function projectTest(input: string) {
-  const command = taskCommand(input);
-  if (['test', 'lint', 'typecheck'].includes(packageTask(command) ?? '')) return true;
-  return (
+  if (match?.[0] === command) {
+    const task = match[1] ?? match[2];
+    return { kind: task === 'build' || task === 'format' ? 'write' : 'check', task } as const;
+  }
+  if (
     /^(?:python3 -m (?:unittest(?: discover)?|pytest)|bun test)(?: [\w./-]+)*$/u.test(command) &&
     !command.includes('..') &&
     !command.includes(' /') &&
     !command.includes('\n')
-  );
+  )
+    return { kind: 'check', task: undefined } as const;
+  if (scriptCommand(input)) return { kind: 'write', task: undefined } as const;
+  return undefined;
 }
+
 function literalWrite(command: string) {
   const line =
     /^(?:echo|printf)(?:[ \t]+(?:'[^'\n]*'|"[^"$\x60\\\n]*"|[\w.,:%/-]+))+[ \t]*>>?[ \t]*(\S+)$/u.exec(
@@ -193,9 +196,8 @@ function checkedProjectScript(command: string) {
   return scripts === 1;
 }
 
-export function projectScript(command: string) {
-  if (literalWrite(command) || ['build', 'format'].includes(packageTask(command) ?? ''))
-    return true;
+function scriptCommand(command: string) {
+  if (literalWrite(command)) return true;
   if (namedProjectScript(command) || checkedProjectScript(command)) return true;
   // The entire interpreter program is opaque. The outer shell must pass a
   // single literal argument. No unquoted redirects, extra steps or expansions.
@@ -216,7 +218,6 @@ function completeBlock(command: string, heredoc: RegExpExecArray) {
 export function automaticProject(
   value: NonNullable<ReturnType<typeof commandRequest>>,
   enabled: boolean,
-  context?: JobContext,
 ) {
   if (
     !enabled ||
@@ -230,11 +231,6 @@ export function automaticProject(
     return;
   const match = /^node (?:\.\/)?([A-Za-z0-9_][\w-]*\.[cm]?js)$/u.exec(value.command);
   if (!match || match[0] !== value.command) return;
-  if (
-    context &&
-    !acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
-  )
-    return;
   return 'kite run ' + match[1] + ' --project';
 }
 

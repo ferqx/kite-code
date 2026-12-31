@@ -1,6 +1,9 @@
 # Workspace 文件系统共享边界 — Provider 单入口
 
 状态：active
+
+[项目写回](../../packages/agent/src/jobs/project-commit.ts)在宿主内部使用 [Files](../../packages/agent/src/tools/files.ts) 的固定句柄分块读取与条件发布。逐块检查取消，前后核对版本与摘要。覆盖与回滚大文件时异步核实完整摘要，提交前在固定父目录内同步复核版本。此路径没有固定文件字节上限，不向模型或远端新增文件操作。桌面预览按原授权取数据，原件、会话快照及展示缓存的身份分别核实。
+
 范围：`packages/runtime-spi/src/workspace-filesystem-provider.ts`、`packages/builtin-runtime/src/filesystem/`、`packages/builtin-runtime/src/filesystem/runtime-module.ts`、`apps/kite-service/src/bootstrap/runtime/tool-pipeline-prepared.ts`、五个由 Builtin catalog 投影的 filesystem operation、`packages/builtin-runtime/src/filesystem/preimage-artifacts.ts`、`packages/agent-kernel/src/`、`packages/builtin-runtime/src/model/runtime-context.ts`、`packages/builtin-runtime/src/sandbox/path-utils.ts`
 读取时机：修改 `read_file`/`edit_file`/`write_file`、filesystem Provider/grant、preimage/ready/commit、durable freshness、二进制检测、编码处理、换行正规化、runtime context 路径格式、search 遍历与 `.gitignore` 过滤时必读。
 验证：`bun test packages/builtin-runtime/test packages/runtime-spi/test packages/runtime-host/test tests/runtime tests/sandbox`、`bun run check:core-boundary`、`bun run check:docs-impact`。

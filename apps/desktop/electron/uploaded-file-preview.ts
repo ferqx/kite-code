@@ -126,8 +126,6 @@ export class NativeUploadedFilePreview {
 
   async renderPdf(page: number, signal: AbortSignal) {
     if (!Number.isSafeInteger(page) || page < 1) throw Error('invalid_native_request');
-    if (BigInt(this.source.reference.size) > 256n * 1024n * 1024n)
-      throw Error('preview_pdf_source_budget');
     this.check();
     const result = await this.source.renderPdf(page, AbortSignal.any([signal, this.abort.signal]));
     this.check();

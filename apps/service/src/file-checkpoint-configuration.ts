@@ -1206,7 +1206,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         changedDuring,
       });
       try {
-        const { file } = await files.inspectIdentity(path);
+        const { file, version } = await files.inspectIdentity(path, true);
         if (!file) return;
         const identity = fileObjectKey(file);
         const source = {
@@ -1217,7 +1217,9 @@ export function createDefaultFileCheckpointConfiguration(options: {
           external: !!external,
         };
         if (seen.has(identity)) return source;
-        if (aliasesOnly || seen.has(key)) return;
+        // Oversized originals stay at their authorized path. Do not allocate an
+        // attachment buffer or consume the quota for later links.
+        if (aliasesOnly || seen.has(key) || (version && version.size > maxBytes)) return;
         // Native reads require a positive limit. A zero budget still admits empty files.
         const { bytes, baseline } = await files.readBytes(path, {
           maxBytes: Math.max(1, maxBytes),

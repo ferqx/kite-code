@@ -1,9 +1,8 @@
 /** Display-only limits. These do not alter attachment or model-tool contracts. */
-export const nativeImageDisplaySourceByteLimit = 256 * 1024 * 1024;
 export const nativeImageDisplayOutputByteLimit = 16 * 1024 * 1024;
-export const nativeImageDisplayPixelLimit = 128_000_000;
-export const nativeImageDisplayDimensionLimit = 65535;
-export const nativeImageDisplayPageLimit = 500;
+// libvips takes signed 32-bit coordinates. Display copies have their own bounds.
+export const nativeImageDisplayDimensionLimit = 0x7fffffff;
+
 export const nativeGifAnimationEdge = 1024;
 export const nativeGifAnimationFrameLimit = 120;
 export const nativeGifAnimationPixelLimit = 48_000_000;
@@ -72,10 +71,7 @@ export const isNativeImageDisplayMediaType = (
   value === 'image/svg+xml' ||
   value === 'image/tiff';
 export const isNativeImageDisplayPageIndex = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isSafeInteger(value) &&
-  value >= 1 &&
-  value <= nativeImageDisplayPageLimit;
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 export const isNativeImageDisplayEdge = (value: unknown): value is NativeImageDisplayEdge =>
   value === 512 || value === 1024 || value === 2048 || value === 4096;
 export function isNativeImageDisplayRegion(value: unknown): value is NativeImageDisplayRegion {
@@ -93,7 +89,7 @@ export function isNativeImageDisplayRegion(value: unknown): value is NativeImage
     coordinate(value.height, 1) &&
     value.left + value.width <= nativeImageDisplayDimensionLimit &&
     value.top + value.height <= nativeImageDisplayDimensionLimit &&
-    value.width * value.height <= nativeImageDisplayPixelLimit
+    Number.isSafeInteger(value.width * value.height)
   );
 }
 export function nativeImageDisplayRegionFits(
@@ -121,9 +117,7 @@ export function isNativeImageDisplayRequest(value: unknown): value is NativeImag
         value.edge === nativeGifAnimationEdge)) &&
     ArrayBuffer.isView(value.bytes) &&
     Object.prototype.toString.call(value.bytes) === '[object Uint8Array]' &&
-    value.bytes.byteLength > 0 &&
-    value.bytes.byteLength <=
-      (value.animateGif ? nativeImageDisplayOutputByteLimit : nativeImageDisplaySourceByteLimit)
+    value.bytes.byteLength > 0
   );
 }
 export function isNativeImageDisplayResult(value: unknown): value is NativeImageDisplayResult {
@@ -147,7 +141,7 @@ export function isNativeImageDisplayResult(value: unknown): value is NativeImage
     dimension(value.height, 4096) &&
     dimension(value.sourceWidth, nativeImageDisplayDimensionLimit) &&
     dimension(value.sourceHeight, nativeImageDisplayDimensionLimit) &&
-    value.sourceWidth * value.sourceHeight <= nativeImageDisplayPixelLimit &&
+    Number.isSafeInteger(value.sourceWidth * value.sourceHeight) &&
     value.width <= value.sourceWidth &&
     value.height <= value.sourceHeight &&
     (!('region' in value) ||

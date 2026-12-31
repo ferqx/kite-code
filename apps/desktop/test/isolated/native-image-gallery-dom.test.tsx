@@ -255,7 +255,7 @@ test('Native original copying is latest-selection-only and cannot revive after c
   }
 });
 
-test('Native presentation refuses URL-only, unsupported and oversized originals without copying them', async () => {
+test('Native presentation refuses URL-only and unsupported originals and checks actual byte lengths', async () => {
   const f = fixture();
   try {
     await f.render({ status: 'ready', src: 'https://untrusted.example/image.png' });
@@ -270,12 +270,15 @@ test('Native presentation refuses URL-only, unsupported and oversized originals 
     expect(f.states.at(-1)?.image).toEqual({ status: 'error' });
     const oversized = new Blob([new Uint8Array(1)], { type: 'image/png' });
     Object.defineProperty(oversized, 'size', { value: 256 * 1024 * 1024 + 1 });
+    let read = false;
     Object.defineProperty(oversized, 'arrayBuffer', {
-      value: () => {
-        throw Error('must_not_read');
+      value: async () => {
+        read = true;
+        return new ArrayBuffer(1);
       },
     });
     await f.render({ status: 'ready', blob: oversized });
+    await f.until(() => read);
     expect(f.states.at(-1)?.image).toEqual({ status: 'error' });
     expect(f.states.every((state) => state.image.status === 'error')).toBe(true);
   } finally {

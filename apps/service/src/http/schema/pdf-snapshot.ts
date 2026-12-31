@@ -4,7 +4,7 @@ const source = {
   expectedStoreId: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(128),
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
-  page: z.number().int().min(1).max(500),
+  page: z.number().int().min(1),
 };
 
 /** The UI can send bytes from a local handle or use an exact saved session artifact. */

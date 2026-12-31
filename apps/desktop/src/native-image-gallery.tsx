@@ -5,12 +5,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import {
-  nativeGifAnimationEdge,
-  nativeImageDisplayOutputByteLimit,
-  nativeImageDisplaySourceByteLimit,
-  renderNativeImageDisplay,
-} from './native-image-display-bridge';
+import { nativeGifAnimationEdge, renderNativeImageDisplay } from './native-image-display-bridge';
 import {
   type NativeImageGalleryPresentation as GalleryState,
   nativeImageGalleryEdge,
@@ -259,12 +254,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       port.present(base.current);
     };
     if (status !== 'ready') present({ status });
-    else if (
-      !blob?.size ||
-      blob.size > nativeImageDisplaySourceByteLimit ||
-      !imageMediaTypes.has(blob.type)
-    )
-      present({ status: 'error' });
+    else if (!blob?.size || !imageMediaTypes.has(blob.type)) present({ status: 'error' });
     else {
       // Loading already came from source admission/selection. Do not insert another
       // loading transition when an admitted stable Blob is ready to transfer.
@@ -293,9 +283,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
             revision: `${admittedRevision}-${edge}`,
             mimeType: result.mimeType,
             bytes: result.bytes,
-            ...(blob.type === 'image/gif' &&
-            result.animated &&
-            blob.size <= nativeImageDisplayOutputByteLimit
+            ...(blob.type === 'image/gif' && result.animated
               ? { animation: 'available' as const }
               : {}),
             display: {

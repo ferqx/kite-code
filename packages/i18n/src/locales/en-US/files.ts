@@ -222,7 +222,8 @@ export default {
   'binaryPreviewUnsupported': 'Binary preview unsupported',
   'unsupportedImageEncodingOrStructure': 'Unsupported image encoding or structure',
   'unsupportedTextEncoding': 'Unsupported text encoding',
-  'fileExceedsPreviewLimit': 'File exceeds preview limit',
+  'openOriginalFile': 'Open original file',
+  'imageDimensionsUnsupported': 'These image dimensions are not supported for preview',
   'cannotReadFileStructure': 'Cannot read file structure',
   'unreadablePDFFontUseAVersionWith':
     'Unreadable PDF font. Use a version with valid embedded fonts.',

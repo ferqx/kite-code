@@ -1,6 +1,5 @@
 import { previewZipDirectory } from '@kite-ai/trajectory';
 
-const expandedOfficeLimit = 256 * 1024 * 1024;
 const zipChunk = 16 * 1024;
 const invalidArchive = () => Error('preview_office_archive_invalid');
 
@@ -48,7 +47,6 @@ export async function assertOfficeArchive(bytes: ArrayBuffer) {
   const end = directory + size;
   const deflated: { start: number; size: number; expanded: number }[] = [];
   let offset = directory;
-  let expanded = 0;
   for (let index = 0; index < count; index++) {
     if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50) throw invalidArchive();
     const flags = view.getUint16(offset + 8, true);
@@ -68,8 +66,6 @@ export async function assertOfficeArchive(bytes: ArrayBuffer) {
       throw invalidArchive();
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     if (start + size > directory || (method === 0 && size !== expected)) throw invalidArchive();
-    expanded += expected;
-    if (expanded > expandedOfficeLimit) throw Error('preview_office_archive_budget');
     if (method === 8) deflated.push({ start, size, expanded: expected });
     offset +=
       46 +

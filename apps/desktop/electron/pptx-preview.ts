@@ -2,7 +2,6 @@ import {
   buildPresentation,
   materializeSlideNodes,
   parseZipLazyMedia,
-  RECOMMENDED_ZIP_LIMITS,
   renderSlide,
   type SlideData,
   type SlideHandle,
@@ -46,10 +45,9 @@ function anchorSlideObjects(surface: HTMLElement, slide: SlideData, failures: Re
 }
 
 startOfficePreview('presentation.pptx', async (root, bytes) => {
-  const parts = await parseZipLazyMedia(bytes, RECOMMENDED_ZIP_LIMITS);
+  const parts = await parseZipLazyMedia(bytes, { maxConcurrency: 8 });
   const presentation = buildPresentation(parts, { lazySlides: true });
-  if (!presentation.slides.length || presentation.slides.length > 1000)
-    throw Error('preview_pptx_slide_budget');
+  if (!presentation.slides.length) throw Error('preview_pptx_slide_budget');
   const css = document.createElement('style');
   css.textContent = `body{margin:0}#office-preview{box-sizing:border-box;padding:10px;min-width:0}
     .main > .slide-container{display:flex;width:max-content;margin:0 auto 14px;box-shadow:0 0 2px #0005}

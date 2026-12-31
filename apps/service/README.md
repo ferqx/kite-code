@@ -24,6 +24,8 @@ Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取�
 
 Windows 桌面端只在同一解释器下复用基础环境。通过设置重新探测时，Service 重新读取账户登记的路径，保留已经验证的宿主助手，不叠加上次登记的目录。Windows 与 macOS 默认宿主每次[绑定执行目录](src/configuration/create-run-binding.ts)时，先按当前 Profile 登记的本地工作区、实际执行根和启动进程中的项目线索[隔离项目环境](src/workspace-shell-environment.ts)，再创建 Shell 配置。移除 Git 的仓库与索引定位变量、包脚本上下文，以及可归属于其他项目的工具路径、编译器头文件和库路径。对发现的同名工具，先按已识别的安装路径和别名实际目标排除其他项目的安装，再判断剩余候选是否冲突。保留当前项目及子包已选中的工具和无法归属于其他项目的共享安装。授权和执行共用同一执行根版本的配置。同轮记住已见的工作树，重新打开时按会话读取当前代次之前的执行根，避免把已退出的嵌套工作树误认作当前项目的子包。运行时缓存每个目录首次出现的代次，恢复旧代次时忽略之后才出现的目录。[项目环境回归](test/isolated/workspace-shell-environment.test.ts)覆盖路径列表、虚拟环境和工作树切换。每轮读取一份工作区目录清单，不访问其他项目的文件，不向命令传递清单，也不修改缓存或进程环境。[配对 Service 回归](test/fixtures/windows-desktop-startup.ts)验证两次项目绑定、账户路径刷新及 Agent 收到项目候选后独立调用。
 
+[默认宿主](src/process-service.ts)单独记录已校验的随包工具目录。即使开发制品位于启动项目内部，[工作区环境过滤](src/workspace-shell-environment.ts)也保留 PATH 中该目录的准确条目和原顺序，OfficeCLI 与 rg 共用这一规则。相邻目录、其他变量和用户提供的同名环境变量不能据此保留其他项目的路径。见[隔离回归](test/isolated/workspace-shell-environment.test.ts)和[实际 OfficeCLI 调用](test/isolated/shell-configuration.test.ts)。
+
 Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及基础 PATH 位置，实际执行仍核验所需资产。恢复时核对当前执行资产，含旧 Git 安装树摘要的绑定拒绝恢复。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
 
 Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工作区、根路径和目录身份一致，可复用已捕获的 Shell。父子会话的 epoch 独立计数，子会话仍独立装配工具与权限，实际启动仍逐次验明资产。每次权限决定并行读取模式、执行根与信任，等待所有读取结束，派发事务继续核对各自版本。见[运行绑定](src/configuration/create-run-binding.ts)和[权限配置](src/permission-configuration.ts)。
@@ -1555,7 +1557,9 @@ Windows x64 上，使用[隔离桌面夹具](../desktop/test/session-files-brows
 
 HTTP流的[传输owner](src/artifact-stream.ts)对正常EOF、客户端取消和异常next/return统一落定；清理未知保留原错误并使Service关闭失败，不把已closed generator的后续return成功当成首次清理成功。[故障回归](test/isolated/artifact-stream.test.ts)专门覆盖return和EOF-finally抛错、取消、背压及单次结算。
 
-文件只读预览使用内部 UI `POST /v1/sessions/:id/preview/pdf-snapshot`。原路径由 Main 授权后提交受限 base64、SHA-256、Store／Session 和页码，请求体上限 90 MiB，解码上限 64 MiB。已保存附件使用同一入口提交原引用 ID 和摘要。Service 按当前主体、Store 与 Session 的精确引用读取已保存 PDF，源文件上限 256 MiB。两种输入共用最多两个并发读取与渲染、60 秒取消和原页图 DTO。原路径使用一次性私有缓存，附件使用原摘要的分页缓存。请求中没有文件路径字段，派生页不登记为产物。
+[最终链接收集](src/file-checkpoint-configuration.ts)在读取正文之前核验文件身份与大小。超过自动归档额度的文件保留原路径，后续小文件照常收集。此额度不控制工作区写回或桌面预览。任务绑定保留项目写回有效期及本轮新建数据库的版本摘要，不累计扣减文件数。
+
+桌面大 PDF 在隔离文档内分段读取，不走整份 JSON 传输。小文件只读预览使用内部 UI `POST /v1/sessions/:id/preview/pdf-snapshot`。原路径由 Main 授权后提交受限 base64、SHA-256、Store／Session 和页码，请求体上限 90 MiB，解码上限 64 MiB。已保存附件使用同一入口提交原引用 ID 和摘要。Service 按当前主体、Store 与 Session 的精确引用读取已保存 PDF，源文件上限 256 MiB。页码使用正整数，实际页数由文档决定。两种输入共用最多两个并发读取与渲染、60 秒取消和原页图 DTO。原路径使用一次性私有缓存，附件使用原摘要的分页缓存。请求中没有文件路径字段，派生页不登记为产物。
 
 清除会话授权时，Service 在持久化清除结果后通知配对的 Main 撤销对应的网页导航许可，未确认通知时不向客户端报告清除完成。
 

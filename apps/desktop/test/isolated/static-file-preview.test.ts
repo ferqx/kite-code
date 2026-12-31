@@ -160,6 +160,9 @@ describe('static file preview without document authority', () => {
         expect(last && (await pages.render(last))).toContain('末尾</pre>');
         expect(pages.allows('text-1.html?url=file:///test')).toBe(false);
         expect(pages.allows('text-99.html')).toBe(false);
+        const many = await createPagedTextPreview(path, 1000001 * 256 * 1024);
+        expect(many.allows('text-1000000.html')).toBe(true);
+        expect(many.allows('text-1000001.html')).toBe(false);
       }
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -216,7 +219,7 @@ describe('static file preview without document authority', () => {
       sourceHeight: 10,
       animated: false,
       frame: 'static',
-      page: { index, count: 3 },
+      page: { index, count: 1001 },
     });
     const preview = createTiffFilePreview(display(1), source.signal, async (page, signal) => {
       if (page === 2) {
@@ -237,9 +240,10 @@ describe('static file preview without document authority', () => {
     expect((await preview.read('tiff-3.html', source.signal)).html).toContain('此页预览失败');
     expect(await cancelled).toBe(true);
     expect(preview.allows('tiff-2.webp')).toBe(false);
-    expect((await preview.read('tiff-3.html', source.signal)).html).toContain('第 3 / 3 页');
+    expect((await preview.read('tiff-3.html', source.signal)).html).toContain('第 3 / 1001 页');
     expect((await preview.read('tiff-3.webp', source.signal)).bytes).toEqual(Uint8Array.of(3));
-    expect(preview.allows('tiff-4.html')).toBe(false);
+    expect(preview.allows('tiff-1001.html')).toBe(true);
+    expect(preview.allows('tiff-1002.html')).toBe(false);
     source.abort();
     await expect(preview.read('tiff-1.html', source.signal)).rejects.toThrow();
   });

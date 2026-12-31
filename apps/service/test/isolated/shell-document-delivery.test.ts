@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -454,3 +455,202 @@ for (const scenario of [
     },
     20000,
   );
+
+nativeTest(
+  'Auto publishes new Office documents from an offline project script and archives the linked deck',
+  async () => {
+    const f = await fixture({ ...options, commands: ['python3 build.py'] });
+    try {
+      const name = '年终进度汇报模板.pptx';
+      const cli = join(
+        import.meta.dir,
+        '../../../../packages/agent/dist/platform/process/tools/officecli',
+      );
+      for (const extension of ['docx', 'xlsx', 'pptx']) {
+        const created = Bun.spawnSync([cli, 'create', 'source.' + extension], {
+          cwd: f.workspace,
+          env: {
+            HOME: f.workspace,
+            PATH: '/usr/bin:/bin',
+            OFFICECLI_NO_AUTO_RESIDENT: '1',
+            OFFICECLI_SKIP_UPDATE: '1',
+          },
+        });
+        expect(created.exitCode, created.stderr.toString()).toBe(0);
+      }
+      writeFileSync(
+        join(f.workspace, 'build.py'),
+        `from pathlib import Path
+for path in ['年终进度汇报模板.pptx', '表.xlsx', '报告.docx']:
+    Path(path).write_bytes(Path('source' + Path(path).suffix).read_bytes())
+`,
+      );
+      f.a.workdir(f.workspace);
+      f.a.reply(`[PPT](${name})`);
+      await f.submit();
+      await f.done();
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs.map((job) => job.status)).toEqual(['succeeded']);
+      for (const file of [name, '表.xlsx', '报告.docx'])
+        expect(readFileSync(join(f.workspace, file))).toEqual(
+          readFileSync(join(f.workspace, 'source.' + file.split('.').at(-1))),
+        );
+      const files = (await f.runtime.queryOutputFiles(f.base)).items;
+      expect(files.map((file) => file.name)).toEqual([name]);
+      const record = await f.runtime.resolveOutputFile({ ...f.base, target: files[0]! });
+      expect(record.reference.hash).toBe(
+        createHash('sha256')
+          .update(readFileSync(join(f.workspace, name)))
+          .digest('hex'),
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+nativeTest(
+  'Python and Node save equivalent data in new and existing directories, independent of preview support',
+  async () => {
+    const f = await fixture({
+      ...options,
+      packagePath: process.env.PATH,
+      commands: ['python3 export.py', 'node export.js'],
+    });
+    try {
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+        'base64',
+      );
+      writeFileSync(join(f.workspace, 'input.png'), bytes);
+      const video = readFileSync(
+        join(import.meta.dir, '../../../desktop/test/fixtures/media/playback.mp4'),
+      );
+      writeFileSync(join(f.workspace, 'input.mp4'), video);
+      writeFileSync(
+        join(f.workspace, 'export.py'),
+        `from pathlib import Path
+import zipfile, wave
+d=Path("输出")
+d.mkdir()
+(d/"movie.mp4").write_bytes(Path("input.mp4").read_bytes())
+with wave.open(str(d/"silence.wav"),"wb") as w:
+    w.setparams((1,2,8000,0,"NONE",""))
+    w.writeframes(bytes(16000))
+(d/"image.png").write_bytes(Path("input.png").read_bytes())
+with zipfile.ZipFile(d/"bundle.zip","w") as z:
+    z.write("input.png")
+`,
+      );
+      writeFileSync(
+        join(f.workspace, 'export.js'),
+        `const fs=require('fs');
+fs.copyFileSync('input.png','输出/second.png');
+fs.writeFileSync('输出/data.custom', Buffer.from([0,1,2]));`,
+      );
+      f.a.reply(
+        '[png](输出/image.png) [zip](输出/bundle.zip) [data](输出/data.custom) [video](输出/movie.mp4) [audio](输出/silence.wav)',
+      );
+      await f.submit();
+      await f.runtime.waitForCommand('work', { timeoutMs: 24000 });
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(
+        jobs.map((j) => j.status),
+        JSON.stringify(jobs.map((j) => j.result)).slice(0, 800),
+      ).toEqual(['succeeded', 'succeeded']);
+      const output = join(f.workspace, '输出');
+      for (const name of ['image.png', 'second.png'])
+        expect(readFileSync(join(output, name))).toEqual(bytes);
+      expect(readFileSync(join(output, 'movie.mp4'))).toEqual(video);
+      const audio = readFileSync(join(output, 'silence.wav'));
+      expect(audio.subarray(0, 4).toString()).toBe('RIFF');
+      expect(audio.subarray(44).equals(Buffer.alloc(16000))).toBeTrue();
+      expect(readFileSync(join(output, 'data.custom'))).toEqual(Buffer.from([0, 1, 2]));
+      const unzipped = Bun.spawnSync([
+        '/usr/bin/unzip',
+        '-p',
+        join(output, 'bundle.zip'),
+        'input.png',
+      ]);
+      expect(unzipped.exitCode).toBe(0);
+      expect(unzipped.stdout).toEqual(bytes);
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
+        'image.png',
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+nativeTest(
+  'multiple journal batches publish in one execution',
+  async () => {
+    const f = await fixture({ ...options, commands: ['python3 export.py'] });
+    try {
+      writeFileSync(
+        join(f.workspace, 'export.py'),
+        "for i in range(129): open(str(i)+'.raw','wb').close()",
+      );
+      await f.submit();
+      await f.done();
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]?.status).toBe('succeeded');
+      for (let i = 0; i < 129; i++) expect(existsSync(join(f.workspace, i + '.raw'))).toBeTrue();
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+nativeTest(
+  'large originals survive the next isolated command, only the small linked file is archived',
+  async () => {
+    const f = await fixture({ ...options, commands: ['python3 create.py', 'python3 check.py'] });
+    try {
+      writeFileSync(
+        join(f.workspace, 'create.py'),
+        `with open("large.pdf","wb") as f:
+    f.write(b"%PDF-1.7\\n")
+    f.seek(257 * 1024 * 1024)
+    f.write(b"%%EOF")
+`,
+      );
+      writeFileSync(
+        join(f.workspace, 'check.py'),
+        `from pathlib import Path
+with open("large.pdf","rb") as f:
+    assert f.read(8)==b"%PDF-1.7"
+    f.seek(-5,2)
+    assert f.read()==b"%%EOF"
+Path("checked.txt").write_text("ok")
+`,
+      );
+      f.a.reply('[original](large.pdf) [check](checked.txt)');
+      await f.submit();
+      await f.runtime.waitForCommand('work', { timeoutMs: 85000 });
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs.map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+      expect(statSync(join(f.workspace, 'large.pdf')).size).toBe(257 * 1024 * 1024 + 5);
+      expect(readFileSync(join(f.workspace, 'checked.txt'), 'utf8')).toBe('ok');
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
+        'checked.txt',
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+  90000,
+);
