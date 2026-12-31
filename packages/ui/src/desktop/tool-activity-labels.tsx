@@ -461,6 +461,42 @@ export function browserResultUnconfirmed(message: Message) {
   );
 }
 
+/** Match only a confirmed load failure of one accepted browser.open. */
+export function browserStartupFailureDetail(message: Message): string | undefined {
+  if (
+    message.toolName !== 'browser_execute' ||
+    message.status !== 'failed' ||
+    !message.settled ||
+    !canDisplayToolOutcome(message) ||
+    message.approval?.state === 'awaiting_user'
+  )
+    return;
+  for (const content of [message.text, message.toolResult?.stderr, message.toolResult?.stdout]) {
+    if (!content) continue;
+    try {
+      const receipt = JSON.parse(content);
+      if (
+        receipt?.actionExecuted !== false ||
+        receipt?.navigationDispatched !== true ||
+        receipt?.replayAllowed !== false ||
+        receipt?.recoverable !== false ||
+        !Array.isArray(receipt.operations) ||
+        receipt.operations.length !== 1 ||
+        receipt.operations[0]?.[0] !== 'browser.open' ||
+        receipt.operations[0]?.[1] !== 'accepted'
+      )
+        continue;
+      if (receipt.error === 'browser_page_navigation_connection_refused')
+        return displayText('activity', 'browserOpeningConnectionRefused');
+      if (receipt.error === 'browser_page_navigation_name_not_resolved')
+        return displayText('activity', 'browserOpeningNameNotResolved');
+    } catch {
+      // Leave all other tool details and historic formats unchanged.
+    }
+  }
+  return undefined;
+}
+
 /** Present only known browser protocol errors; keep the original receipt for diagnostics. */
 export function browserUnknownDetail(message: Message): string | undefined {
   if (!browserResultUnconfirmed(message)) return;

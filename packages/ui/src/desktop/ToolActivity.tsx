@@ -44,6 +44,7 @@ import {
   automaticChecking,
   browserActivityLabel,
   browserResultUnconfirmed,
+  browserStartupFailureDetail,
   browserUnknownDetail,
   computerTargetLabel,
   confirmedToolSuccess,
@@ -1163,7 +1164,10 @@ export function ToolActivity({
                   ? itemIssue
                     ? missingFile
                       ? undefined
-                      : ((diagnostics ? undefined : browserUnknownDetail(message)) ??
+                      : ((diagnostics
+                          ? undefined
+                          : (browserUnknownDetail(message) ??
+                            browserStartupFailureDetail(message))) ??
                         textOutput?.failure ??
                         toolDetailText(message))
                     : (textOutput?.text ?? describeTextOutput(message).text)

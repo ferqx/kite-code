@@ -15,6 +15,10 @@ export default {
   'awaitingConfirmation': '待确认',
   'browserOpeningResultUnknown': '浏览器已受理打开请求，但未确认导航完成。请先核对原页面状态。',
   'browserOperationResultUnknown': '浏览器未确认操作结果。请先核对原页面状态。',
+  'browserOpeningConnectionRefused':
+    '导航请求已发出，但目标服务器拒绝连接，页面未加载。请核对原页面状态。',
+  'browserOpeningNameNotResolved':
+    '导航请求已发出，但无法解析目标主机名，页面未加载。请核对原页面状态。',
   'browserActionFailed': '浏览器操作失败',
   'denied': '已拒绝',
   'usingBrowser': '正在使用浏览器',

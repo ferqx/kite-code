@@ -17,6 +17,10 @@ export default {
     '브라우저가 페이지 열기 요청을 수락했지만 탐색 완료를 확인하지 못했습니다. 먼저 원래 페이지의 상태를 확인하세요.',
   'browserOperationResultUnknown':
     '브라우저 작업 결과를 확인하지 못했습니다. 먼저 원래 페이지의 상태를 확인하세요.',
+  'browserOpeningConnectionRefused':
+    '탐색 요청을 보냈지만 대상 서버가 연결을 거부하여 페이지를 불러오지 못했습니다. 원래 페이지의 상태를 확인하세요.',
+  'browserOpeningNameNotResolved':
+    '탐색 요청을 보냈지만 대상 호스트 이름을 확인할 수 없어 페이지를 불러오지 못했습니다. 원래 페이지의 상태를 확인하세요.',
   'browserActionFailed': '브라우저 작업 실패',
   'denied': '거부됨',
   'usingBrowser': '브라우저 사용 중',

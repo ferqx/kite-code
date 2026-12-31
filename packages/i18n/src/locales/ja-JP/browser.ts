@@ -17,6 +17,10 @@ export default {
     'ブラウザーはページを開く要求を受け付けましたが、遷移の完了を確認できませんでした。まず元のページの状態を確認してください。',
   'browserOperationResultUnknown':
     'ブラウザー操作の結果を確認できませんでした。まず元のページの状態を確認してください。',
+  'browserOpeningConnectionRefused':
+    'ページ遷移の要求は送信されましたが、接続先が接続を拒否したため読み込めませんでした。元のページの状態を確認してください。',
+  'browserOpeningNameNotResolved':
+    'ページ遷移の要求は送信されましたが、接続先のホスト名を解決できず読み込めませんでした。元のページの状態を確認してください。',
   'browserActionFailed': 'ブラウザー操作に失敗しました',
   'denied': '拒否済み',
   'usingBrowser': 'ブラウザーを使用中',

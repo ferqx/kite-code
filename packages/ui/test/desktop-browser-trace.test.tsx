@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { BrowserTasksContext } from '../src/desktop/BrowserTaskCard';
 import { Conversation } from '../src/desktop/Conversation';
+import { browserStartupFailureDetail } from '../src/desktop/tool-activity-labels';
 import type { Message } from '../src/desktop/types';
 import { terminal, thinking, user, withConversationRoot } from './desktop-reasoning-turns/fixture';
 
@@ -302,93 +303,175 @@ const startupUnknownReceipt = JSON.stringify({
     'The browser lost confirmation while binding the target page or starting its navigation. The target page may have closed or its control connection may have been interrupted. The last action sent to the browser may or may not have completed; its result remains unknown. Do not replay it, retry it under another key, or automatically create or refresh a replacement page.',
 });
 
-for (const mode of ['retained', 'cold', 'no-page', 'mixed'] as const)
-  test(`startup unknown has one truthful expandable receipt (${mode})`, async () => {
-    await withConversationRoot(async (host, root) => {
-      let opened = 0;
-      const unknown: Message = {
-        id: '16559838-6f52-492a-8aff-96b7c8e658dc',
-        turnId: 'run',
-        role: 'tool',
-        toolName: 'browser_execute',
-        status: 'unknown',
-        settled: true,
-        dispatchCommitted: true,
-        text: startupUnknownReceipt,
-        target: '检查本机模拟页标记与表单',
-      };
-      const page = {
-        title: '新标签页',
-        sequence: 1,
-        controlled: false,
-        control: 'released' as const,
-        ...(mode === 'cold' ? { archived: 'closed' as const } : { open: () => opened++ }),
-      };
-      const draw = async () =>
-        act(async () => {
-          root.render(
-            <BrowserTasksContext value={new Map(mode === 'no-page' ? [] : [['run', page]])}>
-              <Conversation
-                traceTurns
-                selected
-                connected
-                loading={false}
-                messages={[
-                  user('request'),
-                  { ...user('North +9'), turnId: 'run', inputKind: 'input.steer' },
-                  ...(mode === 'mixed'
-                    ? [
-                        {
-                          ...unknown,
-                          id: 'prior',
-                          text: '',
-                          status: 'completed' as const,
-                          target: '核对原表单',
-                        },
-                        { ...thinking('run'), settled: true },
-                      ]
-                    : []),
-                  unknown,
-                  {
-                    id: 'reply',
-                    turnId: 'run',
-                    role: 'assistant',
-                    text: '未填写或提交',
-                    settled: true,
-                    finalReply: true,
-                  },
-                  terminal('run', 'completed'),
-                ]}
-                saveReading={() => {}}
-              />
-            </BrowserTasksContext>,
-          );
-        });
-      await draw();
-      expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(0);
-      const outer = host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
-      if (outer?.getAttribute('aria-expanded') === 'false') await act(async () => outer.click());
-      const trace = [
-        ...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger'),
-      ].find((node) =>
-        node.textContent?.includes(mode === 'mixed' ? '已执行浏览器操作' : '结果未知'),
-      );
-      if (trace?.getAttribute('aria-expanded') === 'false') await act(async () => trace.click());
-      const items = [
-        ...host.querySelectorAll<HTMLElement>('[data-browser-operation].tool-activity'),
-      ].filter((node) => node.textContent?.includes(unknown.target!));
-      expect(items).toHaveLength(1);
-      const item = items[0]!;
-      const toggle = item.querySelector<HTMLButtonElement>('button.tool-activity-summary');
-      if (toggle?.getAttribute('aria-expanded') !== 'true') await act(async () => toggle?.click());
-      expect(item.textContent).toContain('结果未知');
-      expect(item.textContent).toContain(
-        '浏览器已受理打开请求，但未确认导航完成。请先核对原页面状态。',
-      );
-      expect(host.textContent).not.toContain('browser_startup_outcome_unknown');
-      expect(host.textContent).not.toContain('已使用浏览器');
-      expect(item.textContent).not.toContain('等待审批');
-      expect(unknown.text).toBe(startupUnknownReceipt);
-      expect(opened).toBe(0);
-    });
+const startupLoadFailureReceipt = (error: 'connection_refused' | 'name_not_resolved') =>
+  JSON.stringify({
+    error: `browser_page_navigation_${error}`,
+    actionExecuted: false,
+    navigationDispatched: true,
+    recoverable: false,
+    recovery:
+      'Stop and report the limitation. Preserve previous effects and any unresolved outcome.',
+    replayAllowed: false,
+    operations: [['browser.open', 'accepted']],
+    message: `Chromium confirmed that this page failed to load because ${
+      error === 'connection_refused'
+        ? 'the connection was refused'
+        : 'the host name could not be resolved'
+    }. The navigation was sent; this does not establish that no network effects occurred. Do not automatically replay the original navigation or any earlier action.`,
   });
+
+for (const [kind, status, receipt, label, detail] of [
+  [
+    'unknown',
+    'unknown',
+    startupUnknownReceipt,
+    '结果未知',
+    '浏览器已受理打开请求，但未确认导航完成。请先核对原页面状态。',
+  ],
+  [
+    'connection_refused',
+    'failed',
+    startupLoadFailureReceipt('connection_refused'),
+    '浏览器操作失败',
+    '导航请求已发出，但目标服务器拒绝连接，页面未加载。请核对原页面状态。',
+  ],
+  [
+    'name_not_resolved',
+    'failed',
+    startupLoadFailureReceipt('name_not_resolved'),
+    '浏览器操作失败',
+    '导航请求已发出，但无法解析目标主机名，页面未加载。请核对原页面状态。',
+  ],
+] as const)
+  for (const mode of ['retained', 'cold', 'no-page', 'mixed'] as const)
+    test(`startup ${kind} has one truthful expandable receipt (${mode})`, async () => {
+      await withConversationRoot(async (host, root) => {
+        let opened = 0;
+        const unknown: Message = {
+          id:
+            kind === 'unknown'
+              ? '16559838-6f52-492a-8aff-96b7c8e658dc'
+              : '3e940412-7a00-43ef-aac3-0173d731da5f',
+          turnId: 'run',
+          role: 'tool',
+          toolName: 'browser_execute',
+          status,
+          settled: true,
+          dispatchCommitted: true,
+          text: receipt,
+          target: '检查本机模拟页标记与表单',
+        };
+        const page = {
+          title: '新标签页',
+          sequence: 1,
+          controlled: false,
+          control: 'released' as const,
+          ...(mode === 'cold' ? { archived: 'closed' as const } : { open: () => opened++ }),
+        };
+        const draw = async () =>
+          act(async () => {
+            root.render(
+              <BrowserTasksContext value={new Map(mode === 'no-page' ? [] : [['run', page]])}>
+                <Conversation
+                  traceTurns
+                  selected
+                  connected
+                  loading={false}
+                  messages={[
+                    user('request'),
+                    { ...user('North +9'), turnId: 'run', inputKind: 'input.steer' },
+                    ...(mode === 'mixed'
+                      ? [
+                          {
+                            ...unknown,
+                            id: 'prior',
+                            text: '',
+                            status: 'completed' as const,
+                            target: '核对原表单',
+                          },
+                          { ...thinking('run'), settled: true },
+                        ]
+                      : []),
+                    unknown,
+                    {
+                      id: 'reply',
+                      turnId: 'run',
+                      role: 'assistant',
+                      text: '未填写或提交',
+                      settled: true,
+                      finalReply: true,
+                    },
+                    terminal('run', 'completed'),
+                  ]}
+                  saveReading={() => {}}
+                />
+              </BrowserTasksContext>,
+            );
+          });
+        await draw();
+        expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(0);
+        const outer = host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
+        if (outer?.getAttribute('aria-expanded') === 'false') await act(async () => outer.click());
+        const trace = [
+          ...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger'),
+        ].find((node) => node.textContent?.includes(mode === 'mixed' ? '已执行浏览器操作' : label));
+        if (trace?.getAttribute('aria-expanded') === 'false') await act(async () => trace.click());
+        const items = [
+          ...host.querySelectorAll<HTMLElement>('[data-browser-operation].tool-activity'),
+        ].filter((node) => node.textContent?.includes(unknown.target!));
+        expect(items).toHaveLength(1);
+        const item = items[0]!;
+        const toggle = item.querySelector<HTMLButtonElement>('button.tool-activity-summary');
+        if (toggle?.getAttribute('aria-expanded') !== 'true')
+          await act(async () => toggle?.click());
+        expect(item.textContent).toContain(label);
+        expect(item.textContent).toContain(detail);
+        expect(host.textContent).not.toContain(JSON.parse(receipt).error);
+        expect(host.textContent).not.toContain('已使用浏览器');
+        expect(item.textContent).not.toContain('等待审批');
+        expect(unknown.text).toBe(receipt);
+        expect(opened).toBe(0);
+      });
+    });
+
+test('known startup load detail does not reinterpret ambiguous or other browser effects', () => {
+  const raw = startupLoadFailureReceipt('connection_refused');
+  const step: Message = {
+    id: 'failed',
+    turnId: 'run',
+    role: 'tool',
+    toolName: 'browser_execute',
+    status: 'failed',
+    settled: true,
+    text: raw,
+  };
+  expect(browserStartupFailureDetail(step)).toBeDefined();
+  for (const change of [
+    { navigationDispatched: false },
+    { actionExecuted: 'unknown' },
+    { recoverable: true },
+    { replayAllowed: true },
+    {
+      operations: [
+        ['browser.open', 'accepted'],
+        ['browser.click', 'succeeded'],
+      ],
+    },
+    { operations: [['browser.navigate', 'failed']] },
+    { error: 'browser_page_navigation_outcome_unknown' },
+  ]) {
+    const text = JSON.stringify({ ...JSON.parse(raw), ...change });
+    expect(browserStartupFailureDetail({ ...step, text })).toBeUndefined();
+  }
+  expect(
+    browserStartupFailureDetail({ ...step, status: 'queued', settled: false }),
+  ).toBeUndefined();
+  expect(
+    browserStartupFailureDetail({
+      ...step,
+      status: 'queued',
+      settled: false,
+      approval: { state: 'awaiting_user', source: 'user' },
+    }),
+  ).toBeUndefined();
+});

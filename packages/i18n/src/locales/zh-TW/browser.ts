@@ -15,6 +15,10 @@ export default {
   'awaitingConfirmation': '待確認',
   'browserOpeningResultUnknown': '瀏覽器已受理開啟請求，但未確認導覽完成。請先核對原頁面狀態。',
   'browserOperationResultUnknown': '瀏覽器未確認操作結果。請先核對原頁面狀態。',
+  'browserOpeningConnectionRefused':
+    '導覽請求已送出，但目標伺服器拒絕連線，頁面未載入。請核對原頁面狀態。',
+  'browserOpeningNameNotResolved':
+    '導覽請求已送出，但無法解析目標主機名稱，頁面未載入。請核對原頁面狀態。',
   'browserActionFailed': '瀏覽器操作失敗',
   'denied': '已拒絕',
   'usingBrowser': '正在使用瀏覽器',

@@ -17,6 +17,10 @@ export default {
     'The browser accepted the open request, but navigation completion could not be confirmed. Check the original page state first.',
   'browserOperationResultUnknown':
     "The browser did not confirm the operation's result. Check the original page state first.",
+  'browserOpeningConnectionRefused':
+    'The navigation request was sent, but the destination refused the connection and the page did not load. Check the original page state.',
+  'browserOpeningNameNotResolved':
+    'The navigation request was sent, but the destination host name could not be resolved and the page did not load. Check the original page state.',
   'browserActionFailed': 'Browser action failed',
   'denied': 'Denied',
   'usingBrowser': 'Using browser',
