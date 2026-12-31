@@ -13,6 +13,10 @@ export default {
   'checkNetworkConnection': 'ネットワーク接続を確認',
   'pageHistory': 'ページ履歴',
   'awaitingConfirmation': '確認待ち',
+  'browserOpeningResultUnknown':
+    'ブラウザーはページを開く要求を受け付けましたが、遷移の完了を確認できませんでした。まず元のページの状態を確認してください。',
+  'browserOperationResultUnknown':
+    'ブラウザー操作の結果を確認できませんでした。まず元のページの状態を確認してください。',
   'browserActionFailed': 'ブラウザー操作に失敗しました',
   'denied': '拒否済み',
   'usingBrowser': 'ブラウザーを使用中',

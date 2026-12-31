@@ -13,6 +13,10 @@ export default {
   'checkNetworkConnection': 'Check network connection',
   'pageHistory': 'Page history',
   'awaitingConfirmation': 'Awaiting confirmation',
+  'browserOpeningResultUnknown':
+    'The browser accepted the open request, but navigation completion could not be confirmed. Check the original page state first.',
+  'browserOperationResultUnknown':
+    "The browser did not confirm the operation's result. Check the original page state first.",
   'browserActionFailed': 'Browser action failed',
   'denied': 'Denied',
   'usingBrowser': 'Using browser',

@@ -604,7 +604,7 @@ test('a pending receipt cannot flash an unknown or completed label during live b
 
 for (const [result, terminal, status] of [
   ['running', undefined, '进行中'],
-  ['unknown', undefined, '待确认'],
+  ['unknown', undefined, '结果未知'],
   ['failed', 'failed', '未完成'],
   ['cancelled', undefined, '已停止'],
   ['completed', 'cancelled', '已停止'],
@@ -653,7 +653,7 @@ for (const phase of ['armed', 'acquiring', 'agent', 'revoking', 'human', 'unknow
 
 test('a cancelled turn waits for the original browser receipt before showing a stopped or uncertain result', async () => {
   for (const [result, label] of [
-    ['unknown', '待确认'],
+    ['unknown', '结果未知'],
     ['cancelled', '已停止'],
   ] as const) {
     const f = await fixture(result, 'cancelled');

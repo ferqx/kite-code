@@ -423,7 +423,7 @@ test('a cancelled turn cannot settle a live action or its saved row before the c
     }
     const saved = { ...step('run', 'navigate', 'active'), dispatchCommitted: true };
     await draw([{ ...saved, status: 'unknown' }, cancelled], 'run', released);
-    expect(labels()).toEqual(['待确认']);
+    expect(labels()).toEqual(['结果未知']);
     await draw([{ ...saved, status: 'cancelled' }, cancelled], 'run', released);
     expect(labels()).toEqual(['已停止']);
   });
@@ -445,7 +445,7 @@ test('plain returns keep a task running through a temporary release, failures an
     await draw([completed, terminal('run', 'cancelled')]);
     expect(host.textContent).toContain('你已停止');
     await draw([completed, instruction, { ...next, status: 'unknown' }, terminal('run', 'failed')]);
-    expect(labels()).toEqual(['已完成', '待确认']);
+    expect(labels()).toEqual(['已完成', '结果未知']);
   });
 });
 test('terminal status settles every script task even during a stale tab restoration', async () => {
@@ -472,7 +472,7 @@ test('terminal status settles every script task even during a stale tab restorat
       ]);
       expect(cards()[0]?.dataset.live).toBeUndefined();
       await draw([{ ...active, status: 'unknown' }, done]);
-      expect(labels()).toEqual(['待确认']);
+      expect(labels()).toEqual(['结果未知']);
     });
   }
 });
@@ -696,7 +696,7 @@ test('a stopped batch retains its released page and failure stays distinct from 
     await draw([{ ...step('run', 'task', 'finish'), status: 'failed' }, end], 'run', [page]);
     expect(labels()).toEqual(['部分失败']);
     await draw([{ ...stopped, status: 'unknown' }, end], 'run', [page]);
-    expect(labels()).toEqual(['待确认']);
+    expect(labels()).toEqual(['结果未知']);
   });
 });
 

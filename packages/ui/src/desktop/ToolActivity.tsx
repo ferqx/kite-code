@@ -42,6 +42,7 @@ import {
   activityLabel,
   approvalLabel,
   automaticChecking,
+  browserUnknownDetail,
   computerTargetLabel,
   confirmedToolSuccess,
   confirmedUserRejection,
@@ -1130,7 +1131,9 @@ export function ToolActivity({
                   ? itemIssue
                     ? missingFile
                       ? undefined
-                      : (textOutput?.failure ?? toolDetailText(message))
+                      : ((diagnostics ? undefined : browserUnknownDetail(message)) ??
+                        textOutput?.failure ??
+                        toolDetailText(message))
                     : (textOutput?.text ?? describeTextOutput(message).text)
                   : undefined;
               return (

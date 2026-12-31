@@ -21,7 +21,11 @@ import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
 import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
-import { completedBrowserTool, usedBrowserLabel } from './tool-activity-labels';
+import {
+  browserResultUnconfirmed,
+  completedBrowserTool,
+  usedBrowserLabel,
+} from './tool-activity-labels';
 import type { Message } from './types';
 import { useBrowserResultMotion } from './use-browser-result-motion';
 
@@ -226,6 +230,7 @@ function browserTaskStatus(
 }
 
 function stepLabel(item: Message) {
+  if (browserResultUnconfirmed(item)) return displayText('activity', 'outcomeUnknown');
   if (item.browserWaitExpired) return displayText('activity', 'timedOutWaitingForTextOnThe');
   if (item.toolName === 'shell_execute') return displayText('activity', 'ranCommand');
   if (completedBrowserTool(item)) {
@@ -433,7 +438,12 @@ export function BrowserTaskCard({
         item.target &&
         item.browserOperation !== 'wait' &&
         item.target !== waitedTarget,
-    )?.target ?? (status === 'running' ? uiText('usingBrowser') : usedBrowserLabel());
+    )?.target ??
+    (status === 'running'
+      ? uiText('usingBrowser')
+      : status === 'unknown'
+        ? uiText('outcomeUnknown')
+        : usedBrowserLabel());
   const live = status === 'running' && page.controlled && page.control === 'active';
   const closed = archived === 'closed';
   const waiting =
@@ -450,11 +460,14 @@ export function BrowserTaskCard({
     : settled && purpose && (last?.browserOperation === 'wait' || purpose === waitedTarget)
       ? pageTitle || usedBrowserLabel()
       : purpose || pageTitle || (result ? title : undefined);
-  const statusText = status
-    ? statusLabels[status]
-    : archived === 'unavailable'
-      ? uiText('unavailable')
-      : undefined;
+  const statusText =
+    status === 'unknown' && messages.some(browserResultUnconfirmed)
+      ? uiText('outcomeUnknown')
+      : status
+        ? statusLabels[status]
+        : archived === 'unavailable'
+          ? uiText('unavailable')
+          : undefined;
   const label = archived
     ? closed
       ? uiText('pageClosed')

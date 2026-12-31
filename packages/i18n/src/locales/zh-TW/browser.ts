@@ -13,6 +13,8 @@ export default {
   'checkNetworkConnection': '檢查網路連線',
   'pageHistory': '網頁記錄',
   'awaitingConfirmation': '待確認',
+  'browserOpeningResultUnknown': '瀏覽器已受理開啟請求，但未確認導覽完成。請先核對原頁面狀態。',
+  'browserOperationResultUnknown': '瀏覽器未確認操作結果。請先核對原頁面狀態。',
   'browserActionFailed': '瀏覽器操作失敗',
   'denied': '已拒絕',
   'usingBrowser': '正在使用瀏覽器',

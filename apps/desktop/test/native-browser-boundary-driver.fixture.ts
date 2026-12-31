@@ -539,7 +539,7 @@ try {
       else if (groups.length) assert.equal(groups.length, firstCount);
       const finalTask = groups.at(-1) ?? parents;
       const state = parents.some((c) => c.state === 'outcome_unknown')
-        ? '待确认'
+        ? '结果未知'
         : abort
           ? '已停止'
           : parents.at(-1)?.state === 'failed'

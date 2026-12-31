@@ -249,15 +249,15 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('部分失败');
     expect(card.querySelector('.browser-task-caption bdi')?.textContent).toBe('读取当前页面');
     await draw([{ ...browser, status: 'unknown' }, observed], 'closed');
-    expect(card.querySelector('.browser-task-status')?.textContent).toBe('待确认');
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('结果未知');
     const heading = host.querySelector<HTMLButtonElement>(
       '.browser-task .conversation-trace-trigger',
     )!;
     await act(async () => heading.click());
     expect(host.querySelector('.browser-task .conversation-trace')?.textContent).toContain(
-      '待确认',
+      '结果未知',
     );
-    expect(card.getAttribute('aria-description')).toBe('待确认');
+    expect(card.getAttribute('aria-description')).toBe('结果未知');
     await draw([{ ...browser, status: 'completed' }, observed], 'closed');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');
   });

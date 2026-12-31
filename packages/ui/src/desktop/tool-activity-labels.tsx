@@ -438,6 +438,48 @@ export function confirmedToolSuccess(message: Message) {
   );
 }
 
+/** A settled unknown outcome is not a request for human approval. */
+export function browserResultUnconfirmed(message: Message) {
+  return (
+    message.toolName === 'browser_execute' &&
+    message.settled &&
+    canDisplayToolOutcome(message) &&
+    (message.status === 'unknown' || message.status === 'recovery_required') &&
+    message.approval?.state !== 'awaiting_user'
+  );
+}
+
+/** Present only known browser protocol errors; keep the original receipt for diagnostics. */
+export function browserUnknownDetail(message: Message): string | undefined {
+  if (!browserResultUnconfirmed(message)) return;
+  for (const content of [message.text, message.toolResult?.stderr, message.toolResult?.stdout]) {
+    if (!content) continue;
+    try {
+      const receipt = JSON.parse(content);
+      if (
+        receipt?.actionExecuted !== 'unknown' ||
+        receipt?.replayAllowed !== false ||
+        typeof receipt?.error !== 'string' ||
+        !receipt.error.startsWith('browser_')
+      )
+        continue;
+      return displayText(
+        'activity',
+        receipt.error === 'browser_startup_outcome_unknown' &&
+          Array.isArray(receipt.operations) &&
+          receipt.operations.length === 1 &&
+          receipt.operations[0]?.[0] === 'browser.open' &&
+          receipt.operations[0]?.[1] === 'accepted'
+          ? 'browserOpeningResultUnknown'
+          : 'browserOperationResultUnknown',
+      );
+    } catch {
+      // Previous clients and non-protocol tool details remain untouched.
+    }
+  }
+  return undefined;
+}
+
 export function completedBrowserTool(message: Message) {
   return message.toolName === 'browser_execute' && confirmedToolSuccess(message);
 }
@@ -895,12 +937,7 @@ export function activityLabel(messages: readonly Message[]): string {
 export function toolTraceLabel(message: Message): string {
   const failure = toolFailureTitle(message);
   if (failure) return failure;
-  if (
-    message.toolName === 'browser_execute' &&
-    canDisplayToolOutcome(message) &&
-    (message.status === 'unknown' || message.status === 'recovery_required')
-  )
-    return displayText('activity', 'awaitingConfirmation');
+  if (browserResultUnconfirmed(message)) return displayText('activity', 'outcomeUnknown');
   if (message.fileCreated && confirmedToolSuccess(message))
     return displayText('activity', 'fileCreated');
   if (isShellMessage(message)) return shellTitle(message);

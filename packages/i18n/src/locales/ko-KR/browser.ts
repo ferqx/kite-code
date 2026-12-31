@@ -13,6 +13,10 @@ export default {
   'checkNetworkConnection': '네트워크 연결 확인',
   'pageHistory': '페이지 기록',
   'awaitingConfirmation': '확인 대기 중',
+  'browserOpeningResultUnknown':
+    '브라우저가 페이지 열기 요청을 수락했지만 탐색 완료를 확인하지 못했습니다. 먼저 원래 페이지의 상태를 확인하세요.',
+  'browserOperationResultUnknown':
+    '브라우저 작업 결과를 확인하지 못했습니다. 먼저 원래 페이지의 상태를 확인하세요.',
   'browserActionFailed': '브라우저 작업 실패',
   'denied': '거부됨',
   'usingBrowser': '브라우저 사용 중',

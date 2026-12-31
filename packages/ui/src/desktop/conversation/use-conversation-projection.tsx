@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { ToolActivity } from '../ToolActivity';
 import {
+  browserResultUnconfirmed,
   completedBrowserTool,
   completedBrowserTrace,
   completedToolSummary,
@@ -692,6 +693,10 @@ export function useConversationProjection(
           const issue =
             !!card &&
             ['failed', 'rejected', 'unknown', 'recovery_required'].includes(row.status ?? '');
+          // An unresolved terminal receipt belongs to the trace even when it is
+          // the only action. Its preview must not draw a second copy of the receipt.
+          if (card && row === firstActions.get(card) && browserResultUnconfirmed(row))
+            traceCards.add(card);
           if (
             priorBrowser &&
             (row.role === 'thinking' || (card === priorBrowser && (issue || priorBrowserIssue)))

@@ -13,6 +13,8 @@ export default {
   'checkNetworkConnection': '检查网络连接',
   'pageHistory': '网页记录',
   'awaitingConfirmation': '待确认',
+  'browserOpeningResultUnknown': '浏览器已受理打开请求，但未确认导航完成。请先核对原页面状态。',
+  'browserOperationResultUnknown': '浏览器未确认操作结果。请先核对原页面状态。',
   'browserActionFailed': '浏览器操作失败',
   'denied': '已拒绝',
   'usingBrowser': '正在使用浏览器',
