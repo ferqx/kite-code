@@ -677,10 +677,33 @@ export function useConversationProjection(
         const firstActions = new Map(
           cards.map((card) => [card, card.steps.find((step) => visible.has(step))]),
         );
-        // The card separates the traces on its two sides. Later actions update
-        // that card without interrupting consecutive visible reasoning steps.
-        type Block = Message[] | { browser: Message | undefined; card?: (typeof cards)[number] };
+        // A browser preview can share an ordered trace with consecutive
+        // browser actions and intervening reasoning. Other work stays separate.
+        type BrowserCard = (typeof cards)[number];
+        type BrowserBlock = { browser: Message | undefined; card?: BrowserCard; trace?: Message[] };
+        type Block = Message[] | BrowserBlock;
+        const traceCards = new Set<BrowserCard>();
+        let priorBrowser: BrowserCard | undefined;
+        let priorBrowserIssue = false;
+        for (const group of processGroups) {
+          const row = group[0]!;
+          if (row.tracePending) continue;
+          const card = row.browserNoPage ? undefined : browserOwner.get(row.id);
+          const issue =
+            !!card &&
+            ['failed', 'rejected', 'unknown', 'recovery_required'].includes(row.status ?? '');
+          if (
+            priorBrowser &&
+            (row.role === 'thinking' || (card === priorBrowser && (issue || priorBrowserIssue)))
+          )
+            traceCards.add(priorBrowser);
+          if (row.role !== 'thinking') {
+            priorBrowser = card;
+            priorBrowserIssue = issue;
+          }
+        }
         const blocks: Block[] = [];
+        let browserChain: { owner: BrowserCard; block: BrowserBlock } | undefined;
         let browserUpdate: Message | undefined;
         let computerSteps: Message[] | undefined;
         for (const group of processGroups) {
@@ -694,6 +717,31 @@ export function useConversationProjection(
           if (!computer && message.role !== 'thinking' && !message.tracePending)
             computerSteps = undefined;
           const card = browserOwner.get(message.id);
+          if (
+            card &&
+            !message.browserNoPage &&
+            traceCards.has(card) &&
+            group.length === 1 &&
+            !message.tracePending
+          ) {
+            browserUpdate = undefined;
+            if (browserChain?.owner !== card) {
+              const block: BrowserBlock = {
+                browser: message,
+                card: message === firstActions.get(card) ? card : undefined,
+                trace: [],
+              };
+              blocks.push(block);
+              browserChain = { owner: card, block };
+            }
+            browserChain.block.trace!.push(...group);
+            continue;
+          }
+          if (browserChain && message.role === 'thinking' && !message.tracePending) {
+            browserChain.block.trace!.push(...group);
+            continue;
+          }
+          if (!message.tracePending) browserChain = undefined;
           if (card && group.length === 1) {
             const firstAction = firstActions.get(card);
             // An action belongs to the card even while waiting for dispatch.
@@ -960,10 +1008,11 @@ export function useConversationProjection(
             </div>
           );
         };
-        const renderBlock = (block: Block, index: number) => {
+        const renderBlock = (block: Block, index: number, browserChain = false): ReactNode => {
           if (!Array.isArray(block)) {
-            const { card } = block;
-            if (!card) return null;
+            const { card, trace } = block;
+            const traceContent = trace ? renderBlock(trace, index, true) : undefined;
+            if (!card) return traceContent ?? null;
             // A terminal turn can arrive one read before the last browser
             // receipt. Do not treat an intermediate observation as cleanup.
             const awaitingReceipt =
@@ -979,6 +1028,16 @@ export function useConversationProjection(
                 key={card.key}
                 turnId={card.key}
                 messages={card.history}
+                traceContent={traceContent}
+                onTraceOpen={
+                  trace?.[0]
+                    ? (open) =>
+                        onTraceToggle(
+                          `activity-group:${trace[0]!.presentationKey ?? trace[0]!.id}`,
+                          open,
+                        )
+                    : undefined
+                }
                 cancelling={activity?.status === 'cancelling'}
                 ended={
                   !awaitingReceipt &&
@@ -997,7 +1056,7 @@ export function useConversationProjection(
                 render={(image) => renderGroup([image], 'process')}
               />
             );
-          if (!isComputerTraceStep(first) && !isConversationTraceStep(first))
+          if (!browserChain && !isComputerTraceStep(first) && !isConversationTraceStep(first))
             return renderBody(block, first === reply);
           const steps = block.filter((item) => !item.tracePending);
           const tools = steps.filter((item) => item.role === 'tool');
@@ -1033,7 +1092,9 @@ export function useConversationProjection(
             (headingTool
               ? headingTool.toolName === 'browser_execute'
               : !!browserIssue ||
-                (!hasBrowserTask && !activeReasoning && completedBrowserTrace(tools)));
+                ((browserChain || !hasBrowserTask) &&
+                  !activeReasoning &&
+                  completedBrowserTrace(tools)));
           const computer = isComputerTraceStep(first);
           const outcome = mcpLoginTraceOutcome(tools, interaction);
           const parts =
@@ -1063,17 +1124,19 @@ export function useConversationProjection(
               headingTool ??
               (completedSummary && !browserSummary ? tools.find(completedToolSummary) : undefined));
           const boundary = precedingMessage(index);
-          const id = computer
-            ? `activity-group:${first.presentationKey ?? first.id}`
-            : boundary
-              ? traceKey(boundary)
-              : `trace-turn:${entry.key}`;
+          const id =
+            computer || browserChain
+              ? `activity-group:${first.presentationKey ?? first.id}`
+              : boundary
+                ? traceKey(boundary)
+                : `trace-turn:${entry.key}`;
           const running = !interaction && (!!runningTool || !!activeReasoning);
           const showProgress =
             !agentWaitLabel &&
             (running ||
               (!interaction && currentTrace && turnActive && activity?.status === 'running'));
-          if ((computer || !hasProcess || open) && expanded[id] === true) trackOpen(id);
+          if ((computer || browserChain || !hasProcess || open) && expanded[id] === true)
+            trackOpen(id);
           return (
             <ConversationTrace
               key={id}
@@ -1089,7 +1152,7 @@ export function useConversationProjection(
               activeReasoning={activeReasoning}
               interactionTitle={interaction}
               summarizeTools={completedSummary}
-              processOpen={computer || !hasProcess || open}
+              processOpen={computer || browserChain || !hasProcess || open}
               notice={
                 turnActive &&
                 block.some((item) => item.toolStopping && !item.executionUnconfirmed) && (
@@ -1153,7 +1216,7 @@ export function useConversationProjection(
           !showAllHistory &&
           segments.length > 48 &&
           !unsuccessful;
-        const content = segments.flatMap(
+        const content = segments.flatMap<ReactNode>(
           ({ start, blocks: section, collapsible }, segmentIndex) => {
             // Historical tools in the first page can belong to a block whose
             // beginning or classification is still being read. Keep prose readable.
@@ -1496,7 +1559,9 @@ export function useConversationProjection(
           traceKey(row),
           `activity:${key}`,
           `activity-group:${row.presentationGroupId ?? key}`,
-          ...(isComputerTraceStep(row) ? [`activity-group:${key}`] : []),
+          ...(isComputerTraceStep(row) || row.toolName === 'browser_execute'
+            ? [`activity-group:${key}`]
+            : []),
         ])
           keys.add(id);
         for (const step of row.steps ?? []) keys.add(`subagent-step:${step.id}`);

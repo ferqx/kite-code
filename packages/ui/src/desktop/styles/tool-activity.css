@@ -1491,6 +1491,22 @@
 .kite-client .browser-task:not([data-compact]) > .browser-task-heading {
   margin-top: var(--conversation-block-gap);
 }
+.kite-client .browser-task[data-browser-trace] > .conversation-trace {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.kite-client .browser-task[data-browser-trace]:not([data-compact]) > .conversation-trace {
+  margin-top: var(--conversation-block-gap);
+}
+.kite-client .browser-task[data-browser-trace] > .browser-task-card[hidden] {
+  display: none;
+}
+.kite-client .browser-task[data-browser-trace][data-compact] {
+  align-items: start;
+}
+.kite-client .browser-task[data-browser-trace][data-compact] > .conversation-trace {
+  flex: 1 1 0;
+}
 .kite-client .browser-task-heading {
   padding: 0;
   border: 0;

@@ -895,6 +895,12 @@ export function activityLabel(messages: readonly Message[]): string {
 export function toolTraceLabel(message: Message): string {
   const failure = toolFailureTitle(message);
   if (failure) return failure;
+  if (
+    message.toolName === 'browser_execute' &&
+    canDisplayToolOutcome(message) &&
+    (message.status === 'unknown' || message.status === 'recovery_required')
+  )
+    return displayText('activity', 'awaitingConfirmation');
   if (message.fileCreated && confirmedToolSuccess(message))
     return displayText('activity', 'fileCreated');
   if (isShellMessage(message)) return shellTitle(message);

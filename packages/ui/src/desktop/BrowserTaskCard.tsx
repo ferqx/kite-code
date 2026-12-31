@@ -2,6 +2,7 @@ import { ArrowDown01Icon, BrowserIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   createContext,
+  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -255,12 +256,16 @@ function stepLabel(item: Message) {
 export function BrowserTaskCard({
   turnId,
   messages,
+  traceContent,
+  onTraceOpen,
   outcome,
   cancelling,
   ended,
 }: {
   turnId: string;
   messages: readonly Message[];
+  traceContent?: ReactNode;
+  onTraceOpen?: (open: boolean) => void;
   outcome?: Message['turnTerminalStatus'];
   cancelling?: boolean;
   ended?: boolean;
@@ -269,6 +274,12 @@ export function BrowserTaskCard({
 
   const panelId = useId();
   const [expanded, setExpanded] = useState(false);
+  const hadTrace = useRef(false);
+  useLayoutEffect(() => {
+    const hasTrace = traceContent !== undefined;
+    if (hasTrace && !hadTrace.current && expanded) onTraceOpen?.(true);
+    hadTrace.current = hasTrace;
+  }, [traceContent, expanded, onTraceOpen]);
   const page = useContext(BrowserTasksContext).get(turnId);
   const active = useConversationReadActive();
   const lastPage = useRef<{ turnId: string; identity: string; title: string } | undefined>(
@@ -461,10 +472,12 @@ export function BrowserTaskCard({
       className="browser-task"
       data-result={result || undefined}
       data-compact={compact || undefined}
+      data-browser-trace={traceContent !== undefined || undefined}
     >
       <NativeButton
         type="button"
         ref={cardRef}
+        hidden={compact && !page.open && traceContent !== undefined}
         className="browser-task-card"
         data-state={status}
         data-live={live || undefined}
@@ -507,38 +520,42 @@ export function BrowserTaskCard({
           />
         </span>
       </NativeButton>
-      <NativeButton
-        type="button"
-        className="browser-task-heading"
-        aria-controls={panelId}
-        aria-expanded={expanded}
-        disabled={!messages.length}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {!compact && browserIcon}
-        <bdi>{title}</bdi>
-        {!!messages.length && (
-          <TraceIcon className="conversation-trace-chevron">
-            <HugeiconsIcon icon={ArrowDown01Icon} />
-          </TraceIcon>
-        )}
-      </NativeButton>
-      <DeferredProcessContent
-        trace
-        id={panelId}
-        className="browser-task-panel"
-        open={expanded}
-        render={() => (
-          <ol className="browser-task-steps">
-            {messages.map((item) => (
-              <li key={item.presentationKey ?? item.id}>
-                <ToolMessageIcon message={item} />
-                <bdi>{stepLabel(item)}</bdi>
-              </li>
-            ))}
-          </ol>
-        )}
-      />
+      {traceContent ?? (
+        <>
+          <NativeButton
+            type="button"
+            className="browser-task-heading"
+            aria-controls={panelId}
+            aria-expanded={expanded}
+            disabled={!messages.length}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {!compact && browserIcon}
+            <bdi>{title}</bdi>
+            {!!messages.length && (
+              <TraceIcon className="conversation-trace-chevron">
+                <HugeiconsIcon icon={ArrowDown01Icon} />
+              </TraceIcon>
+            )}
+          </NativeButton>
+          <DeferredProcessContent
+            trace
+            id={panelId}
+            className="browser-task-panel"
+            open={expanded}
+            render={() => (
+              <ol className="browser-task-steps">
+                {messages.map((item) => (
+                  <li key={item.presentationKey ?? item.id}>
+                    <ToolMessageIcon message={item} />
+                    <bdi>{stepLabel(item)}</bdi>
+                  </li>
+                ))}
+              </ol>
+            )}
+          />
+        </>
+      )}
     </TraceCollapsible>
   );
 }

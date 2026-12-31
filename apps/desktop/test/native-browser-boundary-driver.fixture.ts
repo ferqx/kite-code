@@ -234,7 +234,7 @@ try {
     .first()
     .waitFor();
   phase('window_ready');
-  const cards = page.locator('.browser-task-card:visible');
+  const cards = page.locator('.browser-task-card');
   const stop = page.getByRole('button', { name: '停止任务', exact: true });
   for (const name of cases) {
     phase(`start_${name}`);
@@ -386,14 +386,16 @@ try {
             const guide = page.locator('article[data-input-kind="input.steer"]:visible');
             await guide.waitFor();
             assert.ok((await guide.innerText()).includes(unrelatedSteer));
-            const trace = page.locator('.conversation-trace:visible');
+            const trace = page.locator(
+              '.conversation-trace:visible:not(.browser-task .conversation-trace)',
+            );
             await trace.filter({ hasText: '行程备注.txt' }).waitFor({ timeout: 4000 });
             assert.deepEqual(await cards.locator('.browser-task-status').allTextContents(), [
               expectedLabel,
             ]);
             const order = await page
               .locator(
-                '.browser-task-card:visible,article[data-input-kind="input.steer"]:visible,.conversation-trace:visible',
+                '.browser-task-card:visible,article[data-input-kind="input.steer"]:visible,.conversation-trace:visible:not(.browser-task .conversation-trace)',
               )
               .evaluateAll((rows) =>
                 rows
@@ -569,11 +571,20 @@ try {
           await cards.locator('.browser-task-caption').allTextContents(),
           name === 'repeat' ? ['查询第三站'] : ['查看第一站', '查询第三站'],
         );
-        assert.equal(await page.locator('.browser-task-heading:visible').count(), firstCount);
+        assert.equal(
+          await page
+            .locator(
+              '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
+            )
+            .count(),
+          firstCount,
+        );
         if (name === 'repeat-read') {
           assert.equal(await cards.first().isDisabled(), true);
           const rows = await page
-            .locator('.browser-task-card:visible,.conversation-trace:visible')
+            .locator(
+              '.browser-task-card:visible,.conversation-trace:visible:not(.browser-task .conversation-trace)',
+            )
             .allTextContents();
           assert.equal(rows.length, 3);
           assert.equal(rows[1], '读取了文件');
@@ -837,7 +848,7 @@ try {
   for (const [name, record] of reports) {
     if (record.error) continue;
     await select(cold, name);
-    const card = cold.locator('.browser-task-card:visible');
+    const card = cold.locator('.browser-task-card');
     const states = frameLabels(record.frames.at(-1));
     for (const [index, label] of states.entries()) {
       await card.nth(index).getByText(label, { exact: true }).waitFor({ state: 'attached' });
@@ -849,7 +860,11 @@ try {
     if (name === 'steer') await verifySteerOrder(cold, 'cold');
     assert.equal(await card.locator('.browser-task-pointer').count(), 0);
     assert.equal(
-      await cold.locator('.browser-task-heading[aria-expanded="false"]:visible').count(),
+      await cold
+        .locator(
+          '.browser-task-heading[aria-expanded="false"]:visible, .browser-task > .conversation-trace > .conversation-trace-trigger[aria-expanded="false"]:visible',
+        )
+        .count(),
       states.length,
     );
     assert.equal(

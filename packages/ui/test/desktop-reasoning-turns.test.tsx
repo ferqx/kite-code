@@ -160,89 +160,6 @@ test('each browser action separates image galleries while the turn keeps one bro
   });
 });
 
-test('thoughts between updates of one browser card form a separate disclosure below it', async () => {
-  await withConversationRoot(async (host, root) => {
-    const browser = (id: string): Message => ({
-      id,
-      role: 'tool',
-      toolName: 'browser_execute',
-      turnId: 'run',
-      text: '',
-      status: 'completed',
-      settled: true,
-    });
-    const thought = (id: string, settled = true): Message => ({
-      ...thinking('run'),
-      id,
-      reasoningSource: id,
-      settled,
-    });
-    const page = { title: 'Example', sequence: 1, controlled: true, control: 'active' as const };
-    const draw = (steps: Message[]) =>
-      act(async () => {
-        root.render(
-          <BrowserTasksContext value={new Map([['run', page]])}>
-            <Conversation
-              traceTurns
-              selected
-              connected
-              loading={false}
-              messages={steps}
-              saveReading={() => {}}
-              renderReasoning={(message) => <p>{message.id}</p>}
-              turnActivity={{ turnId: 'run', status: 'running' }}
-            />
-          </BrowserTasksContext>,
-        );
-      });
-    const rows = () => [...host.querySelectorAll('.conversation-trace, .browser-task')];
-    const start = [
-      thought('before'),
-      { ...browser('skill'), toolName: 'load_skill', target: 'browser-use' },
-      browser('open'),
-      thought('one'),
-      browser('read'),
-      thought('two'),
-      browser('click'),
-      browser('observe'),
-    ];
-    await draw([...start, thought('three', false)]);
-    expect(rows()).toHaveLength(3);
-    const [before, card, after] = rows();
-    const heading = after!.querySelector<HTMLButtonElement>(
-      ':scope > .conversation-trace-trigger',
-    )!;
-    expect(heading.textContent).toBe('思考中');
-    expect(heading.getAttribute('aria-expanded')).toBe('false');
-    expect(card?.querySelector('.browser-task-card')).not.toBeNull();
-    for (const status of ['queued', 'running'] as const) {
-      await draw([
-        ...start,
-        thought('three'),
-        { ...browser('wait'), status, settled: false, dispatchCommitted: false },
-      ]);
-      expect(rows()).toHaveLength(3);
-      expect(rows()[2]).toBe(after!);
-      expect(heading.textContent).toBe('已思考');
-    }
-    await draw([...start, thought('three'), browser('wait')]);
-    expect(rows()).toHaveLength(3);
-    expect(rows()[0]).toBe(before!);
-    expect(rows()[1]).toBe(card!);
-    expect(rows()[2]).toBe(after!);
-    expect(heading.textContent).toBe('已思考');
-    await act(async () => heading.click());
-    expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
-    expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
-    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
-    await draw([...start, thought('three'), browser('wait'), thought('four')]);
-    expect(heading.getAttribute('aria-expanded')).toBe('true');
-    expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(4);
-    expect(host.textContent).not.toContain('PRIVATE REASONING');
-    expect(rows()).toHaveLength(3);
-  });
-});
-
 test('archived browser cards need a matching tool row and keep the real outcome without an open action', async () => {
   await withConversationRoot(async (host, root) => {
     const task = {
@@ -331,12 +248,15 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(host.querySelectorAll('.browser-task-card')).toHaveLength(1);
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('部分失败');
     expect(card.querySelector('.browser-task-caption bdi')?.textContent).toBe('读取当前页面');
-    expect(host.textContent).toContain('检查路线');
     await draw([{ ...browser, status: 'unknown' }, observed], 'closed');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('待确认');
-    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    const heading = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
     await act(async () => heading.click());
-    expect(host.querySelector('.browser-task-steps')?.textContent).toContain('待确认');
+    expect(host.querySelector('.browser-task .conversation-trace')?.textContent).toContain(
+      '待确认',
+    );
     expect(card.getAttribute('aria-description')).toBe('待确认');
     await draw([{ ...browser, status: 'completed' }, observed], 'closed');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');

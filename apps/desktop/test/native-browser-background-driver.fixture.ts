@@ -280,7 +280,11 @@ try {
   assert.equal(initialLayout.width, 360);
   assert.equal(initialLayout.screenWidth, 334);
   assert.ok(initialLayout.height > initialLayout.screenHeight);
-  await page.locator('.browser-task-heading').waitFor();
+  await page
+    .locator(
+      '.browser-task-heading, .browser-task > .conversation-trace > .conversation-trace-trigger',
+    )
+    .waitFor();
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
   assert.deepEqual(initial, ['false,0,0', 'false,1,0']);
@@ -372,13 +376,15 @@ try {
     return original;
   });
   await page.screenshot({ path: join(root, 'background-dark.png'), scale: 'css' });
-  const browserRow = page.locator('.browser-task-heading:visible');
+  const browserRow = page.locator(
+    '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
+  );
   assert.equal(await browserRow.count(), 1);
   assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
   assert.ok(
     await card.evaluate(
       (node) =>
-        node.nextElementSibling?.matches('.browser-task-heading') &&
+        node.nextElementSibling?.matches('.browser-task-heading, .conversation-trace') &&
         !node.closest(
           '.agent-turn-content, .conversation-trace, .conversation-trace-process, [data-slot="trace"]',
         ),
@@ -518,7 +524,10 @@ try {
   assert.deepEqual(resumed, { ...original, visible: true });
   await dismiss();
   await browserRow.click();
-  await page.locator('.browser-task-steps li').first().waitFor();
+  await page
+    .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
+    .first()
+    .waitFor();
   phase('same_live_page_dismissed_again');
   await select('Browser B', 'browser-b');
   const hidden = await until(
@@ -633,8 +642,12 @@ try {
   assert.equal(await card.locator('.browser-task-screen').isVisible(), true);
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
   assert.equal(await browserRow.getAttribute('aria-expanded'), 'true');
-  assert.ok(await browserRow.locator('bdi').isVisible());
-  assert.ok((await page.locator('.browser-task-steps li').count()) >= 2);
+  assert.ok(await browserRow.isVisible());
+  assert.ok(
+    (await page
+      .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
+      .count()) >= 2,
+  );
   await page
     .locator('.browser-task')
     .screenshot({ path: join(root, 'completed-steps.png'), scale: 'css' });
@@ -710,16 +723,17 @@ try {
   const summary = page.locator('button.agent-turn-summary:visible').last();
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
   const turn = page.locator('.conversation-trace-turn').filter({ has: card });
-  const rows = turn.locator('.conversation-trace:visible, .browser-task, .agent-turn-final');
+  const rows = turn.locator(
+    '.conversation-trace:visible:not(.browser-task .conversation-trace), .browser-task, .agent-turn-final',
+  );
   await rows.filter({ hasText: '行程备注.txt' }).waitFor();
   const order = await rows.allTextContents();
-  assert.equal(order.length, 5);
+  assert.equal(order.length, 4);
   assert.equal(order[0], '读取了文件');
   assert.ok(order[1]?.includes('已完成'));
-  assert.equal(order[2], '已思考');
-  assert.ok(order[3]?.includes('行程备注.txt'));
-  assert.ok(order[4]?.includes('BACKGROUND MARKER COMPLETE'));
-  const thoughtGroup = rows.nth(2);
+  assert.ok(order[2]?.includes('行程备注.txt'));
+  assert.ok(order[3]?.includes('BACKGROUND MARKER COMPLETE'));
+  const thoughtGroup = turn.locator('.browser-task > .conversation-trace');
   const thoughtToggle = thoughtGroup.locator(':scope > .conversation-trace-trigger');
   assert.equal(await thoughtToggle.getAttribute('aria-expanded'), 'false');
   await turn.screenshot({ path: join(root, 'tool-order.png'), scale: 'css' });
@@ -729,7 +743,11 @@ try {
     await thoughts.nth(2).waitFor();
     assert.equal(await thoughts.count(), 3);
     assert.equal(await thoughtGroup.locator('.browser-task').count(), 0);
-    assert.equal(await turn.locator('.browser-task-heading').count(), 1);
+    assert.equal(await turn.locator('.browser-task-heading').count(), 0);
+    assert.equal(
+      (await thoughtGroup.locator('.conversation-trace-steps .tool-activity').count()) >= 2,
+      true,
+    );
     await thoughtToggle.click();
     await thoughts.last().waitFor({ state: 'hidden' });
   };
@@ -808,8 +826,15 @@ try {
   assert.equal(await restoredImage.getAttribute('src'), thumbnail);
   assert.equal(await restoredCard.isDisabled(), true);
   assert.equal(await restoredCard.locator('.browser-task-caption').innerText(), '核对行程收藏状态');
-  await cold.locator('.browser-task-heading:visible').click();
-  await cold.locator('.browser-task-steps li').first().waitFor();
+  await cold
+    .locator(
+      '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
+    )
+    .click();
+  await cold
+    .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
+    .first()
+    .waitFor();
   assert.equal(await observePage(), null);
   assert.deepEqual(await facts(), terminal);
   await restoredCard.screenshot({ path: join(root, 'archived-restarted.png') });
