@@ -830,6 +830,7 @@
     position: relative;
     counter-increment: choice;
     grid-template-columns: auto minmax(0, 1fr) 16px;
+    align-items: start;
     padding-inline: 4px;
   }
   .question-interaction .questionnaire-choices > .questionnaire-choice::before {
@@ -862,11 +863,15 @@
     font-weight: 400;
   }
   .question-interaction .questionnaire-choice-copy {
-    display: block;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 4px;
     text-align: left;
   }
   .question-interaction label.questionnaire-choice-title {
-    display: inline;
+    display: block;
+    flex: 0 1 auto;
     cursor: inherit;
   }
   .question-interaction label.questionnaire-choice-title::before {
@@ -892,6 +897,15 @@
     border: 0;
     color: var(--muted-foreground);
     cursor: help;
+  }
+  /* Keep the description icon on the first 20px line even when the label wraps. */
+  .question-interaction .questionnaire-choice-info {
+    flex: 0 0 20px;
+    margin-left: 0;
+  }
+  .question-interaction .questionnaire-choices > .questionnaire-choice > input {
+    align-self: start;
+    margin-block-start: 2px;
   }
   .questionnaire-choice-info:is(:hover, :focus-visible) {
     color: var(--foreground);

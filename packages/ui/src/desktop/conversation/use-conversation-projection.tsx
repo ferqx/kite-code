@@ -24,7 +24,9 @@ import {
   completedBrowserTrace,
   completedToolSummary,
   computerTargetLabel,
+  incompleteBrowserTrace,
   latestRunningTraceTool,
+  toolTraceLabel,
   toolTraceParts,
   traceActionSummaries,
   usedBrowserLabel,
@@ -1030,11 +1032,14 @@ export function useConversationProjection(
             !interaction && !runningTool && !activeReasoning && !currentTrace;
           const headingTool =
             runningTool ?? (activeReasoning || repeatPlanTool ? undefined : latestTool);
+          const browserIssue =
+            completedSummary && !headingTool ? incompleteBrowserTrace(tools) : undefined;
           const browserSummary =
             !interaction &&
             (headingTool
               ? headingTool.toolName === 'browser_execute'
-              : !hasBrowserTask && !activeReasoning && completedBrowserTrace(tools));
+              : !!browserIssue ||
+                (!hasBrowserTask && !activeReasoning && completedBrowserTrace(tools)));
           const computer = isComputerStep(first);
           const outcome = mcpLoginTraceOutcome(tools, interaction);
           const parts =
@@ -1047,7 +1052,9 @@ export function useConversationProjection(
                 ? uiText('thinking')
                 : tools.length
                   ? browserSummary
-                    ? usedBrowserLabel()
+                    ? browserIssue
+                      ? toolTraceLabel(browserIssue)
+                      : usedBrowserLabel()
                     : completedToolActions(tools, completedSummary) || uiText('toolExecution')
                   : uiText('thought')));
           const summaryTool = computer

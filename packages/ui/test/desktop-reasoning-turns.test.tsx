@@ -408,7 +408,7 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
     await draw([skill, { ...action, executionUnconfirmed: true }]);
     expect(heading().textContent).not.toBe('已使用浏览器');
     await draw([skill, { ...action, status: 'failed' }]);
-    expect(heading().textContent).not.toBe('已使用浏览器');
+    expect(heading().textContent).toBe('浏览器操作失败');
   });
 });
 

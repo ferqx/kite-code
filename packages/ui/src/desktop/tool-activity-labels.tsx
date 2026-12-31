@@ -153,6 +153,12 @@ export function toolFailureTitle(message: Message): string | undefined {
       message.failureTitle === displayText('activity', 'toolExecutionFailed'))
   )
     return displayText('activity', 'computerOperationFailed');
+  if (
+    message.toolName === 'browser_execute' &&
+    (!message.failureTitle ||
+      message.failureTitle === displayText('activity', 'toolExecutionFailed'))
+  )
+    return displayText('activity', 'browserActionFailed');
   if (message.toolName === 'edit_file') return displayText('activity', 'editFailed');
   if (message.toolName === 'read_file')
     return message.failureTitle ?? displayText('activity', 'fileReadFailed');
@@ -437,18 +443,29 @@ export function completedBrowserTool(message: Message) {
 }
 
 /** Loading browser-use is setup for the browser action. Keep each receipt in the open trace. */
-export function completedBrowserTrace(tools: readonly Message[]) {
+function browserTraceOnly(tools: readonly Message[]) {
   return (
-    tools.some(completedBrowserTool) &&
+    tools.some((item) => item.toolName === 'browser_execute') &&
     tools.every((item) => {
-      if (!confirmedToolSuccess(item)) return false;
       if (item.toolName === 'browser_execute') return true;
+      if (!confirmedToolSuccess(item)) return false;
       if (item.toolName === 'load_skill') return toolTarget(item) === 'browser-use';
       return (
         item.toolName === 'read_skill_resource' && toolTarget(item)?.startsWith('browser-use · ')
       );
     })
   );
+}
+export function completedBrowserTrace(tools: readonly Message[]) {
+  return browserTraceOnly(tools) && tools.every(confirmedToolSuccess);
+}
+export function incompleteBrowserTrace(tools: readonly Message[]) {
+  if (!browserTraceOnly(tools)) return undefined;
+  for (let index = tools.length - 1; index >= 0; index--) {
+    const item = tools[index]!;
+    if (item.toolName === 'browser_execute' && !confirmedToolSuccess(item)) return item;
+  }
+  return undefined;
 }
 
 export function computerTargetLabel(target: string | undefined) {

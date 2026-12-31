@@ -296,6 +296,15 @@ try {
   const descriptionText = page.locator(`[id="${description}"]`);
   assert.equal(await descriptionText.isVisible(), false);
   const information = page.getByRole('button', { name: 'Alpha（推荐）的说明' });
+  const baseline = await information.evaluate((button) => {
+    const row = button.closest('.questionnaire-choice')!;
+    const bounds = row.getBoundingClientRect();
+    const style = getComputedStyle(row);
+    const expected = bounds.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+    const icon = button.querySelector('svg')!.getBoundingClientRect();
+    return Math.abs(icon.top + icon.height / 2 - expected);
+  });
+  assert.ok(baseline <= 1, `Question choice info icon is off the first line by ${baseline}px`);
   const tooltip = page.locator('.questionnaire-choice-tooltip');
   await information.hover();
   await tooltip.waitFor();
