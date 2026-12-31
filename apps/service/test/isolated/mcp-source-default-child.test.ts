@@ -1144,10 +1144,9 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
       ).toBeTrue();
       expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(0);
       expect(f.reviewed.map((body) => JSON.parse(body.split('\n').at(-1)!).domain)).toEqual([
-        'delegation',
         'mcp',
       ]);
-      const packet = f.reviewed[1]!;
+      const packet = f.reviewed[0]!;
       expect(packet).toContain('Recorded events');
       expect(packet).toContain(' delegation ');
       expect(packet).not.toContain('priorToDelegation');

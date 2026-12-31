@@ -256,7 +256,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       expect(childRequests).toHaveLength(childCalls);
       expect(reviews).toEqual([]);
       expect(assignments.inputs.map((t) => t.operation)).toEqual(
-        mode === 'auto' ? ['task.spawn', 'task.message', 'task.message'] : [],
+        mode === 'auto' ? ['task.message', 'task.message'] : [],
       );
 
       if (mode === 'auto') {

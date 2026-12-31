@@ -9,6 +9,7 @@ import {
   createUntrustedMcpTool,
   toolReviewContract,
 } from '@kite-ai/agent/permissions';
+import { createDefaultTaskRequestClassifier, defaultTaskRoles } from '@kite-ai/agent/task';
 import {
   adjudicateAction,
   privateActionMaterial,
@@ -485,6 +486,49 @@ test('provider identity is supplied by the host without sending its private bind
     expect(
       actionDecision(classify(id, input).actionRisk!, assessment({ authorization: 'high' }), []),
     ).toBe('reject');
+  }
+});
+test('only host-proven ordinary builtin child creation skips redundant delegation review', () => {
+  const describe = createDefaultTaskRequestClassifier(defaultTaskRoles);
+  const spawn = (input: Json, classifier = describe) => {
+    const refinement = classifier({
+      kind: 'tool',
+      definitionId: 'task.spawn',
+      definitionVersion: '1',
+      input,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 't',
+      signal: new AbortController().signal,
+    });
+    return classify('task.spawn', input, refinement);
+  };
+  const task = { taskName: 'Review', prompt: 'Inspect the project and report your findings.' };
+  for (const input of [task, ...defaultTaskRoles.map(({ id: preset }) => ({ ...task, preset }))]) {
+    const result = spawn(input);
+    expect(result.internalRecordOnly).toBeTrue();
+    expect(result.actionRisk).toBeUndefined();
+    expect(result.hardAllowed).toBeTrue();
+  }
+  expect(
+    classify('task.spawn', task, { internalRecordOnly: true, effects: ['external'] }).actionRisk
+      ?.domain,
+  ).toBe('delegation');
+  expect(
+    classify('task.spawn', task, { internalRecordOnly: true, effects: ['record_write'] }).actionRisk
+      ?.domain,
+  ).toBe('delegation');
+  expect(spawn({ ...task, preset: 'custom' }).actionRisk?.domain).toBe('delegation');
+  expect(spawn(task, createDefaultTaskRequestClassifier([])).actionRisk?.domain).toBe('delegation');
+  expect(spawn({ ...task, prompt: 'Review 公司机密 sample.' }).actionRisk?.reasons).toContain(
+    'sensitive_data',
+  );
+  expect(spawn({ ...task, prompt: 'Use token=fixture.' }).hardAllowed).toBeFalse();
+  expect(spawn({ ...task, taskName: '公司机密 sample' }).actionRisk?.domain).toBe('delegation');
+  for (const id of ['task.message', 'task.follow_up']) {
+    expect(classify(id, { content: task.prompt, agentId: 'a1' }).actionRisk?.domain).toBe(
+      'delegation',
+    );
   }
 });
 test('ordinary operations stay direct and registered exemptions cannot hide disclosures, account controls or delegation', () => {

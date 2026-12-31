@@ -703,9 +703,21 @@ export function classifyToolAction(
   if (['task.spawn', 'task.message', 'task.follow_up'].includes(id)) {
     const message = text(input.prompt ?? input.content ?? input.message);
     if (credential.test(message)) return deny(d, 'action_review_private_target');
-    // Free-form assignments require a scope check even when they contain
-    // no action words. Dispatch of any later operation is a separate decision.
     const marked = sensitive(message);
+    // The host classifies only its registered default roles as internal spawns.
+    // Creating that record does not authorize any later child operation.
+    if (
+      id === 'task.spawn' &&
+      d.internalRecordOnly &&
+      d.revision.startsWith('builtin.task.internal:') &&
+      d.effects.length === 1 &&
+      d.effects[0] === 'record_write' &&
+      message &&
+      !marked
+    ) {
+      const name = text(input.taskName);
+      if (!credential.test(name) && !sensitive(name)) return d;
+    }
     return review(
       d,
       actionRisk(

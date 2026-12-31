@@ -225,9 +225,7 @@ async function scenario(input: {
     expect(child.requests).toHaveLength(1);
     expect(carrier.status).toBe('succeeded');
     const childExecutions = await store.listExecutions(carrier.childSessionId!);
-    expect(assignments.inputs.map((r) => r.operation)).toEqual(
-      input.mode === 'auto' ? ['task.spawn'] : [],
-    );
+    expect(assignments.inputs).toEqual([]);
     const acceptance = carrier.resultAcceptance;
     if (!acceptance) throw Error('shell_model_identity_result_missing');
     expect(carrier.delivery).toBe('consumed');

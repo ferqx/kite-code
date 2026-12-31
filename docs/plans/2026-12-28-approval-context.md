@@ -12,7 +12,7 @@
 
 [审核入口](../../packages/agent/src/execution/shell-review.ts)按操作领域选择材料。MCP 和委派直接使用本会话的证据审核，不再有新旧策略开关。[运行装配](../../apps/service/src/configuration/create-run-binding.ts)只保存当前合同摘要，恢复、刷新权限和子任务共用[配置校验](../../apps/service/src/permission-configuration.ts)。要求工具审核的快照缺失摘要或摘要不匹配时停止恢复。此限制作用于整次运行，即使当时只在等待 Shell。已保存的会话记录不受影响。
 
-[操作分类](../../apps/service/src/tool-action-risk.ts)移除了根据远端方法名推断查询、写入、销毁和风险下限的分支。名称、只读提示和结果计数不能自行证明这是一次可信查询。历史上有独立来源绑定的查询证据仍按原身份、范围和完整性核实。新建、投递和续作统一审核本次传达的内容与权限，去掉了按委派中是否出现外部操作词语决定送审的分支。连接确认、凭据保护、权限交集和最终派发复核保持原样。
+[操作分类](../../apps/service/src/tool-action-risk.ts)移除了根据远端方法名推断查询、写入、销毁和风险下限的分支。名称、只读提示和结果计数不能自行证明这是一次可信查询。历史上有独立来源绑定的查询证据仍按原身份、范围和完整性核实。普通内置角色的创建只登记内部任务，不单独送审；其余新建、投递和续作按本次传达的内容与权限审核，不按委派中是否出现外部操作词语决定送审。连接确认、凭据保护、权限交集和最终派发复核保持原样。
 
 **切换验证**　2026-12-29，macOS 桌面，Bun 1.4.4，基于 `7ef4d71af` 的切换改动。通过默认 Service 的[主会话 MCP 测试](../../apps/service/test/isolated/mcp-configuration.test.ts)、[子任务 MCP 测试](../../apps/service/test/isolated/mcp-source-default-child.test.ts)和[审核合同测试](../../apps/service/test/isolated/tool-action-risk.test.ts)。移除旧兼容并复核后，离线 169 项、Service 定向 174 项通过。恢复时只对启用了工具审核的运行核对工具审核摘要。未启用的审核不会因其他摘要而被重新激活。主子 Shell 原有 531 组输入共 2,124 项比较无差异。[桌面实窗](../../apps/desktop/docs/session-controls.md#原会话输入区权限与停止)验证两次独立委派、子 Shell 拒绝及审批等待、停止、冷读与不重放。
 

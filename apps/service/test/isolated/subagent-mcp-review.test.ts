@@ -391,7 +391,7 @@ async function exercise(kind: Kind) {
           ],
     );
     if (kind === 'same') {
-      expect(reviews.filter((d) => d === 'delegation')).toHaveLength(1);
+      expect(reviews.filter((d) => d === 'delegation')).toHaveLength(0);
       expect(reads.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
       expect((await store.listPermissionGrants(base)).items).toHaveLength(0);
     }

@@ -848,7 +848,7 @@ native(
     let bodyError: unknown;
     try {
       const result = await f.runWritableChild('auto');
-      expect(f.assignments).toEqual(['task.spawn']);
+      expect(f.assignments).toEqual([]);
       expect(result.carrier.status).toBe('succeeded');
       expect(result.approvals).toHaveLength(0);
       expect(f.checks).toHaveLength(1);
@@ -1284,7 +1284,7 @@ for (const mode of ['accept_edits', 'auto'] as const)
       let bodyError: unknown;
       try {
         const result = await f.runWritableChild(mode);
-        expect(f.assignments).toEqual(mode === 'auto' ? ['task.spawn'] : []);
+        expect(f.assignments).toEqual([]);
         expect(result.carrier.status).toBe('succeeded');
         expect(
           result.parentExecutions.filter((row) => row.definitionId === 'task.spawn'),

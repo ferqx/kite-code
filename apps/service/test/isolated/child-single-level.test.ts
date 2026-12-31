@@ -209,7 +209,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expect(parentDirectories[0]).toContain('spawn_agent');
         expect(parentDirectories[0]).not.toContain('update_plan');
         expect(assignments.inputs.map((r) => r.operation)).toEqual(
-          mode === 'auto' ? ['task.spawn'] : [],
+          mode === 'auto' && explicit ? ['task.spawn'] : [],
         );
         expect(childSelections).toHaveLength(1);
         // Preserve the internal frozen binding; the model catalogue and creation boundary narrow.
