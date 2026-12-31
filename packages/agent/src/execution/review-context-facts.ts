@@ -29,6 +29,25 @@ export function shellReviewHost(snapshot: Json | undefined): ReviewDetails['shel
   };
 }
 
+/** A clock observation made by the executing host, never a permission or a model claim. */
+export function reviewHostClock() {
+  const now = new Date(Date.now());
+  const utcOffsetMinutes = -now.getTimezoneOffset() || 0;
+  const absolute = Math.abs(utcOffsetMinutes);
+  const hours = String(Math.floor(absolute / 60)).padStart(2, '0');
+  const minutes = String(absolute % 60).padStart(2, '0');
+  const offset = (utcOffsetMinutes < 0 ? '-' : '+') + hours + ':' + minutes;
+  const local = new Date(now.getTime() + utcOffsetMinutes * 60_000);
+  return {
+    source: 'runtime_host_clock',
+    evidenceKind: 'trusted_host_observation',
+    observedAtUtc: now.toISOString(),
+    observedAtLocal: local.toISOString().replace(/Z$/, offset),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    utcOffsetMinutes,
+  };
+}
+
 // The descriptor is the actual registered definition of the pending operation.
 // Service-supplied MCP prose describes an interface, not authority to execute.
 export function reviewContextFacts(

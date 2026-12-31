@@ -34,7 +34,7 @@ import { fileWriteEvidence } from './file-write-evidence';
 import { reviewArguments } from './review-arguments';
 import { evidenceInstructions } from './review-concise';
 import { resolveConsent, userSources } from './review-consent';
-import { type ReviewDetails, reviewContextFacts } from './review-context-facts';
+import { type ReviewDetails, reviewContextFacts, reviewHostClock } from './review-context-facts';
 import { includeDecision, readIssuingRequest } from './review-decision';
 import { actionObservations, executionGuarantees, queryObservation } from './review-facts';
 import { projectReviewHistory, readReviewHistory } from './review-history';
@@ -481,7 +481,10 @@ export async function assessShellProposal(
   // Preserve the existing review budget and room for authority records. Never
   // silently truncate a parameter or make large routine calls fail solely
   // because the additional view is too large.
-  const { observations, ...proposalHead } = baseProposal;
+  const { observations, ...head } = baseProposal;
+  // Reserve room for a local clock observation in every proposal shape, even
+  // when optional environment/schema material must fit a smaller budget.
+  const proposalHead = { ...head, hostClock: reviewHostClock() };
   const { environment, ...toolMetadata } = base.contextFacts ?? {};
   const env = environment ? { environment } : {};
   const skills =
@@ -636,6 +639,9 @@ export async function assessShellProposal(
       fileWrite || (positions && existing.history?.length) ? 3072 : 0,
     );
     if (!context) return { decision: 'reject', reason: 'shell_review_context_incomplete', usage };
+    // History selection may itself take time. Observe again for the actual
+    // action appraisal; do not bind this transient fact into review identity.
+    proposal.hostClock = reviewHostClock();
     const task =
       positions && action
         ? taskAuthorization(
