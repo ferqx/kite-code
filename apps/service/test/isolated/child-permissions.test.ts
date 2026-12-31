@@ -3,7 +3,11 @@ import { existsSync, linkSync, mkdirSync, symlinkSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import type { AuthorizationRequest } from '@kite-ai/agent/extensions';
 import { createImageFileReads, withExternalFileReads } from '@kite-ai/agent/files';
-import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
+import {
+  type CapabilityDescription,
+  createPermissionPolicy,
+  createUntrustedMcpTool,
+} from '@kite-ai/agent/permissions';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -38,6 +42,66 @@ const query: CapabilityDescription = {
   safeRead: true,
   hardAllowed: true,
 };
+
+test('interactive tools are denied before approval in every child role, independently of mode', () => {
+  const controls: [string, Partial<CapabilityDescription>][] = [
+    ['browser.execute', { revision: 'builtin.browser:1:1' }],
+    ['browser.open', { revision: 'builtin.browser:1:1', browserSiteConsent: true }],
+    ['builtin.browser/browser.navigate', { revision: 'builtin.browser:1:1', kind: 'job' }],
+    ['computer.execute', { revision: 'builtin.shell:1:1' }],
+    ['shell.execute', { macosGuiShell: true }],
+  ];
+  for (const readOnly of [false, true]) {
+    for (const [id, fields] of controls) {
+      const capability = { ...query, definitionId: id, ...fields };
+      expect(childTaskCapability(request(id, capability.kind), capability, readOnly)).toMatchObject(
+        {
+          hardAllowed: false,
+          denialReason: 'child_interaction_tool_root_only',
+        },
+      );
+    }
+    expect(childTaskCapability(request('shell.execute'), query, readOnly)).toBe(query);
+    const fetch = { ...query, definitionId: 'web_fetch' };
+    expect(childTaskCapability(request('web_fetch'), fetch, readOnly)?.hardAllowed).toBe(true);
+  }
+});
+
+test('Full, Auto and workspace-write do not create an approval for root-only controls', async () => {
+  for (const mode of ['full', 'auto', 'accept_edits'] as const) {
+    for (const readOnly of [false, true]) {
+      for (const [id, revision] of [
+        ['browser.execute', 'builtin.browser:1:1'],
+        ['computer.execute', 'builtin.shell:1:1'],
+      ] as const) {
+        const call = request(id);
+        const capability: CapabilityDescription = {
+          kind: call.kind,
+          definitionId: id,
+          definitionVersion: call.definitionVersion,
+          revision,
+          hardAllowed: true,
+          safeRead: false,
+          effects: ['unknown'],
+        };
+        const policy = createPermissionPolicy({
+          readPolicy: () => ({
+            mode,
+            workspaceTrust: true,
+            revision: 'fixture',
+            allowed: [capability],
+          }),
+          describeCapability: (input) => childTaskCapability(input, capability, readOnly),
+        });
+        const decision = await policy.authorize(call);
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toBe('child_interaction_tool_root_only');
+        expect(decision.approval).toBeUndefined();
+        expect(decision.check).toBeUndefined();
+      }
+    }
+  }
+});
 
 test('explore enforces the resolved external target for both text and mixed image batches', async () => {
   const root = temporaryDirectory('kite-child-target-');

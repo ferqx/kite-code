@@ -17,7 +17,11 @@ import { isRegisteredSkillReadTool } from '../execution/definition-owner';
 import type { createToolDispatchBatch } from '../execution/tool-dispatch-admission';
 import type { ToolDefinition } from '../extensions';
 import { runSettledEvent, runStartedEvent } from '../extensions/lifecycle';
-import { isAgentCreationTaskTool, isRootAgentObservationTaskTool } from '../extensions/task/roles';
+import {
+  isAgentCreationTaskTool,
+  isParentInteractionTaskTool,
+  isRootAgentObservationTaskTool,
+} from '../extensions/task/roles';
 import { canonicalJson, semanticDigest } from '../json';
 import { defaultLoop } from '../loop';
 import {
@@ -568,7 +572,7 @@ export async function executeRunWithThread(
         // Reuse the original dispatched decision, including an empty system section.
         // Never derive an initial snapshot from a partial workspace-read check.
         if (!sessionSystem && (anchors || !selection?.workspaceRead)) {
-          const prefix = new SessionPrefix();
+          const prefix = new SessionPrefix(session.parentSessionId !== null);
           if (anchors) {
             prefix.nativeSearch = anchors.nativeSearch;
             if (anchors.system === null) {
@@ -1024,7 +1028,11 @@ export async function executeRunWithThread(
         .filter(
           (tool) =>
             session.parentSessionId === null ||
-            ![isAgentCreationTaskTool, isRootAgentObservationTaskTool].some((rootOnly) =>
+            ![
+              isAgentCreationTaskTool,
+              isRootAgentObservationTaskTool,
+              isParentInteractionTaskTool,
+            ].some((rootOnly) =>
               rootOnly({
                 id: tool.id,
                 version: tool.version,

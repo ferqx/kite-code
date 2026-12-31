@@ -150,6 +150,39 @@ function surface(
   return { snapshot, result };
 }
 
+test('old child surface cannot restore interactive tools or decode their historical aliases', async () => {
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['files.read', 'read_file', 'builtin.files'],
+    ['browser.execute', 'browser_execute', 'builtin.browser'],
+    ['computer.execute', 'computer_execute', 'builtin.shell'],
+  ];
+  const scope = { selected: [], cached: [] };
+  const old = surface(new SessionPrefix(), declarations, scope);
+  const child = new SessionPrefix(true);
+  child.restore(old.snapshot);
+  const restored = surface(child, declarations.slice(0, 2), scope).result;
+  expect(restored.tools.map((tool) => tool.id)).toEqual(['read_file', 'search_tools']);
+  for (const name of ['browser_execute', 'computer_execute']) {
+    expect(restored.decode({ id: 'one', name, arguments: '{}' }).model?.error).toBe(
+      'tool_not_available',
+    );
+    const found = await searchMcpCatalogue(
+      [],
+      { name },
+      new AbortController().signal,
+      [],
+      child.catalogue,
+    );
+    expect(JSON.parse(found.content).items).toEqual([]);
+  }
+  const root = new SessionPrefix();
+  root.restore(old.snapshot);
+  expect(surface(root, declarations, scope).result.tools.map((tool) => tool.id)).toEqual(
+    old.result.tools.map((tool) => tool.id),
+  );
+});
+
 test('same-schema aliases cannot exchange internal identities, even on cold restore', () => {
   const prefix = new SessionPrefix();
   const first = surface(prefix, [

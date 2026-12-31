@@ -300,7 +300,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 [每 Run 装配](src/configuration.ts)把统一入口依赖的原子 Tool 留在真实执行允许集及 `actualCapabilities`，经原 Operations、权限和执行记录逐 API 派发；`modelHiddenToolIds` 只收敛模型目录，不移除内部定义或授予权限。单独选择内部操作不会向模型公开它们。恢复时复核原 Run 的配置、定义版本、宿主指纹和呈现选择。用户明确禁用统一入口的必要内部依赖时返回 `browser_dependency_disabled`，不能为凑齐能力静默解除禁用。
 
-普通子 Agent 继承统一入口时，原隐藏依赖也按实际 `builtin.browser@1` 注册、父冻结工具身份和当前可用性核对，不能因默认目录只列统一入口就误拒绝继承。`explore` 没有该入口，不获得这些依赖。Runtime 在子能力刷新时保留原隐藏标记再核完整父子身份；[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核当前默认角色的真实启动、读取与模型可见目录，不进行浏览器页面操作。
+内置浏览器和计算机操控由主 Agent 专属。新子 Agent 不继承统一入口及隐藏依赖；历史 Run 恢复保留原冻结身份，但模型目录、动态工具搜索和实际执行授权均不开放交互操控，也不创建审批请求。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核默认角色的真实启动、读取与模型可见目录。
 
 [固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求当前会话的单站许可。提交页面授权和导航时不再向 Main 传递旧全站标记。三种模式下，协议、主机或有效端口变化需重新核对。已获准的页面操作在三种模式均不再调用审核模型、创建审批或页面 Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧版页面授权和拒绝记录保留原文件，拒绝使用。
 
@@ -1198,7 +1198,7 @@ Browser 工具在授权和执行时读取当前开关，技能加载和资源读
 
 [skill-source.ts](src/skill-source.ts)为 Workspace、全局用户目录和 Run 装配组合原配置知识与产品全局内置 `browser-use`。内置正文／资源来自 [Agent 不可变资产](../../packages/agent/src/skills/builtin.ts)，安装元数据始终存在，不以当前 Tool 选择作为是否安装的判断，也不依赖项目或用户 Skill 目录。读取目录无需创建配置根或改写用户配置。[默认装配](src/configuration/create-configuration.ts)在配对浏览器执行器可用时向[技能目录](src/skill-catalogue.ts)提供 `browser.execute`。全局目录按用户工具选择过滤，工作区目录还应用项目限制。工具未选、停用或缺少执行器时，已启用的技能保留元数据并标为 `unavailable`／`skill_capability_missing`。正文和资源加载仍交叉检查宿主允许集、实际 Tool 选择及调用者本次能力。可用项才进入默认 Run 知识绑定，显式选择缺依赖的内置项准确失败。[装配回归](test/isolated/browser-execution-configuration.test.ts)核对两种目录和实际执行绑定。
 
-配置 Skill 继续沿原真实配置解析。禁用项不读文件；缺文件、路径越界、重复物理位置、digest 变化、不支持 options 与缺能力按配置 ID 标记局部不可用。默认 Run 只绑定实际可用项并保存相同配置子集，显式名称/ID选择基于全部已知条目消歧，不能因坏项而悄悄改选同名可用项。child 只在父快照准确 ID 范围内选择；父 `requested:null` 的默认项，在子目录明确标记 `skill_capability_missing` 时可省略，不给子角色补工具。显式选择、空数组、未知／禁用／损坏项和绑定后的 canonical 文件目标变化继续按准确原选择处理，冻结恢复不以新目录改写旧事实。单命令 requested 最多256项保持公开契约，默认解析出的 resolvedIds 不套此请求数量限制。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核真实默认浏览器知识、分析角色的能力交集、普通 worker 保留、显式缺依赖与坏项拒绝；持久理由归[子配置修正](../../.agents/notes/implemented/bug-fix/2026-11-05-child-preparation-acceptance.md)。
+配置 Skill 继续沿原真实配置解析。禁用项不读文件；缺文件、路径越界、重复物理位置、digest 变化、不支持 options 与缺能力按配置 ID 标记局部不可用。默认 Run 只绑定实际可用项并保存相同配置子集，显式名称/ID选择基于全部已知条目消歧，不能因坏项而悄悄改选同名可用项。child 只在父快照准确 ID 范围内选择；父 `requested:null` 的默认项，在子目录明确标记 `skill_capability_missing` 时可省略，不给子角色补工具。显式选择、空数组、未知／禁用／损坏项和绑定后的 canonical 文件目标变化继续按准确原选择处理，冻结恢复不以新目录改写旧事实。单命令 requested 最多256项保持公开契约，默认解析出的 resolvedIds 不套此请求数量限制。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核真实默认浏览器知识、所有子角色的交互能力交集、显式缺依赖与坏项拒绝；持久理由归[子配置修正](../../.agents/notes/implemented/bug-fix/2026-11-05-child-preparation-acceptance.md)。
 
 内置 Office Skill 的目录和运行快照按 `office.*` 配置 ID 绑定，`load_skill` 将其解析到对应的 `builtin:office.*` 来源。OfficeCLI 的三个基础技能沿用 `office.docx`、`office.xlsx` 和 `office.pptx`，其他 OfficeCLI 技能各有独立 ID，`office.pdf` 沿用 PDF 来源。内置项可与用户同名 Skill 共存。默认受管 Shell 从[进程装配](src/process-service.ts)取得 `KITE_OFFICE_SKILLS_DIR` 及对应只读范围，OfficeCLI 命令从当前 Shell 环境解析并沿原权限执行。参见 [Office 资源](../../packages/agent/src/tools/documents/README.md#内置-office-skills)。
 

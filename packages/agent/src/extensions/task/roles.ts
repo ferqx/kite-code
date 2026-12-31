@@ -77,6 +77,16 @@ export function isRootOnlyTaskTool(binding: FrozenTaskTool): boolean {
     binding.version === '1'
   );
 }
+/** Interactive browser/desktop control is reserved for the root Agent. */
+export function isParentInteractionTaskTool(binding: FrozenTaskTool): boolean {
+  return (
+    binding.version === '1' &&
+    ((binding.extensionId === 'builtin.browser' &&
+      typeof binding.id === 'string' &&
+      binding.id.startsWith('browser.')) ||
+      (binding.extensionId === 'builtin.shell' && binding.id === 'computer.execute'))
+  );
+}
 /** Tool filtering uses the actual frozen definition, never a matching custom name. */
 export function isReadOnlyTaskTool(binding: FrozenTaskTool): boolean {
   return readOnlyBindings.some(

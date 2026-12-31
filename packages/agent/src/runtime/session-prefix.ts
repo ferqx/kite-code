@@ -6,6 +6,7 @@ import {
   projectAssembledToolHistory,
 } from '../context-estimate';
 import type { ScopedBindings } from '../execution';
+import { isParentInteractionTaskTool } from '../extensions/task/roles';
 import { canonicalJson } from '../json';
 import { modelExecutionId } from '../model-identifier';
 import { type createModelToolSurface, currentToolBindings } from '../model-tools';
@@ -31,6 +32,12 @@ const key = (m: ModelMessage) =>
 
 /** Presentation only. Current selection, ownership, schemas and permissions remain live. */
 export class SessionPrefix {
+  private readonly childTask: boolean;
+
+  constructor(childTask = false) {
+    this.childTask = childTask;
+  }
+
   private reused = new ToolHistoryChanges();
 
   get reusedHistory() {
@@ -144,6 +151,15 @@ export class SessionPrefix {
     );
     const gateway = context.toolBindingIds.indexOf(searchBinding);
     const restored = context.toolSurface.flatMap((tool, index) => {
+      if (
+        this.childTask &&
+        isParentInteractionTaskTool({
+          id: context.toolBindingIds![index],
+          version: tool.definitionVersion,
+          extensionId: this.owners.get(context.toolBindingIds![index]!),
+        })
+      )
+        return [];
       if (index === legacySkill && gateway >= 0) return [];
       const id = index === legacySkill ? searchBinding : context.toolBindingIds![index]!;
       return [{ id, tool: restoredGateway(id, tool, legacySkill >= 0 && index === gateway) }];
@@ -165,7 +181,16 @@ export class SessionPrefix {
         const id = latest.toolBindingIds![i]!;
         if (this.baseline!.ids.includes(id)) return;
         const owner = prior.get(id);
-        if (!owner) return;
+        if (
+          !owner ||
+          (this.childTask &&
+            isParentInteractionTaskTool({
+              id,
+              version: tool.definitionVersion,
+              extensionId: owner,
+            }))
+        )
+          return;
         this.loaded.set(tool.id, {
           schema: tool.inputSchema as Json,
           version: tool.definitionVersion,

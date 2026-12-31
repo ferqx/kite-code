@@ -143,11 +143,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
   const childHost = childBrowserAvailable
     ? host
     : createDefaultProcessConfiguration({ ...hostOptions, browser: false });
-  const roles = !childBrowserAvailable
-    ? ['general']
-    : selectedSkills === undefined
-      ? ['explore', 'general']
-      : ['explore'];
+  const roles = !childBrowserAvailable ? ['general'] : ['explore', 'general'];
   const parents = new Map(
     roles.map((role) => [
       role,
@@ -165,7 +161,12 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
   const children = new Map(
     roles.map((role) => [
       role,
-      createFixedModel([call('read_file', { path: 'source.txt' }), [finish]]),
+      createFixedModel([
+        call('browser_execute', { code: 'throw Error("must never dispatch")' }),
+        call('computer_execute', { actions: [] }),
+        call('read_file', { path: 'source.txt' }),
+        [finish],
+      ]),
     ]),
   );
   const parentSkillIds = selectedSkills ?? [
@@ -293,8 +294,8 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         ),
       ).toHaveLength(1);
       if (selectedSkills?.length || !childBrowserAvailable) {
-        expect(preparationFailures).toHaveLength(1);
-        expect(preparationFailures[0]).toMatchObject({
+        expect(preparationFailures).toHaveLength(roles.indexOf(role) + 1);
+        expect(preparationFailures.at(-1)).toMatchObject({
           code: childBrowserAvailable ? 'skill_capability_missing' : 'child_tool_unavailable',
         });
         expect(children.get(role)!.requests).toHaveLength(0);
@@ -333,7 +334,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         }
         await Bun.sleep(5);
       }
-      expect(children.get(role)!.requests).toHaveLength(2);
+      expect(children.get(role)!.requests).toHaveLength(4);
       const childExecutions = await store.listExecutions(carrier.childSessionId!);
       expect(
         childExecutions.filter(
@@ -341,15 +342,27 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
             execution.definitionId === 'files.read' && execution.status === 'succeeded',
         ),
       ).toHaveLength(1);
+      // A hallucinated public alias is rejected without native dispatch or an interaction.
+      for (const id of ['browser_execute', 'computer_execute']) {
+        const denied = childExecutions.filter((execution) => execution.definitionId === id);
+        expect(denied).toHaveLength(1);
+        expect(denied[0]!.authorization?.dispatched).not.toBe(true);
+        expect(denied[0]!.status).toBe('failed');
+      }
+      expect(
+        (
+          await store.listInteractions({
+            sessionId: carrier.childSessionId!,
+            expectedStoreId: storeId,
+          })
+        ).interactions,
+      ).toHaveLength(0);
       const childRun = (await store.getRun(
         childExecutions.find((execution) => execution.kind === 'model')!.runId!,
       ))!;
       const childSnapshot = object(object(childRun.configuration).snapshot);
       const binding = object(childSnapshot.configuration);
-      const readonly = role === 'explore';
-      const childSkillIds = readonly
-        ? parentSkillIds.filter((skillId) => skillId !== 'browser-use')
-        : parentSkillIds;
+      const childSkillIds = parentSkillIds.filter((skillId) => skillId !== 'browser-use');
       for (const tool of object(binding.actualCapabilities).tools as Json[])
         expect(parentFacts.tools as Json[]).toContainEqual(tool);
       expect(childSnapshot.skillSelection).toEqual({
@@ -360,7 +373,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         (object(binding.actualCapabilities).tools as { id: string }[]).some(
           (tool) => tool.id === 'browser.execute',
         ),
-      ).toBe(!readonly);
+      ).toBe(false);
       expect(object(binding.actualCapabilities).skills).toEqual(
         (parentFacts.skills as { id: string }[]).filter((skill) =>
           childSkillIds.includes(skill.id),
@@ -371,11 +384,8 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         expect(childToolNames).not.toContain('propose_mcp_source');
         expect(childToolNames).not.toContain('register_skill');
         expect(childToolNames).not.toContain('install_skill');
-        expect(childToolNames.filter((id) => id.startsWith('browser_')).sort()).toEqual(
-          readonly
-            ? []
-            : [...(parentToolNames.includes('browser_execute') ? ['browser_execute'] : [])].sort(),
-        );
+        expect(childToolNames.filter((id) => id.startsWith('browser_'))).toEqual([]);
+        expect(childToolNames).not.toContain('computer_execute');
       }
     }
     expect(browserRequests).toBe(0);
@@ -394,12 +404,12 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
 }
 
 test.skipIf(process.platform !== 'darwin')(
-  'default browser-capable parent starts explore without inherited browser skill; general retains it',
+  'default browser-capable parent starts both child roles without browser or computer control',
   () => defaultScenario(),
   20000,
 );
 test.skipIf(process.platform !== 'darwin')(
-  'an explicit browser skill requirement still rejects a read-only child before it starts',
+  'an explicit browser skill requirement still rejects either child role before it starts',
   () => defaultScenario(['browser-use']),
   20000,
 );
@@ -409,7 +419,7 @@ test.skipIf(process.platform !== 'darwin')(
   20000,
 );
 test.skipIf(process.platform !== 'darwin')(
-  'a browser-capable parent cannot bypass the current child host browser ceiling',
+  'a separately configured child still rejects other unavailable inherited capabilities',
   () => defaultScenario(undefined, false),
   20000,
 );

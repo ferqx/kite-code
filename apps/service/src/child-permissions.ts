@@ -46,8 +46,17 @@ export function childTaskCapability(
   const deny = (denialReason: string) => ({ ...capability, hardAllowed: false, denialReason });
   if (startsShell(request) && !capability.executionScope)
     return deny('child_shell_confinement_unavailable');
-  if (capability.guiSession === 'computer.execute' && !capability.guiTarget)
-    return deny('child_computer_target_required');
+  if (
+    capability.revision.startsWith('builtin.browser:') ||
+    capability.guiSession ||
+    capability.macosGuiShell ||
+    capability.desktopApplication ||
+    capability.actionRisk?.domain === 'computer' ||
+    (request.kind === 'tool' &&
+      request.definitionId === 'computer.execute' &&
+      capability.revision.startsWith('builtin.shell:'))
+  )
+    return deny('child_interaction_tool_root_only');
   if (!readOnly) return capability;
   if (/^(?:mcp\.|builtin\.mcp[./])/.test(request.definitionId)) {
     // A scoped search is purely local. For remote calls only an exact host

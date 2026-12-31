@@ -561,7 +561,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         (!existingRunIdentity || hasFrozenTool(visualTool, visualOwner))
           ? processBindings.visuals
           : undefined;
+      const childTask = !!selection?.parentTools || !!session.parentSessionId;
       const currentTool = (id: string) =>
+        // Old Run identities remain reconstructible; the live child capability denies control.
+        (!!existingRunIdentity ||
+          !childTask ||
+          (!browserTools.has(id) && id !== 'computer.execute')) &&
         id !== visualTool &&
         !['skills.resource', 'skills.install', 'skills.register.github'].includes(id) &&
         id !== mcpSourceRegistrationToolId;
@@ -1329,7 +1334,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           mcpHttpHandoff,
           shellReviewEquivalence,
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
-          childTask: !!selection?.parentTools || !!session.parentSessionId,
+          childTask,
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
           workspaceUnavailable: withoutWorkspace,
@@ -1462,7 +1467,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 mcpHttpHandoff,
                 shellReviewEquivalence,
                 ...(defaultAutoReview ? { defaultAutoReview } : {}),
-                childTask: !!selection?.parentTools || !!session.parentSessionId,
+                childTask,
                 trustedExtensions: extensions,
                 readOnlyTask: selection?.readOnlyTask === true,
               });

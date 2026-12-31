@@ -41,7 +41,7 @@
 
 [默认角色回归](../../../../../apps/service/test/isolated/default-task-roles.test.ts)核工具交集，[指导输入回归](../../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核实际子模型输入。[受限查询与写回](../../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖 macOS 三档根模式，[附加边界](../../../../../apps/service/test/isolated/child-permissions.test.ts)核外部文本、混合图片批次、链接、目录检索、子进程与后台网络拒绝，[Windows 检索回归](../../../../../apps/service/test/isolated/shell-search-configuration.test.ts)单独核受限查询。
 
-`general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，受管网页读取沿用网络禁令。`explore` 的网页读取在工作区和 Full 下需要准确访问许可，Auto 单独核对委派与请求，站点许可不扩展到 Shell。
+`general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待、`ask_user`、内置浏览器和计算机操控。动态搜索与历史恢复不重新开放这些控制能力；普通文件、Shell 和 Web Fetch 按现有权限工作。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，受管网页读取沿用网络禁令。`explore` 的网页读取在工作区和 Full 下需要准确访问许可，Auto 单独核对委派与请求，站点许可不扩展到 Shell。
 
 同一协作者在空闲时显式续作保留稳定身份与原任务的只读上限，使用当前父 Run、当前角色和实际授权重新装配新 Run。续作先核原规划绑定的 readOnlyTask 布尔值和只读来源是否一致。原角色证据缺失或冲突时，在装配新一轮工具之前停止。当前父工具收窄、来源或普通配置形态变化不会让新轮回退到历史权限；撤销能力从新目录移除，其他合法工作可以继续。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供可信宿主输入，调用者不能伪造。原 Run 冷恢复才要求重建原封存角色／Model、工具与 Source，仍核当前实际授权；配置不匹配、未知效果或原回执不可核实均不自动重跑。
 

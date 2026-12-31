@@ -12,6 +12,7 @@ export { createDefaultTaskRequestClassifier } from '../../permissions/task-reque
 export {
   defaultTaskRoleId,
   defaultTaskRoles,
+  isParentInteractionTaskTool,
   isReadOnlyTaskTool,
   isRootOnlyTaskTool,
   readOnlyTaskToolIds,

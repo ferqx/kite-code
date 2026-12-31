@@ -535,6 +535,12 @@ export function createDefaultPermissionConfiguration(options: {
       const description = globalCapabilities.get(
         JSON.stringify([request.kind, request.definitionId, request.definitionVersion]),
       );
+      // Browser jobs can also reach the global policy without a current Run binding.
+      // The persisted session, not a model-provided role or target, defines root ownership.
+      if (description?.revision.startsWith('builtin.browser:')) {
+        const session = await options.readRuntime()?.getSession(request.sessionId);
+        if (session?.parentSessionId) return childTaskCapability(request, description, false);
+      }
       return (
         (description &&
         options.defaultAutoReview &&

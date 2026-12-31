@@ -6,7 +6,11 @@ import {
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
-import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
+import {
+  isParentInteractionTaskTool,
+  isReadOnlyTaskTool,
+  isRootOnlyTaskTool,
+} from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import { visualOwner, visualTool } from '@kite-ai/client/visualize';
 import {
@@ -82,6 +86,7 @@ type ChildInput = Parameters<NonNullable<RuntimeOptions['resolveChildRunConfigur
 function isRootOnlyTool(tool: ChildInput['parentTools'][number]): boolean {
   return (
     isRootOnlyTaskTool(tool) ||
+    isParentInteractionTaskTool(tool) ||
     (tool.version === '1' &&
       ((tool.extensionId === visualOwner && tool.id === visualTool) ||
         (tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId)))
@@ -233,7 +238,8 @@ export function createChildConfiguration(options: {
         let toolIds = parentTools
           .filter(
             (tool) =>
-              !isRootOnlyTool(tool) &&
+              // Preserve frozen identities for old Runs, not their execution permission.
+              (!isRootOnlyTool(tool) || (restoring && isParentInteractionTaskTool(tool))) &&
               (role.toolPolicy !== 'read_only' ||
                 isReadOnlyTaskTool(tool as Record<string, Json>)) &&
               (!role.toolIds || role.toolIds.includes((tool as { id: string }).id)),
