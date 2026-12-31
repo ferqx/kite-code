@@ -29,6 +29,7 @@ import {
   requirementFacts,
 } from './action-requirements';
 import { scopeSchema, unpackScope, versionInstructions } from './action-scope';
+import { matchedBrowserMarkers } from './browser-review-markers';
 import { evidenceInstructions } from './review-concise';
 import { resolveConsent, userSources } from './review-consent';
 import { includeDecision, readIssuingRequest } from './review-decision';
@@ -376,6 +377,7 @@ export async function assessShellProposal(
     | 'description'
     | 'earlierTurns'
     | 'history'
+    | 'browserMarkerDigests'
     | 'taskEffects'
     | 'precedingEffects'
     | 'issuing'
@@ -548,6 +550,18 @@ export async function assessShellProposal(
             base.guarantees,
           )
         : undefined;
+    const pageMarkers =
+      action?.domain === 'browser'
+        ? matchedBrowserMarkers(existing.browserMarkerDigests, context)
+        : undefined;
+    const withPageMarkers = (value: Json) =>
+      pageMarkers && value && typeof value === 'object' && !Array.isArray(value)
+        ? { ...value, verifiedPageMarkers: pageMarkers }
+        : value;
+    if (action?.domain === 'browser')
+      proposal.observations = withPageMarkers(
+        factsFor(actionObservations(action, request.input, context)),
+      );
     const original = positions
       ? JSON.stringify({ context, task, ...withoutContext(proposal) })
       : JSON.stringify({ ...proposal, context });
@@ -574,7 +588,9 @@ export async function assessShellProposal(
           ...(proof ? { sourceCatalog: sourceCatalog(proof) } : {}),
           task,
           ...withoutContext(proposal),
-          observations: extra.observations ? factsFor(extra.observations) : proposal.observations,
+          observations: extra.observations
+            ? withPageMarkers(factsFor(extra.observations))
+            : proposal.observations,
         })
       : positions && existing.history?.length
         ? JSON.stringify({

@@ -244,6 +244,8 @@ export type ShellReviewRecord = {
   taskEffects?: ActionEffectCounts;
   precedingEffects?: ActionEffectCounts;
   history?: import('../execution/review-history').ReviewHistoryItem[];
+  /** Digests of bounded native static labels; raw page text never leaves the Store. */
+  browserMarkerDigests?: string[];
   state: 'reserved' | 'pending' | 'approve_once' | 'reject' | 'ask_user' | 'failed';
   description?: string;
   recommendation?: string;

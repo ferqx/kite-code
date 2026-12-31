@@ -8,6 +8,10 @@
 
 [可信操作路由](../../../../apps/service/src/tool-action-risk.ts)在 Full 和内置直行前处理独立拒绝和人批。已核实的默认工作树创建可由工作区模式的真实父工具直接决定，仅限 workspace_write 与断网，派发时仍需[工作树证据](../storage/sqlite/worktree-authorization.ts)。[存储授权](../storage/sqlite/permission-grants.README.md)说明任务期限、只读组合与窄命令范围。恢复时独立安全审核和原生执行人批见[运行时](../execution-runtime/README.md)。
 
+浏览器普通数值填入的审核证据只公开已出现在用户原话或实际选择中的短数值（如已选择的 +5 与输入 5），并标记对应用户来源。未匹配不是冲突证明，不公开仅存在于提案中的值；敏感字段与隐私内容继续隐藏。数值证据独立于目标、授权和最终派发核验，不自动批准操作。见 [审核历史回归](../../test/isolated/storage/action-review-history.test.ts)。
+
+对明确要求核对页面标记的浏览器操作，审核只从同一已派发的父脚本、当前页面标识和控制代次的成功完整原生快照提取有限标签证据。仅当特定短标记出现在实际用户原话或所选答案中时才向审核模型呈现，原网页正文、未匹配标签和脚本自报结果不作为授权。 审核模型的 `containsSensitiveMaterial` 只表示拟输入正文是否含敏感内容标记，与 `verifiedPageMarkers` 的业务页面标记证据独立。原快照的结果版本与内容摘要进入既有审核绑定，改变时不得派发。见 [浏览器审核证据回归](../../test/isolated/storage/browser-review-observation.test.ts)。
+
 [动作裁决](../execution/action-assessment.ts)对有数据损失风险且要求逐字覆盖的写入，核实唯一匹配的用户原文与明确授权，或核实受约束的相同来源。引号匹配本身不能授权。MCP 参数过深、过多或包含明确凭据时停止，不能以投影截断掩盖动作。嵌套的最终操作需要准确人工。动态服务提供的脚本和 SQL 内容没有已核实的来源时，Auto 保留证据不完整限制。应用与浏览器在截断控件名称前判断最终动作，无法安全展示的长标签停止。
 
 [MCP 许可候选](mcp-session.ts)同时检查参数名称和声明类型，只接受受限封闭查询。手动范围只允许原申请人在原注册内调整合格的简单搜索词或页码，Auto [复用](../storage/sqlite/shell-review.ts)仍要求完全相同的审核指纹、原实际成功和未变更的清除序号。验证见[候选](../../test/isolated/permissions/mcp-session.test.ts)、[真实派发](../../../../apps/service/test/isolated/mcp-configuration.test.ts)及[动作边界](../../../../apps/service/test/isolated/tool-action-risk.test.ts)。

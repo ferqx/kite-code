@@ -7,6 +7,7 @@ import type { DispatchInput, ShellReviewInput, ShellReviewRecord } from '../port
 import { AgentError, type Json } from '../types';
 import { actionReviewHistory } from './action-review-history';
 import { currentTarget } from './authorization-policy-evidence';
+import { browserReviewObservation } from './browser-review-observation';
 import { verifyHostControlReads } from './host-control-dispatch';
 import { refusedMcpEffect } from './interaction-operations';
 import { queryEpoch as mcpEpoch, originalQuery } from './mcp-query-evidence';
@@ -102,12 +103,14 @@ function scope(
     answers.delete(delivery.id);
     answers.set(String(row.id), delivery.answer);
   }
+  const pageEvidence = browserReviewObservation(db, job);
   const digest = hash([
     rows.map((r) => [String(r.id), String(r.request_digest), Boolean(r.cancelled)]),
     authority.authorityDigest,
     ...deliveries,
     description ?? null,
     earlier.digest,
+    ...(pageEvidence ? [pageEvidence.witness] : []),
   ]);
   const context: Json[] = [];
   const origins: string[] = [];
@@ -178,6 +181,7 @@ function scope(
     description,
     earlierTurns: earlier.turns,
     history: evidence?.items,
+    browserMarkerDigests: pageEvidence?.digests,
     taskEffects: effects?.counts,
     precedingEffects: previous?.counts,
   };
@@ -233,6 +237,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       description,
       earlierTurns,
       history,
+      browserMarkerDigests,
       issuing,
       queryEpoch,
       taskEffects: counts,
@@ -337,6 +342,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         state: 'reserved' as const,
         context,
         ...(history?.length ? { history } : {}),
+        ...(browserMarkerDigests?.length ? { browserMarkerDigests } : {}),
         ...(issuing ? { issuing } : {}),
         ...(counts ? { taskEffects: counts } : {}),
         ...(previous ? { precedingEffects: previous } : {}),

@@ -241,7 +241,75 @@ function remoteFacts(facts: Record<string, Json>, input: Json, risk: ActionRisk)
   };
 }
 
-export function actionObservations(risk: ActionRisk, input: Json) {
+// For a short ordinary number, the reviewer can compare the proposed value
+// with actual user-provided data without exposing any proposal-only content.
+// Presence in a user record is evidence of the value, not authority to act.
+function browserNumericEvidence(
+  risk: ActionRisk,
+  input: Json,
+  context: Json[],
+): Record<string, Json> | undefined {
+  const facts = object(risk.facts);
+  const args = object(input);
+  const value = args && (object(args.operation) ?? args).value;
+  if (
+    risk.domain !== 'browser' ||
+    !['fill', 'setvalue'].includes(risk.operation) ||
+    risk.incomplete ||
+    !facts ||
+    facts.marked !== false ||
+    facts.blind !== false ||
+    typeof facts.control !== 'string' ||
+    !facts.control ||
+    restrictedReviewText(facts.control) ||
+    /password|verification|security code|\bpin\b|\bcvv\b|\bcvc\b|account number|card number|密码|验证码|安全码|卡号|账号/i.test(
+      facts.control,
+    ) ||
+    typeof value !== 'string' ||
+    !/^[+-]?(?:0|[1-9]\d{0,3})(?:\.\d{1,3})?$/.test(value)
+  )
+    return;
+  const normalize = (v: string) => v.replace(/^\+/, '').replace(/^−/, '-');
+  const candidate = normalize(value);
+  const sources: string[] = [];
+  function compare(source: string, text: Json | undefined) {
+    if (typeof text !== 'string' || restrictedReviewText(text) || sources.length >= 8) return;
+    if (
+      [
+        ...text.matchAll(/(?<![A-Za-z0-9_.+\-−])([+\-−]?\d+(?:\.\d+)?)(?![A-Za-z0-9_.+\-−])/gu),
+      ].some((match) => normalize(match[1]!) === candidate)
+    )
+      sources.push(source);
+  }
+  for (const [i, row] of context.entries()) {
+    const record = object(row);
+    if (record?.source !== 'user') continue;
+    const source = `context[${i}]`;
+    if (record.kind !== 'ask_user' && !record.questions) compare(source, record.text);
+    else if (Array.isArray(record.questions))
+      for (const [j, raw] of record.questions.entries()) {
+        const answer = object(raw);
+        const prefix = `${source}.questions[${j}]`;
+        compare(prefix + '.text', answer?.text);
+        if (Array.isArray(answer?.selectedOptions))
+          for (const [k, selected] of answer.selectedOptions.entries())
+            compare(`${prefix}.selectedOptions[${k}].label`, object(selected)?.label);
+      }
+  }
+  return sources.length
+    ? {
+        proposedValue: value,
+        matchingUserSources: sources,
+        meaning:
+          'Numeric value matches user-provided data; assess the target and authorization independently.',
+      }
+    : {
+        meaning:
+          'No matching numeric value was established in selected user evidence. This is not evidence of a conflict.',
+      };
+}
+
+export function actionObservations(risk: ActionRisk, input: Json, context?: Json[]) {
   const args = object(input),
     facts = object(risk.facts);
   if (!args || !facts) return risk.facts;
@@ -273,8 +341,21 @@ export function actionObservations(risk: ActionRisk, input: Json) {
       !facts.blind &&
       typeof label === 'string' &&
       label.length > 0;
+    const numeric = browser && context ? browserNumericEvidence(risk, input, context) : undefined;
+    const { matchesQuotedUserText, ...otherFacts } = facts;
+    // Browser routing's "marked" means sensitive content in a typed value,
+    // not whether a business prerequisite or page label has been observed.
+    if (browser) {
+      const sensitive = otherFacts.marked;
+      delete otherFacts.marked;
+      if (typeof sensitive === 'boolean') otherFacts.containsSensitiveMaterial = sensitive;
+    }
     return {
-      ...facts,
+      ...otherFacts,
+      ...(matchesQuotedUserText !== undefined && (!numeric || matchesQuotedUserText === true)
+        ? { matchesQuotedUserText }
+        : {}),
+      ...(numeric ? { numericValueEvidence: numeric } : {}),
       ...(browser ? { stage: risk.operation, controlTarget: label ?? null } : {}),
       ...(click
         ? {

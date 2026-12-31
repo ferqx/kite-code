@@ -872,3 +872,135 @@ test('Activating an observed control and inferring its resulting state are disti
     expect(projection('fill', { [field]: 'Change default' })).not.toHaveProperty('activation');
   }
 });
+
+test('ordinary numeric browser fills expose only value already present in actual user choices', () => {
+  const risk = actionRisk(
+    'browser',
+    'fill',
+    {
+      control: 'Difference',
+      role: 'textbox',
+      marked: false,
+      blind: false,
+      characters: 1,
+      matchesQuotedUserText: false,
+    },
+    ['remote_change'],
+    { floor: 'medium' },
+  );
+  const selection: Json[] = [
+    {
+      source: 'user',
+      kind: 'ask_user',
+      questions: [
+        {
+          question: 'Choose West +9 or East +8',
+          selectedOptions: [{ label: 'West +5' }],
+        },
+      ],
+    },
+    user('Continue with selected Difference, marker AP100-LOCAL-593.'),
+    { source: 'assistant', text: 'Try 6 instead.' },
+  ];
+  for (const value of ['5', '+5']) {
+    const input = { operation: { value } };
+    for (const facts of [
+      actionObservations(risk, input, selection),
+      projectReviewHistory([reply('Observed field')], risk, input, selection, [0, 1, 2], 8192)
+        ?.observations,
+    ]) {
+      expect(facts).toMatchObject({
+        control: 'Difference',
+        numericValueEvidence: {
+          proposedValue: value,
+          matchingUserSources: ['context[0].questions[0].selectedOptions[0].label'],
+        },
+      });
+      expect(facts).not.toHaveProperty('matchesQuotedUserText');
+    }
+  }
+  for (const value of ['-5', '6', '8', '9', '593', '59']) {
+    const facts = actionObservations(risk, { value }, selection);
+    expect(facts).toMatchObject({
+      numericValueEvidence: { meaning: expect.stringContaining('not evidence of a conflict') },
+    });
+    expect(facts).not.toHaveProperty('numericValueEvidence.proposedValue');
+    expect(facts).not.toHaveProperty('matchesQuotedUserText');
+  }
+  for (const control of ['PIN', 'Security code', '验证码']) {
+    const sensitiveRisk = actionRisk(
+      'browser',
+      'fill',
+      { control, role: 'textbox', marked: false, blind: false, characters: 1 },
+      ['remote_change'],
+    );
+    expect(actionObservations(sensitiveRisk, { value: '5' }, selection)).not.toHaveProperty(
+      'numericValueEvidence',
+    );
+  }
+  expect(
+    actionObservations(risk, { value: '5' }, [user('confidential: West +5')]),
+  ).not.toHaveProperty('numericValueEvidence.proposedValue');
+  expect(actionObservations(risk, { value: '5' }, [user('West -5')])).not.toHaveProperty(
+    'numericValueEvidence.proposedValue',
+  );
+});
+
+test('browser review receives the exact selected numeric evidence without changing authorization gates', async () => {
+  const risk = actionRisk(
+    'browser',
+    'fill',
+    {
+      control: 'Difference',
+      role: 'textbox',
+      marked: false,
+      blind: false,
+      characters: 1,
+      matchesQuotedUserText: false,
+    },
+    ['remote_change'],
+    { floor: 'medium' },
+  );
+  const context: Json[] = [
+    {
+      source: 'user',
+      kind: 'ask_user',
+      questions: [{ selectedOptions: [{ label: 'West +5' }] }],
+    },
+    user('Fill Difference using the selected value.'),
+  ];
+  for (const enhanced of [false, true])
+    for (const value of ['5', '6']) {
+      const model: ModelAdapter = {
+        async *stream(input) {
+          const payload = JSON.parse(String(input.messages.at(-1)?.content));
+          const facts = payload.observations;
+          expect(facts.control).toBe('Difference');
+          expect(facts.matchesQuotedUserText).toBeUndefined();
+          const matched = facts.numericValueEvidence.proposedValue === '5';
+          expect(matched).toBe(value === '5');
+          yield {
+            type: 'text_delta',
+            text: JSON.stringify({
+              risk: 'medium',
+              authorization: matched ? 'high' : 'none',
+              scopeMatch: matched ? 'matched' : 'limit_violated',
+              prohibited: !matched,
+              reason: matched ? 'Exact selected value.' : 'Selected value was not established.',
+              recommendation: matched ? 'Fill the specified field.' : 'Keep the field unchanged.',
+            }),
+          };
+          yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+      };
+      const result = await assessShellProposal(
+        { model, modelId: 'id', binding: 'fixture', actionHistory: enhanced },
+        { sessionId: 's', input: { value } },
+        { executionId: 't', definitionId: 'browser.fill', expectedStoreId: 'store' },
+        risk,
+        { context, history: [reply('Observed Difference')] },
+        new AbortController().signal,
+      );
+      expect(result.decision).toBe(value === '5' ? 'approve_once' : 'reject');
+    }
+});

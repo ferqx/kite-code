@@ -477,7 +477,7 @@ export function projectReviewHistory(
     });
   }
   if (JSON.stringify(history).length > room) return;
-  const observations = object(actionObservations(risk, input));
+  const observations = object(actionObservations(risk, input, context));
   const matched = (value: Json): Json => {
     const obj = object(value);
     if (!obj || !('matchesQuotedUserText' in obj)) return value;
