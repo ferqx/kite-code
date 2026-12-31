@@ -160,11 +160,22 @@ function SummaryChangeRow({
   );
 }
 
-const ContextSummary = memo(function ContextSummary({ context }: { context?: ContextUsage }) {
+const ContextSummary = memo(function ContextSummary({
+  context,
+  pending,
+}: {
+  context?: ContextUsage;
+  pending?: boolean;
+}) {
   const uiText = useTranslation('activity');
-  const usage = describeContextUsage(context);
+  const estimate = context?.forecastUnavailable ? undefined : context;
+  const usage = describeContextUsage(estimate);
   const { capacity, meterValue } = usage;
-  const breakdown = context?.breakdown;
+  const breakdown = meterValue === undefined ? undefined : estimate?.breakdown;
+  const waiting = pending && meterValue === undefined;
+  const zero = formatContextPercentage(0);
+  const counts =
+    meterValue === undefined ? uiText('contextTokenCounts', ['0', '0']) : usage.details;
   // Older saved estimates may have independently counted category totals.
   const independent =
     breakdown &&
@@ -174,28 +185,33 @@ const ContextSummary = memo(function ContextSummary({ context }: { context?: Con
       breakdown.projectFiles +
       breakdown.skills +
       breakdown.messages !==
-      context?.totalInputTokens;
+      estimate?.totalInputTokens;
   return (
     <section className="summary-overview-section">
       <h3>{uiText('context')}</h3>
       <div className="summary-context-total">
-        <strong>{usage.label}</strong>
-        <span className="summary-secondary" title={usage.exactTokens}>
-          {usage.details}
-        </span>
+        <strong>{waiting ? '-' : (usage.percentage ?? zero)}</strong>
+        {!waiting && (
+          <span
+            className="summary-secondary"
+            title={meterValue === undefined ? counts : usage.exactTokens}
+          >
+            {counts}
+          </span>
+        )}
       </div>
       <div className="summary-context-meter">
         {meterValue !== undefined && (
           <meter
             aria-label={uiText('contextUsage')}
-            aria-valuetext={usage.forecastUnavailable ? usage.label : usage.percentage}
+            aria-valuetext={usage.percentage}
             min={0}
             max={capacity}
             value={meterValue}
           />
         )}
       </div>
-      {context?.reportedBaseline && independent && (
+      {estimate?.reportedBaseline && independent && (
         <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
           {uiText('contextBreakdownLocalEstimate')}
         </div>
@@ -203,14 +219,11 @@ const ContextSummary = memo(function ContextSummary({ context }: { context?: Con
       <dl className="summary-context-tokens">
         {tokenGroups().map(([key, label]) => {
           const tokens =
-            breakdown &&
-            (key === 'systemPrompt'
+            key === 'systemPrompt' && breakdown
               ? breakdown.systemPrompt + breakdown.projectFiles
-              : breakdown[key]);
+              : (breakdown?.[key] ?? 0);
           const percentage =
-            tokens === undefined || capacity === undefined
-              ? undefined
-              : formatContextPercentage(tokens / capacity);
+            capacity === undefined ? zero : formatContextPercentage(tokens / capacity);
           return (
             <div key={key} data-kind={key}>
               <dt>
@@ -224,10 +237,10 @@ const ContextSummary = memo(function ContextSummary({ context }: { context?: Con
                   <span title={label}>{label}</span>
                 )}
               </dt>
-              <dd title={tokens === undefined ? undefined : `${tokens} tokens`}>
-                {tokens === undefined ? '—' : formatTokenQuantity(tokens)}
+              <dd title={waiting ? undefined : `${tokens} tokens`}>
+                {waiting ? '-' : formatTokenQuantity(tokens)}
               </dd>
-              <dd title={percentage}>{percentage ?? '—'}</dd>
+              <dd title={waiting ? undefined : percentage}>{waiting ? '-' : percentage}</dd>
             </div>
           );
         })}
@@ -241,6 +254,7 @@ export function SessionSummaryOverview({
   environment,
   onOpenFolder,
   context,
+  contextPending,
   changes,
   changesError,
   changesPending,
@@ -250,6 +264,7 @@ export function SessionSummaryOverview({
   environment?: { location?: string; project?: string; path?: string; branch?: string };
   onOpenFolder?: () => void;
   context?: ContextUsage;
+  contextPending?: boolean;
   changes?: SummaryChanges;
   changesError?: boolean;
   changesPending?: boolean;
@@ -315,7 +330,7 @@ export function SessionSummaryOverview({
           </ul>
         </section>
       )}
-      <ContextSummary context={context} />
+      <ContextSummary context={context} pending={contextPending} />
       {(changeRows?.length || changes?.repository) && (
         <section className="summary-overview-section" aria-busy={changesPending || undefined}>
           <h3>{uiText('changes')}</h3>

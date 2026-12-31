@@ -750,6 +750,7 @@ export function useConversationInput(
       queueItems: inputQueue.queue?.items,
       cacheMetrics: cacheMetrics.metrics,
       contextUsage: contextUsage.metrics,
+      summaryContextUsage: contextUsage.summaryMetrics,
       canReadTrajectory: selection.canReadTrajectory,
     });
   }, [
@@ -783,6 +784,7 @@ export function useConversationInput(
     inputQueue.queue?.items,
     cacheMetrics.metrics,
     contextUsage.metrics,
+    contextUsage.summaryMetrics,
   ]);
   const worktreeExitTarget = resolveNativeWorktreeExit(directory, selection);
   const retainedComposer =

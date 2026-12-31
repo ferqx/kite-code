@@ -558,11 +558,17 @@ try {
   eq((await panel.innerText()).includes(compression.id), false);
   eq(await count(), 5);
   const usageTotal = page.locator('.summary-context-total .summary-secondary');
-  await page.waitForFunction(() =>
-    /\d+ \/ 65536 tokens/.test(
-      document.querySelector('.summary-context-total .summary-secondary')?.getAttribute('title') ??
-        '',
-    ),
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.composer-context-usage')
+        ?.getAttribute('aria-label')
+        ?.includes('上次实际输入') &&
+      /^0 \/ 0 tokens$/.test(
+        document
+          .querySelector('.summary-context-total .summary-secondary')
+          ?.getAttribute('title') ?? '',
+      ),
   );
   const beforeSwitch = await usageTotal.getAttribute('title');
   const originalContext = await page.evaluate(async () => {
@@ -601,7 +607,7 @@ try {
   eq(originalContext?.forecastUnavailable, true);
   eq(originalContext?.breakdown, undefined);
   eq(originalContext?.totalInputTokens, originalContext?.lastActualInput?.inputTokens);
-  eq(beforeSwitch, `${originalContext.totalInputTokens} / 65536 tokens`);
+  eq(beforeSwitch, '0 / 0 tokens');
   await usageTotal.evaluate((element) => {
     const descriptions: string[] = [];
     Reflect.set(window, '__switchContextDescriptions', descriptions);
@@ -629,7 +635,8 @@ try {
   await fetch(`${control}/switched-compression-entered`, { signal: AbortSignal.timeout(15000) });
   const requests = await (await fetch(`${control}/requests`)).json();
   eq(requests[5].model, 'alternate');
-  eq(requests[5].reasoning_effort, 'low');
+  // Switching models carries the current supported effort into compression.
+  eq(requests[5].reasoning_effort, 'medium');
   await composer.fill('Draft while the selected model summarizes');
   await fetch(`${control}/release-switched-compression`);
   await waitState(

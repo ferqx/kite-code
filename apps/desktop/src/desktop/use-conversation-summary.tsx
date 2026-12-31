@@ -537,6 +537,26 @@ export function useConversationSummary(
     ? !cachedComposer.cacheMetrics && !cachedComposer.contextUsage
     : usageLoadingAvailable &&
       (contextUsage.pending || (!contextUsage.metrics && historyState.phase === 'loading'));
+  const summaryContextUsage = cachedComposer
+    ? cachedComposer.summaryContextUsage
+    : contextUsage.summaryMetrics;
+  const summarySession = pendingSession ?? displayedSelection?.session;
+  // An empty session already has a displayed zero. Keep it through the first send.
+  const contextDisplayKey = JSON.stringify([
+    directory?.storeId,
+    summarySession?.id,
+    summarySession?.contextSelectionId,
+  ]);
+  const presentedSummary = useRef<string>(undefined);
+  const summaryContextPending =
+    presentedSummary.current !== contextDisplayKey &&
+    !summaryContextUsage &&
+    !!summarySession &&
+    BigInt(summarySession.nextSeq) > 1n &&
+    (!!pendingSession || contextUsageLoading);
+  useLayoutEffect(() => {
+    if (!summaryContextPending) presentedSummary.current = contextDisplayKey;
+  }, [summaryContextPending, contextDisplayKey]);
   const [workspaceChangesVisible, setWorkspaceChangesVisible] = useState(false);
   const summaryScope = displayedSelection
     ? {
@@ -905,6 +925,8 @@ export function useConversationSummary(
     summaryEnvironmentBranch,
     openSummaryFolder,
     displayedContextUsage,
+    summaryContextUsage,
+    summaryContextPending,
     contextUsageLoading,
     summaryChanges,
     summaryWorktrees,

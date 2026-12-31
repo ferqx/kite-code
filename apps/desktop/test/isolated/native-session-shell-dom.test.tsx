@@ -516,6 +516,10 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
   try {
     await f.render();
     await f.until(() => !!f.query('.composer-context-usage'));
+    const open = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
+    if (open) await act(async () => open.click());
+    const total = () => f.query('.summary-context-total strong').textContent;
+    await f.until(() => total() === '约 2.1%');
     const metrics = f.query('.composer-metrics');
     const ring = f.query('.composer-context-usage');
     const editor = f.query('.composer [role="textbox"]');
@@ -556,6 +560,10 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
       '上下文估算 未知 / 未知 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
+    expect(f.query('.summary-context-total').textContent).toBe('-');
+    expect(
+      Array.from(f.host.querySelectorAll('.summary-context-tokens dd'), (dd) => dd.textContent),
+    ).toEqual(Array(10).fill('-'));
     await f.release('context');
     await f.resume();
     await f.ready('b');
@@ -567,6 +575,7 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
       '上下文估算 12000 / 272000 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 4.4%');
+    expect(total()).toBe('约 4.4%');
     expect(promptValue(editor)).toBe('Draft B');
     expect(new Set(changes)).toEqual(
       new Set([

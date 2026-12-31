@@ -178,6 +178,7 @@ export type CachedComposer = NativeModelDisplay & {
   sendLabel: string;
   queueItems?: NonNullable<NonNullable<SessionPageProps['composer']>['queue']>['items'];
   cacheMetrics?: NonNullable<SessionPageProps['composer']>['cacheMetrics'];
+  summaryContextUsage?: NonNullable<SessionPageProps['composer']>['contextUsage'];
   contextUsage?: NonNullable<SessionPageProps['composer']>['contextUsage'];
   canReadTrajectory?: boolean;
 };

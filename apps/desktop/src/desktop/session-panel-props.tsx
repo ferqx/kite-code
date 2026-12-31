@@ -84,7 +84,8 @@ export function sessionPanelProps(
     summaryDirectoryPath,
     summaryEnvironmentBranch,
     openSummaryFolder,
-    displayedContextUsage,
+    summaryContextUsage,
+    summaryContextPending,
     summaryChanges,
     summaryWorktrees,
     setWorktreeChoice,
@@ -395,7 +396,8 @@ export function sessionPanelProps(
                   : undefined
               }
               onOpenFolder={openSummaryFolder}
-              context={displayedContextUsage}
+              context={summaryContextUsage}
+              contextPending={summaryContextPending}
               {...summaryChanges}
               changeRows={summaryWorktrees?.map((row) => ({
                 ...row,

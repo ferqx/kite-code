@@ -19,6 +19,7 @@ import {
 type MessageTarget = {
   kind: 'message';
   messageId: string;
+  executionId?: string;
   messageKey: string;
   content: string;
   highWaterSeq: string;
@@ -33,6 +34,9 @@ type Snapshot = {
   context: NativeContextUsage;
   /** Display only: the last numeric projection before this capacity-only observation. */
   previousContext?: NativeContextUsage;
+  settledSummary?: NativeContextUsage;
+  summaryExecution?: string;
+  summaryRunId?: string;
   target: RequestTarget;
   basis: string;
   revision?: LatestTarget;
@@ -174,6 +178,7 @@ export function useNativeContextUsage({
       candidate && {
         kind: 'message' as const,
         messageId: candidate.id,
+        executionId: candidate.sourceIds?.[0],
         messageKey: modelUsageMessageKey(candidate),
         content: candidate.content,
         highWaterSeq,
@@ -280,7 +285,10 @@ export function useNativeContextUsage({
     value: NativeContextUsage;
     observation: typeof observation;
   }>(undefined);
-  const current = useRef({ basis, target, cache, canStart, revision, checkpoint });
+  const activeRunId = (latestObservation?.runs ?? selection?.runs)?.find(
+    (run) => run.isActive && run.sessionId === sessionId && run.originStoreId === storeId,
+  )?.id;
+  const current = useRef({ basis, target, cache, canStart, revision, checkpoint, activeRunId });
   const reader = useRef<{
     basis: string;
     cache: NativeDisplayCache<Snapshot>;
@@ -289,7 +297,7 @@ export function useNativeContextUsage({
   }>(undefined);
   // The current read survives soft refreshes, which pause new reads until the View catches up.
   useLayoutEffect(() => {
-    current.current = { basis, target, cache, canStart, revision, checkpoint };
+    current.current = { basis, target, cache, canStart, revision, checkpoint, activeRunId };
     if (suspended) {
       cache.clear();
       latestVerified.current = undefined;
@@ -306,6 +314,7 @@ export function useNativeContextUsage({
     checkpoint,
     displayKey,
     readable,
+    activeRunId,
     revision,
     sessionId,
     suspended,
@@ -479,7 +488,34 @@ export function useNativeContextUsage({
           previous?.context.modelId === context.modelId
             ? previous.context.contextWindowTokens
             : undefined;
+        // A running request can still project the previous receipt plus the new input.
+        // Keep the sidebar on that receipt until the model reports its own usage.
+        const summaryRunId = current.current.activeRunId;
+        const held = summaryRunId && previous?.summaryRunId === summaryRunId ? previous : undefined;
+        const prior = held?.settledSummary ?? previous?.context;
+        // Sealed estimates omit lastActualInput. The saved reply still identifies
+        // its execution when a new input advances history before dispatch.
+        const priorExecution =
+          held?.summaryExecution ??
+          prior?.lastActualInput?.executionId ??
+          (previous?.target.kind === 'message' ? previous.target.executionId : undefined);
+        const pendingReceipt =
+          requested.kind === 'active'
+            ? context.lastActualInput?.executionId === priorExecution &&
+              requested.executionId !== priorExecution
+            : requested.kind === 'message' && requested.executionId === priorExecution;
+        const settledSummary =
+          summaryRunId &&
+          priorExecution &&
+          previous?.resetId === resetId &&
+          pendingReceipt &&
+          !context.forecastUnavailable
+            ? previousForObservation(prior, context)
+            : undefined;
         const value = {
+          settledSummary,
+          summaryRunId: settledSummary ? summaryRunId : undefined,
+          summaryExecution: settledSummary ? priorExecution : undefined,
           basis,
           target: requested,
           resetId,
@@ -666,6 +702,15 @@ export function useNativeContextUsage({
   ]);
   return {
     metrics,
+    summaryMetrics:
+      !checkpoint &&
+      !retained &&
+      context &&
+      showEstimate &&
+      compatible?.settledSummary &&
+      (!hasExactEstimate || compatible.summaryRunId === activeRunId)
+        ? compatible.settledSummary
+        : metrics,
     estimateReady: (event: EstimateReady) => reader.current?.estimateReady(event),
     pending:
       !!bridge &&

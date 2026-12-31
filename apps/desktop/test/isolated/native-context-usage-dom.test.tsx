@@ -104,7 +104,7 @@ function Harness({
       data-revision={modelRevision}
       data-binding={modelBindingDigest}
     >
-      {showSummary && <SessionSummaryOverview context={facts.metrics} />}
+      {showSummary && <SessionSummaryOverview context={facts.summaryMetrics} />}
       <Composer
         draft=""
         model={modelId ? { provider: 'test', name: modelId } : undefined}
@@ -320,6 +320,18 @@ test('the context ring uses current input over the full window, independently of
   }
 });
 
+function expectZeroSummary(host: Element) {
+  const summary = host.querySelector('.session-summary-overview')!;
+  expect(summary.querySelector('.summary-context-total strong')?.textContent).toBe('0%');
+  const counts = summary.querySelector('.summary-context-total span')!;
+  expect(counts.textContent).toBe('0 / 0 tokens');
+  expect(counts.getAttribute('title')).toBe('0 / 0 tokens');
+  expect(summary.querySelector('meter')).toBeNull();
+  expect(
+    Array.from(summary.querySelectorAll('.summary-context-tokens dd'), (dd) => dd.textContent),
+  ).toEqual(Array(5).fill(['0', '0%']).flat());
+}
+
 test('a confirmed unavailable inherited estimate clears the previous ratio and the next reply can recover', async () => {
   const f = fixture();
   const selection = {
@@ -368,7 +380,7 @@ test('a confirmed unavailable inherited estimate clears the previous ratio and t
     await act(async () => unavailable.resolve());
     expect(description()).not.toContain('340 / 500 tokens');
     expect(description()).toContain('缓存命中率 99%');
-    expect(f.host.querySelector('.summary-context-total strong')?.textContent).toBe('未知');
+    expectZeroSummary(f.host);
     expect(requests).toBe(2);
     const nextReply = { ...message(), id: 'next-reply', seq: '3', sourceIds: ['next-model'] };
     await render([inherited, nextInput, nextReply]);
@@ -409,9 +421,7 @@ test('a new session fills the existing summary rows after its first saved reply'
     const initialCount = messageCount();
     const initialPrompt = promptCount();
     expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(5);
-    expect(initialCount?.textContent).toBe('—');
-    expect(initialPrompt?.textContent).toBe('—');
-    expect(track?.querySelector('meter')).toBeNull();
+    expectZeroSummary(f.host);
 
     await render([{ ...first, status: 'incomplete', content: 'first fragment' }], true);
     expect(requests).toHaveLength(0);
@@ -421,7 +431,7 @@ test('a new session fills the existing summary rows after its first saved reply'
 
     await render([first], true);
     expect(requests.map((request) => request.messageIds)).toEqual([[first.id]]);
-    expect(initialCount?.textContent).toBe('—');
+    expectZeroSummary(f.host);
     const result = page(requests[0]!, 's');
     await act(async () =>
       reading.resolve({
@@ -721,13 +731,17 @@ test('unknown capacity stays unknown, real zero stays zero and over-capacity lab
         : null,
   } as NativeBridge;
   const render = (view: number) =>
-    act(async () => f.root.render(<Harness bridge={bridge} selection={selected('s', view)} />));
+    act(async () =>
+      f.root.render(<Harness bridge={bridge} selection={selected('s', view)} showSummary />),
+    );
   try {
     await render(2);
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 0%',
     );
     expect(f.host.querySelector('[stroke-dasharray]')).toBeNull();
+    const counts = () => f.host.querySelector('.summary-context-total span')?.textContent;
+    expect(counts()).toBe('0 / 500 tokens');
     tokens = 200;
     capacity = undefined;
     await render(3);
@@ -735,8 +749,11 @@ test('unknown capacity stays unknown, real zero stays zero and over-capacity lab
       '上下文占用未知',
     );
     expect(f.host.querySelector('[stroke-dasharray]')).toBeNull();
+    expectZeroSummary(f.host);
     capacity = 100;
     await render(4);
+    expect(counts()).toBe('200 / 100 tokens');
+    expect(f.host.querySelector('[data-kind="skills"] dd')?.textContent).toBe('0');
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 200%',
     );
@@ -940,6 +957,7 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     await render([first, next, tool(9)], { ...selected(), permissionUnavailable: true });
     expect(closed).toEqual([revokedRead.readId]);
     await complete(revokedRead, 200);
+    expectZeroSummary(f.host);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
 
     await render([first, next, tool(9)]);
@@ -1025,6 +1043,7 @@ test('a dispatched Model supplies the same summary and ring before history or it
     await render(observation);
     expect(requests[0]).toMatchObject({ messageIds: [], activeExecutionId: execution.id });
     expect(ring()?.getAttribute('aria-description')).toContain('未知 / 500 tokens');
+    expectZeroSummary(f.host);
     await act(async () => {
       await Bun.sleep(650);
     });
@@ -1645,7 +1664,7 @@ for (const mode of ['same-route', 'changed-binding', 'changed-window'] as const)
         expect(meter()?.getAttribute('value')).toBe('229267');
       } else {
         expect(ring().getAttribute('aria-description')).not.toContain('229267');
-        expect(meter()).toBeNull();
+        expectZeroSummary(f.host);
       }
       await render(active('new-business-model'));
       expect(requests.at(-1)?.activeExecutionId).toBe('new-business-model');
@@ -1711,7 +1730,7 @@ test('same exact active estimate-ready refresh marks previous value until new re
   }
 });
 
-test('unavailable next forecast shows last actual receipt only, never estimated over-budget usage', async () => {
+test('only the ring shows the last receipt until the summary receives a forecast', async () => {
   const f = fixture();
   let forecast = true;
   const bridge = {
@@ -1745,16 +1764,99 @@ test('unavailable next forecast shows last actual receipt only, never estimated 
     expect(ring.getAttribute('aria-label')).toContain('上次实际输入');
     expect(ring.getAttribute('aria-description')).toContain('上次实际输入 177898 / 262144 tokens');
     expect(ring.getAttribute('aria-description')).toContain('下次估算未知');
-    expect(f.host.textContent).toContain('下次估算未知');
+    const total = f.host.querySelector('.summary-context-total')!;
+    expectZeroSummary(f.host);
+    expect(f.host.textContent).not.toContain('上次实际输入');
+    expect(f.host.textContent).not.toContain('下次估算未知');
     expect(f.host.textContent).not.toContain('可用输入预算占用');
     expect(f.host.textContent).not.toContain('100.7');
     forecast = false;
     await render(3);
     expect(heading()).toBe('上下文');
+    expect(f.host.querySelector('.summary-context-total')).toBe(total);
+    expect(total.querySelector('strong')?.textContent).toBe('约 72.5%');
+    expect(f.host.querySelector('.summary-context-meter meter')?.getAttribute('value')).toBe(
+      '190000',
+    );
     expect(f.host.textContent).not.toContain('上次实际输入');
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 190000 / 262144 tokens');
     expect(ring.getAttribute('aria-description')).not.toContain('上次实际输入');
     expect(f.host.textContent).not.toContain('可用输入预算占用');
+  } finally {
+    await f.close();
+  }
+});
+
+test('summary keeps the settled estimate until a new active request reports its own input', async () => {
+  const f = fixture();
+  let settled = false;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const active = request.activeExecutionId;
+      const result = page(request, 's', settled ? 420 : active ? 350 : 340);
+      if (active)
+        result.context!.lastActualInput = {
+          executionId: settled ? 'active-model' : 'model-s',
+          inputTokens: settled ? 410 : 330,
+        };
+      return result;
+    },
+  } as NativeBridge;
+  const render = (executionObservation?: NativeExecutionObservation) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} executionObservation={executionObservation} showSummary />,
+      ),
+    );
+  const summary = () => f.host.querySelector('.summary-context-total span')?.textContent;
+  try {
+    await render();
+    expect(summary()).toBe('340 / 500 tokens');
+    await render(activeUsageObservation('0'));
+    expect(summary()).toBe('340 / 500 tokens');
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('350 / 500 tokens');
+    settled = true;
+    await render(activeUsageObservation('1', 'succeeded'));
+    expect(summary()).toBe('420 / 500 tokens');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a cancelled run without a new reply releases the previous sidebar estimate', async () => {
+  const f = fixture();
+  let count = 340;
+  const bridge = {
+    request: async (request: NativeRequest) =>
+      request.method === 'toolMessages.contextUsage' ? page(request, 's', count) : null,
+  } as NativeBridge;
+  const active = { ...activeUsageObservation('0'), executions: [] };
+  const input: Message = { ...message('s', '2'), role: 'user', id: 'next', sourceIds: [] };
+  const render = (observation?: NativeExecutionObservation) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          executionObservation={observation}
+          messages={observation ? [message(), input] : [message()]}
+          showSummary
+        />,
+      ),
+    );
+  const summary = () => f.host.querySelector('.summary-context-total span')?.textContent;
+  try {
+    await render();
+    count = 350;
+    await render(active);
+    expect(summary()).toBe('340 / 500 tokens');
+    await render({
+      ...active,
+      runs: [{ ...active.runs[0]!, isActive: false, status: 'cancelled', finishedAt: 2 }],
+    });
+    expect(summary()).toBe('350 / 500 tokens');
   } finally {
     await f.close();
   }
