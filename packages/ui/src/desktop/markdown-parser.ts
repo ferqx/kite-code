@@ -18,8 +18,74 @@ export const parseDesktopMarkdown = (text: string): DesktopMarkdownTree =>
 // GFM probes all text for inline links. Tokenize a single ordinary word for
 // long, independent literal paragraphs. Only accept a top-level text match
 // and restore exact UTF-16 source positions before any renderer sees the tree.
-type MarkdownNode = DesktopMarkdownTree & { children?: MarkdownNode[]; value?: string };
+type MarkdownNode = DesktopMarkdownTree & {
+  children?: MarkdownNode[];
+  value?: string;
+  url?: string;
+};
+
+/** GFM bare HTTP literals otherwise consume Chinese punctuation and prose
+ * after the address. Preserve explicit Markdown links and escaped URL content. */
+function separateCjkAutolinks(tree: MarkdownNode, source: string): MarkdownNode {
+  const pending = [tree];
+  while (pending.length) {
+    const parent = pending.pop()!;
+    const children = parent.children;
+    if (!children) continue;
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i]!;
+      const pos = node.position;
+      const text = node.children?.[0];
+      const url = node.url;
+      if (
+        node.type !== 'link' ||
+        !url ||
+        !/^https?:\/\//i.test(url) ||
+        node.children?.length !== 1 ||
+        text?.type !== 'text' ||
+        text.value !== url ||
+        !pos ||
+        pos.start.offset === undefined ||
+        pos.end.offset === undefined ||
+        pos.start.line !== pos.end.line ||
+        source.slice(pos.start.offset, pos.end.offset) !== url
+      ) {
+        if (node.children) pending.push(node);
+        continue;
+      }
+      const end = url.search(/[，。；：！？、]/u);
+      if (end < 0) continue;
+      const address = url.slice(0, end);
+      try {
+        new URL(address);
+      } catch {
+        continue;
+      }
+      const split = {
+        line: pos.start.line,
+        column: pos.start.column + end,
+        offset: pos.start.offset + end,
+      };
+      const suffix: MarkdownNode = {
+        type: 'text',
+        value: url.slice(end),
+        position: { start: split, end: pos.end },
+      };
+      node.url = address;
+      node.position = { start: pos.start, end: split };
+      text.value = address;
+      text.position = { start: pos.start, end: split };
+      children.splice(i + 1, 0, suffix);
+      i++;
+    }
+  }
+  return tree;
+}
+
 export function parseLongProse(text: string, parse: (source: string) => DesktopMarkdownTree) {
+  return separateCjkAutolinks(parseLongLiteralProse(text, parse), text);
+}
+function parseLongLiteralProse(text: string, parse: (source: string) => DesktopMarkdownTree) {
   if (text.length < 8192 || text.includes('\r')) return parse(text);
   const literals = new Map<number, string>();
   const shifts: { offset: number; total: number; size: number; line?: number }[] = [];

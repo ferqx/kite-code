@@ -185,3 +185,33 @@ test('diagrams wait for matching closing fences and restrict resource-bearing or
   ])
     expect(diagramRestriction(source)).toBeDefined();
 });
+
+test('bare URLs stop before CJK prose while explicit and encoded addresses remain intact', () => {
+  const text =
+    '查看 http://127.0.0.1:63249/review，报告网页；只读。\n\n' +
+    '[明确地址](https://example.com/a，b) <https://example.com/a，b> ' +
+    'https://example.com/a%EF%BC%8Cb。';
+  const tree = parseDesktopMarkdown(text);
+  const original = JSON.stringify(tree);
+  for (const prepared of [undefined, { text, tree }]) {
+    const dom = new JSDOM(renderToStaticMarkup(<MessageContent text={text} prepared={prepared} />));
+    try {
+      const links = [...dom.window.document.querySelectorAll('a[href]')];
+      expect(links.map((a) => a.getAttribute('href'))).toEqual([
+        'http://127.0.0.1:63249/review',
+        'https://example.com/a%EF%BC%8Cb',
+        'https://example.com/a%EF%BC%8Cb',
+        'https://example.com/a%EF%BC%8Cb',
+      ]);
+      expect(links[0]!.nextSibling?.textContent).toContain('，报告网页；只读。');
+    } finally {
+      dom.window.close();
+    }
+  }
+  const first = JSON.parse(original).children[0].children;
+  expect(first[1].url).toBe('http://127.0.0.1:63249/review');
+  expect(text.slice(first[2].position.start.offset, first[2].position.end.offset)).toBe(
+    '，报告网页；只读。',
+  );
+  expect(JSON.stringify(tree)).toBe(original);
+});
