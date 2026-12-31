@@ -93,8 +93,7 @@ export class ImageProcessCleanupError extends AgentError {
 const retained = new Set<object>();
 const imageSlots = hostResourceBudget().process;
 let active = 0,
-  exclusive = false,
-  uncertain = false;
+  exclusive = false;
 const waiters = new Set<{
   view: boolean;
   admit: () => void;
@@ -102,12 +101,12 @@ const waiters = new Set<{
 }>();
 function drainWaiters() {
   for (const waiter of waiters) {
-    if (uncertain) {
+    if (retained.size >= imageSlots || (!waiter.view && retained.size > 0)) {
       waiter.reject(new ImageProcessCleanupError(undefined));
       continue;
     }
     // An exclusive request at the head stops new views until the pool drains.
-    if (active > 0 && (!waiter.view || exclusive || active >= imageSlots)) break;
+    if (active > 0 && (!waiter.view || exclusive || active + retained.size >= imageSlots)) break;
     active++;
     exclusive = !waiter.view;
     waiter.admit();
@@ -168,7 +167,7 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
     signal: AbortSignal,
   ) => {
     await acquire(signal, keepFormat);
-    let confirmed = true;
+
     try {
       signal.throwIfAborted();
       const timeout = options.timeoutMs ?? imageTimeoutMs;
@@ -194,7 +193,7 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
       try {
         const source = await read(controller.signal);
         controller.signal.throwIfAborted();
-        if (uncertain) throw new ImageProcessCleanupError(undefined);
+
         if (!source.bytes.length) throw new AgentError('image_invalid');
         if (source.bytes.length > imageInputBytes) throw new AgentError('image_input_too_large');
         const result = await execute(source.bytes, asset, controller.signal, keepFormat);
@@ -203,14 +202,9 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
       }
-    } catch (error) {
-      if (error instanceof ImageProcessCleanupError) {
-        confirmed = false;
-        uncertain = true;
-      }
-      throw error;
     } finally {
-      if (confirmed && --active === 0) exclusive = false;
+      // An unconfirmed owner remains charged separately in retained.
+      if (--active === 0) exclusive = false;
       drainWaiters();
     }
   };

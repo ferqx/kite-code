@@ -194,7 +194,7 @@ posix(
 );
 
 posix(
-  'missing POSIX close proof still fences queued and future reads',
+  'missing POSIX close proof reserves capacity without blocking independent views',
   async () => {
     const setup = fixture();
     fault = 'unconfirmed';
@@ -216,6 +216,29 @@ posix(
       });
       expect(reads).toBe(1);
       expect(starts).toBe(1);
+      const { hostResourceBudget } = await import('../../../src/execution/resources');
+      if (hostResourceBudget().process > 1) {
+        const { createViewImagesTool } = await import('../../../src/tools/images/tool');
+        const sharp = (await import('sharp')).default;
+        const bytes = await sharp({
+          create: { width: 1, height: 1, channels: 3, background: 'red' },
+        })
+          .png()
+          .toBuffer();
+        const result = await createViewImagesTool(async (path) => ({ path, bytes })).execute(
+          { path: 'independent.png' },
+          {
+            signal: signal(),
+            artifacts: {
+              async publish() {
+                return { id: 'image' };
+              },
+            },
+          } as unknown as import('../../../src/extensions').ToolContext,
+        );
+        expect(result.outcome).toBe('succeeded');
+        expect(starts).toBe(2);
+      }
     } finally {
       removeTemporaryDirectory(setup.root);
     }
