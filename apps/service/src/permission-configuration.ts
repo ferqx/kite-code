@@ -1274,9 +1274,26 @@ export function createDefaultPermissionConfiguration(options: {
         readPolicy: async (request) => {
           const unavailable = input.workspaceUnavailable?.();
           const webTool = ownsWebTool(request);
+          // Connection approval is bound to one selected source. Catalogues
+          // published by independent connections do not change that approval's
+          // policy revision; its own target, connection and host controls remain.
+          const connection =
+            request.kind === 'tool' &&
+            request.definitionId === 'mcp.connect' &&
+            request.definitionVersion === '1'
+              ? selectedMcp.connectionIdentity(request)
+              : undefined;
           const allowed = [
             ...[...actual.values()].map((entry) => entry.description),
-            ...selectedMcp.listCapabilities(),
+            ...selectedMcp
+              .listCapabilities()
+              .filter(
+                (entry) =>
+                  !connection ||
+                  entry.kind !== 'tool' ||
+                  !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(entry.definitionId) ||
+                  entry.definitionId.startsWith(`mcp.${connection.serverId}.`),
+              ),
             ...mcpSources.listCapabilities(),
           ].map(({ kind, definitionId, definitionVersion }) => ({
             kind,
