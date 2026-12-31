@@ -122,6 +122,7 @@ export type NativeToolMessageFact = Pick<
   deferredReceipt?: true;
   /** The saved browser execution used a page. No URL, preview or handle. */
   browserPageReceipt?: true;
+  browserActionReceipt?: true;
   /** Settled script with an empty host operation log and no acquired page. */
   browserNoPage?: true;
   browserWaitExpired?: true;

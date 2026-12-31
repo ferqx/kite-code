@@ -111,6 +111,8 @@ const explanations: Readonly<Record<string, string>> = {
     'Automation control was already released for this task. Its old page handles cannot take control back within the same task.',
   browser_page_binding_required:
     'This handle is only a pending existing-page candidate. It has not been bound and freshly observed, so it cannot send page input.',
+  browser_page_redirect_unresolved:
+    'The earlier navigation left a blank page and its outcome remains unknown. Do not replay it. A new task may open an independent resource.',
   browser_page_recovery_required:
     'The original page is retained after its first navigation lost confirmation. Its old navigation result remains unknown. This request did not bind, create, refresh or navigate a page. List browser.pages(), identify the original observationRequired candidate by its current URL, and take a fresh snapshot before opening another page or sending input. Do not retry the earlier navigation or use another URL to bypass this observation.',
   browser_page_observation_required:
@@ -214,6 +216,7 @@ export function explainBrowserExecutionResult(result: ToolResult): ToolResult {
   const details = record(result.details);
   let originalCode = known(result.content) ?? known(details?.code);
   let code = originalCode;
+  let navigationCause: string | undefined;
   let originalUnknown = false;
   let current = details;
   // Only the fixed owner envelopes are inspected. Page text and arbitrary nested
@@ -239,15 +242,20 @@ export function explainBrowserExecutionResult(result: ToolResult): ToolResult {
         ref?.extensionId === 'builtin.browser' &&
         ref.executionId === originalJob.executionId &&
         originalResult.outcome === 'outcome_unknown';
-      if (unknownSession && originalResult.content === 'browser_startup_outcome_unknown') {
+      if (
+        unknownSession &&
+        (record(originalResult.details)?.code ?? originalResult.content) ===
+          'browser_startup_outcome_unknown'
+      ) {
         const startup = record(record(originalResult.details)?.startup);
         if (
           startup?.phase === 'navigation' &&
           startup.dispatched === true &&
-          (startup.cause === 'browser_page_cross_origin_blocked' ||
+          (startup.cause === 'browser_page_navigation_outcome_unknown' ||
+            startup.cause === 'browser_page_cross_origin_blocked' ||
             startup.cause === 'browser_page_site_permission_revoked')
         )
-          code = startup.cause;
+          navigationCause = startup.cause;
       } else if (unknownSession && originalResult.content === 'job_stop_unconfirmed') {
         // Core's exact Job supervision wrapper, not arbitrary nested page data.
         const actual = record(record(originalResult.details)?.actualResult);
@@ -261,6 +269,8 @@ export function explainBrowserExecutionResult(result: ToolResult): ToolResult {
     }
     current = record(current.original);
   }
+  // The duplicated original details carry the generic startup code as well.
+  code = navigationCause ?? code;
   if (!code && result.content === 'The operation was aborted.' && details?.executorStopped === true)
     code = 'browser_execution_stopped';
   if (!code) return result;

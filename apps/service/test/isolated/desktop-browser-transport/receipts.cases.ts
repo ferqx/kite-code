@@ -147,6 +147,7 @@ export function registerReceiptsTests() {
 
   for (const mode of [
     'valid',
+    'blank',
     'business-unknown',
     'missing-proof',
     'foreign-lease',
@@ -183,6 +184,7 @@ export function registerReceiptsTests() {
         url: 'https://destination.test/redirected',
         title: 'Retained original',
       };
+      if (mode === 'blank') proof.url = 'about:blank';
       if (mode === 'foreign-lease') proof.leaseId = 'foreign-lease';
       if (mode === 'foreign-page') proof.pageId = 'foreign-page';
       if (mode === 'foreign-incarnation') proof.incarnation = 'foreign-incarnation';
@@ -290,10 +292,11 @@ export function registerReceiptsTests() {
         else await expect(transport.dispose()).rejects.toThrow('desktop_browser_cleanup_unknown');
         const expected =
           mode === 'valid' ||
+          mode === 'blank' ||
           mode === 'business-unknown' ||
           mode === 'context-cancelled-after-release'
             ? {
-                url: 'https://destination.test/redirected',
+                url: mode === 'blank' ? 'about:blank' : 'https://destination.test/redirected',
                 title: 'Retained original',
                 identity: { pageId: 'original-page', incarnation: 'original-incarnation' },
               }

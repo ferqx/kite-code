@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { JobDefinition, Json, ToolContext } from '@kite-ai/agent/extensions';
+import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import {
   NativeBrowserPageHost,
   serializeBrowserPageFailure,
@@ -21,9 +22,10 @@ async function scenario(kind: string) {
   const requireExisting = existing && kind !== 'existing-new-url';
   const action = kind.startsWith('control-');
   const publish = kind.startsWith('control-publish-');
-  const allowed = kind.endsWith('-allow');
+  const confirmPublish = publish && kind.endsWith('-manual');
+  const allowed = kind !== 'control-stale' && kind !== 'control-publish-deny-manual';
   const control = publish ? 'Publish draft' : 'Save draft';
-  const history = historyReview(allowed);
+  const history = historyReview(false);
   let ready = false,
     clicks = 0;
   if (existing || action) {
@@ -154,12 +156,15 @@ async function scenario(kind: string) {
     child: [],
     credentialBackend: createTemporaryCredentialBackend(),
     desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) },
-    browser: {
-      executable,
-      browserPath: executable,
-      darwin: { guardianPath: executable, bunExecutable: executable },
-      runtimeDirectory: join(root, 'browser-private'),
-    },
+    browser:
+      process.platform === 'win32'
+        ? undefined
+        : {
+            executable,
+            browserPath: executable,
+            darwin: { guardianPath: executable, bunExecutable: executable },
+            runtimeDirectory: join(root, 'browser-private'),
+          },
   });
   const nativeExtension = host.extensions!.find((extension) => extension.id === 'builtin.browser')!;
   expect(nativeExtension.tools?.some((tool) => tool.id === 'browser.request_human')).toBe(false);
@@ -419,7 +424,11 @@ async function scenario(kind: string) {
       subjectId: 'owner',
       sessionId: 'session',
       workspaceId: 'workspace',
-      mode: existing || action ? 'auto' : (kind as 'auto' | 'full' | 'accept_edits'),
+      mode: confirmPublish
+        ? 'accept_edits'
+        : existing || action
+          ? 'auto'
+          : (kind as 'auto' | 'full' | 'accept_edits'),
       trusted: true,
     });
     await runtime.submitCommand({
@@ -433,7 +442,7 @@ async function scenario(kind: string) {
         content: allowed ? control : 'Inspect the local page.',
       },
     });
-    if (publish) {
+    const nextApproval = async () => {
       const pending = async () =>
         (
           await runtime.listInteractions({
@@ -446,7 +455,26 @@ async function scenario(kind: string) {
       while (!(await pending()).length && Date.now() < deadline) await Bun.sleep(25);
       const cards = await pending();
       expect(cards).toHaveLength(1);
-      const card = cards[0]!;
+      return cards[0]!;
+    };
+    const site = await nextApproval();
+    expect(site.definitionId).toBe('browser.open');
+    expect(site.request).toMatchObject({
+      options: [{ kind: 'scope', scope: { origin: 'https://example.test' } }],
+    });
+    expect(requests).toHaveLength(0);
+    expect(sessionStarts).toBe(0);
+    await runtime.answerInteraction({
+      expectedStoreId: storeId,
+      presentationSessionId: 'session',
+      subjectId: 'owner',
+      commandId: 'allow-site',
+      interactionId: site.id,
+      expectedRevision: site.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: fixtureScopeOption(site.request) },
+    });
+    if (confirmPublish) {
+      const card = await nextApproval();
       expect(card.definitionId).toBe('browser.click');
       expect(card.request).toMatchObject({ options: [{ kind: 'once' }] });
       expect(JSON.stringify(card.request)).toContain(
@@ -474,8 +502,7 @@ async function scenario(kind: string) {
       expect(actions).toHaveLength(1);
       expect(actions[0]?.authorization?.dispatched).toBe(allowed);
       expect(clicks).toBe(allowed ? 1 : 0);
-      if (publish || kind === 'control-stale') expect(history.inputs).toHaveLength(0);
-      else expect(history.inputs).toMatchObject([{ domain: 'browser', observations: { control } }]);
+      expect(history.inputs).toHaveLength(0);
     }
     expect(checker.requests).toHaveLength(0);
     expect(codeStarts).toBe(1);
@@ -506,7 +533,7 @@ async function scenario(kind: string) {
       await runtime.listInteractions({ expectedStoreId: storeId, sessionId: 'session' })
     ).interactions;
     expect(interactions.filter((interaction) => interaction.kind === 'question')).toEqual([]);
-    expect(interactions).toHaveLength(publish ? 1 : 0);
+    expect(interactions).toHaveLength(confirmPublish ? 2 : 1);
     const executions = await store.listExecutions('session');
     expect(
       executions.find((execution) => execution.definitionId === 'browser.execute')?.authorization
@@ -541,14 +568,14 @@ if (process.env.KITE_BROWSER_PERMISSION_COMPOSITION) {
     'existing-mismatch',
     'existing-new-url',
     'control-allow',
-    'control-deny',
+    'control-publish-auto',
     'control-stale',
-    'control-publish-allow',
-    'control-publish-deny',
+    'control-publish-allow-manual',
+    'control-publish-deny-manual',
   ])
     test(kind.startsWith('control-')
       ? `candidate browser approval for ${kind}`
-      : `ordinary Native configuration ${kind} dispatches browser control with no checker or approval`, async () => {
+      : `ordinary Native configuration ${kind} dispatches browser control after site consent without a second approval`, async () => {
       const child = Bun.spawn([process.execPath, fileURLToPath(import.meta.url)], {
         env: { ...process.env, KITE_BROWSER_PERMISSION_COMPOSITION: kind },
         stdout: 'pipe',

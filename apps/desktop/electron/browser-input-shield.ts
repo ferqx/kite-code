@@ -17,6 +17,17 @@ export function createBrowserInputShield(window: BrowserWindow, onFailure: () =>
   let disposed = false;
   let failed = false;
   let target: WebContentsView | undefined;
+  let generation = 0;
+  const retire = () => {
+    generation++;
+    const previous = shield;
+    const renderer = contents;
+    shield = undefined;
+    contents = undefined;
+    preparing = undefined;
+    if (previous && !window.isDestroyed()) window.contentView.removeChildView(previous);
+    if (renderer && !renderer.isDestroyed()) renderer.close({ waitForBeforeUnload: false });
+  };
   const focusApp = () => {
     if (!disposed && !window.isDestroyed() && !window.webContents.isDestroyed()) {
       try {
@@ -36,7 +47,15 @@ export function createBrowserInputShield(window: BrowserWindow, onFailure: () =>
       return !!contents && !disposed && !failed && !contents.isDestroyed();
     },
     prepare() {
-      if (disposed || failed) return Promise.reject(Error('browser_input_shield_closed'));
+      if (disposed || window.isDestroyed() || (failed && (target || shield?.getVisible())))
+        return Promise.reject(Error('browser_input_shield_closed'));
+      // Only a new acquisition after the owner has withdrawn the protected
+      // surface can replace a failed shield. Never revive the failed handoff.
+      if (failed) {
+        retire();
+        failed = false;
+      }
+      const current = generation;
       preparing ??= (async () => {
         shield = new WebContentsView({
           webPreferences: {
@@ -60,9 +79,14 @@ export function createBrowserInputShield(window: BrowserWindow, onFailure: () =>
         contents.on('will-navigate', (event) => event.preventDefault());
         contents.on('will-attach-webview', (event) => event.preventDefault());
         contents.on('before-input-event', (event) => event.preventDefault());
-        contents.on('focus', focusApp);
-        contents.on('render-process-gone', fail);
-        contents.on('destroyed', fail);
+        const lost = () => {
+          if (generation === current) fail();
+        };
+        contents.on('focus', () => {
+          if (generation === current) focusApp();
+        });
+        contents.on('render-process-gone', lost);
+        contents.on('destroyed', lost);
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
@@ -71,22 +95,23 @@ export function createBrowserInputShield(window: BrowserWindow, onFailure: () =>
               timer = setTimeout(() => reject(Error('browser_input_shield_timeout')), 5000);
             }),
           ]);
-          if (disposed || contents.isDestroyed()) throw Error('browser_input_shield_closed');
+          if (current !== generation || disposed || contents.isDestroyed())
+            throw Error('browser_input_shield_closed');
         } finally {
           clearTimeout(timer);
         }
       })().catch((error) => {
-        fail();
+        if (current === generation) fail();
         throw error;
       });
       return preparing.then(() => {
-        if (disposed || failed || !contents || contents.isDestroyed())
+        if (current !== generation || disposed || failed || !contents || contents.isDestroyed())
           throw Error('browser_input_shield_closed');
       });
     },
     sync(view: WebContentsView | undefined, blocked: boolean) {
       target = blocked ? view : undefined;
-      if (!shield || !contents || disposed || contents.isDestroyed()) return;
+      if (!shield || !contents || disposed || failed || contents.isDestroyed()) return;
       if (!target?.getVisible()) {
         if (shield.getVisible()) shield.setVisible(false);
         return;
@@ -125,9 +150,7 @@ export function createBrowserInputShield(window: BrowserWindow, onFailure: () =>
       if (disposed) return;
       disposed = true;
       target = undefined;
-      if (shield && !window.isDestroyed()) window.contentView.removeChildView(shield);
-      // Captured reference: Electron may clear view.webContents after destruction.
-      if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
+      retire();
     },
   };
 }

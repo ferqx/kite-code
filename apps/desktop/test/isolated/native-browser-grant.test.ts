@@ -1109,7 +1109,7 @@ test('verified parent selection creates an isolated child page and clears its pe
     });
     const id = f.created[0]!;
     expect(f.host.allowsNavigation(id, 'https://example.test/new')).toBe(true);
-    expect(f.host.allowsNavigation(id, 'https://other.test/new')).toBe(false);
+    expect(f.host.allowsNavigation(id, 'https://other.test/new')).toBe(true);
     await f.host.request({ op: 'clearSiteGrants', ...scope });
     expect(f.host.allowsNavigation(id, 'https://example.test/new')).toBe(false);
   } finally {

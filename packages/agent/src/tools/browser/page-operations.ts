@@ -24,7 +24,7 @@ export function openedDialog(reply: Json) {
   );
 }
 
-type Element = { ref: string; backendRef: string; role: string; name: string };
+type Element = { ref: string; backendRef: string; role: string; name: string; incomplete?: true };
 type Snapshot = {
   elements: Element[];
   snapshot: string;
@@ -99,7 +99,9 @@ export async function runPageOperation(input: {
     const elements = snapshot.elements.map((element) => {
       const ref = allocate('e');
       ids.set(element.backendRef.replace(/^@/, ''), ref);
-      state.elements.set(ref, element);
+      // A ref identifies a node, but a clipped set does not prove the
+      // uniqueness of a choice made from it. Keep that provenance on the alias.
+      state.elements.set(ref, snapshot.truncated ? { ...element, incomplete: true } : element);
       return { ref, role: element.role, name: element.name };
     });
     return {
@@ -114,10 +116,13 @@ export async function runPageOperation(input: {
   const bind = async (tab: Tab, resume = false) => {
     if (tab.waitingForUser && (!resume || !tab.resumeAvailable))
       throw Error('browser_waiting_for_user');
-    if (resume && !tab.waitingForUser) throw Error('browser_page_not_waiting');
+    // A normally released page is selectable without a human handoff.
+    // Rebind through the exact retained-page path, never by opening its URL.
+    if (resume && !tab.waitingForUser && tab.state !== 'released')
+      throw Error('browser_page_not_waiting');
     if (state.active && state.active !== tab.id) await action('switchAway');
     state.active = tab.id;
-    if (resume) await action('resumePage');
+    if (resume && tab.waitingForUser) await action('resumePage');
     return fresh();
   };
   let result: Json;

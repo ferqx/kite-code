@@ -704,7 +704,10 @@ test('a quiet wait checks again at expiry and never follows a replaced document'
   await Bun.sleep(310);
   expect(f.calls).toHaveLength(1);
   f.state.navigation++;
-  await expect(pending).rejects.toThrow('browser_page_observation_changed');
+  // Let the expiry timer run before asserting the rejection on Windows Bun.
+  const error = await pending.catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe('browser_page_observation_changed');
   expect(f.calls.every((c) => c.navigation === 1)).toBe(true);
 });
 

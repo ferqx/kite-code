@@ -92,7 +92,8 @@ export function verifyBrowserCase(
   assert.equal(run?.status, cancelled ? 'cancelled' : 'completed');
   assert.ok(run?.done);
   if (['form', 'workspace', 'full'].includes(name)) {
-    assert.equal(facts.interactions, 0, 'unexpected_review');
+    assert.equal(facts.siteApprovals, 1, 'missing_site_consent');
+    assert.equal(facts.interactions, 1, 'unexpected_review');
     assert.equal(count('browser.click'), 1);
     assert.equal(count('browser.fill'), 1);
   }
@@ -250,7 +251,28 @@ export function verifyBrowserCase(
     // The parent may present a translated explanation. The rejected child
     // must keep the original reason along with its exact failed execution.
     const rejected = actions.filter((c) => !c.parent && c.state === 'failed');
-    assert.match(rejected.at(-1)?.detail ?? parents.at(-1)?.detail ?? '', failure);
+    if (
+      (name === 'mismatch' || name === 'missing') &&
+      parents.at(-1)?.errorCode === 'browser_execution_failed'
+    ) {
+      // Private script exceptions are redacted. Verify the exact observation
+      // and the absence of a later visit rather than requiring the raw exception.
+      assert.equal(rejected.length, 0);
+      const snapshots = actions.filter(
+        (a) => a.id === 'browser.snapshot' && a.state === 'succeeded',
+      );
+      const last = snapshots.at(-1)!;
+      assert.ok(last.observedUrl);
+      assert.equal(
+        new URL(last.observedUrl).pathname,
+        name === 'mismatch' ? '/mismatch/destination' : '/missing/3',
+      );
+      if (name === 'missing') {
+        assert.equal(last.hasExpectedText, 0);
+        assert.ok(snapshots.some((s) => s.hasExpectedText === 1));
+      }
+      assert.doesNotMatch(parents.at(-1)?.detail ?? '', failure);
+    } else assert.match(rejected.at(-1)?.detail ?? parents.at(-1)?.detail ?? '', failure);
     assert.ok(!actions.some((a) => a.operation === 'press'));
     assert.ok(!actions.some((a) => a.state === 'outcome_unknown'));
     return;

@@ -1,4 +1,5 @@
 import { unescape as decode } from 'node:querystring';
+import { type BrowserReviewSurface, browserPressKeyPattern } from '@kite-ai/agent/browser';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
   type ActionRisk,
@@ -38,7 +39,9 @@ type Context = {
     target: { browserId: string; generation: string },
     seq: string,
     ref: string,
-  ) => { url: string; seq: string; role: string; name: string } | undefined;
+  ) =>
+    | (BrowserReviewSurface & { url: string; seq: string; role: string; name: string })
+    | undefined;
   names: { serverName: string; toolName: string } | null;
   inheritedSource?: string;
   catalogueResource?: Record<string, Json>;
@@ -70,6 +73,20 @@ function textEvidence(command: unknown, content: string) {
     (delimiters.some((pair) => source.includes(pair[0]! + content + pair[1]!)) ||
       source.includes(JSON.stringify(content)));
   return { characters: content.length, matchesQuotedUserText };
+}
+
+// Preserve the difference between a literal occurrence, a quotation and
+// authorization. Never echo page input or treat a match as permission.
+function browserTextEvidence(command: unknown, content: string) {
+  const evidence = textEvidence(command, content);
+  const start = object(command);
+  const source = start.kind === 'run.start' ? text(start.content) : '';
+  const offset = content && content.length <= 4096 ? source.indexOf(content) : -1;
+  return {
+    characters: evidence.characters,
+    ...(evidence.matchesQuotedUserText ? { matchesQuotedUserText: true } : {}),
+    ...(offset >= 0 ? { exactTextInUserRequest: true, startUtf16: offset } : {}),
+  };
 }
 
 // Only report a bounded vocabulary of access levels. A security-sensitive
@@ -431,6 +448,7 @@ export function classifyToolAction(
   request: AuthorizationRequest,
   d: CapabilityDescription,
   context: Context,
+  mode?: 'accept_edits' | 'auto' | 'full',
 ): CapabilityDescription {
   const input = object(request.input);
   const id = d.definitionId;
@@ -495,6 +513,53 @@ export function classifyToolAction(
       return deny(d, 'browser_user_action_required');
 
     const marked = sensitive(typed);
+    // Dialogs, keyboard input and screenshots do not have AX element names.
+    // Bind their own operation identity, never a selector invented by the caller.
+    let physicalTarget: string | undefined;
+    if (method === 'dialog') {
+      if (
+        !view.dialog ||
+        view.dialog.dialogRef !== operation.dialogRef ||
+        !['alert', 'confirm'].includes(view.dialog.type) ||
+        !['accept', 'dismiss'].includes(text(operation.response))
+      )
+        return deny(d, 'browser_page_dialog_stale');
+      physicalTarget = [view.dialog.type, text(operation.response)].join(' · ');
+    } else if (method === 'pointer') {
+      const image = view.image;
+      if (!image || image.imageRef !== operation.imageRef) return deny(d, 'browser_image_stale');
+      const kind = text(operation.kind);
+      const points = kind === 'drag' ? [operation.from, operation.to] : [operation.from];
+      const coords = points.map((point) => object(point));
+      if (
+        !['click', 'drag'].includes(kind) ||
+        coords.some(
+          ({ x, y }) =>
+            typeof x !== 'number' ||
+            typeof y !== 'number' ||
+            !Number.isFinite(x) ||
+            !Number.isFinite(y) ||
+            x < 0 ||
+            y < 0 ||
+            x >= image.width ||
+            y >= image.height,
+        )
+      )
+        return deny(d, 'browser_image_stale');
+      physicalTarget = [
+        kind,
+        ...coords.map(({ x, y }) => '(' + x + ', ' + y + ')'),
+        image.width + '×' + image.height,
+      ].join(' · ');
+    } else if (method === 'press') {
+      if (!new RegExp(browserPressKeyPattern).test(text(operation.key)))
+        return deny(d, 'browser_control_arguments_invalid');
+      physicalTarget = text(operation.key);
+    } else if (!view.name && view.role && text(operation.ref)) {
+      // The controller verified the exact reference and sequence. A role alone
+      // is not enough to infer intent, even on a page approved for browsing.
+      physicalTarget = [view.role, text(operation.ref)].join(' · ');
+    }
     const target = split(view.name.normalize('NFKC'));
     const factual = context.evidenceDomains?.includes('browser');
     const outbound =
@@ -514,7 +579,7 @@ export function classifyToolAction(
         (['fill', 'setvalue'].includes(method) && (safe || view.role === 'searchbox')))
     )
       return d;
-    const blind = method === 'pointer' || (method === 'press' && (factual || !safe)) || !view.name;
+    const blind = !!physicalTarget || !view.name;
     const mapped = method === 'click' && !typed ? resourceEffect(resource, target) : undefined;
     const assessment = review(
       d,
@@ -524,9 +589,9 @@ export function classifyToolAction(
         {
           origin,
           ...(resource ? { resource } : {}),
-          control: view.name.slice(0, 160),
+          control: physicalTarget ?? view.name.slice(0, 160),
           role: view.role,
-          ...textEvidence(context.command, typed),
+          ...browserTextEvidence(context.command, typed),
           marked,
           blind,
         },
@@ -559,13 +624,21 @@ export function classifyToolAction(
       payment.test(target)
     ) {
       if (blind || view.name.length > 160) return deny(d, 'browser_user_action_required');
-      if (!payment.test(target)) return reviewed;
-      return human({
-        ...reviewed,
-        revision: reviewed.actionRisk!.fingerprint,
-        actionTarget: [origin, method, view.name].join(' · ').slice(0, 512),
-      });
+      if (mode !== 'auto' && payment.test(target))
+        return human({
+          ...reviewed,
+          revision: reviewed.actionRisk!.fingerprint,
+          actionTarget: [origin, method, view.name].join(' · ').slice(0, 512),
+        });
     }
+    // Auto uses the browser's site grant. Keep the checked target bound to
+    // dispatch without installing a second model or one-shot approval route.
+    if (mode === 'auto')
+      return {
+        ...d,
+        revision: reviewed.actionRisk!.fingerprint,
+        ...(mapped ? { mcpEffectProof: reviewed.mcpEffectProof } : {}),
+      };
     return reviewed;
   }
   if (['files.read', 'files.write', 'files.edit'].includes(id)) {
@@ -760,7 +833,7 @@ export function routeToolAction(
   reviewEnabled: boolean,
   context: Context,
 ): CapabilityDescription {
-  const classified = classifyToolAction(request, description, context);
+  const classified = classifyToolAction(request, description, context, mode);
   if (!classified.hardAllowed || classified.requiresApproval) return classified;
   const risk = classified.actionRisk;
   if (!risk) return classified;

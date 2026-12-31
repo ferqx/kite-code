@@ -1,9 +1,7 @@
 import { expect, mock, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -16,6 +14,7 @@ import type { AgentClient, ExtensionCommandRequest } from '@kite-ai/client';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
+import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { NativeBrowserPageHost } from '../../electron/browser-page-host';
 import { callerMetadata, NativeCallerJournal } from '../../electron/caller-journal';
 import { NativeExtensions } from '../../electron/extensions';
@@ -193,6 +192,13 @@ class FakeContents extends EventEmitter {
       return {};
     },
   });
+  private backgroundThrottling = true;
+  getBackgroundThrottling() {
+    return this.backgroundThrottling;
+  }
+  setBackgroundThrottling(value: boolean) {
+    this.backgroundThrottling = value;
+  }
   isDestroyed() {
     return this.destroyed;
   }
@@ -460,7 +466,7 @@ for (const mode of [
     views.length = 0;
     nativeActions.length = 0;
     daemonCreated = daemonClosed = serverStopped = 0;
-    const dataRoot = mkdtempSync(join(tmpdir(), 'kite-root-async-'));
+    const dataRoot = temporaryDirectory('kite-root-async-');
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
     const storeId = (await store.getMetadata()).storeId;
     const dom = new JSDOM('<!doctype html><div id="root"></div>', {

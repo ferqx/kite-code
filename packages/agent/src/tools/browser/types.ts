@@ -110,8 +110,18 @@ export interface BrowserReleasedPage {
   readonly handoffAfter?: string;
   readonly lastUserAction?: string;
 }
+export interface BrowserReviewSurface {
+  dialog?: { dialogRef: string; type: string };
+  image?: { imageRef: string; width: number; height: number };
+}
 /** A trusted Service-scoped controller. It owns no resource before its ordinary Job starts. */
 export interface BrowserController {
+  /** Passive metadata from the last observation on this exact owned page. */
+  reviewSurface?(
+    sessionId: string,
+    target: BrowserTarget,
+    seq: string,
+  ): BrowserReviewSurface | undefined;
   /** Synchronous lookup of a reference in the current controlled page only. */
   reviewElement?(
     sessionId: string,

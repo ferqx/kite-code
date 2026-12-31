@@ -42,6 +42,8 @@ import {
   activityLabel,
   approvalLabel,
   automaticChecking,
+  browserActivityLabel,
+  browserResultUnconfirmed,
   browserUnknownDetail,
   computerTargetLabel,
   confirmedToolSuccess,
@@ -345,6 +347,10 @@ export function ToolRow({
   useLanguage();
 
   const diagnostics = useDesktopDiagnostics();
+  const browser =
+    message.toolName === 'browser_execute' &&
+    !toolFailureTitle(message) &&
+    !browserResultUnconfirmed(message);
   const target = toolTarget(message);
   const file = ['read_file', 'edit_file', 'write_file', 'planning.read', 'planning.write'].includes(
     message.toolName ?? '',
@@ -369,7 +375,14 @@ export function ToolRow({
         </TraceIcon>
         <TraceTitle className="tool-step-content" aria-live={label ? 'polite' : undefined}>
           <span className="tool-step-heading">
-            <span className="tool-step-title tool-label">{label ?? toolTitle(message)}</span>
+            <span className="tool-step-title tool-label">
+              {browser
+                ? target
+                  ? displayText('activity', 'browserAction')
+                  : browserActivityLabel(message)
+                : (label ?? toolTitle(message))}
+            </span>
+            {browser && target && <span aria-hidden="true"> · </span>}
             {message.mcpLogin && status.label && (
               <span className="tool-step-target" aria-live="polite">
                 {status.label}
@@ -680,6 +693,7 @@ export function ToolActivity({
     !grouped && (childIssue || (needsResultDetails(message) && !cancellationInTitle));
   const waitFailure = !grouped && message.agentWait && message.status === 'failed';
   const webFetchBatch = !grouped && !unverified ? webFetchBatchDisplay(message) : undefined;
+  const browser = !grouped && message.toolName === 'browser_execute';
   const requestTarget = grouped ? undefined : toolTarget(message);
   const multiplePages =
     !grouped && !unverified && isMultiPageFetch(message, webFetchBatch?.pages.length);
@@ -792,12 +806,22 @@ export function ToolActivity({
     (edit && message.status === 'completed')
       ? undefined
       : traceSummaryTitle;
-  const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
+  const showTarget =
+    (browser && !message.approval) ||
+    ask ||
+    shell ||
+    !ownSummaryTitle ||
+    (!canExpand && message.settled);
   const shellOutcome = shell ? shellResult(message, diagnostics) : undefined;
   const shellStoppedInTitle =
     (message.shell?.operation === 'execute' || message.shell?.operation === 'launch') &&
     shellOutcome?.kind === 'stopped';
   const label =
+    (browser && !message.approval && !failureTitle && !browserResultUnconfirmed(message)
+      ? requestTarget
+        ? uiText('browserAction')
+        : browserActivityLabel(message)
+      : undefined) ??
     generationIssue?.title ??
     (webFetchBatch?.succeeded && !multiplePages && !requestTarget
       ? uiText('webPagesChecked')
@@ -832,7 +856,12 @@ export function ToolActivity({
             : undefined
           : requestTarget;
   const webFetchTitle = !grouped && message.toolName === 'web_fetch';
-  const summaryLabel = webFetchTitle && target ? `${label} ${target}` : label;
+  const summaryLabel =
+    browser && target && !message.approval
+      ? browserActivityLabel(message)
+      : webFetchTitle && target
+        ? `${label} ${target}`
+        : label;
   const outcome = grouped
     ? undefined
     : ask?.cancelled
@@ -933,6 +962,9 @@ export function ToolActivity({
         aria-atomic={grouped || ownSummaryTitle ? 'true' : undefined}
       >
         <span className="tool-activity-title tool-label">{label}</span>
+        {browser && showTarget && target && !message.approval && (
+          <span aria-hidden="true"> · </span>
+        )}
         {!grouped && message.mcpLogin && status && (
           <span className="tool-step-target" aria-live="polite">
             {status}

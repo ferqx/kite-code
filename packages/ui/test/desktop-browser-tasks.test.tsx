@@ -724,12 +724,8 @@ test('idle observations keep the task open until finish and history expands with
     for (let n = 0; n < 3; n++) {
       await draw(history, 'run', [page]);
       expect(record.dataset.compact).toBeUndefined();
-      expect(heading.textContent).toBe('生成第二镜');
-      expect(steps()).toEqual([
-        '使用了浏览器 · 生成第二镜',
-        '已运行命令',
-        '使用了浏览器 · 等待生成',
-      ]);
+      expect(heading.textContent).toBe('浏览器操作 · 生成第二镜');
+      expect(steps()).toEqual(['浏览器操作 · 生成第二镜', '已运行命令', '浏览器操作 · 等待生成']);
       expect(record.textContent).not.toContain('private output');
     }
     await draw([...history, step('run', '下载成片', 'finish')], 'run', [page]);
@@ -876,6 +872,8 @@ test('nested script waits update in place and finish without a stale waiting tit
     expect(cards()[0]).toBe(card);
     expect(labels()).toEqual(['已完成']);
     expect(card.textContent).not.toContain('等待');
+    await draw([first, { ...done, browserActionReceipt: true }], 'run', [live('a', 1, false)]);
+    expect(card.querySelector('.browser-task-caption')?.textContent).toBe(done.target!);
     await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
     expect(host.querySelectorAll('.browser-task-steps li')).toHaveLength(2);
     const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;

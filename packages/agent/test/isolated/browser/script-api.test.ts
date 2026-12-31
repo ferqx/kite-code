@@ -128,6 +128,10 @@ test('scoped locators reject missing, ambiguous, truncated or unselected targets
   );
   f.observation.truncated = true;
   await expect(tab.getByRole('button').click()).rejects.toThrow('browser_locator_incomplete');
+  const clipped = ((await tab.snapshot()) as { elements: { ref: string }[] }).elements[0]!.ref;
+  await expect(tab.click(clipped)).rejects.toThrow('browser_locator_incomplete');
+  await expect(tab.fill(clipped, 'text')).rejects.toThrow('browser_locator_incomplete');
+  expect(f.actions.some((a) => a.method === 'click' || a.method === 'fill')).toBeFalse();
   f.observation.truncated = false;
   f.observation.elements.push({
     ref: 'internal-2',
@@ -479,6 +483,39 @@ test('released metadata indicates reattachment, but listing or stale selection g
   present = true;
   await run('snapshot', { id: candidate!.id });
   expect(f.state.unreadCandidates?.size).toBe(0);
+  expect(f.actions.map((a) => a.method)).toEqual(['snapshot']);
+});
+
+test('resume follows the current tab state and never upgrades a human hold', async () => {
+  const f = fixture();
+  let held = true;
+  let bound = false;
+  const run = scriptDispatch(
+    f.state,
+    async (method, args) => {
+      if (method === 'pages')
+        return [
+          {
+            id: 'private-page',
+            identity: 'retained',
+            state: bound ? 'active' : 'released',
+            ...(held ? { waitingForUser: true } : {}),
+            url,
+            title: 'retained',
+          },
+        ];
+      if (method === 'snapshot') bound = true;
+      return f.call(method, args);
+    },
+    () => {},
+  );
+  const [item] = (await run('tabs', {})) as { id: string }[];
+  const id = item!.id;
+  await expect(run('resume', { id })).rejects.toThrow('browser_waiting_for_user');
+  expect(f.actions).toHaveLength(0);
+  held = false;
+  await expect(run('resume', { id })).resolves.toBe(id);
+  await expect(run('resume', { id })).resolves.toBe(id);
   expect(f.actions.map((a) => a.method)).toEqual(['snapshot']);
 });
 
@@ -899,9 +936,39 @@ test('an unanswered confirm or blocked popup never certifies task completion', a
     expect(outcomes).toEqual([{ phase: 'ended', why: reason }]);
     if (field === 'dialogOpened')
       expect(
-        f.actions.slice(count).every((a) => a.method === 'pages' || a.method === 'switchAway'),
-      ).toBe(true);
+        f.actions
+          .slice(count)
+          .filter((a) => a.method !== 'pages')
+          .map((a) => a.method),
+      ).toEqual(['dialogs', 'switchAway']);
   }
+});
+
+test('finishing with a suspended input leaves its exact dialog available without another click', async () => {
+  const f = fixture({ dialogOpened: true });
+  const ended: string[] = [];
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args) =>
+      method === 'dialogs'
+        ? { dialogs: [{ dialogRef: 'dialog-x', type: 'confirm', inputPending: true }] }
+        : f.call(method, args),
+    (_, phase) => ended.push(phase),
+  );
+  const api = scriptBrowser((method, args) => dispatch(method, JSON.parse(JSON.stringify(args))));
+  const tab = await api.open(url);
+  await tab.getByRole('button').click();
+  await expect(api.finish()).rejects.toThrow('browser_page_dialog_pending');
+  await expect(api.handoff()).rejects.toThrow('browser_page_dialog_pending');
+  await expect(api.tabs.new(url)).rejects.toThrow('browser_page_dialog_pending');
+  expect(ended).toEqual([]);
+  expect(f.actions.some((a) => a.method === 'switchAway')).toBeFalse();
+  const { dialogs } = await tab.dialogs();
+  expect(dialogs[0]).not.toHaveProperty('inputPending');
+  await tab.dialog(dialogs[0]!.dialogRef, 'accept');
+  await api.finish();
+  expect(ended).toEqual(['finish']);
+  expect(f.actions.filter((a) => a.method === 'click')).toHaveLength(1);
 });
 
 test('a check that required no input is omitted from both success and error evidence', () => {
@@ -939,8 +1006,11 @@ test('a pending modal cannot be handed to a human or read through after a click'
   await api.handoff();
   expect(ended).toEqual(['ended']);
   expect(
-    f.actions.slice(before).every((a) => a.method === 'pages' || a.method === 'switchAway'),
-  ).toBe(true);
+    f.actions
+      .slice(before)
+      .filter((a) => a.method !== 'pages')
+      .map((a) => a.method),
+  ).toEqual(['dialogs', 'switchAway']);
 });
 
 test('a keyDown navigation receipt never claims the whole key pair completed', () => {

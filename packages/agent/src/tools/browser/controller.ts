@@ -28,6 +28,7 @@ import {
   type BrowserControlOperation,
   type BrowserElement,
   type BrowserReleasedPage,
+  type BrowserReviewSurface,
   type BrowserSharedPageIdentity,
   type BrowserTarget,
   type BrowserView,
@@ -153,6 +154,7 @@ interface Session {
   controlListeners: Set<() => void>;
   observationMode: 'preview' | 'on-demand';
   semanticRefs: Map<string, BrowserElement>;
+  surface?: BrowserReviewSurface;
 }
 /** The injectable transport is trusted test/host assembly, never Extension input. */
 export function createBrowserController(options: {
@@ -183,6 +185,7 @@ export function createBrowserController(options: {
       sharedPageBound?: true;
       sharedPageIdentity?: BrowserSharedPageIdentity;
       cleanupConfirmed?: true;
+      blankPageOwner?: NonNullable<Session['owner']>;
       recovery?: {
         page: BrowserReleasedPage;
         owner: NonNullable<Session['owner']>;
@@ -200,6 +203,12 @@ export function createBrowserController(options: {
     } catch {
       return undefined;
     }
+  };
+  // Fragments do not change the request sent to a website. An unresolved
+  // request is not a prohibition on independent resources at the same origin.
+  const sameRequest = (left: string, right: string) => {
+    const request = (url: string) => canonicalUrl(url)?.split('#', 1)[0];
+    return request(left) === request(right);
   };
   const copyReleased = (page: BrowserReleasedPage): BrowserReleasedPage => ({
     url: page.url,
@@ -260,8 +269,11 @@ export function createBrowserController(options: {
       !identity ||
       (page.identity?.pageId === identity.pageId &&
         page.identity.incarnation === identity.incarnation);
-    const recovery = closedViews.get(sessionId)?.recovery;
+    const closed = closedViews.get(sessionId);
+    const recovery = closed?.recovery;
     if (url !== undefined) {
+      if (closed?.blankPageOwner && sameRequest(url, closed.view.url))
+        throw Error('browser_page_redirect_unresolved');
       if (recovery && !recovery.activated) throw Error('browser_page_recovery_required');
       const required = (releasedPages.get(sessionId) ?? []).filter(
         (page) => page.observationRequired,
@@ -318,6 +330,7 @@ export function createBrowserController(options: {
     state.view.seq = String(BigInt(state.view.seq) + 1n);
   };
   const invalidate = (state: Session) => {
+    delete state.surface;
     state.refs.clear();
     state.semanticRefs.clear();
     state.view.annotations = [];
@@ -642,6 +655,7 @@ export function createBrowserController(options: {
       await state.tail;
       await state.transport?.dispose();
       let recovery: { page: BrowserReleasedPage; owner: NonNullable<Session['owner']> } | undefined;
+      let blankPageOwner: Session['owner'];
       if (
         options.sharedPage &&
         state.transport?.sharedPage &&
@@ -653,6 +667,14 @@ export function createBrowserController(options: {
       ) {
         try {
           const page = state.transport.releasedSharedPage?.();
+          if (
+            state.startupDiagnostic.cause === 'browser_page_navigation_outcome_unknown' &&
+            state.startupDiagnostic.dispatched === true &&
+            page?.url === 'about:blank' &&
+            page.identity?.pageId === state.sharedPageIdentity.pageId &&
+            page.identity.incarnation === state.sharedPageIdentity.incarnation
+          )
+            blankPageOwner = { ...state.owner };
           const url =
             typeof page?.url === 'string' && page.url.length <= 8192
               ? canonicalUrl(page.url)
@@ -690,6 +712,7 @@ export function createBrowserController(options: {
             : {}),
           ...(state.released && state.owner ? { releasedRunId: state.owner.runId } : {}),
           cleanupConfirmed: true,
+          ...(blankPageOwner ? { blankPageOwner } : {}),
           ...(recovery ? { recovery } : {}),
         });
         if (closedViews.size > 128) closedViews.delete(closedViews.keys().next().value!);
@@ -702,6 +725,11 @@ export function createBrowserController(options: {
       if (runId !== undefined && closed?.releasedRunId === runId)
         throw Error('browser_control_released');
       if (closed?.view.state === 'outcome_unknown') {
+        if (closed.cleanupConfirmed && closed.blankPageOwner) {
+          if (!(await ownerEnded({ owner: closed.blankPageOwner, context: { sessionId } })))
+            throw Error('browser_previous_cleanup_unconfirmed');
+          return;
+        }
         if (
           !closed.cleanupConfirmed ||
           !closed.recovery ||
@@ -797,6 +825,8 @@ export function createBrowserController(options: {
       await prepareOwner(context.sessionId);
       if (sessions.has(context.sessionId)) throw Error('browser_session_already_owned');
       const released = closedViews.get(context.sessionId);
+      if (released?.blankPageOwner && sameRequest(destination.href, released.view.url))
+        throw Error('browser_page_redirect_unresolved');
       const previouslyReleasedRun = released?.releasedRunId;
       const identity = value.existingPage as BrowserSharedPageIdentity | undefined;
       if (
@@ -1170,6 +1200,7 @@ export function createBrowserController(options: {
           const dialogs = await state.transport.dialogs(combined);
           if (combined.aborted || get(sessionId, target) !== state || state.view.state !== 'agent')
             return failed('browser_observation_stale');
+          state.surface = dialogs.length === 1 ? { dialog: { ...dialogs[0]! } } : undefined;
           return succeeded(asJson({ dialogs }));
         }
         const checkInput = options.scripted && !human && !reading && command.action !== 'dialog';
@@ -1444,8 +1475,17 @@ export function createBrowserController(options: {
           seq !== state.view.seq
         )
           throw Error('browser_image_stale');
+        state.surface = image.imageRef
+          ? { image: { imageRef: image.imageRef, width: image.width, height: image.height } }
+          : undefined;
         return { ...image, seq };
       });
+    },
+    reviewSurface(sessionId, target, seq) {
+      const state = get(sessionId, target);
+      if (state?.view.state === 'agent' && state.view.seq === seq && state.surface)
+        return structuredClone(state.surface);
+      return undefined;
     },
     reviewElement(sessionId, target, seq, ref) {
       const state = get(sessionId, target);

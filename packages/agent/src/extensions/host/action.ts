@@ -1841,6 +1841,23 @@ export function actionContext(
           }
         }
       },
+      cancelledBeforeApply: async (ref) => {
+        if (ref.executionId !== null || ref.originStoreId !== scope.command.originStoreId)
+          return false;
+        // Verify the extension, session, subject, operation key and command
+        // before consulting the durable receipt. Absence alone is not proof.
+        if (await get(ref)) return false;
+        const command = await this.options.store.getCommand(ref.commandId);
+        if (command?.status !== 'rejected' || command.sessionId !== scope.command.sessionId)
+          return false;
+        const request = command.request as Record<string, Json>;
+        const receipt = command.receipt as Record<string, Json> | null;
+        return (
+          request.parentExecutionId === executionId &&
+          receipt?.outcome === 'cancelled_before_apply' &&
+          !receipt.executionId
+        );
+      },
       cancel: async (ref, options = {}) => {
         await get(ref);
         await this.options.store.cancelCommand({

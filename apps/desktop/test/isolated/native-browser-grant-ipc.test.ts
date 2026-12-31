@@ -1880,7 +1880,7 @@ test('a later Run rechecks blank-page renderer initialization instead of reusing
 });
 
 for (const allSites of [false, true])
-  test('agent page navigation remains site-only with legacy allSites=' + allSites, async () => {
+  test('cross-site redirects until revocation, allSites=' + allSites, async () => {
     const f = fixture();
     try {
       const requestId = await f.prepare();
@@ -1902,7 +1902,6 @@ for (const allSites of [false, true])
       })) as { leaseId: string };
       await f.host.request({ op: 'confirm', leaseId: lease.leaseId });
       const contents = views[0]!.webContents;
-      // A real open acquires the lease, then issues its own initial navigation.
       const target = 'https://example.test/target';
       contents.debugger.sendCommand = async () => {
         contents.emit('did-start-navigation', {}, target, false, true);
@@ -1929,17 +1928,27 @@ for (const allSites of [false, true])
           },
         };
         contents.emit('will-frame-navigate', e);
-        expect(blocked).toBe(new URL(url).origin !== 'https://example.test');
+        expect(blocked).toBe(false);
         blocked = false;
         contents.emit('will-redirect', e, url, false, true);
-        expect(blocked).toBe(new URL(url).origin !== 'https://example.test');
+        expect(blocked).toBe(false);
       }
+      contents.debugger.sendCommand = async () => ({ nodes: [] });
+      contents.url = 'https://other.test/';
+      contents.emit('did-navigate', {}, contents.url);
+      f.ports[0]!.waitForDocument = async () => true;
+      const landing = await f.host.request({ op: 'pageState', leaseId: lease.leaseId });
+      await f.host.request({
+        op: 'cdp',
+        leaseId: lease.leaseId,
+        method: 'Accessibility.getFullAXTree',
+        expectedNavigation: (landing as { navigation: number }).navigation,
+      });
       f.ports[0]!.waitForDocument = async () => false;
       const read = () =>
         f.host
           .request({ op: 'cdp', leaseId: lease.leaseId, method: 'Page.getFrameTree' })
           .catch((e: Error) => e.message);
-      expect(await read()).toBe('browser_page_cross_origin_blocked');
       expect(await read()).toBe('browser_page_document_not_ready');
       const cleared = {
         op: 'clearSiteGrants',
@@ -1962,7 +1971,7 @@ for (const allSites of [false, true])
         );
         return blocked;
       };
-      expect(redirect()).toBe(true);
+      expect(redirect()).toBe(false);
       await f.host.request(cleared);
       expect(redirect()).toBe(true);
       expect(await read()).toBe('browser_page_site_permission_revoked');
@@ -1973,16 +1982,13 @@ for (const allSites of [false, true])
       const port = f.ports[0]!;
       const send = mock(port.send.bind(port));
       port.send = send;
-      const state = (await f.host.request({
-        op: 'pageState',
-        leaseId: lease.leaseId,
-      })) as { navigation: number };
+      const state = await f.host.request({ op: 'pageState', leaseId: lease.leaseId });
       await expect(
         f.host.request({
           op: 'cdp',
           leaseId: lease.leaseId,
           method: 'Accessibility.getFullAXTree',
-          expectedNavigation: state.navigation,
+          expectedNavigation: (state as { navigation: number }).navigation,
         }),
       ).rejects.toThrow('browser_page_site_permission_revoked');
       expect(send).not.toHaveBeenCalled();

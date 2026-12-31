@@ -384,7 +384,14 @@ export function createBrowserConfiguration(options: {
         return;
       const element = ref ? controller?.reviewElement?.(sessionId, target, seq, ref) : undefined;
       if (ref && !element) return;
-      return { url: view.url, seq: view.seq, role: element?.role ?? '', name: element?.name ?? '' };
+      const surface = controller?.reviewSurface?.(sessionId, target, view.seq);
+      return {
+        url: view.url,
+        seq: view.seq,
+        role: element?.role ?? '',
+        name: element?.name ?? '',
+        ...surface,
+      };
     },
     async clearSiteGrants(storeId: string, sessionId: string) {
       if (desktopPageClient) await desktopPageClient({ op: 'clearSiteGrants', storeId, sessionId });

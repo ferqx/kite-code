@@ -1772,6 +1772,28 @@ export function nativeToolMessageFact({
       ? { browserWaitExpired: true }
       : {}),
     ...(usedBrowserPage(execution, details) ? { browserPageReceipt: true } : {}),
+    ...(execution.definitionId === 'browser.execute' &&
+    execution.definitionVersion === '1' &&
+    Array.isArray(details?.operations) &&
+    details.operations.some((entry) => {
+      const op = object(entry);
+      return (
+        op?.outcome === 'succeeded' &&
+        !!op.executionId &&
+        ([
+          'browser.open',
+          'browser.click',
+          'browser.fill',
+          'browser.navigate',
+          'browser.scroll',
+        ].includes(String(op.definitionId)) ||
+          (op.definitionId === 'browser.control' &&
+            typeof op.action === 'string' &&
+            !['wait', 'dialogs'].includes(op.action)))
+      );
+    })
+      ? { browserActionReceipt: true }
+      : {}),
     ...(planReadFile ? { planReadFile: true } : {}),
     ...(planWriteTarget ? { planWriteFile: true } : {}),
     ...(planReviewSkipped ? { planReviewSkipped: true } : {}),

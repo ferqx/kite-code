@@ -19,7 +19,7 @@ import { registerReceiptsTests } from './desktop-browser-transport/receipts.case
 registerReceiptsTests();
 
 // This crosses the actual former HTTP deadline; no fake clock or model is involved.
-for (const operation of ['cdp', 'navigate'] as const)
+for (const operation of ['cdp', 'navigate', 'pointer'] as const)
   test(`a dispatched ${operation} reply keeps its original owner deadline beyond ten seconds`, async () => {
     const input: Record<string, unknown> =
       operation === 'cdp'
@@ -29,18 +29,28 @@ for (const operation of ['cdp', 'navigate'] as const)
             method: 'Page.navigate',
             params: { url: 'https://fixture.test/delayed' },
           }
-        : { op: 'navigate', leaseId: 'lease', url: 'https://fixture.test/delayed' };
+        : operation === 'pointer'
+          ? {
+              op: 'pointer',
+              leaseId: 'lease',
+              captureId: 'original',
+              kind: 'click',
+              from: { x: 2, y: 3 },
+            }
+          : { op: 'navigate', leaseId: 'lease', url: 'https://fixture.test/delayed' };
     const receipt =
       operation === 'cdp'
         ? { frameId: 'original-frame', loaderId: 'original-loader' }
-        : {
-            leaseId: 'lease',
-            pageId: 'page',
-            incarnation: 'original',
-            navigation: 1,
-            url: 'https://fixture.test/delayed',
-            title: 'Delayed',
-          };
+        : operation === 'pointer'
+          ? { dispatched: true }
+          : {
+              leaseId: 'lease',
+              pageId: 'page',
+              incarnation: 'original',
+              navigation: 1,
+              url: 'https://fixture.test/delayed',
+              title: 'Delayed',
+            };
     const entered = deferred<void>(),
       release = deferred<void>();
     let calls = 0;
@@ -969,11 +979,13 @@ test('an early daemon reply cannot finish an input paused by a second page confi
   const owner = new AbortController();
   const acquired = { leaseId: 'original', pageId: 'tab', incarnation: 'guest', navigation: 0 };
   const firstNotice = deferred<void>(),
+    lateNotice = deferred<void>(),
     completed = deferred<void>();
   const decisions: string[] = [];
   let dispatches = 0,
     cursor = 0,
     afterFirst = 0,
+    late = false,
     dialog: string | undefined;
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -989,6 +1001,13 @@ test('an early daemon reply cannot finish an input paused by a second page confi
         return ok({});
       }
       if (input.op === 'events') {
+        if (late && cursor === 2) {
+          dialog = 'late';
+          return ok({
+            cursor: ++cursor,
+            events: [{ method: 'Page.javascriptDialogOpening', params: { type: 'confirm' } }],
+          });
+        }
         // First decision has returned, but the renderer is still executing
         // the original click handler. Even a fresh dialog list is empty
         // until it raises the next confirm on a later event poll.
@@ -1032,7 +1051,10 @@ test('an early daemon reply cannot finish an input paused by a second page confi
       ws.addEventListener('error', reject, { once: true });
     });
     ws.addEventListener('message', ({ data }) => {
-      if (JSON.parse(String(data)).method === 'Page.javascriptDialogOpening') firstNotice.resolve();
+      if (JSON.parse(String(data)).method === 'Page.javascriptDialogOpening') {
+        if (late) lateNotice.resolve();
+        else firstNotice.resolve();
+      }
     });
     inner.request = async (command) => {
       expect(command.action).toBe('click');
@@ -1066,6 +1088,24 @@ test('an early daemon reply cannot finish an input paused by a second page confi
     ).toBeUndefined();
     expect(dispatches).toBe(1);
     expect(decisions).toEqual(['one-accept', 'two-dismiss']);
+    // An unrelated asynchronous callback opens a modal when no input
+    // promise remains. A stale notification alone must not block the page.
+    late = true;
+    await lateNotice.promise;
+    let reads = 0;
+    inner.request = async () => {
+      reads++;
+      return { success: true, data: { snapshot: 'ready' } };
+    };
+    await expect(transport.request({ action: 'snapshot' }, signal)).rejects.toThrow(
+      'browser_page_dialog_pending',
+    );
+    expect(reads).toBe(0);
+    expect(await transport.dialogs!(signal)).toEqual([{ dialogRef: 'late', type: 'confirm' }]);
+    await transport.dialog!({ dialogRef: 'late', response: 'accept' }, signal);
+    await transport.request({ action: 'snapshot' }, signal);
+    expect(reads).toBe(1);
+    expect(dispatches).toBe(1);
   } finally {
     inner.request = undefined;
     completed.resolve();

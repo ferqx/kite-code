@@ -394,7 +394,7 @@ test('one card follows the newest exact task tab across progress and release, wi
     const tool = heading.querySelector('svg')!;
     expect(tool).not.toBeNull();
     expect(tool.innerHTML).toBe(f.tab('target').querySelector('svg')!.innerHTML);
-    expect(heading.textContent).toBe('正在使用浏览器');
+    expect(heading.textContent).toBe('浏览器操作 · 进行中');
     const summary = document.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
     expect(summary).not.toBeNull();
     for (const expanded of [false, true, false]) {
@@ -542,7 +542,7 @@ test('one card recovers all dismissed task tabs and selects the latest one witho
   }
 });
 
-test('a retained handoff stays in progress and an unknown release waits for confirmation', async () => {
+test('a retained handoff stays in progress and an unknown release shows the unresolved outcome', async () => {
   const f = await fixture();
   try {
     const card = f.card();
@@ -551,7 +551,7 @@ test('a retained handoff stays in progress and an unknown release waits for conf
     expect(card.getAttribute('aria-description')).toBe('进行中');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('进行中');
     await f.update(page('target', 'unknown', 2));
-    expect(card.getAttribute('aria-description')).toBe('待确认');
+    expect(card.getAttribute('aria-description')).toBe('结果未知');
     expect(card.textContent).not.toContain('已完成');
     await f.update(human);
     expect(f.card()).toBe(card);

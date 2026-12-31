@@ -75,7 +75,7 @@ test('one browser trace contains actions, intervening thoughts, and real failure
     expect(rows()[0]).toBe(before!);
     expect(rows()[1]).toBe(card!);
     expect(rows()[2]).toBe(after!);
-    expect(heading.textContent).toBe('已使用浏览器');
+    expect(heading.textContent).toBe('浏览器操作 · 已完成');
     await act(async () => heading.click());
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
     expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');

@@ -326,7 +326,7 @@ test('expanded tool groups show exact Skill identities and browser purposes in t
     );
     expect(
       [...host.querySelectorAll('.tool-activity-title')].map((node) => node.textContent),
-    ).toEqual(['使用工具', '已加载技能', '已读取技能资料', '已完成浏览器操作', '已完成浏览器操作']);
+    ).toEqual(['使用工具', '已加载技能', '已读取技能资料', '浏览器操作', '浏览器操作']);
     expect(host.querySelectorAll('.file-link')).toHaveLength(0);
   });
 });
@@ -423,7 +423,7 @@ test.each([
     { code: 'PRIVATE CODE', description: '继续等待页面显示取件结果' },
     '浏览器操作',
     '继续等待页面显示取件结果',
-    '已完成浏览器操作',
+    '浏览器操作',
   ],
   ['skills.search', { query: '工作计划' }, '搜索技能', '工作计划', '已搜索技能'],
   [
@@ -511,7 +511,7 @@ test.each([
 test('legacy browser and Skill rows keep readable names without inventing a purpose or exposing code', async () => {
   await fixture(async ({ host, render }) => {
     for (const [id, input, label, target] of [
-      ['browser.execute', { code: 'PRIVATE CODE' }, '已使用浏览器', undefined],
+      ['browser.execute', { code: 'PRIVATE CODE' }, '浏览器操作 · 已完成', undefined],
       ['skills.load', { id: 'browser-use' }, '已加载技能', 'browser-use'],
       [
         'skills.resource',
@@ -720,7 +720,7 @@ test('completed browser observation batches keep page results out of the tool di
     const message = desktopToolMessage(fact, receipt.id, receipt.content);
     expect(message.toolName).toBe('browser_execute');
     await render(message, false, true);
-    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('已使用浏览器');
+    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('浏览器操作 · 已完成');
     expect(host.querySelector('.tool-step-target')).toBeNull();
     expect(host.querySelector('button.tool-activity-summary')).toBeNull();
     expect(host.textContent).not.toContain('PRIVATE PAGE SNAPSHOT');
@@ -1311,6 +1311,12 @@ test('only a host wait receipt can mark the text condition pending', () => {
       details: { ...details, waitExpired: true },
     };
     expect(read().browserWaitExpired).toBe(true);
+    expect(read().browserActionReceipt).toBeUndefined();
+    for (const definitionId of ['browser.open', 'browser.click']) {
+      details.operations.unshift({ outcome: 'succeeded', executionId: 'input', definitionId });
+      expect(read().browserActionReceipt).toBe(id === 'browser.execute' ? true : undefined);
+      details.operations.shift();
+    }
   }
 });
 

@@ -112,8 +112,9 @@ export interface BrowserPagePort {
 }
 type Page = {
   verifiedRootSessionId?: string;
-  allowedOrigin?: string;
-  blockedNavigation?: 'browser_page_site_permission_revoked' | 'browser_page_cross_origin_blocked';
+  siteGrant?: 'active' | 'revoked';
+  failedNavigationLease?: string;
+  blockedNavigation?: 'browser_page_site_permission_revoked' | 'browser_page_navigation_denied';
   port: BrowserPagePort;
   control: BrowserPageLease;
   lease: BrowserControlLease | null;
@@ -746,14 +747,14 @@ export class NativeBrowserPageHost {
     const page = this.pages.get(id);
     if (page?.lease && page.control.phase === 'agent')
       page.blockedNavigation =
-        page.allowedOrigin === 'revoked'
+        page.siteGrant === 'revoked'
           ? 'browser_page_site_permission_revoked'
-          : 'browser_page_cross_origin_blocked';
+          : 'browser_page_navigation_denied';
   }
   allowsNavigation(id: string, url: string) {
     const page = this.pages.get(id);
-    if (!page?.lease || page.control.phase === 'human' || !page.allowedOrigin) return true;
-    return http(url) && new URL(url).origin === page.allowedOrigin;
+    if (!page?.lease || page.control.phase === 'human' || !page.siteGrant) return true;
+    return page.siteGrant !== 'revoked' && http(url);
   }
   state(id: string) {
     const page = this.pages.get(id);
@@ -1194,12 +1195,12 @@ export class NativeBrowserPageHost {
       }
       for (const page of this.pages.values()) {
         if (
-          page.allowedOrigin &&
+          page.siteGrant &&
           page.port.scope.storeId === input.storeId &&
           (page.port.scope.sessionId === input.sessionId ||
             page.verifiedRootSessionId === input.sessionId)
         )
-          page.allowedOrigin = 'revoked';
+          page.siteGrant = 'revoked';
       }
       return { cleared: true };
     }
@@ -1271,7 +1272,7 @@ export class NativeBrowserPageHost {
       page.blockedNavigation = undefined;
       page.verifiedRootSessionId = grant?.verifiedRootSessionId;
       // Old peers may still include allSites. Only the approved origin is active.
-      page.allowedOrigin = grant ? new URL(grant.url).origin : undefined;
+      page.siteGrant = grant ? 'active' : undefined;
       page.acquiredBefore = true;
       this.leases.set(page.lease.id, page);
       const acquired = page.lease;
@@ -1359,9 +1360,10 @@ export class NativeBrowserPageHost {
             throw hostError('browser_page_observation_changed');
           const raw = page.port.captureMeta() as { metadata?: { captureId?: string } } | null;
           if (raw?.metadata?.captureId) page.invalidCapture = raw.metadata.captureId;
-          const destination = new URL(String(input.url));
+
           page.blockedNavigation = undefined;
-          if (page.allowedOrigin) page.allowedOrigin = destination.origin;
+          page.failedNavigationLease = undefined;
+          if (page.siteGrant) page.siteGrant = 'active';
           // This callback and the one actual Page.navigate are in the same turn.
           dispatched = true;
           boundary.kind = 'effect_unknown';
@@ -1381,6 +1383,7 @@ export class NativeBrowserPageHost {
         return { ...this.result(page), ...detail };
       } catch (cause) {
         if (dispatched) {
+          page.failedNavigationLease = lease.id;
           done(false);
           // Only the exact Main-owned navigation's bound load-failure proof may
           // distinguish a definite page load failure from lost confirmation.
@@ -1414,7 +1417,15 @@ export class NativeBrowserPageHost {
       return {
         dialogs:
           dialog && dialog.lease === lease && dialog.navigation === page.control.navigation
-            ? [{ dialogRef: dialog.dialogRef, type: dialog.type }]
+            ? [
+                {
+                  dialogRef: dialog.dialogRef,
+                  type: dialog.type,
+                  ...(page.pressed?.lease === lease && page.pressed.navigation === dialog.navigation
+                    ? { inputPending: true }
+                    : {}),
+                },
+              ]
             : [],
       };
     }
@@ -1507,7 +1518,9 @@ export class NativeBrowserPageHost {
           const detail = this.grantContext?.describe(page.port.id);
           if (
             detail &&
-            http(detail.url) &&
+            (http(detail.url) ||
+              (page.failedNavigationLease === lease.id &&
+                (detail.url === '' || detail.url === 'about:blank'))) &&
             typeof detail.title === 'string' &&
             detail.title.length <= 128 &&
             this.pages.get(page.port.id) === page &&
@@ -1521,7 +1534,7 @@ export class NativeBrowserPageHost {
               leaseId: lease.id,
               pageId: page.port.id,
               incarnation: lease.binding.incarnation,
-              url: detail.url,
+              url: detail.url || 'about:blank',
               title: detail.title,
             };
         } catch {
@@ -1649,11 +1662,11 @@ export class NativeBrowserPageHost {
       !setup &&
       input.method === 'Accessibility.getFullAXTree' &&
       input.expectedNavigation !== undefined &&
-      page.allowedOrigin !== undefined;
+      page.siteGrant !== undefined;
     const verifySnapshotScope = () => {
-      if (page.allowedOrigin === 'revoked') throw hostError('browser_page_site_permission_revoked');
+      if (page.siteGrant === 'revoked') throw hostError('browser_page_site_permission_revoked');
       if (!this.allowsNavigation(page.port.id, this.pageState(page).url))
-        throw hostError('browser_page_cross_origin_blocked');
+        throw hostError('browser_page_navigation_denied');
     };
     if (scopedSnapshot) verifySnapshotScope();
     const done = page.control.dispatch(lease, cursor, setup);

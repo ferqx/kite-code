@@ -422,6 +422,18 @@ export function shellTitle(message: Message): string {
 }
 
 export const usedBrowserLabel = () => displayText('activity', 'toolActivityLabelsUsedBrowser');
+export function browserActivityLabel(message?: Message) {
+  const action = message && toolTarget(message)?.trim();
+  const fallback =
+    message?.status === 'unknown' || message?.status === 'recovery_required'
+      ? displayText('activity', 'outcomeUnknown')
+      : message?.status === 'running'
+        ? displayText('activity', 'inProgress')
+        : message && completedBrowserTool(message)
+          ? displayText('activity', 'completed')
+          : displayText('activity', 'incomplete');
+  return [displayText('activity', 'browserAction'), action || fallback].join(' · ');
+}
 
 export function confirmedToolSuccess(message: Message) {
   return (
@@ -949,6 +961,13 @@ export function toolTraceTitle(message: Message): string {
 }
 
 export function toolTraceParts(message: Message): [string, string?] {
+  if (
+    message.toolName === 'browser_execute' &&
+    (toolTarget(message) || completedBrowserTool(message)) &&
+    !toolFailureTitle(message) &&
+    !browserResultUnconfirmed(message)
+  )
+    return [browserActivityLabel(message)];
   const batch = webFetchBatchDisplay(message);
   const target = toolTarget(message);
   const multiplePages = isMultiPageFetch(message, batch?.pages.length);

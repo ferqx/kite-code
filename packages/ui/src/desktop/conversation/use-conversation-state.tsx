@@ -390,19 +390,37 @@ export function useConversationState({
   const traceDisclosure = useRef<ConversationScrollAnchor | boolean>(false);
   const writtenScrollTop = useRef<number | undefined>(undefined);
   const restore = useRef(true);
+  const currentTurn = useRef(turnActivity?.turnId);
+  currentTurn.current = turnActivity?.turnId;
+  // Collapsing and replacing rows can clamp scrollTop before the next
+  // ResizeObserver delivery. A reader gesture releases this write token
+  // immediately, before the corresponding native scroll event.
+  const followingLayout = useCallback(
+    (element: HTMLElement) =>
+      reading.current.follow &&
+      writtenScrollTop.current !== undefined &&
+      !!currentTurn.current &&
+      element.scrollTop < writtenScrollTop.current &&
+      !traceDisclosure.current &&
+      !element.contains(element.ownerDocument.activeElement),
+    [],
+  );
   // A layout commit or ResizeObserver can run after a manual scroll but before
   // its scroll event. Let the event capture the new position and follow state.
-  const manualScrollPending = useCallback((element: HTMLElement) => {
-    const { top, follow, anchor } = reading.current;
-    if (restore.current || anchor?.keepTailSpace) return false;
-    const actual = element.scrollTop;
-    if (Math.abs(actual - top) < 1) return false;
-    // Focusing an older row can pin it before the browser delivers its upward
-    // scroll event. Do not snap back to the tail between pointerdown and click.
-    if (follow && actual > top) return false;
-    // Shrinking content can clamp the viewport before an anchor is restored.
-    return actual > top || actual < element.scrollHeight - element.clientHeight - 1;
-  }, []);
+  const manualScrollPending = useCallback(
+    (element: HTMLElement) => {
+      const { top, follow, anchor } = reading.current;
+      if (restore.current || anchor?.keepTailSpace || followingLayout(element)) return false;
+      const actual = element.scrollTop;
+      if (Math.abs(actual - top) < 1) return false;
+      // Focusing an older row can pin it before the browser delivers its upward
+      // scroll event. Do not snap back to the tail between pointerdown and click.
+      if (follow && actual > top) return false;
+      // Shrinking content can clamp the viewport before an anchor is restored.
+      return actual > top || actual < element.scrollHeight - element.clientHeight - 1;
+    },
+    [followingLayout],
+  );
   const markerTargets = useRef<HTMLElement[]>([]);
   const jumpedMarker = useRef<string | undefined>(undefined);
   const [activeMarker, setActiveMarker] = useState<string>();
@@ -572,8 +590,6 @@ export function useConversationState({
   reading.current.expanded = expanded;
   const currentMessages = useRef<readonly Message[] | undefined>(loading ? undefined : messages);
   if (!loading) currentMessages.current = messages;
-  const currentTurn = useRef(turnActivity?.turnId);
-  currentTurn.current = turnActivity?.turnId;
   const settledTail = useRef<string | undefined>(undefined);
   settledTail.current = undefined;
   if (preserveReadingAnchor && !windowHistory && !turnActivity) {
@@ -941,6 +957,7 @@ export function useConversationState({
     followingAnchor,
     synchronizeScroll,
     writtenScrollTop,
+    followingLayout,
     manualScrollPending,
     setShowAllHistory,
     measureOffscreenRows,

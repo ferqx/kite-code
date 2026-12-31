@@ -35,7 +35,7 @@ const recoveries: Record<string, string> = {
   browser_page_binding_required:
     'Use browser.tabs.select(id) on the exact listed candidate, then read tab.snapshot().',
   browser_page_dialog_pending:
-    'List tab.dialogs() before reading the page. Answer only a currently authorized dialogRef.',
+    'A dialog has paused the current input. List tab.dialogs() and answer only a currently authorized dialogRef before reading, switching tabs or releasing control. Do not repeat the input. If no decision is authorized, stop and report the pending decision.',
   browser_image_stale:
     'Observe the original tab again. Only a fresh screenshot can supply coordinates.',
   browser_capture_failed:

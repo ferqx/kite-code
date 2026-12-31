@@ -32,11 +32,11 @@ const result = await tab.waitForText('查询成功', 5000)
 return await browser.finish({ result })
 ```
 
-[宿主分派](script-api.ts)复用[页面操作](page-operations.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+[宿主分派](script-api.ts)复用[页面操作](page-operations.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。快照截断时，直接从该快照取得的元素别名也不能派发输入。完整的新观察会生成新别名。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
 
 桌面等待指定文字时，`tab.waitForText` 默认 180000 毫秒，允许 1 至 300000 毫秒。等待沿原 `browser.control` 和 Job 执行，内部等待回执的分段期限不导致重新派发。宿主确认到期仍未匹配时，以 `state: pending` 和 `matched: false` 返回，脚本本批在等待处停止，后续输入不派发。真实传输失败、页面失效、取消和人工交接保留各自语义。不能据到期推断先前提交未成功。
 
-对当前已经控制的标签，`browser.tabs.select(id)` 仅取回句柄，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
+对当前已经控制的标签，`browser.tabs.select(id)` 与 `browser.tabs.resume(id)` 仅取回句柄。对已正常交还、没有人工等待状态的准确标签，两者均重新绑定原页并取得新快照，不按旧地址重开。存在人工等待时仍只接受通过原有授权校验的显式恢复，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
 
 `const view = await tab.snapshot()` 在同一观察中提供 `view.text` 和 `view.elements`。执行器从已有的无障碍树[还原纯文本](snapshot-text.ts)，按页面顺序用换行分隔静态文字。只在脚本内提供只读的 `text` 属性，需要返回时显式取值。序列化整个观察不会重复携带正文。输入控件的内部文字由[服务端观察](../../../../../apps/service/src/browser-script/accessibility.ts)过滤，页面另行展示的文字仍会保留。`view.snapshot` 保留树结构，`view.truncated` 仍指示不完整观察。按角色调用 `allTextContents()` 或 `innerText()` 会重新读取网页，旧元素引用随即失效。用最新观察核对目标，不能自动重放点击。见[脚本接口回归](../../../test/isolated/browser/script-api.test.ts)。
 
@@ -48,7 +48,7 @@ return await browser.finish({ result })
 
 脚本返回与任务交还分开处理。普通 `return` 保留控制。`browser.handoff({result})` 与 `browser.finish({result})` 共用原页交还、解释器退出和确认逻辑。前者另外给出 `state: "waiting_for_user"`，表示网页已交给用户。所属轮次结束、唯一待处理原页被关闭或最后一个已交还的标签被关闭时，旧卡立即显示「已结束」。网页操作不自动唤起模型。用户要求继续时，模型根据自然语言理解选择明确的原页，通过新列表中的 `browser.tabs.resume(id)` 重新观察。Host 验证本次模型决定的已应用直接用户输入及原页身份，而不匹配固定语言关键词；新消息本身不会解锁旧页，原组其他页仍保持等待。可选 `reason` 与 `tabId` 描述普通人工步骤和指定等待页，不表示写入或提交授权。跨轮操作始终归入新轮卡片。后者确认完成任务。后续实际使用网页会建立新任务。没有额外等待中的 Job。两者都在成功确认后给出 `released: true`。中断或清理未确认不会发出成功标记。
 
-批量读取条件未满足、交还时仍有未处理的网页对话框或检测到新窗口被拦截时，`finish` 不证明业务完成。宿主按 `ended` 结束，返回 `state: "stopped"` 和原因。未响应的确认框按原有规则安全取消。
+批量读取条件未满足、交还时仍有未处理的网页对话框或检测到新窗口被拦截时，`finish` 不证明业务完成。宿主按 `ended` 结束，返回 `state: "stopped"` 和原因。点击已返回后才出现的弹窗也会暂停读取。宿主确认弹窗仍在时，快照返回可恢复的 `browser_page_dialog_pending`，可用当前标签列出弹窗并按授权处理，无需重放点击。若弹窗仍阻塞按下中的输入，自愿结束、交还和切换标签都会在释放原页前返回可恢复的 `browser_page_dialog_pending`，由调用方按已有授权处理原弹窗，不重复输入。其余未响应的确认框在交还时取消。交还回执明确区分交还前观察到的弹窗与交还后的状态。
 
 若宿主核实有待处理的身份验证或回跳异常，调用 `finish` 也会按 `handoff` 交还。在取得控制前显式列过原有标签时，脚本成功返回但还有未观察的原标签，保留当前环境并提示 `user_action_required`，以便完成用户已要求的独立读取。该提示不授权访问其他标签，不能据此自动遍历页面。切到草稿不会清除验证要求。在没有剩余候选且验证仍未解除时，脚本成功返回即按相同路径交还，保留原返回值。只有确认交还后才报告 `waiting_for_user`。在脚本切页或显式交还且确认释放时，`browser.session` 的 `cancelled` 回执说明结束的是原标签的控制。它不能证明用户停止了任务，也不代表新标签失效。
 
@@ -90,7 +90,11 @@ Native 用户发出的 `browser.close` Action 从当前准确浏览器租约读�
 
 原browser.open返回starting后，统一入口等待准确Job准入、同browserId和导航完成的agent状态，然后直接交付opaque page，不强制隐藏的首次snapshot。首次观察由调用方显式请求，失败只结束该批；Root取消／未完成打开仍清理准确原申请，原Job失败或unknown保原ref与结果，不缩成通用not_ready。真实启动继续使用原transport期限，无额外5秒句柄期限。
 
-宿主实际阻止跨站主页面跳转时，区分站点范围不足和会话授权已清除。只有已核验的拦截记录可提供此原因；未知结果保留原状态和禁止重放提示。首次导航已派发但未确认时仍为原`browser_startup_outcome_unknown`，不因Main已显示网页、代码环境退出或进程清理成功改写。原Job终态的`details.startup.phase:navigation`准确标记这条失败分支；仅对可信`BrowserTransportError`保留有界机器码`cause`与原`dispatched`，通用异常、任意适配器原文和长消息不进入诊断。该字段帮助分辨导航等待与页面准入问题，不判定页面已关闭、不消除原unknown或授权重新打开。
+内置浏览器允许网页触发的 HTTP(S) 跨站跳转。原 Job 的结构化启动诊断优先于外层重复的通用错误码，区分旧版跨站拦截和会话授权已清除。只有已核验的拦截记录可提供此原因；未知结果保留原状态和禁止重放提示。首次导航已派发但未确认时仍为原`browser_startup_outcome_unknown`，不因Main已显示网页、代码环境退出或进程清理成功改写。原Job终态的`details.startup.phase:navigation`准确标记这条失败分支；仅对可信`BrowserTransportError`保留有界机器码`cause`与原`dispatched`，通用异常、任意适配器原文和长消息不进入诊断。该字段帮助分辨导航等待与页面准入问题，不判定页面已关闭、不消除原unknown或授权重新打开。
+
+若首次导航明确返回 `browser_page_navigation_outcome_unknown`，且 Main 在同一 lease 释放时确认原页仍为空白，Controller 核对原 identity、清理和原 Run 终态后，允许下一轮列举候选并单独访问独立地址。同源不代表相同请求。比较规范化后的地址时保留路径和查询参数，忽略不发送到服务器的片段。空白页不作为候选，不自动重放原请求，原结果仍未知。缺失回执或普通连接丢失不适用。
+
+权限核对只能从当前受控页面的观察中取得对话框和截图引用。Controller 将其绑定到会话、浏览器实例、代次和当前观察序号，失效时同时清空。Main 仍负责派发前校验文档、弹窗和截图，权限决定不能替代这些校验。
 
 首次Native导航unknown与真实清理unknown分开判定：Controller在可信transport.ready时先私下保留Main acquire的准确pageId／incarnation，不等导航ACK，也不提前宣称agent。原Job必须先确认stop及dispose；`releasedSharedPage`仅在这些清理完成后提供Main release的被动实际URL／标题及原identity。Controller严格比对ready早存身份，只为首次导航未确认、从未进入agent／派发业务输入的原页保存pending恢复描述；释放确认时已取消仍无此回执，已确认缓存则不因后续Job signal结束被getter撤销，完整dispose后只读交付；原Run还须沿完整owner身份核为completed／failed／cancelled且非active，新Run才能激活。原Job／Tool及view的unknown不改写，Core原资源完整性不放宽。
 

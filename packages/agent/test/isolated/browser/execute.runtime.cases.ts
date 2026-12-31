@@ -877,6 +877,39 @@ export function registerRuntimeTests() {
       }
     });
 
+  test('cancelling an admitted observation before apply does not await a nonexistent execution', async () => {
+    const f = await fixture([open], { cancelBeforeSnapshotApply: true });
+    try {
+      const rows = await f.store.listExecutions('session');
+      expect(rows.some((r) => r.definitionId === 'browser.snapshot')).toBeFalse();
+      for (const id of ['browser.code_session', 'browser.execute']) {
+        const item = rows.find((r) => r.definitionId === id)!;
+        expect(item.status, JSON.stringify(item.result)).toBe('cancelled');
+      }
+      expect(f.executorCloses).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('cancelling a snapshot receipt stops the observation without inventing an unknown page input', async () => {
+    const f = await fixture([open], { cancelBeforeSnapshotReceipt: true });
+    try {
+      const rows = await f.store.listExecutions('session');
+      for (const id of [
+        'browser.snapshot',
+        'browser.execute',
+        'browser.code_session',
+        'browser.session',
+      ]) {
+        const row = rows.find((r) => r.definitionId === id)!;
+        expect(row.status, JSON.stringify(row.result)).toBe('cancelled');
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
   test('Run cancellation during dispatched input stops code and original browser without dependent operations', async () => {
     const f = await fixture([open, fill], { cancelDuringFill: true });
     try {

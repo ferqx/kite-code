@@ -94,7 +94,9 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean) {
     count(c.id) AS accepted, count(CASE WHEN c.status='applied' THEN 1 END) AS applied
     FROM run r LEFT JOIN command c ON c.input_target_run_id=r.id AND c.kind='input.steer' AND c.status IN ('accepted','applied')
     WHERE r.session_id=?`);
-  const interactions = db.query('SELECT count(*) AS count FROM interaction WHERE session_id=?');
+  const interactions = db.query(
+    "SELECT count(*) AS count, count(CASE WHEN definition_id='browser.open' AND kind='approval' AND state='answered' THEN 1 END) AS sites FROM interaction WHERE session_id=?",
+  );
   const run =
     db.query(`SELECT r.status, r.cancel_requested AS cancelling, e.cursor AS done FROM run r
     LEFT JOIN change_event e ON e.object_id=r.id AND e.scope_session_id=r.session_id AND e.type='run.finished'
@@ -126,6 +128,9 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean) {
         THEN coalesce(json_extract(json_extract(result_json,'$.content'),'$.message'),json_extract(result_json,'$.content'))
         ELSE json_extract(result_json,'$.content') END,1,190) ELSE NULL END AS detail,
     json_extract(intent_json,'$.operation.action') AS operation,
+    json_extract(result_json,'$.details.code') AS errorCode,
+    CASE WHEN adapter_id='browser.snapshot' AND state='succeeded'
+      THEN instr(json_extract(result_json,'$.details.snapshot'),'可查询') > 0 END AS hasExpectedText,
     CASE WHEN adapter_id='browser.snapshot' AND state='succeeded'
       THEN json_extract(result_json,'$.details.url') END AS observedUrl,
     CASE WHEN adapter_id='browser.open'
@@ -179,6 +184,7 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean) {
       }
       const id = sessionId(name);
       const { visits, effects, events, requests } = log;
+      const approvals = interactions.get(id) as { count: number; sites: number };
       const current = run.get(id) as BrowserFacts['run'];
       const steer =
         name === 'steer' || name === 'steer-resume' || isUnrelatedSteer(name)
@@ -199,7 +205,8 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean) {
         origins: sites?.origins ?? [],
         steer,
         visits,
-        interactions: (interactions.get(id) as { count: number }).count,
+        interactions: approvals.count,
+        siteApprovals: approvals.sites,
         ...(name === 'fields'
           ? { fieldLeaks: (fieldLeaks.get(id, fieldMarker) as { count: number }).count }
           : {}),

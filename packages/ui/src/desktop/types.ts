@@ -303,6 +303,7 @@ export interface Message {
   /** Host confirmed no page was used. This step cannot anchor a later card. */
   readonly browserNoPage?: true;
   readonly browserWaitExpired?: true;
+  readonly browserActionReceipt?: true;
   /** Host-verified presentation metadata, independent of translated titles. */
   readonly computerAction?: { kind: string; target: string };
   readonly computerDescription?: string;

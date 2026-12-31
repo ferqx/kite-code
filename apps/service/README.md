@@ -304,7 +304,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 内置浏览器和计算机操控由主 Agent 专属。新子 Agent 不继承统一入口及隐藏依赖；历史 Run 恢复保留原冻结身份，但模型目录、动态工具搜索和实际执行授权均不开放交互操控，也不创建审批请求。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核默认角色的真实启动、读取与模型可见目录。
 
-[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求当前会话的单站许可。提交页面授权和导航时不再向 Main 传递旧全站标记。三种模式下，协议、主机或有效端口变化需重新核对。已获准的页面操作在三种模式均不再调用审核模型、创建审批或页面 Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧版页面授权和拒绝记录保留原文件，拒绝使用。
+[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求当前会话的单站许可。提交页面授权和导航时不再向 Main 传递旧全站标记。三种模式下，明确打开或导航时协议、主机或有效端口变化需重新核对。网页自身跳转可跨站，不为落地站点新增许可。原 lease 释放时的准确空白页回执仅供 Controller 判断首次导航失败后的新任务准入，不作为可恢复网页。自动审批模式以网站许可为内置浏览器审批边界。对已控制网页的后续操作，Service 核实当前目标，保留派发指纹和已识别的跨工具效果证明，不再送审批模型或生成逐项审批卡。弹窗、截图和元素引用只与当前 Controller 的观察核对。证据过期、凭据输入和要求本人操作的目标仍拒绝。其他模式的操作审批不变。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧版页面授权和拒绝记录保留原文件，拒绝使用。
 
 准确 `builtin.browser@1` 的 `browser.close`／`browser.request_human` Tool 只关闭或交还既有准确目标，`browser.human_wait` Job只编排原请求的有限结果收据，三者分类为没有新增外部效果，缩权不再叠加Auto审核。原已选能力、hardAllowed、Session／页面generation和原请求来源检查保持，legacy也不能借缩权操作控制其他页面。真正的人工Continue／resume恢复控制和后续网页业务操作仍独立鉴权；该分类不适用于同名外部定义、其他版本或普通process操作。
 
@@ -1485,7 +1485,7 @@ Service遇准确Host的未派发闭页／stale事件失败只进入待核销毁�
 
 [Native共享页面transport](src/desktop-browser.ts)通过paired启动的私有stdin获得Main loopback端点和临时认证，不向renderer或Tool暴露。Store取自Runtime保存的准确Job Execution，再由Main与准确页面的Store/Session校验；Job只监督自己的daemon/provider，Main继续拥有原WebContentsView。释放控制须等待通道撤销、在途排空、daemon整树停止与Main detach，unknown不宣称释放成功。新用户消息在新Run建立新租约与引用，不延长旧租约期限。Service此处维护通道与来源合同；普通页面 UI、交还期间的输入保护、真实模型和最终 Native 资格归[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)，设计理由归[租约提案](../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
 
-CDP请求沿准确attachment的pollStop信号等待；原Native请求期限或取消关闭transport并中止该代在途／排队请求，不额外叠加短HTTP超时。缺owner信号时派发前拒绝，普通管理RPC仍为原10秒短界。此区别避免已派发导航在原期限前被私有桥切断；未知网页效果与未确认清理仍保留，HTTP中止或debugger分离不构成成功证明。[真实loopback回归](test/isolated/desktop-browser-transport.test.ts)核跨10秒一次回复、管理短界、取消后零迟到派发以及认证／响应字节限制；五项36断言通过，另有原共享transport十四项181断言通过，不能代替修后真实模型后台流程。
+输入回执后才出现的异步弹窗由当前页面事件提示。读取快照前或读取失败时检查同一租约上的实际弹窗，不能单凭旧通知阻止读取。坐标输入与 CDP、导航一样沿原操作的取消信号等待回执。鼠标按下后遇到同步弹窗时，允许原输入跨脚本调用等待决定，不能由普通管理请求的短超时截断。CDP请求沿准确attachment的pollStop信号等待；原Native请求期限或取消关闭transport并中止该代在途／排队请求，不额外叠加短HTTP超时。缺owner信号时派发前拒绝，普通管理RPC仍为原10秒短界。此区别避免已派发导航在原期限前被私有桥切断；未知网页效果与未确认清理仍保留，HTTP中止或debugger分离不构成成功证明。[真实loopback回归](test/isolated/desktop-browser-transport.test.ts)核跨10秒一次回复、管理短界、取消后零迟到派发以及认证／响应字节限制；五项36断言通过，另有原共享transport十四项181断言通过，不能代替修后真实模型后台流程。
 
 Main自产失败proof沿单个准确Native请求保存，防固定daemon压平错误后丢失未派发／只读失败／未知区别。只在`launch(headless:true,engine:chrome,webmcp:false)`内，对空参`WebMCP.enable`且准确Host证明`not_dispatched/browser_page_method_denied`的可选探测不设置整条操作失败闩锁；原CDP拒绝仍返回给后端，Main方法集不扩大。依据是[固定0.45.1的enable_domains_direct](https://github.com/vercel-labs/agent-browser/blob/d0f06133e8e30f699c6ac7d435e4dd04c899beea/cli/src/native/browser.rs#L2005)明确忽略该探测失败。必需方法、普通业务调用、错误租约、参数／proof不匹配及未配对或网络未知均不获此例外；原失败后继派发屏障保持。真实dev曾在此把可选拒绝扩大成startup_failed，准确记录由[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)保存。
 
@@ -1497,7 +1497,7 @@ handoff/resume登记为完整控制权转换；close、原context取消与实际
 
 Native页面准入由[desktop-browser-authorization](src/desktop-browser-authorization.ts)在 `browser.open` 原Tool内、`operations.ensure` 之前绑定原最终 `dispatchAuthorization`。它同时核真实Execution已派发、活跃Run、Store／Session／work、准确原始input摘要及Main保留的具体页面，不从模型或renderer读取权限模式。三种模式均直接通过固定浏览器能力的审批豁免，不运行自动审核器、不请求用户审批，也不追加页面Question；硬能力、可信Workspace和准确来源仍核实。需要登录、验证码等人工处理时释放控制并正常回复，由用户处理后发新消息。Main私有prepare/commit/inspect/cancel保持短请求；commit收据绑定原Tool Execution及派发证明摘要。旧版页面授权记录拒绝读取和恢复。当前记录中的明确拒绝及unknown不能转成新的许可。ACK未知只inspect同requestId，不能重投或用别页arm补全。
 
-010、012历史实机曾因自动审核器丢失或返回空结果而使浏览器流程进入人工审批；原失败及记录保留。当前会话控制和观察沿用注册豁免。默认 Auto 在点击、输入等真实操作前核对风险，不装配 Continue／Resume。通用工具的技术审核失败作为原Tool失败回到下一Model，不伪造用户决定；准确范围见[权限owner](../../packages/agent/src/permissions/README.md)。
+010、012历史实机曾因自动审核器丢失或返回空结果而使浏览器流程进入人工审批；原失败及记录保留。当前会话控制和观察沿用注册豁免。默认 Auto 在点击、输入等操作前核对页面和目标，沿用网站授权，不装配逐项审批或 Continue／Resume。通用工具的技术审核失败作为原Tool失败回到下一Model，不伪造用户决定；准确范围见[权限owner](../../packages/agent/src/permissions/README.md)。
 
 原 `browser.session` Job再核准确 `browser.open` 父链、同Session记录、原输入及页面绑定。Tool、Job和Action均保留真实effects与独立硬能力核对，按固定注册身份识别常规豁免，风险动作先核权。没有把Job伪标为safeRead，也没有按当前mode复用一次审核的旁路。额外权限叶、未知和旧记录不能取得该豁免。Controller在新VM准入前等待上一终态Run的Job真实stop／dispose；无法确认清理则保留原unknown，不能用新Job覆盖。
 

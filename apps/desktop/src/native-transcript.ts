@@ -1247,7 +1247,10 @@ export function desktopTranscript({
       localRunId &&
       run
         ? fact.browserTask
-          ? { browserTask: fact.browserTask }
+          ? {
+              browserTask: fact.browserTask,
+              ...(fact.browserActionReceipt ? { browserActionReceipt: true as const } : {}),
+            }
           : { browserNoPage: true as const }
         : {}),
       ...(factMessage?.toolName === 'browser_execute' &&

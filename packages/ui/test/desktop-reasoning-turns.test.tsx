@@ -17,7 +17,6 @@ import {
 import { registerRenderingTests } from './desktop-reasoning-turns/rendering.cases';
 
 registerRenderingTests();
-
 test('a bound browser card breaks the trace at the first action and keeps subsequent groups in order', async () => {
   await withConversationRoot(async (host, root) => {
     const tool = (id: string, toolName = 'read_file'): Message => ({
@@ -60,7 +59,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     await draw(start);
     const [preceding, card, following] = rows();
     expect(rows()).toHaveLength(3);
-    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('查看页面');
+    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('浏览器操作 · 查看页面');
     expect(card?.closest('.agent-turn-content,.conversation-trace')).toBeNull();
     expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('false');
     expect(toggle(following!)).toBeNull();
@@ -154,7 +153,8 @@ test('each browser action separates image galleries while the turn keeps one bro
     expect([...rows].map((row) => row.querySelectorAll('.generated-image-slide').length)).toEqual([
       2, 0, 2, 1,
     ]);
-    expect(rows[1]?.querySelector('.browser-task-heading')?.textContent).toBe('已使用浏览器');
+    const title = rows[1]?.querySelector('.browser-task-heading')?.textContent;
+    expect(title).toBe('浏览器操作 · 已完成');
     expect(host.querySelector('.agent-turn-content .generated-images')).toBeNull();
     expect(host.querySelectorAll('.generated-image-rail')).toHaveLength(2);
   });
@@ -310,10 +310,10 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
     expect(heading().querySelector('.conversation-trace-progress')).toBeNull();
     const icon = heading().querySelector('svg')!.innerHTML;
     await draw([skill, action], true);
-    expect(heading().textContent).toBe('已使用浏览器');
+    expect(heading().textContent).toBe('浏览器操作 · 已完成');
     expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
     await draw([skill, resource, action]);
-    expect(heading().textContent).toBe('已执行浏览器操作');
+    expect(heading().textContent).toBe('浏览器操作 · 已完成');
     expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
     await act(async () => heading().click());
     expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('browser-use');
@@ -326,7 +326,7 @@ test('a real browser-use trace keeps the browser heading through dispatch and se
     await draw([{ ...skill, target: 'another-skill' }, action]);
     expect(heading().textContent).toBe('已加载 1 个技能');
     await draw([skill, { ...action, executionUnconfirmed: true }]);
-    expect(heading().textContent).not.toBe('已执行浏览器操作');
+    expect(heading().textContent).not.toBe('浏览器操作 · 已完成');
     await draw([skill, { ...action, status: 'failed' }]);
     expect(heading().textContent).toBe('浏览器操作失败');
   });
@@ -1586,7 +1586,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
   noDiffEdit.window.close();
   for (const [toolName, label] of [
     [undefined, '原工具标题'],
-    ['browser_execute', '已使用浏览器'],
+    ['browser_execute', '浏览器操作 · 已完成'],
     ['git.worktree', '原工具标题'],
     ['planning.write', '已写入方案'],
     ['wait_agent_events', '原工具标题'],

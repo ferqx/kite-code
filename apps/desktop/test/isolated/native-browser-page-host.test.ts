@@ -1589,6 +1589,7 @@ test('revocation proves only the original negative dialog decision before releas
       dialogs: { dialogRef: string }[];
     };
     expect(dialogs).toHaveLength(1);
+    expect('inputPending' in dialogs[0]!).toBe(mode === 'press');
     let attempts = 0;
     f.port.dismissOnRevoke = async () => {
       attempts++;

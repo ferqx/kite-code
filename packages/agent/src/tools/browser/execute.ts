@@ -612,6 +612,10 @@ export function createBrowserExecution(options: {
         const until = Date.now() + 30000;
         for (;;) {
           const execution = await context.operations.get(ref);
+          if (!execution && (await context.operations.cancelledBeforeApply?.(ref))) {
+            if (original) original.outcome = 'cancelled';
+            return true;
+          }
           if (
             execution &&
             ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status)
@@ -1062,11 +1066,17 @@ export function createBrowserExecution(options: {
               'browser.snapshot',
               { key: randomUUID(), ...page.target },
               (result) =>
-                ['browser_page_observation_changed', 'browser_page_read_stale'].includes(
-                  result.content,
-                ),
+                [
+                  'browser_page_observation_changed',
+                  'browser_page_read_stale',
+                  'browser_page_dialog_pending',
+                ].includes(result.content),
             );
             page.refs.clear();
+            if (result.outcome === 'failed' && result.content === 'browser_page_dialog_pending') {
+              current.pageState.dialogPending = true;
+              delete current.pageState.checkAfterInput;
+            }
             if (result.outcome === 'failed') throw new BrowserScriptInputError(result.content);
             const value = object(result.details);
             const refs = new Map<string, { ref: string; seq: string }>();
@@ -1484,9 +1494,11 @@ export function createBrowserExecution(options: {
             // asking the model to replay the input.
             if (
               error instanceof BrowserScriptInputError &&
-              ['browser_page_observation_changed', 'browser_page_read_stale'].includes(
-                error.message,
-              ) &&
+              [
+                'browser_page_observation_changed',
+                'browser_page_read_stale',
+                'browser_page_dialog_pending',
+              ].includes(error.message) &&
               !context.signal.aborted &&
               !current.abort.signal.aborted
             )
@@ -1540,7 +1552,16 @@ export function createBrowserExecution(options: {
             ...scriptInputReceipt(operations),
             ...(paused ? { stoppedAt: 'user_action_required', replayAllowed: false } : {}),
             ...(scriptEnd?.phase === 'ended'
-              ? { state: 'stopped', reason: scriptEnd.reason }
+              ? {
+                  state: 'stopped',
+                  reason: scriptEnd.reason,
+                  ...(scriptEnd.reason === 'dialog_pending'
+                    ? {
+                        guidance:
+                          'Control was released with an unanswered dialog. Release cancels the pending dialog. Any listed dialog was observed before release and is no longer available for the user to answer. Do not repeat the input.',
+                      }
+                    : {}),
+                }
               : scriptEnd?.phase === 'handoff'
                 ? {
                     state: 'waiting_for_user',

@@ -1056,7 +1056,7 @@ for (const legacy of [false, true])
     expect(String(value.requestId)[14]).toBe('7');
     if (legacy) {
       const original = String(value.requestId);
-      const legacyId = original.replace(/-7/, '-4');
+      const legacyId = original.slice(0, 14) + '4' + original.slice(15);
       for (const record of f.records.values())
         record.value = JSON.parse(JSON.stringify(record.value).replaceAll(original, legacyId));
       value.requestId = legacyId;

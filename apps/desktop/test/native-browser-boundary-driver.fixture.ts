@@ -241,7 +241,7 @@ try {
     await select(page, name);
     await selectNativeFixtureModel(page, live ? 'gpt-6-luna' : 'fixture');
     if (!live && (name === 'workspace' || name === 'full' || name === 'form')) {
-      const mode = { form: '自动审核', workspace: '工作区内修改', full: '完全访问' }[name];
+      const mode = { form: '自动审批', workspace: '工作区内修改', full: '完全访问' }[name];
       await page.locator('[data-permission-trigger]').filter({ hasText: mode }).waitFor();
     }
     assert.equal(await cards.count(), 0, 'previous_card_visible');
@@ -434,12 +434,21 @@ try {
         // Hold the third receipt so we can check the actual reading position
         // without scrolling the conversation to the card ourselves.
         try {
-          await waitFor(name, (f) => f.events.includes('station-3'));
-          await cards.last().getByText('Agent 正在操作', { exact: true }).waitFor();
+          await waitFor(name, (f) => f.events.includes('station-3'), 30000);
+          // The click has reached the site. The following text wait can
+          // already own the card by the time the renderer is sampled.
+          const inProgress = /^(Agent 正在操作|进行中)$/;
+          await cards
+            .last()
+            .locator('.browser-task-status')
+            .filter({ hasText: inProgress })
+            .waitFor();
           await page.waitForFunction(
             () => {
               const status = [...document.querySelectorAll('.browser-task-status')].find(
-                (node) => node.checkVisibility() && node.textContent === 'Agent 正在操作',
+                (node) =>
+                  node.checkVisibility() &&
+                  /^(Agent 正在操作|进行中)$/.test(node.textContent ?? ''),
               );
               if (!status) return false;
               const rect = status.getBoundingClientRect();
@@ -450,10 +459,9 @@ try {
             undefined,
             { timeout: 3000 },
           );
-          assert.deepEqual(
-            await cards.locator('.browser-task-status').allTextContents(),
-            name === 'repeat' ? ['Agent 正在操作'] : ['已完成', 'Agent 正在操作'],
-          );
+          const states = await cards.locator('.browser-task-status').allTextContents();
+          assert.match(states.pop()!, inProgress);
+          assert.deepEqual(states, name === 'repeat' ? [] : ['已完成']);
           await cards.last().getByText('查询第三站', { exact: true }).waitFor({ timeout: 3000 });
           await cards.last().locator('.browser-task-frame img').waitFor({ timeout: 3000 });
           await cards.last().locator('.browser-task-pointer').waitFor({ timeout: 3000 });
@@ -587,7 +595,7 @@ try {
             )
             .allTextContents();
           assert.equal(rows.length, 3);
-          assert.equal(rows[1], '读取了文件');
+          assert.equal(rows[1], '已读取 1 个文件');
         }
       }
       assert.equal(
@@ -754,7 +762,7 @@ try {
     // The held wait and navigation cases must visibly pass through live control.
     if (
       ['stop', 'slow', 'delayed', 'dialog-stop'].includes(name) &&
-      !frames.includes('Agent 正在操作')
+      !frames.some((state) => state === 'Agent 正在操作' || state === '进行中')
     )
       error ??= 'missing_progress';
     if (cardCount && frames.slice(frames.findIndex((f) => !!f)).includes('')) error ??= 'lost_card';

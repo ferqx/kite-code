@@ -73,6 +73,13 @@ class FakeContents extends EventEmitter {
       return {};
     },
   });
+  private backgroundThrottling = true;
+  getBackgroundThrottling() {
+    return this.backgroundThrottling;
+  }
+  setBackgroundThrottling(value: boolean) {
+    this.backgroundThrottling = value;
+  }
   isDestroyed() {
     return this.destroyed;
   }
@@ -919,6 +926,16 @@ test('a native focus transfer that did not take effect fails closed without clai
     expect(hit.options.webPreferences.sandbox).toBe(true);
     expect(hit.webContents.url).toStartWith('data:text/html');
     expect(decodeURIComponent(hit.webContents.url)).not.toContain('<script');
+    page.setVisible(false);
+    shield.hide();
+    await Promise.all([shield.prepare(), shield.prepare()]);
+    expect(shield.available()).toBe(true);
+    expect(children).toHaveLength(1);
+    expect(children[0]).not.toBe(hit);
+    expect(hit.webContents.destroyed).toBe(true);
+    hit.webContents.emit('render-process-gone');
+    expect(shield.available()).toBe(true);
+    expect(failures).toBe(1);
     shield.dispose();
     shield.dispose();
     expect(hit.webContents.destroyed).toBe(true);

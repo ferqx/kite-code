@@ -22,8 +22,10 @@ import { displayText, useTranslation } from './i18n';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
 import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
 import {
+  browserActivityLabel,
   browserResultUnconfirmed,
   completedBrowserTool,
+  toolTarget,
   usedBrowserLabel,
 } from './tool-activity-labels';
 import type { Message } from './types';
@@ -166,7 +168,7 @@ const statusLabels = {
     return displayText('activity', 'partiallyFailed');
   },
   get unknown() {
-    return displayText('activity', 'awaitingConfirmation');
+    return displayText('activity', 'outcomeUnknown');
   },
 };
 
@@ -231,14 +233,17 @@ function browserTaskStatus(
 
 function stepLabel(item: Message) {
   if (browserResultUnconfirmed(item)) return displayText('activity', 'outcomeUnknown');
-  if (item.browserWaitExpired) return displayText('activity', 'timedOutWaitingForTextOnThe');
   if (item.toolName === 'shell_execute') return displayText('activity', 'ranCommand');
-  if (completedBrowserTool(item)) {
-    const action = item.target || (item.browserOperation !== 'script' && item.title);
-    return action
-      ? displayText('activity', 'usedBrowser', [action])
-      : displayText('activity', 'browserTaskCardUsedBrowser');
-  }
+  if (!item.browserWaitExpired && (completedBrowserTool(item) || item.status === 'running'))
+    return browserActivityLabel(item);
+  const status = stepStatus(item);
+  return toolTarget(item)
+    ? `${browserActivityLabel(item)} · ${status}`
+    : `${displayText('activity', 'browserAction')} · ${status}`;
+}
+
+function stepStatus(item: Message) {
+  if (item.browserWaitExpired) return displayText('activity', 'timedOutWaitingForTextOnThe');
   switch (item.status) {
     case 'failed':
       return displayText('activity', 'browserActionFailed');
@@ -249,10 +254,11 @@ function stepLabel(item: Message) {
       return displayText('activity', 'stopped');
     case 'not_executed':
       return displayText('activity', 'notRun');
-    case 'running':
-      return item.title || displayText('activity', 'usingBrowser');
     case 'queued':
       return displayText('activity', 'waitingToRun');
+    case 'unknown':
+    case 'recovery_required':
+      return displayText('activity', 'outcomeUnknown');
     default:
       return displayText('activity', 'awaitingConfirmation');
   }
@@ -396,7 +402,12 @@ export function BrowserTaskCard({
   )
     purpose = last.target;
   else if (previous?.purpose && (!last || last.executionUnconfirmed)) purpose = previous.purpose;
-  const waitedTarget = page?.waitingForText ? last?.target : previous?.waitedTarget;
+  // A wait following a confirmed action is part of the same operation.
+  const waitedTarget = last?.browserActionReceipt
+    ? undefined
+    : page?.waitingForText
+      ? last?.target
+      : previous?.waitedTarget;
   useLayoutEffect(() => {
     confirmed.current = status
       ? { identity, status, archived, operating, purpose, receipt, waitedTarget }
@@ -434,16 +445,17 @@ export function BrowserTaskCard({
   const title =
     messages.find(
       (item) =>
-        completedBrowserTool(item) &&
+        (completedBrowserTool(item) ||
+          (item.toolName === 'browser_execute' && item.status === 'running')) &&
         item.target &&
         item.browserOperation !== 'wait' &&
         item.target !== waitedTarget,
     )?.target ??
-    (status === 'running'
-      ? uiText('usingBrowser')
-      : status === 'unknown'
-        ? uiText('outcomeUnknown')
-        : usedBrowserLabel());
+    (status === 'stopped' && last?.target
+      ? last.target
+      : status
+        ? statusLabels[status]
+        : uiText('usingBrowser'));
   const live = status === 'running' && page.controlled && page.control === 'active';
   const closed = archived === 'closed';
   const waiting =
@@ -544,7 +556,10 @@ export function BrowserTaskCard({
             onClick={() => setExpanded(!expanded)}
           >
             {!compact && browserIcon}
-            <bdi>{title}</bdi>
+            <bdi>
+              {displayText('activity', 'browserAction')} ·{' '}
+              {status === 'unknown' ? statusLabels.unknown : title}
+            </bdi>
             {!!messages.length && (
               <TraceIcon className="conversation-trace-chevron">
                 <HugeiconsIcon icon={ArrowDown01Icon} />

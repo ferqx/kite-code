@@ -798,3 +798,49 @@ test('a model cannot request human continuation without a trusted host, and fail
   expect(f.controller.view('session-one')?.state).not.toBe('human');
   expect(f.controller.view('session-one')?.humanRequest).toBeUndefined();
 });
+
+test('a confirmed blank release allows independent resources only after the navigation owner ends', async () => {
+  const f = await initialNavigationRecoveryFixture({
+    receipt: 'blank',
+    navigationCause: 'browser_page_navigation_outcome_unknown',
+  });
+  await f.controller.job.dispose(f.original);
+  await expect(f.controller.prepareRun!('session', 'run-two')).rejects.toThrow(
+    'browser_previous_cleanup_unconfirmed',
+  );
+  await f.endOriginalRun();
+  expect(f.controller.releasedPages!('session')).toEqual([]);
+  expect(f.controller.view('session')?.state).toBe('outcome_unknown');
+  await expect(f.controller.prepareRun!('session', 'run')).rejects.toThrow(
+    'browser_control_released',
+  );
+  expect(() => f.controller.releasedPage!('session', f.requestedUrl)).toThrow(
+    'browser_page_redirect_unresolved',
+  );
+  expect(() => f.controller.releasedPage!('session', f.requestedUrl + '#other')).toThrow(
+    'browser_page_redirect_unresolved',
+  );
+  expect(f.controller.releasedPage!('session', 'https://weather.test/')).toBeNull();
+  await expect(
+    f.controller.job.start(
+      { browserId: 'retry', url: f.requestedUrl, newPage: true },
+      { sessionId: 'session', executionId: 'job-two', signal: f.signal },
+    ),
+  ).rejects.toThrow('browser_page_redirect_unresolved');
+  expect(f.creates).toBe(1);
+  const next = await f.controller.job.start(
+    { browserId: 'weather', url: 'https://example.test/forecast' },
+    { sessionId: 'session', executionId: 'job-two', signal: f.signal },
+  );
+  cleanups.push(() => f.controller.job.cancel(next));
+  await f.controller.observe!('session', f.controller.view('session')!, f.signal);
+  expect(f.second.requests.filter((r) => r.action === 'navigate')).toMatchObject([
+    { url: 'https://example.test/forecast' },
+  ]);
+  expect(f.first.requests.filter((r) => r.action === 'navigate')).toHaveLength(1);
+});
+
+test('a blank release cannot override an unexplained transport loss', async () => {
+  const f = await initialNavigationRecoveryFixture({ receipt: 'blank' });
+  await expect(f.endOriginalRun()).rejects.toThrow('browser_previous_cleanup_unconfirmed');
+});

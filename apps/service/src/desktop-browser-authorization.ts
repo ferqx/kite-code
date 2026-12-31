@@ -687,9 +687,11 @@ export function createDesktopBrowserAuthorization(options: {
           // The trusted metadata lookup is passive and runs before any remote intent.
           if (
             error instanceof Error &&
-            ['browser_page_existing_ambiguous', 'browser_page_recovery_required'].includes(
-              error.message,
-            )
+            [
+              'browser_page_existing_ambiguous',
+              'browser_page_recovery_required',
+              'browser_page_redirect_unresolved',
+            ].includes(error.message)
           )
             return result(error.message);
           throw error;

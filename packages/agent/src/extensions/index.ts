@@ -446,6 +446,8 @@ export interface Operations {
   }>;
   ensure(options: OperationOptions): Promise<OperationRef>;
   get(ref: OperationRef): Promise<PublicExecution | null>;
+  /** Positive evidence that this exact child command was cancelled before an execution existed. */
+  cancelledBeforeApply?(ref: OperationRef): Promise<boolean>;
   readAgent(ref: OperationRef): Promise<AgentOperationView>;
   getAgentRef?(key: string): Promise<OperationRef | null>;
   listAgents?(options?: {

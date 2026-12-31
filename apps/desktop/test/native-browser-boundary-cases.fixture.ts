@@ -253,6 +253,7 @@ export type BrowserFacts = {
     closed: number;
   }[];
   interactions: number;
+  siteApprovals: number;
   dialogDecisions: number;
   fieldLeaks?: number;
   steer?: { runs: number; accepted: number; applied: number };
@@ -266,6 +267,8 @@ export type BrowserFacts = {
     detail: string | null;
     operation: string | null;
     observedUrl?: string | null;
+    errorCode?: string | null;
+    hasExpectedText?: number | null;
     retained?: number | null;
     note: number | null;
     released: number | null;

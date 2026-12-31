@@ -121,7 +121,7 @@ macOS 和 Windows x64 桌面使用[内置页面驱动](../../service/README.md#�
 
 自动化持有标签时，[Main](../electron/browser/create-tab-factory.ts) 在该网页自己的 [Electron 对话框入口](https://github.com/electron/electron/blob/v44.3.0/lib/browser/api/web-contents.ts#L730-L782)接管 `alert` 和 `confirm`。网页仍等待真实决定，桌面不用显示原生确认窗。人工浏览的标签继续调用原处理器，应用审批保持原路径。[逐页处理](../electron/browser/page-dialogs.ts)依赖锁定版本的内部事件。原处理器缺失或不唯一时拒绝接管。释放或断开后不代替用户确认。此版本的文本 `prompt` 在测试页抛出不支持错误，没有输入或提交。
 
-点击、按键、编辑、勾选、选择和坐标输入可能同步唤起网页对话框。脚本先返回 `dialogOpened`，让调用方能列出当前对话框。此时强行读取被暂停的页面会卡住。一次输入若先清空再填入，或一次点击在网页里连续调用两次 `confirm`，后一个框都需要重新取得引用并作决定。旧驱动会在鼠标松开的回执到来前返回第一个弹框。服务跟踪原输入，等待该输入真正结束或下一个弹框出现，避免先读取仍被暂停的页面。停止时先撤销该页控制，只有 Chromium 报告原框已拒绝、控制与文档未更换且没有仍按下的鼠标键，Main 才在撤权回执中带回对应的 `dismissedDialogRef`。两套驱动都要处理对话框先出现、原始输入回执尚未到达的顺序。[服务](../../service/src/browser-script/input-dialog.ts)匹配控制租约和准确引用，回应后等待新的对话框或原输入回执。原回执丢失时保留结果未知。按下鼠标就弹框时，语义点击由页面 Host 补发一次对应的松开。坐标点击和拖拽仍由原坐标操作在核实后松开，不追加第二次松开。详见[页面处理器测试](../test/isolated/native-browser-page-dialogs.test.ts)和[输入回执测试](../../service/test/isolated/browser-input-dialog.test.ts)。
+点击、按键、编辑、勾选、选择和坐标输入可能同步唤起网页对话框。脚本先返回 `dialogOpened`，让调用方能列出当前对话框。此时强行读取被暂停的页面会卡住。一次输入若先清空再填入，或一次点击在网页里连续调用两次 `confirm`，后一个框都需要重新取得引用并作决定。旧驱动会在鼠标松开的回执到来前返回第一个弹框。服务跟踪原输入，等待该输入真正结束或下一个弹框出现，避免先读取仍被暂停的页面。同步弹窗暂停鼠标按下操作时，Main 在当前租约与文档的私有弹窗记录标出未完成输入。正常结束、主动交还或切换标签在释放原页前统一检查该记录，要求先处理原弹窗，不自动代答或提前松开鼠标。用户停止任务仍可直接撤销控制。停止时先撤销该页控制，只有 Chromium 报告原框已拒绝、控制与文档未更换且没有仍按下的鼠标键，Main 才在撤权回执中带回对应的 `dismissedDialogRef`。两套驱动都要处理对话框先出现、原始输入回执尚未到达的顺序。[服务](../../service/src/browser-script/input-dialog.ts)匹配控制租约和准确引用，回应后等待新的对话框或原输入回执。原回执丢失时保留结果未知。按下鼠标就弹框时，语义点击由页面 Host 补发一次对应的松开。坐标点击和拖拽仍由原坐标操作在核实后松开，不追加第二次松开。详见[页面处理器测试](../test/isolated/native-browser-page-dialogs.test.ts)和[输入回执测试](../../service/test/isolated/browser-input-dialog.test.ts)。
 
 在后台对已经隐藏、没有绑定的网页再次收到空布局通知时，[页面上下文](../electron/browser/create-page-context.ts)保留尺寸代次。窗口重新布局、有效投影消失、导航和控制变化仍会使旧读取或坐标失效。[窗口回归](../test/isolated/native-browser-capture/capture.cases.ts)覆盖重复隐藏与真实变更。
 
@@ -755,6 +755,10 @@ Cmd+W重开后resize出现的`browser_chrome_stale_rendered`另已定位并修�
 2026-10-30按用户的五条集成规则复核时，确认此前同URL的existing-only检查尚不能证明跨Run是原标签；普通scope清理也会在租约释放后真正关闭页面，fresh open不同URL仍可能导航覆盖原普通页。这三项的源码修复与受控回归现已完成：页面由Main独立持有，跨Run按可信pageId／incarnation重新绑定，不同HTTP URL新建页；此前“保页／同页恢复”的通过不覆盖这些缺口，新的完整Native资格仍须修后真实制品取得。任务结束、页面隐藏、标签关闭和后端失联必须分别判断，不能以URL或Job终态代替页面身份及存活证明。
 
 同两段实录逐帧复核：`root-reveal-final-01`在78.342–79.367秒与87.167–88.050秒经历Root整页重载的全窗灰色、短暗空和启动重绑；87.750秒另有单帧L形灰区。原天气WebContents／文档／表单与navigation保持，但不能计整页重载无黑空。`final-hmr-background-01`的109.400–109.525秒菜单连续resize出现灰区、Native暗空、旧窄viewport和右暗带，109.575秒才稳定。真实OS菜单关闭callback早于首Root新layout，不能仅据这些画面归因菜单代码。当前另修确定的异步popup合同：cancel只撤行动资格并请求关闭，保持准确pending到Electron callback，拒关闭在途的重开及迟到点击；53项712断言、Desktop类型与Biome通过，尚不代证原合成异常消失。Native新viewport目前仍需实机验证首帧条件，Root双绘制本身不证明Native已完成新尺寸绘制。
+
+窗口级输入保护层失效时先撤下需要保护的网页。新接管只有在原保护层已隐藏且不再绑定目标后，才可销毁旧实例并准备新实例。旧实例的加载回调、焦点事件或销毁不能撤销新实例，原操作和清理的未知结果保持。
+
+Main 允许授权页面的 HTTP(S) 跨站导航和落地页快照，清除授权仍会阻止跳转。仅在原 lease 已派发导航但失败且释放时仍为空白页时，额外返回准确空白页回执。恢复规则见[浏览器工具](../../../packages/agent/src/tools/browser/README.md)。
 
 截图所示首次导航unknown另按实际原Session只读核查：旧持久结果缺底层cause，不能追认重定向或timeout。Main release现在仅在原Page存活、同不可变binding／navigation且确已human／lease-null时附准确leaseId、pageId、incarnation、实际URL／有界标题。Service确认原通道、daemon及dispose后才能交给Controller，下一Run须核原owner终态，existing-only重绑原页并取得新snapshot；此前不允许其它URL、输入、导航、截图或旧坐标。原Tool／Job unknown与真实cleanupunknown不改写，完整合同归[Browser owner](../../../packages/agent/src/tools/browser/README.md)与[Service owner](../../service/README.md)。
 

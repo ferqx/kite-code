@@ -85,6 +85,8 @@ export async function fixture(
     shareProcessPool?: boolean;
     occupyProcessSlot?: boolean;
     cancelDuringFill?: boolean;
+    cancelBeforeSnapshotApply?: boolean;
+    cancelBeforeSnapshotReceipt?: boolean;
     cancelNavigationAt?: number;
     deferBrowserAuthorization?: boolean;
     waitForCompletion?: boolean;
@@ -851,6 +853,41 @@ export async function fixture(
         new AbortController().signal,
       )
     : () => {};
+  if (options.cancelBeforeSnapshotApply) {
+    const ensure = store.ensureOperation.bind(store);
+    store.ensureOperation = async (input) => {
+      const ref = await ensure(input);
+      if (input.request.kind === 'tool' && input.request.definitionId === 'browser.snapshot') {
+        const work = await store.getCommand('work');
+        await runtime.cancelRun({
+          expectedStoreId,
+          sessionId: 'session',
+          subjectId: 'owner',
+          commandId: 'cancel-pending-observation',
+          runId: (work!.receipt as { runId: string }).runId,
+        });
+      }
+      return ref;
+    };
+  }
+  if (options.cancelBeforeSnapshotReceipt) {
+    const write = store.writeExtensionRecord.bind(store);
+    store.writeExtensionRecord = async (input) => {
+      if (input.originExecutionId && obj(input.write.value).status === 'completed') {
+        const child = await store.getExecution(input.originExecutionId);
+        if (child?.definitionId === 'browser.snapshot') {
+          await runtime.cancelRun({
+            expectedStoreId,
+            sessionId: 'session',
+            subjectId: 'owner',
+            commandId: 'cancel-observation-receipt',
+            runId: ((await store.getCommand('work'))!.receipt as { runId: string }).runId,
+          });
+        }
+      }
+      return write(input);
+    };
+  }
   await runtime.submitCommand({
     expectedStoreId,
     sessionId: 'session',

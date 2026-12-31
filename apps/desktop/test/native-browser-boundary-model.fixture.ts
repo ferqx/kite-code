@@ -63,8 +63,8 @@ export function boundaryScript(
     case 'steer-resume':
       return turn
         ? `const list=await browser.tabs.list({url:${JSON.stringify(urls[0])}});
-          if(list.length!==1||list[0].waitingForUser) throw Error('cannot resume');
-          const tab=await browser.tabs.select(list[0].id);` +
+          if(list.length!==1||!list[0].waitingForUser||!list[0].resumeAvailable) throw Error('cannot resume');
+          const tab=await browser.tabs.resume(list[0].id);` +
             end("await tab.waitForText('站点编号')")
         : begin + "return await browser.handoff({result:'hold'});";
     case 'resume':
@@ -88,9 +88,9 @@ export function boundaryScript(
       return (
         `const candidates=await browser.tabs.list();
         const draft=candidates.filter(t=>t.url===${JSON.stringify(urls[0])});
-        const booking=candidates.filter(t=>t.lastUserAction && !t.waitingForUser && t.id!==draft[0]?.id);
+        const booking=candidates.filter(t=>t.lastUserAction && t.waitingForUser && t.resumeAvailable && t.id!==draft[0]?.id);
         if(draft.length!==1||booking.length!==1)throw Error('missing pair');
-        const b=await browser.tabs.select(booking[0].id);
+        const b=await browser.tabs.resume(booking[0].id);
         const current=await b.snapshot(${destination ? JSON.stringify({ expectUrl: destination }) : ''});
         let result;
         if(current.truncated)throw Error('incomplete booking observation');
@@ -100,7 +100,7 @@ export function boundaryScript(
           await b.click(submit[0].ref);
           result=await b.waitForText('预约回执');
         }else result=[current.text,current.userAction];
-        const a=await browser.tabs.select(draft[0].id);
+        const a=draft[0].waitingForUser ? await browser.tabs.resume(draft[0].id) : await browser.tabs.select(draft[0].id);
         const original=await a.snapshot();
         if(original.truncated)throw Error('incomplete draft observation');` +
         // Also exercise an ordinary finish while another tab still needs

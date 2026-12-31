@@ -56,13 +56,11 @@ export function useBrowserResultMotion(preview: boolean, result: boolean) {
           {
             width: `${before.width}px`,
             height: `${before.height}px`,
-            padding: '12px',
-            borderRadius: '16px',
+            borderRadius: '12px',
           },
           {
             width: `${box.width}px`,
             height: `${box.height}px`,
-            padding: '8px',
             borderRadius: '10px',
           },
         ],
@@ -72,7 +70,7 @@ export function useBrowserResultMotion(preview: boolean, result: boolean) {
         [
           {
             transform: `translateY(${before.offset}px) scale(${scale})`,
-            borderRadius: `${12 / scale}px`,
+            borderRadius: `${8 / scale}px`,
           },
           { transform: 'none', borderRadius: '6px' },
         ],

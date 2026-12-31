@@ -700,6 +700,27 @@ test('startup redirect evidence explains a denied origin without resolving an un
   expect(describe().content).toContain('blocked destination is not identified');
   expect(describe().content).toContain('Do not replay');
   expect(describe().outcome).toBe('outcome_unknown');
+  const persisted = {
+    ...job.result,
+    content:
+      'browser_startup_outcome_unknown. The original action must not be retried; inspect this browser or close it.',
+    details: { code: job.result.content, ...job.result.details },
+  };
+  const wrapped = () =>
+    explainBrowserExecutionResult({
+      outcome: 'outcome_unknown',
+      content: job.result.content,
+      details: {
+        original: { original: persisted.details, originalJob: { ...job, result: persisted } },
+      },
+    });
+  expect(wrapped().content).toContain('blocked a cross-site navigation');
+  expect(wrapped().content).toContain('Do not replay');
+  persisted.details.startup.cause = 'browser_page_site_permission_revoked';
+  expect(wrapped().details).toMatchObject({
+    diagnostic: { code: 'browser_page_site_permission_revoked' },
+  });
   job.ref.executionId = 'other';
+  expect(wrapped().content).not.toContain('permission was');
   expect(describe().content).not.toContain('blocked a cross-site navigation');
 });

@@ -231,7 +231,16 @@ export function scriptDispatch(
     }
     // A click can change the existing document without changing its URL.
     // Never try to read through a synchronous browser dialog.
-    if (method === 'switchAway' && state.checkAfterInput && !state.dialogPending) await snapshot();
+    if (method === 'switchAway') {
+      // Every voluntary release uses this path. Never strand a pressed
+      // button by ending the lease while Chromium is still inside its input.
+      // Forced cancellation remains with the owner, outside script dispatch.
+      if (state.dialogPending) {
+        const { dialogs } = object(await call('dialogs', args));
+        if (Array.isArray(dialogs) && dialogs.some((d) => object(d).inputPending === true))
+          throw new BrowserScriptInputError('browser_page_dialog_pending');
+      } else if (state.checkAfterInput) await snapshot();
+    }
     const pausedTab = method === 'switchAway' && state.verification ? await active() : undefined;
     const response = await execute(method, args);
     if (pageInputs.has(method)) {
@@ -420,9 +429,8 @@ export function scriptDispatch(
       // Selecting an already controlled tab only returns a handle. A modal
       // can pause the document between cells, so do not force a snapshot.
       if (
-        method === 'select' &&
         state.active &&
-        (await tabs()).some((t) => t.tab_id === id && t.state === 'active')
+        (await tabs()).some((t) => t.tab_id === id && t.state === 'active' && !t.waitingForUser)
       )
         return id;
       await select(id, method === 'resume');
@@ -514,6 +522,7 @@ export function scriptDispatch(
       case 'selectOption': {
         const selected = state.elements.get(await target(args.target));
         if (!selected) throw new BrowserScriptInputError('browser_stale_element');
+        if (selected.incomplete) throw new BrowserScriptInputError('browser_locator_incomplete');
         const action = method === 'selectOption' ? 'select' : method;
         const values: Json[] = [selected.ref];
         if (method === 'fill') {
@@ -574,8 +583,16 @@ export function scriptDispatch(
           );
         return match.trim();
       }
-      case 'dialogs':
-        return run('dialog', { action: 'list' });
+      case 'dialogs': {
+        const { dialogs } = object(await run('dialog', { action: 'list' }));
+        if (!Array.isArray(dialogs)) throw new BrowserScriptInputError('browser_page_dialog_stale');
+        return {
+          dialogs: dialogs.map((item) => {
+            const { dialogRef, type } = object(item);
+            return { dialogRef: dialogRef!, type: type! };
+          }),
+        };
+      }
       case 'dialog': {
         if (args.response !== 'accept' && args.response !== 'dismiss')
           throw new BrowserScriptInputError('browser_api_arguments');

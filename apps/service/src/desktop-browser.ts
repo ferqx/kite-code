@@ -10,7 +10,7 @@ import {
   type NativeBrowserTransportOptions,
   nativeBrowserUnavailableReason,
 } from '@kite-ai/agent/browser';
-import type { JobContext } from '@kite-ai/agent/extensions';
+import type { JobContext, Json } from '@kite-ai/agent/extensions';
 import { InputDialog } from './browser-script/input-dialog';
 import { type OwnedDocumentPort, waitForPageText } from './browser-script/page-driver';
 import { type BridgeSocket, listenWebSocket } from './websocket-listener';
@@ -101,7 +101,11 @@ function retainedPage(value: unknown, lease: Lease): BrowserReleasedPage | null 
     return null;
   try {
     const url = new URL(page.url);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    if (
+      page.url !== 'about:blank' &&
+      (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    )
+      return null;
   } catch {
     return null;
   }
@@ -181,17 +185,17 @@ function endpoint(input: DesktopBrowserEndpoint) {
 export function createDesktopBrowserClient(remote: DesktopBrowserEndpoint) {
   const address = endpoint(remote);
   return async function call(input: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
-    if (['cdp', 'navigate'].includes(String(input.op)) && !signal)
-      throw Error('desktop_browser_cdp_signal_required');
+    const ownerTimed = ['cdp', 'navigate', 'pointer'].includes(String(input.op));
+    if (ownerTimed && !signal) throw Error('desktop_browser_cdp_signal_required');
     // startNative supplies this exact attachment's pollStop signal. Its original
     // Native request deadline/cancellation closes the transport and aborts that
-    // signal; a shorter HTTP timer must not interrupt an already dispatched CDP.
-    const requestSignal =
-      input.op === 'cdp' || input.op === 'navigate'
-        ? signal
-        : signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
-          : AbortSignal.timeout(10000);
+    // signal. Pointer dispatch can also be paused in Chromium until a later
+    // script cell answers a synchronous dialog or the lease is revoked.
+    const requestSignal = ownerTimed
+      ? signal
+      : signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000);
     const response = await fetch(address, {
       method: 'POST',
       redirect: 'error',
@@ -325,6 +329,7 @@ export function createDesktopBrowserTransport(
   const inflight = new Set<Promise<unknown>>();
   const ownedStop = new AbortController();
   let inputDialog: InputDialog | undefined;
+  let dialogNotice: Lease | undefined;
   type NativeCommand = {
     pending: number;
     inputTail?: Promise<unknown>;
@@ -714,11 +719,14 @@ export function createDesktopBrowserTransport(
             changes.dispatchEvent(new Event('change'));
           if (event.sessionId !== undefined && event.sessionId !== '')
             throw Error('desktop_browser_events_invalid');
-          if (inputDialog && event.method === 'Page.javascriptDialogOpening')
+          if (inputDialog && event.method === 'Page.javascriptDialogOpening') {
+            dialogNotice = current;
             await inputDialog.opening(
               current.leaseId,
               async () => (await call({ op: 'dialogs', leaseId: current.leaseId }, signal)).dialogs,
             );
+          } else if (event.method === 'Page.javascriptDialogClosed' && dialogNotice === current)
+            dialogNotice = undefined;
           if (socket?.readyState === 1)
             // The fixed provider represents its sole direct-page session as "".
             // Unlike outgoing commands, its lifecycle reader requires Some("").
@@ -911,6 +919,17 @@ export function createDesktopBrowserTransport(
         throw new BrowserTransportError('browser_control_not_owned', false);
       if (lease && inputDialog?.pending(lease.leaseId))
         throw new BrowserTransportError('browser_page_dialog_pending', false);
+      // An async handler can open a modal after the input receipt. The event
+      // is only a hint: ask the owning host before reading a paused document.
+      const snapshotLease = command.action === 'snapshot' ? lease : undefined;
+      const checkModal = async (current: Lease) => {
+        const result = await call({ op: 'dialogs', leaseId: current.leaseId }, signal);
+        if (current !== lease || stopping || paused || changing || unknown || signal.aborted)
+          throw new BrowserTransportError('browser_control_not_owned', false);
+        if (result.dialogs.length)
+          throw new BrowserTransportError('browser_page_dialog_pending', false);
+      };
+      if (snapshotLease && dialogNotice === snapshotLease) await checkModal(snapshotLease);
       if (command.action === 'url' || command.action === 'title') {
         if (Object.keys(command).length !== 1 || !Object.hasOwn(command, 'action'))
           throw new BrowserTransportError('desktop_browser_metadata_arguments_invalid', false);
@@ -1017,9 +1036,21 @@ export function createDesktopBrowserTransport(
         'hover',
         'scroll',
       ].includes(String(command.action));
-      const answer = await (input && inputDialog && lease
-        ? inputDialog.track(lease.leaseId, operation)
-        : operation());
+      let answer: Json;
+      try {
+        answer = await (input && inputDialog && lease
+          ? inputDialog.track(lease.leaseId, operation)
+          : operation());
+      } catch (error) {
+        if (
+          snapshotLease &&
+          dialogNotice === snapshotLease &&
+          lease === snapshotLease &&
+          !signal.aborted
+        )
+          await checkModal(snapshotLease);
+        throw error;
+      }
       if (command.action === 'launch' && (answer as any)?.success === true)
         await call({ op: 'confirm', leaseId: lease!.leaseId }, signal);
       return answer;

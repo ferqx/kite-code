@@ -57,7 +57,7 @@ export {
   type NativeBrowserTransportOptions,
   nativeBrowserUnavailableReason,
 } from './native';
-export { browserWaitMaximumMs } from './page-api';
+export { browserPressKeyPattern, browserWaitMaximumMs } from './page-api';
 export { verificationPrompt } from './script-verification';
 export {
   type BrowserAnnotation,
@@ -66,6 +66,7 @@ export {
   type BrowserFrame,
   type BrowserOpenIntent,
   type BrowserReleasedPage,
+  type BrowserReviewSurface,
   type BrowserSharedPageIdentity,
   type BrowserState,
   type BrowserTarget,
@@ -459,6 +460,17 @@ export function createBrowserExtension(options: {
                 destination,
                 value.switchPage === true ? { switchPage: true } : undefined,
               );
+        }).catch((error: unknown) => {
+          // A read can lose its intent-record write to cancellation before
+          // dispatch or after the observation. It never sent a page input.
+          if (
+            name === 'snapshot' &&
+            context.signal.aborted &&
+            (error === context.signal.reason ||
+              (error instanceof AgentError && error.code === 'cancelled_before_dispatch'))
+          )
+            return { outcome: 'cancelled' as const, content: 'Browser observation cancelled.' };
+          throw error;
         });
       },
     });

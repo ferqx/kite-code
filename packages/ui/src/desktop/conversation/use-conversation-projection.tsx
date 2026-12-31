@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { ToolActivity } from '../ToolActivity';
 import {
+  browserActivityLabel,
   browserResultUnconfirmed,
   completedBrowserTool,
   completedBrowserTrace,
@@ -1120,7 +1121,11 @@ export function useConversationProjection(
                   ? browserSummary
                     ? browserIssue && !tools.some(completedBrowserTool)
                       ? toolTraceLabel(browserIssue)
-                      : uiText('browserActionsExecuted')
+                      : browserIssue
+                        ? uiText('browserActionsExecuted')
+                        : browserActivityLabel(
+                            tools.find((item) => item.toolName === 'browser_execute'),
+                          )
                     : completedToolActions(tools, completedSummary) || uiText('toolExecution')
                   : uiText('thought')));
           const summaryTool = computer

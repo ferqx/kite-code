@@ -140,13 +140,16 @@ try {
       const header = node.querySelector('.browser-task-details')!.getBoundingClientRect();
       const bounds = node.getBoundingClientRect();
       const source = node.querySelector('.browser-task-caption')!;
+      const caption = getComputedStyle(source.querySelector('bdi')!);
       return {
+        singleLine: caption.whiteSpace === 'nowrap' && caption.textOverflow === 'ellipsis',
         state: node.getAttribute('data-state'),
         above: header.bottom < screen.top && Math.abs(header.left - screen.left) < 1,
         overflow: source.scrollWidth - source.clientWidth,
         aspect: viewport.width / viewport.height,
         screenHeight: screen.height,
         screenWidth: screen.width,
+        border: Number.parseFloat(getComputedStyle(node).borderLeftWidth),
         frameWidth: frame.width,
         frameHeight: frame.height,
 
@@ -162,6 +165,7 @@ try {
       };
     });
     assert.equal(layout.state, expected);
+    assert.ok(layout.singleLine);
     assert.ok(layout.overflow <= 1 && Math.abs(layout.aspect - 3 / 2) < 0.01);
     assert.ok(layout.screenHeight > 0 && layout.above && layout.contained, JSON.stringify(layout));
     return layout;
@@ -277,8 +281,9 @@ try {
   assert.equal(await card.locator('.browser-task-status').innerText(), 'Agent 正在操作');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const initialLayout = await checkCardLayout('running');
-  assert.equal(initialLayout.width, 360);
-  assert.equal(initialLayout.screenWidth, 334);
+  assert.equal(initialLayout.width, 288);
+  // Fractional display scaling can snap the 1px border to a physical pixel.
+  assert.ok(Math.abs(initialLayout.screenWidth + 2 * initialLayout.border - 272) < 0.05);
   assert.ok(initialLayout.height > initialLayout.screenHeight);
   await page
     .locator(
@@ -407,7 +412,7 @@ try {
   const narrow = await checkCardLayout('running');
   await checkPointer();
   assert.equal(narrow.width, 240);
-  assert.equal(narrow.screenWidth, 214);
+  assert.ok(Math.abs(narrow.screenWidth + 2 * narrow.border - 224) < 0.05);
   assert.ok(narrow.height > narrow.screenHeight);
   assert.ok(narrow.height < initialLayout.height);
   assert.ok(
@@ -708,13 +713,13 @@ try {
   assert.ok(completedPixels > 60, `missing_final_mark:${completedPixels}`);
   const finalLayout = await card.boundingBox();
   assert.ok(finalLayout && finalLayout.height < initialLayout.height);
-  assert.equal(finalLayout.width, 300);
+  assert.equal(finalLayout.width, 264);
   const spacing = await card.evaluate((element) => {
     const caption = element.querySelector('.browser-task-caption')!.getBoundingClientRect();
     const status = element.querySelector('.browser-task-status')!.getBoundingClientRect();
     return [getComputedStyle(element).padding, status.top - caption.bottom];
   });
-  assert.deepEqual(spacing, ['8px', 6]);
+  assert.deepEqual(spacing, ['8px', 4]);
   const completedReturn = await checkReturn('completed');
   await card.getByText('已完成', { exact: true }).waitFor();
   await decodePreview();

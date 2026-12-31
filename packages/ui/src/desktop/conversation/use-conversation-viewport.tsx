@@ -107,6 +107,7 @@ export function useConversationViewport(
     synchronizeScroll,
     writtenScrollTop,
     manualScrollPending,
+    followingLayout,
     setShowAllHistory,
     measureOffscreenRows,
     emptyState,
@@ -830,6 +831,7 @@ export function useConversationViewport(
     preserveReadingAnchor,
   ]);
   const releasePreviewAnchor = () => {
+    writtenScrollTop.current = undefined;
     followingAnchor.current = undefined;
     if (reading.current.anchor?.keepTailSpace)
       reading.current.anchor = { ...reading.current.anchor, keepTailSpace: undefined };
@@ -905,9 +907,7 @@ export function useConversationViewport(
                 if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) onEarlierHistory?.();
               }}
               onTouchMoveCapture={releasePreviewAnchor}
-              onPointerDownCapture={(event) => {
-                if (event.target === viewport.current) releasePreviewAnchor();
-              }}
+              onPointerDownCapture={releasePreviewAnchor}
               onKeyDownCapture={(event) => {
                 if (
                   event.currentTarget.scrollTop <= 1 &&
@@ -931,6 +931,10 @@ export function useConversationViewport(
               onScroll={() => {
                 const element = viewport.current;
                 if (!element || loading || restore.current) return;
+                if (followingLayout(element)) {
+                  writeFollowing(element);
+                  return;
+                }
                 if (
                   writtenScrollTop.current !== undefined &&
                   Math.abs(element.scrollTop - writtenScrollTop.current) < 1

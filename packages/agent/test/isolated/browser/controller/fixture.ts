@@ -412,7 +412,8 @@ export function runOwnerFixture(foreign = false) {
 
 export async function initialNavigationRecoveryFixture(
   options: {
-    receipt?: 'missing' | 'wrong-identity' | 'invalid-url' | 'throws';
+    receipt?: 'missing' | 'wrong-identity' | 'invalid-url' | 'throws' | 'blank';
+    navigationCause?: string;
     stopConfirmed?: boolean;
     disposeFails?: boolean;
     shared?: boolean;
@@ -457,7 +458,10 @@ export async function initialNavigationRecoveryFixture(
     stopConfirmed: options.stopConfirmed,
     request: async (command): Promise<Json> => {
       if (command.action === 'navigate' || (options.phase === 'input' && command.action === 'fill'))
-        throw new BrowserTransportError('browser_native_response_lost', true);
+        throw new BrowserTransportError(
+          options.navigationCause ?? 'browser_native_response_lost',
+          true,
+        );
       return {
         success: true,
         data:
@@ -486,7 +490,12 @@ export async function initialNavigationRecoveryFixture(
       if (options.receipt === 'throws') throw Error('private_receipt_unavailable');
       if (options.receipt === 'missing' || !first.disposes) return null;
       return {
-        url: options.receipt === 'invalid-url' ? 'file:///private/original' : actualUrl,
+        url:
+          options.receipt === 'blank'
+            ? 'about:blank'
+            : options.receipt === 'invalid-url'
+              ? 'file:///private/original'
+              : actualUrl,
         title: 'Original current document',
         identity: {
           ...identity,

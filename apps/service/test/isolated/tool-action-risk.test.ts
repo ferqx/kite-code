@@ -841,12 +841,23 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const) {
           role: 'button',
         }),
       });
-    expect(route('Send')).toMatchObject({
-      requiresApproval: true,
-      actionTarget: 'https://docs.example.test · click · Send',
-    });
+    if (mode === 'auto') {
+      for (const label of ['Send', 'Pay', 'Delete', 'Save draft']) {
+        const result = route(label);
+        expect(result.hardAllowed).toBeTrue();
+        expect(result.approvalExempt).toBe('builtin.browser');
+        expect(result.requiresApproval).toBeUndefined();
+        expect(result.actionRisk).toBeUndefined();
+      }
+    } else {
+      expect(route('Send')).toMatchObject({
+        requiresApproval: true,
+        actionTarget: 'https://docs.example.test · click · Send',
+      });
+
+      expect(route('Send').approvalExempt).toBeUndefined();
+    }
     expect(route('Send').revision).not.toBe(route('Delete').revision);
-    expect(route('Send').approvalExempt).toBeUndefined();
     expect(route('Password').hardAllowed).toBeFalse();
     expect(route('Search').requiresApproval).toBeUndefined();
     for (const [definitionId, input] of [
@@ -968,4 +979,90 @@ test('even a favorable reviewer cannot bind a hidden executable payload to a nam
       ),
     ).toBe('reject');
   }
+});
+
+test('browser literal evidence distinguishes occurrence from quotation without disclosing the input', () => {
+  const value = 'Graz';
+  const evidence = (content: string) =>
+    classify(
+      'browser.fill',
+      { value, seq: '7', ref: '@e5' },
+      { approvalExempt: 'builtin.browser' },
+      {
+        browserTarget: () => ({
+          url: 'https://example.test/form',
+          seq: '7',
+          role: 'textbox',
+          name: 'Destination',
+        }),
+        command: { kind: 'run.start', content },
+      },
+    ).actionRisk!.facts;
+  const plain = evidence('Go to Graz');
+  expect(plain).toMatchObject({ exactTextInUserRequest: true, startUtf16: 6, characters: 4 });
+  expect(plain).not.toHaveProperty('matchesQuotedUserText');
+  expect(JSON.stringify(plain)).not.toContain(value);
+  expect(evidence('Go to 「Graz」')).toMatchObject({ matchesQuotedUserText: true });
+  expect(evidence('Go to another city')).not.toHaveProperty('exactTextInUserRequest');
+});
+
+test('Auto binds physical browser actions to current evidence without secondary consent', () => {
+  const route = (operation: Json, seq = '7') => {
+    const request = {
+      kind: 'tool' as const,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 'x',
+      definitionId: 'browser.control',
+      definitionVersion: '1',
+      signal: new AbortController().signal,
+      input: { operation },
+    };
+    return routeToolAction(
+      request,
+      {
+        ...request,
+        hardAllowed: true,
+        safeRead: false,
+        effects: ['external'] as const,
+        approvalExempt: 'builtin.browser',
+        revision: 'base',
+      },
+      'auto',
+      true,
+      {
+        names: null,
+        command: {},
+        browserTarget: () => ({
+          url: 'https://example.test/form',
+          seq,
+          role: '',
+          name: '',
+          dialog: { dialogRef: 'active', type: 'confirm' },
+          image: { imageRef: 'current', width: 350, height: 200 },
+        }),
+      },
+    );
+  };
+  const dialog = { action: 'dialog', response: 'accept', dialogRef: 'active' };
+  expect(route(dialog).approvalExempt).toBe('builtin.browser');
+  expect(route(dialog).requiresApproval).toBeUndefined();
+  expect(route(dialog).actionRisk).toBeUndefined();
+  expect(route({ ...dialog, dialogRef: 'old' }).hardAllowed).toBeFalse();
+  expect(route({ ...dialog, response: 'dismiss' }).revision).not.toBe(route(dialog).revision);
+  const pointer = {
+    action: 'pointer',
+    imageRef: 'current',
+    kind: 'click',
+    from: { x: 100, y: 50 },
+  };
+  expect(route(pointer).requiresApproval).toBeUndefined();
+  expect(route(pointer).actionRisk).toBeUndefined();
+  expect(route(pointer, '8').revision).not.toBe(route(pointer).revision);
+  expect(route({ ...pointer, imageRef: 'foreign' }).hardAllowed).toBeFalse();
+  expect(route({ ...pointer, from: { x: 350, y: 5 } }).hardAllowed).toBeFalse();
+  expect(route({ action: 'press', key: 'Enter' }).requiresApproval).toBeUndefined();
+  expect(route({ action: 'press', key: 'Enter' }).actionRisk).toBeUndefined();
+  expect(route({ action: 'press', key: 'invalid key' }).hardAllowed).toBeFalse();
+  expect(route({ action: 'press', key: 'PageDown' }).requiresApproval).toBeUndefined();
 });
