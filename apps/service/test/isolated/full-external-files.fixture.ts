@@ -60,6 +60,7 @@ export async function fixture(options: {
   forbidHumanApproval?: boolean;
   childFileCeiling?: 'approval' | 'deny';
   beforeDispatch?: 'demote' | 'untrust';
+  afterEditDispatch?: (paths: Paths) => void;
   decision?: 'approve' | 'deny' | 'ask_user' | 'unavailable' | 'timeout' | 'cancel' | 'invalid';
   humanAnswer?: 'approve' | 'deny';
   task?: (paths: Paths) => string;
@@ -432,7 +433,9 @@ export async function fixture(options: {
             });
           }
         }
-        return store.markDispatching(input);
+        const receipt = await store.markDispatching(input);
+        if (actual?.definitionId === 'files.edit') options.afterEditDispatch?.(paths);
+        return receipt;
       };
     },
   });

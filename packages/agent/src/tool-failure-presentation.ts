@@ -97,6 +97,7 @@ const explanations: Readonly<Record<string, string>> = {
     'The runtime could not verify an editable baseline for this path. Read the same path before deciding on a separately authorized change.',
   file_path_invalid:
     'The path is invalid for this file tool. Check the exact path against its declared scope and path syntax. This error does not grant a different target or broader scope.',
+  // Historical receipts can still carry this denial from older hosts.
   file_path_protected:
     'This path is protected. Approval does not remove the protection; do not bypass it using an alias or another tool.',
   file_symlink:

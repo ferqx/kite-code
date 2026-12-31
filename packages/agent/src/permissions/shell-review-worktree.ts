@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ShellRiskPreparation } from '../shell-risk-review';
 import { AgentError } from '../storage/types';
 import { inspectWorktreeExecutionRoot } from '../tools/git-worktree/execution-root';
-import { containsPath } from '../tools/git-worktree/paths';
 import { digest } from '../tools/git-worktree/protocol';
 
 type GitWrites = { path: string; dev: string; ino: string }[] | undefined;
@@ -14,7 +13,6 @@ export function shellReviewDirectory(
   gitWrites: GitWrites,
   powerShell: boolean,
   project: string | undefined,
-  protectedPaths: readonly string[],
 ) {
   return async (workdir?: string) => {
     const requested = workdir === undefined ? cwd : resolve(cwd, workdir);
@@ -29,12 +27,7 @@ export function shellReviewDirectory(
     let reviewWorktree:
       | { cwd: string; projectRoot: string; repositoryRevision: string }
       | undefined;
-    if (
-      workdir !== undefined &&
-      project &&
-      path !== cwd &&
-      !protectedPaths.some((root) => containsPath(root, path) || containsPath(root, project))
-    ) {
+    if (workdir !== undefined && project && path !== cwd) {
       try {
         const verified = inspectWorktreeExecutionRoot(project, requested);
         if (verified.path === path && isDeepStrictEqual(verified.identity, identity))

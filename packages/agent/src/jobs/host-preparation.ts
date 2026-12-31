@@ -37,8 +37,6 @@ import {
 } from './launch-identity';
 import { materialize, projectInputs } from './node-project';
 import { commitProject, projectTree } from './project-commit';
-import { captureProtectedFiles } from './protected-files';
-import { captureReadOnlySource } from './read-only-source';
 import { creationParents } from './shell-access';
 
 export interface MacosHostPaths {
@@ -74,18 +72,12 @@ export interface MacosHostPaths {
   ) => { target: string; parents: string[]; commonDir: string } | undefined;
   /** Fixed trusted worker grant, identity-bound before launch. */
   readonly additionalWritableRoots?: readonly string[];
-  /** Exact original Profile Skill tree selected by the trusted verifier after source revalidation. */
-  readonly readOnlySourceRoot?: string;
   readonly controlBase: string;
   readonly macosGui?: true;
   readonly desktopCli?: string;
-  readonly protectedRoots?: readonly string[];
-  readonly protectedFiles?: readonly string[];
   readonly bundledRuntime?: NonNullable<
     import('../permissions/shell-options').ShellConfigurationOptions['host']
   >['bundledRuntime'];
-  readonly readonlyAssets?: readonly string[];
-  readonly runtimeReadOnlyRoots?: readonly string[];
   readonly scratch?: import('./shell-scratch').ShellScratch;
   readonly temporaryRoot?: string;
   readonly trustedExecutables?: readonly string[];
@@ -113,21 +105,12 @@ export function captureMacosHostLaunch(
   binaries: readonly string[],
 ) {
   if (process.platform !== 'darwin') throw Error('host_shell_platform_unsupported');
-  const runtimeAssets = [
-    ...(options.readonlyAssets ?? []),
-    ...(options.bundledRuntime?.assets ?? []),
-  ];
-  const runtimeRoots = options.runtimeReadOnlyRoots ?? [];
-  const bundledRoots = options.bundledRuntime?.roots ?? [];
+  const runtimeAssets = options.bundledRuntime?.assets ?? [];
+  const runtimeRoots = options.bundledRuntime?.roots ?? [];
   if (
-    [
-      options.protectedRoots ?? [],
-      options.additionalWritableRoots ?? [],
-      options.protectedFiles ?? [],
-      runtimeAssets,
-      runtimeRoots,
-      bundledRoots,
-    ].some((paths) => paths.length > 128)
+    [options.additionalWritableRoots ?? [], runtimeAssets, runtimeRoots].some(
+      (paths) => paths.length > 128,
+    )
   )
     throw Error('host_shell_paths_invalid');
   const cwd = launchIdentity(options.cwd);
@@ -160,47 +143,15 @@ export function captureMacosHostLaunch(
   const resources = options.resourceRoot ? launchIdentity(options.resourceRoot) : undefined;
   if (resources && resources.canonical !== options.resourceRoot)
     throw Error('invalid_resource_root');
-  const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
   const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
-  const privateFiles = captureProtectedFiles(options.protectedFiles ?? []);
-  const sourceProjection = captureReadOnlySource({
-    cwd,
-    workspace,
-    control,
-    protectedRoots,
-    readOnlySourceRoot: options.readOnlySourceRoot,
-  });
-  if (
-    protectedRoots.some(
-      (root) =>
-        [workspace, ...writable, ...linkedReads].some((directory) =>
-          within(root.canonical, directory.canonical),
-        ) ||
-        (within(root.canonical, cwd.canonical) && !sourceProjection),
-    )
-  )
-    throw Error('host_shell_workspace_protected');
-  const readonly = runtimeRoots.map((path) => launchIdentity(path));
-  const runtime = [...readonly, ...bundledRoots.map((path) => launchIdentity(path))];
+  const runtime = runtimeRoots.map((path) => launchIdentity(path));
   const assets = [...new Set([...binaries, '/usr/bin/sandbox-exec', ...runtimeAssets])].map(
     (path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()),
   );
-  // Trusted executables remain identity-bound. Only explicit host limits deny
-  // writes to their paths; ordinary Full does not seal their parent directories.
-  const readonlyAssetPaths = new Set(
-    (options.readonlyAssets ?? []).map((path) => realpathSync.native(path)),
-  );
-  const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
   const installations = new Map<string, string>();
   const toolchains = toolchainRoots(
     options.env?.PATH,
-    [
-      workspace.canonical,
-      ...writable.map((root) => root.canonical),
-      control.canonical,
-      ...protectedRoots.map((root) => root.canonical),
-      ...privateFiles.deniedPaths,
-    ],
+    [workspace.canonical, ...writable.map((root) => root.canonical), control.canonical],
     options.env,
     installations,
   ).map((path) => launchIdentity(path));
@@ -214,29 +165,10 @@ export function captureMacosHostLaunch(
     ...(resources ? [resources] : []),
     ...(anchor ? [anchor] : []),
     tempBase,
-    ...protectedRoots,
     ...runtime,
     ...assets,
-    ...privateFiles.files.map((file) => file.parent),
-    ...(sourceProjection ? [sourceProjection.source, ...sourceProjection.ancestors] : []),
   ];
   if (bindings.length - toolchains.length > 190) throw Error('host_shell_paths_invalid');
-  // A protected child can live inside the Workspace. Protect its actual ancestor
-  // identities from rename/unlink as well, without denying writes to siblings.
-  const renameProtected = [
-    ...new Set(
-      [
-        ...protectedRoots,
-        ...readonly,
-        ...readonlyAssets,
-        ...(sourceProjection ? [sourceProjection.source] : []),
-      ]
-        .flatMap((fact) =>
-          ancestors(fact.digest === null ? fact.canonical : dirname(fact.canonical)),
-        )
-        .concat(privateFiles.deniedPaths.flatMap((path) => ancestors(dirname(path)))),
-    ),
-  ];
   const system = [
     '/System',
     '/bin',
@@ -298,7 +230,6 @@ export function captureMacosHostLaunch(
         (!editing && lstatSync(checkout.target, { throwIfNoEntry: false })))
     )
       throw Error('worktree_authorization_changed');
-    privateFiles.verify();
     const accepted = resolveHostShellExecutionScope(
       options.executionScope,
       options.filesystemScope,
@@ -340,13 +271,8 @@ export function captureMacosHostLaunch(
       throw Error('invalid_shell_recovery');
     if (
       native &&
-      (protectedRoots.length ||
-        privateFiles.deniedPaths.length ||
-        sourceProjection ||
-        options.readonlyAssets?.length ||
-        options.runtimeReadOnlyRoots?.length ||
-        ((runtimeAssets.length || runtime.length) &&
-          recovery.bundledRuntimeAccess !== 'current_user') ||
+      (((runtimeAssets.length || runtime.length) &&
+        recovery.bundledRuntimeAccess !== 'current_user') ||
         writable.length ||
         options.isolatedTest)
     )
@@ -431,10 +357,7 @@ export function captureMacosHostLaunch(
         (context.dispatchAuthorization?.directApproval !== 'human' &&
           !hasDesktopGrant(context, desktop) &&
           !fullDesktopDispatch(context)) ||
-        protectedRoots.length ||
-        privateFiles.deniedPaths.length ||
-        writable.length ||
-        sourceProjection)
+        writable.length)
     )
       throw Error('macos_gui_shell_unavailable');
     // Keep a short private TMPDIR for native SDKs and nested test runners:
@@ -492,10 +415,6 @@ export function captureMacosHostLaunch(
           cleanup,
         };
       const scratchRoots = scratch ? [scratch.root.canonical] : [];
-      const sourceAncestors =
-        sourceProjection?.ancestors
-          .filter((a) => protectedRoots.some((r) => within(r.canonical, a.canonical)))
-          .map((a) => a.canonical) ?? [];
       const managed = filesystem === 'workspace_write' && options.managedWrites?.(context);
       if (
         isolated &&
@@ -503,12 +422,10 @@ export function captureMacosHostLaunch(
           !readOnly &&
           (!scratch || (!publication && scratch.root.canonical !== cwd.canonical))) ||
           managed ||
-          sourceProjection ||
           writable.length)
       )
         throw Error('scratch_scope_unavailable');
       const roots = runtime.map((r) => r.canonical);
-      const privateRoots = protectedRoots.map((r) => r.canonical);
       const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
       const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
       const read = local?.installationRead;
@@ -546,12 +463,8 @@ export function captureMacosHostLaunch(
                   : []),
               ],
               files,
-              privateRoots,
-              privateFiles.deniedPaths,
-              privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
-                resourceRoot: options.resourceRoot,
                 selectedFiles: options.resourceRoot && !options.scratchOnly ? bases : undefined,
                 ...(readOnly && options.checkoutMarkers
                   ? { metadata: [...options.checkoutMarkers] }
@@ -643,24 +556,9 @@ export function captureMacosHostLaunch(
                   ...scratchRoots,
                 ],
                 create: access?.write_paths,
-                locked: [
-                  ...readonlyAssets.filter((a) => a.digest === null).map((a) => a.canonical),
-                  ...readonly.map((root) => root.canonical),
-                  ...(sourceProjection ? [sourceProjection.source.canonical] : []),
-                ],
-                lockedFiles: [
-                  ...readonlyAssets.filter((a) => a.digest !== null).map((a) => a.canonical),
-                  ...bases,
-                ],
-                privateRoots,
-                resourceRoot: options.resourceRoot,
-                selectedFiles: options.resourceRoot && !options.scratchOnly ? bases : undefined,
-                deniedFiles: [...privateFiles.deniedPaths],
-                missing: [...privateFiles.missingParents],
-                ancestors: renameProtected,
+                locked: [],
+                lockedFiles: bases,
                 temp: [temp, ...scratchRoots, ...outputPaths],
-                source: sourceProjection?.source.canonical,
-                sourceAncestors,
                 ...(managed
                   ? {
                       managed: [managed.target, managed.commonDir],
@@ -715,7 +613,6 @@ export function captureMacosHostLaunch(
         !access &&
         !broker &&
         !publication &&
-        !sourceProjection &&
         !scope.gui &&
         within(workspace.canonical, cwd.canonical) &&
         context.dispatchAuthorization?.revision &&
@@ -733,7 +630,6 @@ export function captureMacosHostLaunch(
             root: root.canonical,
             expectedRootIdentity: { dev: root.device, ino: root.inode },
             strictReads: true,
-            protectReads: true,
           });
           try {
             const paths = new Set<string>();
@@ -801,16 +697,9 @@ export function captureMacosHostLaunch(
         };
       if (testView)
         launch.prepareView = async (signal) => {
-          const excluded = [
-            ...protectedRoots.map((root) => root.canonical),
-            ...privateFiles.deniedPaths,
-            tempBase.canonical,
-            ...readonly.map((root) => root.canonical),
-          ];
           const before = await projectTree(
             workspace,
             launch.cwd,
-            excluded,
             signal,
             operands,
             publicationScope?.publishedDatabases,
@@ -823,7 +712,7 @@ export function captureMacosHostLaunch(
             (task || /^(?:node|bun) /u.test(command)) &&
             existsSync(join(workspace.canonical, 'node_modules'))
           ) {
-            const { files } = await projectInputs(workspace, excluded, signal);
+            const { files } = await projectInputs(workspace, signal);
             await materialize(
               temp,
               new Map([...files].filter(([name]) => name.startsWith('node_modules/'))),
@@ -833,9 +722,6 @@ export function captureMacosHostLaunch(
           if (writing || operands) {
             const view = launchIdentity(launch.cwd);
             launch.identities.push(view);
-            const protectedPaths = excluded
-              .filter((path) => within(workspace.canonical, path))
-              .map((path) => relative(workspace.canonical, path));
             launch.settleView = (mode, observeRevisions) =>
               commitProject({
                 inspectOnly: mode === 'inspect',
@@ -847,7 +733,6 @@ export function captureMacosHostLaunch(
                 task,
                 view,
                 signal,
-                protectedPaths,
                 executionId: context.executionId,
                 checkPublication: () => publicationScope!.checkPublication(),
                 publishedDatabases: publicationScope!.publishedDatabases,

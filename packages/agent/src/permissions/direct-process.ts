@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import { publicEgress } from '../execution-runtime/network-broker';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
@@ -23,7 +23,7 @@ type WindowsRunner = { path: string; digest: string };
 
 // The host only derives the file set. The existing shell evaluates the original
 // command under an offline profile that cannot read or modify the workspace.
-export function planOperands(cwd: string, commands: Commands, protectedRoots: readonly string[]) {
+export function planOperands(cwd: string, commands: Commands) {
   if (!commands?.length || commands.length > 16) return;
   const leaves = new Set<string>();
   for (const [program, ...args] of commands) {
@@ -37,16 +37,6 @@ export function planOperands(cwd: string, commands: Commands, protectedRoots: re
     }
   }
   if (leaves.size < 2 || leaves.size > 16) return;
-  for (const root of protectedRoots) {
-    const rel = relative(cwd, root);
-    if (!rel || relative(root, cwd).split(sep)[0] !== '..') return;
-    if (
-      [...leaves].some(
-        (name) => name.normalize().toLowerCase() === rel.split(sep)[0]!.normalize().toLowerCase(),
-      )
-    )
-      return;
-  }
   const absent: string[] = [];
   const sources = [];
   let bytes = 0;
@@ -127,7 +117,6 @@ export function operands(command: string, local = false) {
 function consolePlan(
   value: Command,
   dir: Directory,
-  protectedRoots: readonly string[],
   workspace: string,
   control: string,
   runner: WindowsRunner,
@@ -155,16 +144,6 @@ function consolePlan(
   // Public egress never implies permission to upload a same-named file.
   // Bind only the image, even if an argument is an existing directory.
   const files = proxy ? [] : parsed.files;
-  const protectedPaths: string[] = [];
-  for (const root of protectedRoots) {
-    const rel = relative(dir.path, root);
-    const up = relative(root, dir.path);
-    if (!rel || (!isAbsolute(up) && up.split(sep)[0] !== '..')) return;
-    if (!isAbsolute(rel) && rel.split(sep)[0] !== '..') {
-      if (files.some((f) => f.toLowerCase() === rel.split(sep)[0]!.toLowerCase())) return;
-      protectedPaths.push(rel.split(sep).join('/'));
-    }
-  }
   const stat = (leaf: string) =>
     lstatSync(join(dir.path, leaf), { throwIfNoEntry: false, bigint: true });
   const systemRead =
@@ -182,7 +161,6 @@ function consolePlan(
           !/^[^./\\:][^/\\:]*$/u.test(value.workdir) ||
           sensitive.test(value.workdir) ||
           join(workspace, value.workdir) !== dir.path)) ||
-      protectedPaths.length ||
       lstatSync(dir.path).isSymbolicLink() ||
       realpathSync.native(dir.path) !== dir.path
     )
@@ -247,7 +225,6 @@ function consolePlan(
       digest,
       inputs: [] as never[],
       output: undefined,
-      protectedPaths,
       root: { dev: dir.dev, ino: dir.ino },
       original: {
         control,
@@ -290,7 +267,6 @@ function consolePlan(
     inputs,
     original: undefined,
     output,
-    protectedPaths,
     root: { dev: dir.dev, ino: dir.ino },
   };
 }
@@ -333,14 +309,7 @@ export function directPlanner(
         : acceptedScopeLeaves(mode, 'shell.command').every((l) => l.mode === 'auto'))
     ) {
       if (windows) {
-        const plan = consolePlan(
-          value,
-          dir,
-          [...options[2], control],
-          options[0],
-          control,
-          windows,
-        );
+        const plan = consolePlan(value, dir, options[0], control, windows);
         if (plan) return plan;
         if (
           interpreter &&
@@ -357,7 +326,7 @@ export function directPlanner(
           dir.path === options[0] &&
           Buffer.byteLength(value.command) < 7000
         ) {
-          const selection = planOperands(dir.path, commands, [...options[2], control]);
+          const selection = planOperands(dir.path, commands);
           if (selection?.absent.length === 1) {
             const args = interpreter.powerShell
               ? [
@@ -385,7 +354,6 @@ export function directPlanner(
               original: undefined,
               output: selection.absent[0]!,
               root: { dev: dir.dev, ino: dir.ino },
-              protectedPaths: [] as string[],
             };
           }
         }
@@ -400,7 +368,7 @@ export function directPlanner(
         !value.background &&
         defaultShellScope(value.executionScope)
       ) {
-        const operands = planOperands(dir.path, commands, [...options[2], control]);
+        const operands = planOperands(dir.path, commands);
         if (operands) return { operands };
       }
     }
@@ -484,8 +452,6 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
       root: base,
       expectedRootIdentity: plan.root,
       strictReads: true,
-      protectReads: true,
-      protectedPaths: plan.protectedPaths,
     });
     try {
       if ('path' in plan) {

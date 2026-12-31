@@ -59,9 +59,6 @@ async function fixture(parent = tmpdir()) {
     shellExecutable: stub?.canonical ?? '/bin/sh',
     host: {
       controlBase: join(root, 'control'),
-      protectedRoots: [join(root, 'protected')],
-      readonlyAssets: [],
-      runtimeReadOnlyRoots: [],
     },
   };
   try {

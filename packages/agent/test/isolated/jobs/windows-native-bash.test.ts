@@ -139,9 +139,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         windows: { kind: 'native-git-bash', stateRoot, fullShellExecutable: shell },
         host: {
           controlBase: control,
-          protectedRoots: [],
-          readonlyAssets: [],
-          runtimeReadOnlyRoots: [],
         },
       },
     });

@@ -36,25 +36,17 @@ pub fn compile(
     full: bool,
     network: &str,
     port: u32,
-    source: Option<&str>,
 ) -> Result<String, &'static str> {
     // Only the host can designate its freshly allocated per-attempt directory.
     // All other temp roots (including shared scratch) remain non-executable.
-    // An exact grant may narrow only its designated private root.
-    // Count every supplied path, including the resource and executable grants.
     if groups.iter().map(Vec::len).sum::<usize>() > 8192 {
         return Err("invalid_profile");
     }
-    let (groups, resource_root, inputs) = match groups {
-        [core @ .., root, files] if core.len() == 19 && root.len() == 1 => (core, root.first(), files.as_slice()),
-        other => (other, None, &[][..]),
-    };
     let (groups, executable_temp) = match groups {
-        [core @ .., grant] if core.len() == 18 && grant.is_empty() => (core, None),
-        [core @ .., grant] if core.len() == 18 => (core, Some(grant.as_slice())),
+        [core @ .., grant] if core.len() == 12 => (core, Some(grant.as_slice())),
         other => (other, None),
     };
-    let [read, read_files, metadata, maps, map_files, writes, create, locked, locked_files, private, denied_files, missing, ancestors, temp, hidden, source_ancestors, managed, managed_parents] =
+    let [read, read_files, metadata, maps, map_files, writes, create, locked, locked_files, temp, managed, managed_parents] =
         groups
     else {
         return Err("invalid_profile");
@@ -103,7 +95,6 @@ pub fn compile(
     } else {
         temp.as_slice()
     };
-    rule("deny file-read*", paths(hidden, &[])?);
     if full {
         rule("allow", "file-map-executable".into());
         rule("allow", WRITE.into());
@@ -118,39 +109,6 @@ pub fn compile(
         rule("allow file-write-create", paths(&[], managed_parents)?);
     }
     rule(&format!("deny {WRITE}"), paths(locked, locked_files)?);
-    for root in private {
-        let mut denied = filter("subpath", root)?;
-        if let Some(tree) = source.filter(|tree| Path::new(tree).starts_with(root)) {
-            let exceptions = paths(&[tree.to_string()], source_ancestors)?;
-            denied = format!("(require-all {denied} (require-not (require-any {exceptions})))");
-        }
-        if resource_root == Some(root) && !inputs.is_empty() {
-            let files: Vec<_> = inputs
-                .iter()
-                .filter(|p| Path::new(p).starts_with(root))
-                .cloned()
-                .collect();
-            if !files.is_empty() {
-                let allowed = paths(&[], &files)?;
-                denied = format!("(require-all {denied} (require-not (require-any {allowed})))");
-            }
-        }
-        rule("deny file-read* file-read-metadata", denied);
-    }
-    rule(
-        "deny file-read-data file-read-xattr",
-        paths(&[], source_ancestors)?,
-    );
-    rule(
-        &format!("deny process-exec file-map-executable {WRITE}"),
-        paths(private, &[])?,
-    );
-    rule(
-        &format!("deny file-read* file-read-metadata process-exec file-map-executable {WRITE}"),
-        paths(denied_files, &[])?,
-    );
-    rule("deny file-write-create", paths(&[], missing)?);
-    rule("deny file-write-unlink", paths(&[], ancestors)?);
     rule(
         "deny process-exec file-map-executable",
         paths(denied_temp, &[])?,
@@ -185,53 +143,46 @@ mod tests {
     use super::*;
     #[test]
     fn recovery_is_local_to_the_requested_resource() {
-        let mut groups = vec![vec![]; 18];
+        let mut groups = vec![vec![]; 12];
         groups[5] = vec!["/job".into()];
-        groups[13] = vec!["/job".into(), "/scratch".into()];
-        let plain = compile(&groups, true, false, "none", 0, None).unwrap();
+        groups[9] = vec!["/job".into(), "/scratch".into()];
+        let plain = compile(&groups, true, false, "none", 0).unwrap();
         assert!(plain.contains("(deny process-exec file-map-executable (subpath \"/job\")"));
         groups.push(vec!["/scratch".into()]);
-        assert!(compile(&groups, true, false, "none", 0, None).is_err());
-        groups[18] = vec!["/job".into()];
-        let profile = compile(&groups, true, false, "loopback", 0, None).unwrap();
+        assert!(compile(&groups, true, false, "none", 0).is_err());
+        groups[12] = vec!["/job".into()];
+        let profile = compile(&groups, true, false, "loopback", 0).unwrap();
         assert!(profile.contains("(deny process-exec file-map-executable (subpath \"/scratch\")"));
         assert!(profile.contains("(allow network-bind network-inbound (local ip \"localhost:*\")"));
         assert!(!profile.contains("(allow network*)"));
-        assert!(compile(&groups, false, false, "loopback", 0, None).is_err());
+        assert!(compile(&groups, false, false, "loopback", 0).is_err());
     }
 
     #[test]
-    fn selected_input_cannot_exempt_another_private_root() {
-        let mut groups = vec![vec![]; 21];
-        groups[5] = vec!["/work".into()];
-        groups[9] = vec!["/store".into(), "/private".into()];
-        groups[13] = vec!["/tmp/job".into()];
-        groups[19] = vec!["/store".into()];
-        groups[20] = vec![
-            "/store/a/input-file".into(),
-            "/private/ignored".into(),
-        ];
-        let profile = compile(&groups, true, false, "none", 0, None).unwrap();
-        assert!(profile.contains("(literal \"/store/a/input-file\")"));
-        assert!(!profile.contains("/private/ignored"));
-        assert!(profile.contains("(deny file-read* file-read-metadata (subpath \"/private\")"));
+    fn selected_inputs_are_read_only_without_locking_their_parent() {
+        let mut groups = vec![vec![]; 12];
+        groups[8] = vec!["/work/input".into()];
+        groups[9] = vec!["/tmp/job".into()];
+        let profile = compile(&groups, true, true, "none", 0).unwrap();
+        assert!(profile.contains("(literal \"/work/input\")"));
+        assert!(!profile.contains("(subpath \"/work\")"));
     }
 
     #[test]
     fn profile_inputs_are_data() {
-        let mut groups = vec![vec![]; 18];
+        let mut groups = vec![vec![]; 12];
         groups[0] = vec!["/read".into()];
         groups[5] = vec!["/write".into()];
-        groups[13] = vec!["/scratch".into()];
-        let profile = compile(&groups, false, false, "none", 0, None).unwrap();
+        groups[9] = vec!["/scratch".into()];
+        let profile = compile(&groups, false, false, "none", 0).unwrap();
         assert!(profile.contains("(deny process-fork)") && profile.contains("(deny network*)"));
-        assert!(compile(&groups, true, false, "none", 1443, None).is_err());
-        let proxy = compile(&groups, true, false, "proxy", 1443, None).unwrap();
+        assert!(compile(&groups, true, false, "none", 1443).is_err());
+        let proxy = compile(&groups, true, false, "proxy", 1443).unwrap();
         assert!(proxy.contains("localhost:1443"));
         assert!(proxy.contains("com.apple.TrustEvaluationAgent"));
         assert!(!proxy.contains("(allow network*)"));
         assert!(!profile.contains("com.apple.TrustEvaluationAgent"));
         groups[5] = vec!["/a/../b".into()];
-        assert!(compile(&groups, false, false, "none", 0, None).is_err());
+        assert!(compile(&groups, false, false, "none", 0).is_err());
     }
 }

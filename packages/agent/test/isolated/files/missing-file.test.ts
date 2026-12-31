@@ -25,11 +25,7 @@ function fixture() {
     external = join(root, 'external'),
     protectedRoot = join(root, 'private');
   for (const path of [workspace, external, protectedRoot]) mkdirSync(path);
-  const native = createWorkspaceFiles({
-    root: workspace,
-    protectedPaths: ['protected'],
-    protectReads: true,
-  });
+  const native = createWorkspaceFiles({ root: workspace });
   const tools = createFileTools(native);
   const reads = withExternalFileReads({
     tools,
@@ -178,8 +174,8 @@ test('missing files and aliases use normal external preflight and dangling links
       });
     }
     const protectedWorkspace = await f.read('protected/missing.txt');
-    expect(protectedWorkspace.outcome).toBe('failed');
-    expect(protectedWorkspace.details).toMatchObject({ code: 'file_path_protected' });
+    expect(protectedWorkspace.outcome).toBe('succeeded');
+    expect(protectedWorkspace.details).toMatchObject({ exists: false });
     if (process.platform !== 'win32') {
       const dangling = join(f.external, 'dangling');
       symlinkSync(join(f.protectedRoot, 'absent-dir'), dangling);

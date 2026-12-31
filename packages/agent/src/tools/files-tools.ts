@@ -153,7 +153,7 @@ async function fileParameters(
   input: Record<string, Json>,
   context: ToolContext,
   files: WorkspaceFiles,
-  mutation: boolean,
+  useWriteBaseline: boolean,
 ): Promise<Record<string, Json>> {
   const value = { ...input };
   if (value.baseRef !== undefined) {
@@ -162,7 +162,7 @@ async function fileParameters(
       files.relativePath(path),
     );
     delete value.baseRef;
-  } else if (mutation && context.readDecisionToolResults) {
+  } else if (useWriteBaseline && context.readDecisionToolResults) {
     const selected = files.relativePath(string(value.path));
     const base = await implicitFileBaseline(selected, context, files);
     if (base) value.base = { ...base };
@@ -249,7 +249,7 @@ export function fileFailureAdvice(code: string): string | undefined {
     file_edit_invalid:
       'Supply a nonempty old_string and a string new_string. Use replace_all only for a request to replace every exact match.',
     file_edit_match_conflict:
-      'The old_string did not match exactly once. This edit did not publish a change. Check the exact text after reading the current file. Use replace_all only if every exact match should change.',
+      'The old_string did not match exactly once. This edit did not publish a change. You can refine the match with surrounding text or inspect the current file. Use replace_all only if every exact match should change.',
     file_baseline_invalid:
       'The file baseline is unavailable. Read the same path before requesting the change.',
     ENOENT:
@@ -262,8 +262,6 @@ export function fileFailureAdvice(code: string): string | undefined {
       'The operating system does not permit this filesystem operation. Tool approval does not override system restrictions. Resolve the restriction before another authorized attempt.',
     file_path_invalid:
       'The path is invalid for this file tool. Check the exact requested path against its declared scope and path syntax, including traversal, device names and invalid components. Correct the path before another attempt within the current task and policy; this error does not grant a different target or broader scope.',
-    file_path_protected:
-      'The target or a parent directory is protected. Approval does not bypass this boundary. Do not retry through an alias or another tool; report the restriction if the authorized target cannot be used.',
     file_symlink:
       'The target or a parent directory is a symbolic link. This file operation does not follow links. Verify the exact real target within the current task and accepted scope; do not use an alias to bypass the boundary.',
     file_not_regular:
@@ -414,11 +412,12 @@ export function createFileTools(
         context.signal.throwIfAborted();
         const path = string(i.path),
           occurrences = i.occurrences === undefined ? 1 : (i.occurrences as number);
-        // Read only after authorization. Keep any explicit internal precondition.
-        const current = async () =>
-          (await files.read(path, { limit: 1, signal: context.signal })).baseline;
-        const b = i.base === undefined ? await current() : baseline(i.base);
-        if (!b) throw new AgentError('file_input_invalid');
+        // Use the current authorized file for matching, never a prior model observation.
+        const base =
+          i.base === undefined
+            ? (await files.read(path, { limit: 1, signal: context.signal })).baseline
+            : baseline(i.base);
+        if (!base) throw new AgentError('file_input_invalid');
         const batch = context.fileEditBatch;
         if (batch) {
           const editBatch = files.editBatch;
@@ -435,10 +434,10 @@ export function createFileTools(
           )
             throw new AgentError('file_edit_batch_binding_changed');
           context.signal.throwIfAborted();
-          return mutation({ operation: 'edit', path, base: b }, context, () =>
+          return mutation({ operation: 'edit', path, base }, context, () =>
             editBatch.call(files, {
               path,
-              base: b,
+              base,
               replacements: batch.members.map(({ input }) => ({
                 find: input.find,
                 replace: input.replace,
@@ -448,33 +447,17 @@ export function createFileTools(
             }),
           );
         }
-        let base = b;
-        for (let attempt = 0; ; attempt++) {
-          context.signal.throwIfAborted();
-          try {
-            return await mutation({ operation: 'edit', path, base }, context, () =>
-              files.edit({
-                path,
-                base,
-                find,
-                replace,
-                occurrences,
-                ...(i.replaceAll === true ? { replaceAll: true } : {}),
-              }),
-            );
-          } catch (error) {
-            // A captured mutation already owns its immutable preimage and cannot be replayed.
-            if (
-              capture ||
-              i.base !== undefined ||
-              attempt ||
-              !(error instanceof AgentError) ||
-              error.code !== 'file_baseline_conflict'
-            )
-              throw error;
-            base = await current();
-          }
-        }
+        context.signal.throwIfAborted();
+        return mutation({ operation: 'edit', path, base }, context, () =>
+          files.edit({
+            path,
+            base,
+            find,
+            replace,
+            occurrences,
+            ...(i.replaceAll === true ? { replaceAll: true } : {}),
+          }),
+        );
       },
     },
   ];
@@ -487,7 +470,7 @@ export function createFileTools(
     read: 'Read UTF-8 source, scripts, project configuration, engineering documentation and raw CSV/TSV text. Offsets count physical lines, not records. Use one-based offset and limit (default 200 lines); pass next_line as offset to continue. Read other document and data formats with their skills or exec_command, and use view_images for images. A missing ordinary file returns exists:false. The runtime retains the exact editable file baseline for later writes.',
     write:
       'Create a UTF-8 file or replace its complete content. To replace an existing file, read the same path first. Missing parent directories within the allowed file scope can be created. The runtime checks for concurrent changes before writing. Verify the original result before proceeding after a write with unknown outcome.',
-    edit: 'Replace literal old_string with new_string in the current file. No prior read is required. Use replace_all only when every exact match should change. Otherwise old_string must match exactly once. The runtime checks for concurrent changes before publishing. After a confirmed conflict, read the current file before deciding on a new edit.',
+    edit: 'Replace literal old_string with new_string in the current file. No prior read is required. Use replace_all only when every exact match should change. Otherwise old_string must match exactly once. The runtime checks for concurrent changes before publishing and does not automatically retry a conflicting edit.',
   };
   return definitions.map((d) => ({
     id: `files.${d.name}`,
@@ -701,7 +684,7 @@ export function createFileTools(
                 ? 'cancelled'
                 : 'failed',
           content: baselineConflict
-            ? 'file_baseline_conflict: This invocation did not publish its requested change because the retained file baseline or create precondition no longer matched. This conflict does not prove that another edit targeted the same text. Earlier read content is historical; this failure does not report the current file content. Other successful operations are not rolled back. Before any separately authorized new edit, read the same path again so the runtime can use its current baseline.' +
+            ? 'file_baseline_conflict: This invocation did not publish its requested change because the retained file baseline or create precondition no longer matched. This conflict does not prove that another edit targeted the same text. Earlier read content is historical; this failure does not report the current file content. Other successful operations are not rolled back. You can read the current file to decide how to proceed. A full overwrite needs a matching baseline.' +
               (error instanceof Error && error.message !== mutationCode ? ` ${error.message}` : '')
             : mutationNext
               ? `${mutationCode}${failedPath === undefined ? '' : ` (${JSON.stringify(failedPath)})`}: ${error instanceof Error && error.message !== mutationCode ? `${error.message} ` : ''}${mutationNext}`

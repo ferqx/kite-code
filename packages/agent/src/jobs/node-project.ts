@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readlink, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createProjectFiles } from '../tools/files';
 import { projectSnapshot } from '../tools/files/project-snapshot';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
@@ -56,7 +56,6 @@ const segment =
   /^(?![.])(?!.*[. ]$)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|credentials?|secrets?|id_rsa)(?:\.|$))[\p{L}\p{N}_@+.,()[\]$ -]{1,200}$/iu;
 export async function projectInputs(
   root: LaunchIdentity,
-  protectedRoots: readonly string[],
   signal: AbortSignal,
   dependencies = true,
   nextDev: boolean | 'available' = false,
@@ -64,21 +63,13 @@ export async function projectInputs(
   authority?: string,
 ) {
   verifyLaunchIdentities([root]);
-  const protectedPaths = protectedRoots
-    .map((p) => relative(root.canonical, p))
-    .filter((p) => p && !isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep))
-    .map((p) => p.split(sep).join('/'));
   const snapshot =
-    authority && dependencies
-      ? projectSnapshot([root, authority, protectedRoots, entry, nextDev])
-      : undefined;
+    authority && dependencies ? projectSnapshot([root, authority, entry, nextDev]) : undefined;
   const files = createProjectFiles(
     {
       root: root.canonical,
       expectedRootIdentity: { dev: root.device, ino: root.inode },
       strictReads: true,
-      protectReads: true,
-      protectedPaths,
     },
     true,
     snapshot,

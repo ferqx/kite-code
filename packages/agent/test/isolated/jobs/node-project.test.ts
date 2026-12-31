@@ -89,7 +89,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       );
       createPrivateText(join(root, '.env'), 'not-for-guest');
       const signal = new AbortController().signal;
-      const snapshot = await projectInputs(launchIdentity(root), [], signal);
+      const snapshot = await projectInputs(launchIdentity(root), signal);
       expect([...snapshot.files.keys()].sort()).toEqual([
         'main.mjs',
         'node_modules/fixture/index.js',
@@ -109,7 +109,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       const handle = await startPreview(
         {} as JobDefinition,
         context(signal, 'none'),
-        planPreview(root, cmd, [], engine),
+        planPreview(root, cmd, engine),
         owners,
         engine,
       );
@@ -118,7 +118,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect(events[0]).toMatchObject({ content: 'installed false\n' });
       expect(events.at(-1)).toMatchObject({ result: { outcome: 'succeeded' } });
       linkSync(join(dir, 'index.js'), join(root, 'alias.js'));
-      await expect(projectInputs(launchIdentity(root), [], signal)).rejects.toThrow();
+      await expect(projectInputs(launchIdentity(root), signal)).rejects.toThrow();
     } finally {
       removeTemporaryDirectory(root);
     }
@@ -150,25 +150,23 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       edge(join(a, '..', '@test', 'lib'), b);
       edge(join(b, '..', '..', 'demo'), a);
       const signal = new AbortController().signal;
-      const view = await projectInputs(launchIdentity(root), [], signal);
+      const view = await projectInputs(launchIdentity(root), signal);
       expect(view.files.size).toBe(4);
       expect(
         await runtime().evaluate("console.log(require('demo'))", null, signal, {}, view.files),
       ).toBe('resolved\n');
-      await expect(projectInputs(launchIdentity(root), [b], signal)).rejects.toThrow();
       edge(join(modules, '@test', 'lib'), b);
-      const dedup = await projectInputs(launchIdentity(root), [], signal);
+      const dedup = await projectInputs(launchIdentity(root), signal);
       expect(dedup.reusedFiles).toBeGreaterThanOrEqual(2);
       expect(dedup.reusedBytes).toBeGreaterThan(0);
       expect(dedup.files.size).toBe(4);
       writeFileSync(join(b, 'index.js'), "module.exports='new'");
-      const fresh = await projectInputs(launchIdentity(root), [], signal);
+      const fresh = await projectInputs(launchIdentity(root), signal);
       expect(Buffer.from(fresh.files.get('node_modules/@test/lib/index.js')!).toString()).toBe(
         "module.exports='new'",
       );
-      await expect(projectInputs(launchIdentity(root), [b], signal)).rejects.toThrow();
       edge(join(modules, 'escape'), root);
-      await expect(projectInputs(launchIdentity(root), [], signal)).rejects.toThrow(
+      await expect(projectInputs(launchIdentity(root), signal)).rejects.toThrow(
         'project_link_invalid',
       );
     } finally {
@@ -183,7 +181,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
 async function compareCapture(root: string) {
   const sample = async (capture: boolean) => {
     const start = performance.now();
-    const reader = createProjectFiles({ root, strictReads: true, protectReads: true }, capture);
+    const reader = createProjectFiles({ root, strictReads: true }, capture);
     const signal = new AbortController().signal;
     const hashes: string[] = [];
     async function visit(path: string) {
@@ -301,7 +299,7 @@ for (const [cmd, marker] of [
         const handle = await startPreview(
           {} as JobDefinition,
           context(abort.signal),
-          planPreview(root, command, [], engine, access),
+          planPreview(root, command, engine, access),
           owners,
           engine,
         );
@@ -434,7 +432,7 @@ for (const [cmd, marker] of [
             const h = await startPreview(
               {} as JobDefinition,
               context(controller.signal),
-              planPreview(root, command, [], engine, access),
+              planPreview(root, command, engine, access),
               owners,
               engine,
             );
@@ -576,7 +574,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
         : 'node ' + entry + ' ' + target;
       const access = parseShellCommandInput({ command, network: 'local' }, 'execute', true)?.access;
       expect(access).toEqual({ network: 'localhost' });
-      const plan = planPreview(root, command, [], engine, access);
+      const plan = planPreview(root, command, engine, access);
       const owners = new WeakMap<JobHandle, JobDefinition>();
       const h = await startPreview(
         {} as JobDefinition,
@@ -616,7 +614,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect(hits).toEqual(['GET /data', 'GET /data']);
       for (const url of [target + '?q=x', target + ' ' + target, 'http://localhost:80/']) {
         expect(() =>
-          planPreview(root, 'node main.mjs ' + url, [], engine, { network: 'localhost' }),
+          planPreview(root, 'node main.mjs ' + url, engine, { network: 'localhost' }),
         ).toThrow();
       }
     } finally {
@@ -633,7 +631,7 @@ test.skipIf(!pnpm)(
   async () => {
     const controller = new AbortController();
     const start = performance.now();
-    const snapshot = await projectInputs(launchIdentity(resolve(pnpm!)), [], controller.signal);
+    const snapshot = await projectInputs(launchIdentity(resolve(pnpm!)), controller.signal);
     console.info(
       'pnpm snapshot ms, reused files, bytes',
       Math.round(performance.now() - start),
@@ -720,8 +718,6 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       {
         root,
         strictReads: true,
-        protectReads: true,
-        protectedPaths: ['lib/blocked.js'],
       },
       true,
     );
@@ -742,7 +738,8 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect(pair.map((f) => f.path)).toEqual(['lib/entry.js', 'lib/peer.js']);
       expect(pair[0]).toEqual(await files.readBytes('lib/entry.js', { maxBytes: 10 }));
       await expect(read(['entry.js', 'peer.js'], 9)).rejects.toThrow();
-      for (const name of ['../peer.js', 'blocked.js', 'entry.js/', 'a/b'])
+      expect(await read(['blocked.js'])).toHaveLength(1);
+      for (const name of ['../peer.js', 'entry.js/', 'a/b'])
         await expect(read(['entry.js', name])).rejects.toThrow();
       linkSync(join(root, 'lib', 'peer.js'), join(root, 'lib', 'alias.js'));
       await expect(read(['entry.js', 'peer.js'])).rejects.toThrow();
@@ -763,7 +760,6 @@ test.skipIf(!pnpm)(
     const controller = new AbortController();
     const { files } = await projectInputs(
       launchIdentity(resolve(pnpm!)),
-      [],
       controller.signal,
       true,
       true,
@@ -921,7 +917,7 @@ test.skipIf(!browserRoot)(
         const handle = await startPreview(
           {} as JobDefinition,
           context(abort.signal),
-          planPreview(root, cmd, [], engine, { service: 'dev' }),
+          planPreview(root, cmd, engine, { service: 'dev' }),
           owners,
           engine,
         );
@@ -1012,8 +1008,8 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       }
       const entry = join(root, 'main.js');
       createPrivateText(entry, "require('demo')");
-      const take = (authority = 'scope', blocked: string[] = []) =>
-        projectInputs(launchIdentity(root), blocked, signal, true, false, 'main.js', authority);
+      const take = (authority = 'scope') =>
+        projectInputs(launchIdentity(root), signal, true, false, 'main.js', authority);
       const first = await take();
       const p = 'node_modules/transitive/index.js';
       expect(first.files.has('node_modules/unused/index.js')).toBeFalse();
@@ -1027,10 +1023,7 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       same.files.get(p)!.fill(0);
       expect(Buffer.from(other.files.get(p)!).toString()).toContain('original');
       expect((await take('reduced')).metrics?.hits).toBe(0);
-      const protectedView = await take('reduced', [join(root, p)]);
-      expect(protectedView.files.has(p)).toBeFalse();
-      expect(protectedView.metrics?.hits).toBe(0);
-      const fresh = await take();
+      const fresh = await take('fresh-session');
       expect(fresh.metrics?.hits).toBe(0);
       writeFileSync(entry, 'require(process.argv[2])');
       expect((await take()).files.has('node_modules/unused/index.js')).toBeTrue();
@@ -1057,8 +1050,8 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       createPrivateText(entry, "module.exports='alpha'");
       for (let i = 0; i < 410; i++)
         createPrivateText(join(dir, i + '.js'), '//' + 'x'.repeat(4094));
-      const capture = (blocked: string[] = [], active = signal) =>
-        projectInputs(launchIdentity(root), blocked, active, true, false, 'main.js', 'session');
+      const capture = (active = signal, authority = 'session') =>
+        projectInputs(launchIdentity(root), active, true, false, 'main.js', authority);
       async function run(phase: string, expected: string) {
         const start = performance.now();
         const snapshot = await capture();
@@ -1131,11 +1124,9 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
       expect((await capture()).files.has('node_modules/demo/extra.js')).toBeTrue();
       unlinkSync(extra);
       expect((await capture()).files.has('node_modules/demo/extra.js')).toBeFalse();
-      const restricted = await capture([entry]);
-      expect(restricted.metrics?.indexed).toBe(0);
-      expect(restricted.files.has('node_modules/demo/index.js')).toBeFalse();
       const controller = new AbortController();
-      const pending = capture([], controller.signal);
+      expect((await capture(signal, 'another-session')).metrics?.hits).toBe(0);
+      const pending = capture(controller.signal);
       controller.abort();
       await expect(pending).rejects.toThrow();
       expect((await capture()).metrics?.hits).toBe(0);
@@ -1207,7 +1198,6 @@ test.skipIf(!['win32', 'darwin'].includes(process.platform))(
         writeFileSync(main, code);
         const view = await projectInputs(
           launchIdentity(root),
-          [],
           signal,
           true,
           false,
@@ -1242,25 +1232,16 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       createPrivateText(index, "module.exports='first'");
       for (let i = 0; i < 160; i++) createPrivateText(join(dir, i + '.js'), '//' + i);
       const signal = new AbortController().signal;
-      const capture = async (blocked: string[] = []) =>
+      const capture = async (authority = 'session') =>
         scriptProject(
-          (
-            await projectInputs(
-              launchIdentity(root),
-              blocked,
-              signal,
-              true,
-              false,
-              'main.js',
-              'scope',
-            )
-          ).files,
+          (await projectInputs(launchIdentity(root), signal, true, false, 'main.js', authority))
+            .files,
           'main.js',
           signal,
         );
-      async function launch(phase: string, expected: string, hit: boolean, blocked: string[] = []) {
+      async function launch(phase: string, expected: string, hit: boolean, authority = 'session') {
         const start = performance.now();
-        const view = await capture(blocked);
+        const view = await capture(authority);
         const output = await engine.evaluate("require('./main.js')", null, signal, {}, view);
         expect(output.trim()).toBe(expected);
         const stats = projectMeasurements(view)!;
@@ -1268,7 +1249,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
           'Dynamic lifecycle',
           JSON.stringify({ phase, ms: Math.round(performance.now() - start), ...stats }),
         );
-        const count = 161 - blocked.length;
+        const count = 161;
         if (hit) {
           expect(stats.verifiedStoreFiles).toBe(count);
           expect(stats.copiedBytes).toBe(0);
@@ -1294,7 +1275,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       ).rejects.toThrow();
       expect(projectMeasurements(check)?.copiedFiles).toBe(0);
       await launch('after-taint', 'v2other', false);
-      await launch('scope', 'v2other', false, [join(dir, '4.js')]);
+      await launch('scope', 'v2other', false, 'other-session');
       const view = await capture();
       const held = await checkoutProject(view, signal);
       expect(held?.request.hit).toBeFalse();

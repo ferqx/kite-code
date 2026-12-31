@@ -338,36 +338,18 @@ pub struct Owner {
     ancestors: Vec<u32>,
     root: u32,
     serial: u32,
-    denied: Vec<String>,
-    protect_reads: bool,
     sid: String,
     closed: bool,
     uncertain: bool,
 }
 impl Owner {
-    pub fn new(root: String, protected: Vec<String>, protect_reads: bool) -> Result<Self> {
+    pub fn new(root: String) -> Result<Self> {
         absolute(&root)?;
-        let mut denied = Vec::new();
-        for path in &protected {
-            if path.contains('\\') {
-                return Err(fail("file_path_invalid"));
-            }
-            let parts: Vec<_> = path.split('/').filter(|s| !s.is_empty()).collect();
-            if parts.is_empty() {
-                return Err(fail("file_path_invalid"));
-            }
-            for part in &parts {
-                component(part)?;
-            }
-            denied.push(child(&root, &parts.join("\\")));
-        }
         let mut value = Self {
             entries: BTreeMap::new(),
             ancestors: Vec::new(),
             root: 0,
             serial: 0,
-            denied,
-            protect_reads,
             sid: current_sid()?,
             closed: false,
             uncertain: false,
@@ -404,39 +386,6 @@ impl Owner {
             }
             value.root = id;
             value.ancestors.pop();
-            for path in protected {
-                let mut probes = Vec::new();
-                let mut parent = id;
-                let result = (|| {
-                    for name in path.split('/').filter(|s| !s.is_empty()) {
-                        let entry = value.entry(parent)?;
-                        let target = child(&entry.path, name);
-                        let file = match native_open(
-                            entry.object.raw(),
-                            name,
-                            0x120080,
-                            None,
-                            null_mut(),
-                            false,
-                        ) {
-                            Ok(file) => file,
-                            Err(error) if error.reason.starts_with("ENOENT:") => break,
-                            Err(error) => return Err(error),
-                        };
-                        parent = value.add(
-                            Object::File(ManuallyDrop::new(File::from_std(file))),
-                            target,
-                            false,
-                        )?;
-                        probes.push(parent);
-                    }
-                    Ok(())
-                })();
-                for probe in probes.into_iter().rev() {
-                    value.close_id(probe)?;
-                }
-                result?;
-            }
             Ok(())
         })();
         if result
@@ -544,23 +493,8 @@ impl Owner {
         }
         Ok(())
     }
-    fn protected(&self, path: &str) -> bool {
-        self.denied.iter().any(|denied| {
-            equal(path, denied)
-                || path
-                    .get(..denied.len())
-                    .is_some_and(|prefix| equal(prefix, denied))
-                    && path.as_bytes().get(denied.len()) == Some(&b'\\')
-        })
-    }
-    pub fn open_at(
-        &mut self,
-        parent: u32,
-        name: String,
-        kind: String,
-        strict: bool,
-    ) -> Result<u32> {
-        let result = self.open_checked(parent, name, kind, strict);
+    pub fn open_at(&mut self, parent: u32, name: String, kind: String) -> Result<u32> {
+        let result = self.open_checked(parent, name, kind);
         if result
             .as_ref()
             .is_err_and(|e| e.reason == "file_close_unknown")
@@ -569,13 +503,7 @@ impl Owner {
         }
         result
     }
-    fn open_checked(
-        &mut self,
-        parent: u32,
-        name: String,
-        kind: String,
-        strict: bool,
-    ) -> Result<u32> {
+    fn open_checked(&mut self, parent: u32, name: String, kind: String) -> Result<u32> {
         self.verify_root()?;
         if name != "." || kind != "directory" {
             component(&name)?;
@@ -590,9 +518,6 @@ impl Owner {
         } else {
             child(&entry.path, &name)
         };
-        if (strict || self.protect_reads || kind == "create-directory") && self.protected(&path) {
-            return Err(fail("file_path_protected"));
-        }
         entry.object.dir()?;
         let object = match kind.as_str() {
             "directory" => Object::Directory(ManuallyDrop::new(Dir::from_std_file(native_open(
@@ -708,8 +633,7 @@ impl Owner {
         mut remaining: usize,
         stamps: Option<&[String]>,
     ) -> Result<Vec<crate::ProjectLeaf>> {
-        if !self.protect_reads
-            || directories.is_empty()
+        if directories.is_empty()
             || directories.len() > 33
             || names.is_empty()
             || names.len() > 32
@@ -725,9 +649,6 @@ impl Owner {
             component(name)?;
             let dir = self.entry(parent)?;
             let path = child(&dir.path, name);
-            if self.protected(&path) {
-                return Err(fail("file_path_protected"));
-            }
             let opened = native_open(
                 dir.object.raw(),
                 name,
@@ -843,9 +764,6 @@ impl Owner {
             child(&directory.path, &temp),
             child(&directory.path, &target),
         );
-        if self.protect_reads && self.protected(&to) {
-            return Err(fail("file_path_protected"));
-        }
         let id = self
             .entries
             .iter()
@@ -901,9 +819,6 @@ impl Owner {
         self.verify(parent)?;
         let directory = self.entry(parent)?;
         let (parent_handle, path) = (directory.object.raw(), child(&directory.path, &name));
-        if (strict || self.protect_reads) && self.protected(&path) {
-            return Err(fail("file_path_protected"));
-        }
         let file = native_open(
             parent_handle,
             &name,
@@ -1029,19 +944,17 @@ impl Owner {
                     let name = String::from_utf16(name)
                         .map_err(|_| fail("file_directory_encoding_invalid"))?;
                     component(&name)?;
-                    if !self.protect_reads || !self.protected(&child(&directory.path, &name)) {
-                        entries.push(DirectoryEntry {
-                            name,
-                            kind: if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                                "symlink"
-                            } else if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                                "directory"
-                            } else {
-                                "file"
-                            }
-                            .into(),
-                        });
-                    }
+                    entries.push(DirectoryEntry {
+                        name,
+                        kind: if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                            "symlink"
+                        } else if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                            "directory"
+                        } else {
+                            "file"
+                        }
+                        .into(),
+                    });
                 }
                 if next == 0 {
                     break;
@@ -1120,9 +1033,7 @@ impl Drop for Owner {
                 ancestors: std::mem::take(&mut self.ancestors),
                 root: self.root,
                 serial: self.serial,
-                denied: std::mem::take(&mut self.denied),
                 sid: std::mem::take(&mut self.sid),
-                protect_reads: self.protect_reads,
                 closed: false,
                 uncertain: true,
             };
@@ -1250,14 +1161,14 @@ mod tests {
     #[test]
     fn long_handle_paths_recheck_the_entire_name() {
         let root = root("long-handle");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let mut id = owner.root();
         let mut expected = root.to_string_lossy().into_owned();
         for _ in 0..5 {
             let name = "a".repeat(106);
             expected = child(&expected, &name);
             id = owner
-                .open_at(id, name, "create-directory".into(), true)
+                .open_at(id, name, "create-directory".into())
                 .unwrap();
         }
         assert!(expected.encode_utf16().count() > 512);
@@ -1278,17 +1189,12 @@ mod tests {
     #[test]
     fn close_unknown_keeps_parents_and_never_retries_the_uncertain_original() {
         let root = root("close");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let parent = owner
-            .open_at(
-                owner.root(),
-                "parent".into(),
-                "create-directory".into(),
-                true,
-            )
+            .open_at(owner.root(), "parent".into(), "create-directory".into())
             .unwrap();
         let id = owner
-            .open_at(parent, "temporary".into(), "temporary".into(), false)
+            .open_at(parent, "temporary".into(), "temporary".into())
             .unwrap();
         let handle = owner.entry(id).unwrap().object.raw();
         FAIL_CLOSE.with(|value| value.set(handle as usize));
@@ -1326,19 +1232,14 @@ mod tests {
     #[test]
     fn unconfirmed_directory_creation_retains_ancestors_and_is_not_retried() {
         let root = root("directory-open");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let parent = owner
-            .open_at(
-                owner.root(),
-                "parent".into(),
-                "create-directory".into(),
-                true,
-            )
+            .open_at(owner.root(), "parent".into(), "create-directory".into())
             .unwrap();
         let root_handle = owner.entry(owner.root()).unwrap().object.raw();
         FAIL_OPEN_CONFIRMATION.with(|value| value.set(true));
         let error = owner
-            .open_at(parent, "created".into(), "create-directory".into(), true)
+            .open_at(parent, "created".into(), "create-directory".into())
             .unwrap_err();
         assert_eq!(error.reason, "file_close_unknown");
         assert!(root.join("parent/created").is_dir());
@@ -1379,10 +1280,10 @@ mod tests {
     fn unconfirmed_open_retains_original_ancestors_without_retrying_the_handle() {
         let root = root("open");
         fs::write(root.join("original"), b"original").unwrap();
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         FAIL_OPEN_CONFIRMATION.with(|value| value.set(true));
         let error = owner
-            .open_at(owner.root(), "original".into(), "read".into(), true)
+            .open_at(owner.root(), "original".into(), "read".into())
             .unwrap_err();
         assert_eq!(error.reason, "file_close_unknown");
         let attempts = CLOSE_ATTEMPTS.with(|n| n.get());
@@ -1406,20 +1307,20 @@ mod tests {
     #[test]
     fn publish_relative_to_freshly_created_parents() {
         let root = root("create-publish");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let mut parent = owner.root();
         for name in ["first", "second"] {
             parent = owner
-                .open_at(parent, name.into(), "create-directory".into(), true)
+                .open_at(parent, name.into(), "create-directory".into())
                 .unwrap();
             owner.verify_owner(parent).unwrap();
         }
-        let temp = owner.open_at(parent, "stage".into(), "temporary".into(), true).unwrap();
+        let temp = owner.open_at(parent, "stage".into(), "temporary".into()).unwrap();
         owner.write(temp, b"snapshot").unwrap();
         owner.sync(temp).unwrap();
         owner.publish_at(parent, "stage".into(), "file.js".into(), true).unwrap();
         owner.close_handle(temp).unwrap();
-        let leaf = owner.open_at(parent, "file.js".into(), "read".into(), true).unwrap();
+        let leaf = owner.open_at(parent, "file.js".into(), "read".into()).unwrap();
         owner.verify_owner(leaf).unwrap();
         let mut bytes = [0u8; 8];
         assert_eq!(owner.read(leaf, &mut bytes).unwrap(), 8);
@@ -1431,9 +1332,9 @@ mod tests {
     #[test]
     fn actual_publication_followed_by_failed_confirmation_retains_unknown() {
         let root = root("publish");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let id = owner
-            .open_at(owner.root(), "temporary".into(), "temporary".into(), false)
+            .open_at(owner.root(), "temporary".into(), "temporary".into())
             .unwrap();
         owner.write(id, b"actual published bytes").unwrap();
         owner.sync(id).unwrap();
@@ -1461,7 +1362,7 @@ mod tests {
             !equal(&long, &short),
             "this filesystem has no actual 8.3 alias; qualification unavailable"
         );
-        let error = Owner::new(short, vec![], false)
+        let error = Owner::new(short)
             .err()
             .expect("short alias was accepted");
         assert_eq!(error.reason, "file_path_invalid");

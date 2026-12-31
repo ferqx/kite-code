@@ -1,8 +1,7 @@
 export const sensitive =
   /(?:^|[\\/=:])(?:\.env(?:\.[^/\\]*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|\.pypirc|credentials?(?:\.[^/\\]*)?|secrets?(?:\.(?:jsonc?|ya?ml|toml|txt|env|ini|xml))?|id_(?:rsa|dsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/]credentials)(?:[\\/]|$)/i;
-// Match the same credential files as the file tools, including link targets.
-// Git configuration is reserved for dedicated Git queries.
-export const protectedReadPath = new RegExp(
+// These reads need a permission decision instead of the automatic local read shortcut.
+export const readReviewPath = new RegExp(
   sensitive.source + '|' + /(?:^|[\\/])\.git[\\/]config(?:[\\/]|$)/.source,
   'i',
 );

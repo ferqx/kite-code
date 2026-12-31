@@ -84,7 +84,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 普通工作区进程的恢复在独立审核前后检查工作区元数据，变化或无法完整核实均停止。本次安装文件补权仅适用于具有隔离读边界的进程。项目测试副本只可按该次进程的内核拒绝记录申请一个明确的安装文件，复核身份后仍在隔离副本中运行。
 
-除常规风险条件，第二次启动还要求至少中等任务授权和明确可安全重复整条命令的裁决。复核用户追加输入、模式、信任、目标和原进程身份后，仅原 Job 能启动一个新进程。若需要离开沙箱，需核对以当前用户身份在真实目录访问文件及网络的影响。若宿主登记了 Kite 自带运行文件，审批材料和本次授权范围必须包含这些文件可能变为可写的影响。任何自定义保护或只读配置均阻止原生恢复。不可取消的既有影响、禁止、撤回、证据变化和审核不可用都会阻止启动。取消、重开、轮询、审批超时及第二次失败均不再触发恢复。参见[存储约束](../../packages/agent/src/storage/README.md)和[恢复测试](../../apps/service/test/isolated/shell-recovery.test.ts)。 拟使用原生用户进程或 local_ip 监听时，独立安全判断通过后还需[本人准确许可](../../packages/agent/src/execution-runtime/recovery-approval.ts)。准备副本超限且未启动时同样适用。
+除常规风险条件，第二次启动还要求至少中等任务授权和明确可安全重复整条命令的裁决。复核用户追加输入、模式、信任、目标和原进程身份后，仅原 Job 能启动一个新进程。若需要离开沙箱，需核对以当前用户身份在真实目录访问文件及网络的影响。若宿主登记了 Kite 自带运行文件，审批材料和本次授权范围必须包含这些文件可能变为可写的影响。不可取消的既有影响、禁止、撤回、证据变化和审核不可用都会阻止启动。取消、重开、轮询、审批超时及第二次失败均不再触发恢复。参见[存储约束](../../packages/agent/src/storage/README.md)和[恢复测试](../../apps/service/test/isolated/shell-recovery.test.ts)。 拟使用原生用户进程或 local_ip 监听时，独立安全判断通过后还需[本人准确许可](../../packages/agent/src/execution-runtime/recovery-approval.ts)。准备副本超限且未启动时同样适用。
 
 2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 
@@ -100,7 +100,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 自动审批读取 MCP 资源或获取提示词时，可依据[已核对的目录条目](../../packages/agent/src/mcp/model-reference.ts)识别原引用对应的目标。目标标签作为不可信数据，不转发目录正文，来源不足不推定允许。
 
-能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。默认 Auto 的普通 Files 工作区读取、写入和编辑在原生范围核实后直接执行。工作区身份来自会话实际执行根，本方免审不覆盖 Planning、独立策略或父子权限上限。普通外部文件在请求批准下先人批，在有效 Full 下直接执行。Auto 下外部写入和编辑先自动审核，外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后释放原快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合或独立策略。默认 Agent 不维护目录拒绝清单。只有准确的计划文件和内容寻址附件引用适用专用处理，普通外部文件不纳入 Workspace checkpoint。原生 CAS、取消、发布未知与禁止重放合同保持，具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
+能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。默认 Auto 的普通 Files 工作区读取、写入和编辑在原生范围核实后直接执行。工作区身份来自会话实际执行根，本方免审不覆盖 Planning、独立策略或父子权限上限。普通外部文件在请求批准下先人批，在有效 Full 下直接执行。Auto 下外部写入和编辑先自动审核，外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后释放原快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合或独立策略。Agent 和 SDK 不接受目录拒绝清单，文件、Shell 和搜索统一按当前授权执行。只有准确的计划文件和内容寻址附件引用适用专用处理，普通外部文件不纳入 Workspace checkpoint。新建以目标不存在为条件，整文件覆盖核完整基线，精确编辑从当前匹配到发布核对并发变化。已确认的冲突作为普通工具失败回到同一 Run，不自动重放。取消及发布未知沿用原规则。具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
 
 可信工作区内的[只读查询](../../packages/agent/src/permissions/workspace-shell-read.ts)由 Shell 宿主根据当前根、工作目录、默认离线范围、命令语法与实际启动程序判断。POSIX 可合并多行字面量查询、固定格式输出和工作区文件存在性判断；任一段无法证明时整条调用沿原审核流程，不单独执行已识别部分。只有完整查询沿 `safeRead` 直接执行。Tool 与派发 Job 分别核对各自证明，沿用父子权限交集、信任修订和命令摘要。Auto 在需要语义判断时按完整任务、具体效果和明确限制审核。授权证据不足应归为 uncertain，明确越界仍为 exceeded。技术失败不会转为批准。
 
@@ -287,7 +287,7 @@ Subagent role ceiling与scheduler metadata；未命中只能生成`uncertainEffe
 
 RM-12 只迁移该链路的物理 owner，不改变上述授权：五个文件 Builtin catalog entry 已移除旧的
 `execute/projectResult`，由 filesystem Runtime module 消费 Tool Pipeline 在 exact invocation 完成 Policy、
-approval、protected-path 与 durable attempt acknowledgement 后注入的 filesystem mechanism。`git_inspect` 已退役；Git 通过受治理的 Shell 执行。缺少 Host
+approval 与 durable attempt acknowledgement 后注入的 filesystem mechanism。`git_inspect` 已退役；Git 通过受治理的 Shell 执行。缺少 Host
 execution port、binding 不一致或 mechanism 缺失均 fail closed，不回到旧 handler；当前使用 State 27/SAQ epoch 的
 Runtime State 与 SQLite Store。`kite-runtime-modularization-v1-2026-08-19` 仅是 RM-12 的历史迁移标识，不是当前授权格式。
 
@@ -485,7 +485,7 @@ macOS 窗口预览在原 GUI Job 派发成功并复核 desktopApplication 后开
 
 Shell 不再向模型公开 network 参数。受管操作使用精确目标，普通命令由宿主根据解析后的操作判断联网需求，未知时沿用默认范围。文件、服务和联网限制分别核对，历史显式范围继续参与原授权检查。Rust 按请求选择可执行的受限路径，local 归一为 localhost，service 的 preview 与 dev 只允许受管回环监听。脚本只通过 Files 接收明确输入并排他创建一个新输出。没有等价强制边界时拒绝，不转换成 internet 或无沙箱重试。
 
-Auto 对受管脚本的外部访问和本机 GET 在原 Job 上确认。文件目标与父目录身份、URL 与访问等级进入摘要，执行前重新核验。公网 GET 只允许解析为全部公网地址的 HTTPS 目标。所有原生应用继续受独立的进程和网络限制。
+Auto 对受管脚本的外部访问和本机 GET 在原 Job 上确认。文件目标与父目录身份、URL 与访问等级进入摘要，执行前重新核验。[外部文件绑定](../../packages/agent/src/jobs/managed-access.ts)只交付获准的输入和新建目标，父目录的名称不影响授权，也不会授予相邻文件的访问权。公网 GET 只允许解析为全部公网地址的 HTTPS 目标。所有原生应用继续受独立的进程和网络限制。
 
 单文件 CJS 的 --get 把一个固定目标交由宿主执行，目标和解释器身份进入授权摘要。不能附加文件授权，local 需要原 Job 确认。来宾只收到响应文本，没有代理地址或网络能力。
 

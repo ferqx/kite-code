@@ -20,9 +20,9 @@ import {
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
 
 const budget = { maxBytes: 1024 * 1024 };
-function fixture(protectedPaths: string[] = []) {
+function fixture() {
   const root = temporaryDirectory('kite-files-recovery-');
-  const files = createWorkspaceFiles({ root, protectedPaths });
+  const files = createWorkspaceFiles({ root });
   return {
     root,
     files,
@@ -138,8 +138,8 @@ test('finite budgets, current content and inode CAS reject without publication',
   }
 });
 
-test('root, protected component prefixes, unsafe paths, symlinks, hardlinks and directories remain closed', async () => {
-  const f = fixture(['protected', '.git']);
+test('root, unsafe paths, symlinks, hardlinks and directories remain closed', async () => {
+  const f = fixture();
   try {
     privateDirectory(join(f.root, 'protected'));
     privateDirectory(join(f.root, '.git'));
@@ -148,14 +148,14 @@ test('root, protected component prefixes, unsafe paths, symlinks, hardlinks and 
     createPrivateText(join(f.root, '.gitignore'), 'plain');
     const ok = await f.files.readBytes('.gitignore', budget);
     expect(ok.baseline.size).toBe(5);
-    for (const path of ['protected', 'protected/data', '.git/config']) {
-      await denied(f.files.readBytes(path, budget), 'file_path_protected');
-      await denied(
-        f.files.restore({ path, bytes: Buffer.from('bad'), base: null, ...budget }),
-        'file_path_protected',
-      );
-      await denied(f.files.remove({ path, base: ok.baseline, ...budget }), 'file_path_protected');
-    }
+    expect((await f.files.readBytes('protected/data', budget)).bytes).toEqual(
+      Buffer.from('secret'),
+    );
+    const path = '.git/config';
+    await f.files.restore({ path, bytes: Buffer.from('fixture'), base: null, ...budget });
+    const saved = await f.files.readBytes(path, budget);
+    expect(saved.bytes).toEqual(Buffer.from('fixture'));
+    await f.files.remove({ path, base: saved.baseline, ...budget });
     for (const path of ['', '/', '../data', './data', 'a/../data', 'a\\data'])
       await denied(f.files.readBytes(path, budget), 'file_path_invalid');
     const windows = process.platform === 'win32';
@@ -186,8 +186,6 @@ test('root, protected component prefixes, unsafe paths, symlinks, hardlinks and 
     );
     expect(readFileSync(join(f.root, 'protected/data'), 'utf8')).toBe('secret');
     expect(readFileSync(join(f.root, '.gitignore'), 'utf8')).toBe('plain');
-    for (const path of ['', '/', '../p', './p'])
-      expect(() => createWorkspaceFiles({ root: f.root, protectedPaths: [path] })).toThrow();
   } finally {
     await f.close();
   }
@@ -280,6 +278,11 @@ test('native sync and close boundary failures distinguish zero publication, comm
       const original = await files.readBytes('data',budget);
       mode = 'before'; facts.push(await run(files.restore({path:'data',base:original.baseline,bytes:Buffer.from('next'),...budget})), actual.readFileSync(target,'utf8'));
       mode = 'drift'; facts.push(await run(files.restore({path:'data',base:original.baseline,bytes:Buffer.from('next'),...budget})), actual.readFileSync(target,'utf8'));
+      // Inject a second writer after matching and staging, before native publication.
+      actual.writeFileSync(target, 'original');
+      facts.push(await run(files.edit({path:'data',base:original.baseline,find:'original',replace:'stale',occurrences:1})), actual.readFileSync(target,'utf8'));
+      actual.writeFileSync(target, 'original');
+      facts.push(await run(files.write({path:'data',base:original.baseline,content:'stale'})), actual.readFileSync(target,'utf8'));
       mode = ''; const current = await files.readBytes('data',budget);
       mode = 'after'; facts.push(await run(files.restore({path:'data',base:current.baseline,bytes:Buffer.from('published'),...budget})), actual.readFileSync(target,'utf8'));
       mode = ''; const published = await files.readBytes('data',budget);
@@ -299,6 +302,10 @@ test('native sync and close boundary failures distinguish zero publication, comm
     [
       undefined,
       'original',
+      'file_baseline_conflict',
+      'external',
+      'file_baseline_conflict',
+      'external',
       'file_baseline_conflict',
       'external',
       'file_publish_outcome_unknown',

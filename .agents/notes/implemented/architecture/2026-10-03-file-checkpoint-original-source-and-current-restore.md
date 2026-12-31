@@ -2,6 +2,8 @@
 
 Status: implemented
 
+SDK 按目录指定限制或例外的约定已由[按操作授权目录访问](2027-01-01-agent-directory-access.md)取代。原生身份、来源与恢复核验继续适用。
+
 ## Problem
 
 代码恢复需要准确原输入边界、完整修改前字节和当前物理文件基线。当前 Session view、相似 source ID、nullable Execution delivery selection 或成功 Tool 显示不足以证明原 Model 消费了什么。离线 profile restore 产生新 Store B 时，原 Model/Tool/Artifact 必须保持 Store A；混淆原来源、当前读取和新恢复授权会拒绝合法历史，或错误继承旧执行权。

@@ -63,7 +63,7 @@ Accept/Auto 进入 user/reviewer queue。Plan + Full 直接执行 Full scope 但
 `sandbox_denied`，不换更宽 backend replay；只有 typed `backend_unavailable + pre_dispatch + cleanupConfirmed` 才允许一次 host
 availability。
 
-这组 filesystem scope 表示写入上限。无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 使用广泛只读文件视图；带 sealed boundary 的生产路径仍使用精确读取 roots。macOS Seatbelt 对 broad read 保留可执行映射和 Host-control 限制，批准 IP 网络也不开放 Unix socket。Windows direct restricted-token 维持现有读取能力。这一开发策略不构成 production qualification 证据。
+这组 filesystem scope 表示写入上限。无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 使用广泛只读文件视图；带 sealed boundary 的生产路径仍使用精确读取 roots。macOS Seatbelt 保留可执行映射和网络限制，批准 IP 网络也不开放 Unix socket。控制目录继续用于监督与身份核验，SDK 不额外屏蔽该目录。Windows direct restricted-token 维持现有读取能力。这一开发策略不构成 production qualification 证据。
 
 ## 当前支持集合
 
@@ -109,7 +109,7 @@ Full qualification。
 
 direct token 是 lower-assurance backend。WRITE_RESTRICTED 只限制相应 SID 的写入检查；它不能证明
 Workspace 外普通读取全部被拒绝，也不能为任意 descendant 提供结构性 network-off/allowlist。按 [Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)，
-Workspace 内 `.env.*` 不再需要或允许单独 ACL deny。因此 productionSupported 仍为 false，outcome 仍为 excluded。
+Windows Runner 依据获准的工作区授予能力，不接收路径拒绝清单。原有 DACL 快照仅用于[恢复旧版授权](windows-shell-sandbox.md#direct-workspace-restricted-token-backend)。平台资格保持 productionSupported 为 false，outcome 为 excluded。
 但 [Agent Note 0121](../../.agents/notes/implemented/feature/2026-08-18-windows-development-full-mode.md) 将已选 windows_restricted_token 的 TUI/CLI Full 定义为开发期交互模式；它不改变该
 production verdict。受限 backend=none 时只显示该 backend 的 unsupported/fail-closed 状态；Full 仍由
 `interactionMode=full` 表达，不显示旧 grant，也不触发 host fallback。

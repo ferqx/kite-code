@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { acceptedScopeLeaves, hostExecutionScope } from '../execution-runtime/authority';
 import { bindLoopback as bindPreview } from '../execution-runtime/ports';
 import {
@@ -76,7 +76,6 @@ export function resolveFramework(cmd: string, files: NodeProject) {
 export function previewPlanner(
   cwd: string,
   supervisor: ScriptSupervisor,
-  protectedRoots: readonly string[],
   fallback?: ScriptEngine,
   endpoints = new ActiveEndpoints(),
 ) {
@@ -84,7 +83,7 @@ export function previewPlanner(
     command: string,
     access?: ShellAccess,
     owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
-  ) => resolvePreview(cwd, command, protectedRoots, fallback, access, owner, endpoints, supervisor);
+  ) => resolvePreview(cwd, command, fallback, access, owner, endpoints, supervisor);
   return { previewFor, endpoints };
 }
 
@@ -95,7 +94,6 @@ export function planPreview(...args: Parameters<typeof resolvePreview>) {
 function resolvePreview(
   cwd: string,
   command: string,
-  protectedRoots: readonly string[],
   engine?: ScriptEngine,
   access?: ShellAccess,
   owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
@@ -166,20 +164,6 @@ function resolvePreview(
   const directory = join(cwd, plan.directory);
   const root = launchIdentity(directory);
   if (root.canonical !== directory) throw Error('preview_root_changed');
-  const path = direct ? join(directory, direct[1]!) : script ? join(directory, script) : directory;
-  // Both supported platforms may resolve case and normalization aliases.
-  const normalized = (path: string) => path.normalize('NFC').toLowerCase();
-  const outside = (rel: string) => isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
-  for (const candidate of target
-    ? []
-    : [path, ...[...inputs, ...outputs].map((name) => resolve(directory, name))])
-    for (const deny of protectedRoots) {
-      if (
-        !outside(relative(normalized(candidate), normalized(deny))) ||
-        !outside(relative(normalized(deny), normalized(candidate)))
-      )
-        throw Error('preview_root_protected');
-    }
   const sources = script
     ? [script, ...inputs].map((name) => {
         const info = lstatSync(resolve(directory, name), { bigint: true });
@@ -203,7 +187,6 @@ function resolvePreview(
     entry: framework?.entry ?? direct?.[1] ?? null,
     framework: framework?.entry ?? null,
     project: !!project,
-    protectedRoots: project || framework ? [...protectedRoots] : [],
     externalOutput: outputs[0] ? externalBinding(outputs[0], true) : null,
     output: outputs[0] ?? null,
     port: plan.port ?? null,
@@ -289,7 +272,6 @@ export async function startPreview(
     root: root.canonical,
     expectedRootIdentity: { dev: root.device, ino: root.inode },
     strictReads: true,
-    protectReads: true,
   });
   const readSource = async (name: string, signal: AbortSignal) => {
     const bound = plan.sources.find((s) => s.name === name);
@@ -333,7 +315,6 @@ export async function startPreview(
       if (plan.project) {
         const snapshot = await projectInputs(
           root,
-          plan.protectedRoots,
           context.signal,
           true,
           false,
@@ -355,7 +336,7 @@ export async function startPreview(
           plan.network,
           {
             entry: plan.script,
-            authority: JSON.stringify([root, plan.protectedRoots, dependencyAuthority]),
+            authority: JSON.stringify([root, dependencyAuthority]),
           },
         );
       } else
@@ -417,9 +398,7 @@ export async function startPreview(
   let publish: ((updates: unknown) => void) | undefined;
   async function instance() {
     abort.signal.throwIfAborted();
-    const snapshot = plan.framework
-      ? await projectInputs(root, plan.protectedRoots, abort.signal, false)
-      : undefined;
+    const snapshot = plan.framework ? await projectInputs(root, abort.signal, false) : undefined;
     const source = snapshot?.digest ?? (await readSource(handler, abort.signal));
     if (!engine?.openService) throw Error('script_engine_unavailable');
     if (source === failedSource) throw Error('project_update_failed');
@@ -463,7 +442,6 @@ export async function startPreview(
         [...snapshot.files.keys()].some((name) => /^(?:src\/)?pages\/.*[.][jt]sx?$/u.test(name));
       const project = await projectInputs(
         root,
-        plan.protectedRoots,
         abort.signal,
         true,
         appRouter ? true : pages ? 'available' : false,
@@ -496,7 +474,7 @@ export async function startPreview(
         framework === 'next dev' && pages
           ? {
               entry: [...snapshot.files.keys()].find((p) => /^(?:src\/)?pages\//u.test(p))!,
-              authority: JSON.stringify([root, plan.protectedRoots, dependencyAuthority, 'pages']),
+              authority: JSON.stringify([root, dependencyAuthority, 'pages']),
             }
           : undefined,
       );

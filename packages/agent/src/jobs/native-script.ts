@@ -206,7 +206,6 @@ function macNode(
       dir.canonical,
       framework ? [framework, dir.canonical] : [dir.canonical],
       [node.canonical],
-      [],
     ) +
     (framework ? '\n(allow file-map-executable (subpath ' + JSON.stringify(framework) + '))' : '') +
     linked +

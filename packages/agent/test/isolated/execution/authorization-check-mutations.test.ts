@@ -170,7 +170,7 @@ for (const change of [
 
 test('native identity observer rejects symlink substitution and identifies replacement without reading content', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mutation-identity-')));
-  const files = createWorkspaceFiles({ root, protectReads: true, protectedPaths: [] });
+  const files = createWorkspaceFiles({ root });
   try {
     writeFileSync(join(root, 'notes.md'), 'private-original');
     writeFileSync(join(root, 'other.md'), 'private-other');
@@ -209,7 +209,7 @@ test('successful edit metadata is accepted but false tool outcome is excluded', 
 
 test('in-place content change does not turn matching identity into current-version proof', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mutation-inplace-')));
-  const files = createWorkspaceFiles({ root, protectReads: true, protectedPaths: [] });
+  const files = createWorkspaceFiles({ root });
   const f = fixture();
   try {
     writeFileSync(join(root, 'notes.md'), 'first private value');

@@ -159,8 +159,10 @@ async function exerciseShell(shell, options, powershell) {
       : shell.createMacosHostShellJob({
           ...common,
           temporaryRoot: controlBase,
-          protectedRoots: [],
-          runtimeReadOnlyRoots: [dirname(process.execPath), dirname(shell.bundledOfficeCliAsset())],
+          bundledRuntime: {
+            roots: [dirname(process.execPath), dirname(shell.bundledOfficeCliAsset())],
+            assets: [],
+          },
           filesystemScope: 'workspace_write',
         });
   const commands = powershell
@@ -271,7 +273,7 @@ async function verifyStorage() {
     db.close();
   }
   const { createWorkspaceFiles } = await load('files');
-  const files = createWorkspaceFiles({ root: probe, protectReads: true });
+  const files = createWorkspaceFiles({ root: probe });
   try {
     await files.write({ path: 'test.txt', base: null, content: 'verified' });
     assert.equal((await files.read('test.txt')).content, 'verified');

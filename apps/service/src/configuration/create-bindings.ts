@@ -223,9 +223,7 @@ export function createBindings(
     !!browser.computerExecutor &&
     ((shell?.platform === 'win32' && !!shell.host?.desktopCliDigest) ||
       (shell?.platform === 'darwin' && !!shell.host?.macosGui)) &&
-    !!shell.host?.desktopCli &&
-    !shell.host.protectedRoots?.length &&
-    !shell.host.protectedFiles?.length;
+    !!shell.host?.desktopCli;
   const configurationDefaults = options.ordinaryHostTools
     ? ordinaryHostConfigurationDefaults(
         options.shell !== undefined,

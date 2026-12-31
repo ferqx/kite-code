@@ -244,10 +244,6 @@ export function createWorkspaceFiles(options: {
   strictReads?: boolean;
   /** Host-only time filter for final-reply identity checks and byte snapshots. */
   changedDuring?: FileChangeWindow | undefined;
-  /** Trusted relative roots denied to byte recovery operations (including descendants). */
-  protectedPaths?: readonly string[];
-  /** Trusted host may apply the same deny scope to ordinary Tools as well as byte recovery. */
-  protectReads?: boolean;
 }): WorkspaceFiles & NativeFileEditBatch {
   const {
     readSiblings: _internal,
@@ -291,24 +287,8 @@ export function createProjectFiles(
   } {
   const max = options.maxFileBytes;
   if (max !== undefined && (!Number.isSafeInteger(max) || max < 1)) fail('file_limit_invalid');
-  if (options.protectedPaths !== undefined && !Array.isArray(options.protectedPaths))
-    fail('file_path_invalid');
-  const protectedPaths = (options.protectedPaths ?? []).map((path) => {
-    const parts = segments(path);
-    if (!parts.length) fail('file_path_invalid');
-    return parts.join('/');
-  });
-  if (options.protectReads !== undefined && typeof options.protectReads !== 'boolean')
-    fail('file_path_invalid');
-  const protectReads = options.protectReads === true;
-  const isProtected = (normalized: string) =>
-    protectedPaths.some((path) => {
-      const name = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
-      const denied = process.platform === 'win32' ? path.toLowerCase() : path;
-      return name === denied || name.startsWith(`${denied}/`);
-    });
   const root = resolve(options.root);
-  const io = createWorkspaceFileIo(root, protectedPaths, protectReads);
+  const io = createWorkspaceFileIo(root);
   const rootFd = io.root;
   const expected = options.expectedRootIdentity;
   if (expected) {
@@ -345,8 +325,6 @@ export function createProjectFiles(
     check();
     const parts = segments(path);
     if (!parts.length) fail('file_path_invalid');
-    if ((strict || protectReads || createParents) && isProtected(parts.join('/')))
-      fail('file_path_protected');
     if (strict) io.verifyOwner(rootFd);
     const opened: number[] = [];
     let fd = rootFd;
@@ -363,18 +341,18 @@ export function createProjectFiles(
         const parent = fd;
         let created = false;
         try {
-          fd = io.openAt(parent, part, 'directory', strict);
+          fd = io.openAt(parent, part, 'directory');
         } catch (error) {
           if (!createParents || !missing(error)) throw error;
           parentCreationAttempted = true;
           try {
-            fd = io.openAt(parent, part, 'create-directory', true);
+            fd = io.openAt(parent, part, 'create-directory');
             parentCreated = true;
           } catch (creationError) {
             // Another writer may have created it. Reopen once through the same no-follow owner.
             if (!(creationError instanceof AgentError) || creationError.code !== 'EEXIST')
               throw creationError;
-            fd = io.openAt(parent, part, 'directory', true);
+            fd = io.openAt(parent, part, 'directory');
           }
           created = true;
         }
@@ -451,7 +429,7 @@ export function createProjectFiles(
   // handles deny delete sharing. Keep the common prefix pinned, never reopen
   // a path by string and never cache a permission decision.
   const pinned: { name: string; fd: number }[] = [];
-  const cursor = projectCapture && process.platform === 'win32' && protectReads;
+  const cursor = projectCapture && process.platform === 'win32';
   function projectParent(parts: string[], strict: boolean) {
     if (activeReads.size || parts.length > 33) fail('file_input_invalid');
     let shared = 0;
@@ -459,8 +437,7 @@ export function createProjectFiles(
     while (pinned.length > shared) io.closeHandle(pinned.pop()!.fd);
     let parent = rootFd;
     for (const [i, name] of parts.entries()) {
-      if (i === pinned.length)
-        pinned.push({ name, fd: io.openAt(parent, name, 'directory', strict) });
+      if (i === pinned.length) pinned.push({ name, fd: io.openAt(parent, name, 'directory') });
       parent = pinned[i]!.fd;
       if (strict) io.verifyOwner(parent);
       else if (i < shared) io.stat(parent);
@@ -475,7 +452,6 @@ export function createProjectFiles(
     check();
     const parts = segments(path);
     if (!parts.length) fail('file_path_invalid');
-    if ((strict || protectReads) && isProtected(parts.join('/'))) fail('file_path_protected');
     if (strict) io.verifyOwner(rootFd);
     if (cursor && strict) {
       const fd = projectParent(parts.slice(0, -1), true);
@@ -491,7 +467,7 @@ export function createProjectFiles(
     let result: T | undefined;
     try {
       for (const part of parts.slice(0, -1)) {
-        fd = io.openAt(fd, part, 'directory', strict);
+        fd = io.openAt(fd, part, 'directory');
         opened.push(fd);
         if (strict) io.verifyOwner(fd);
       }
@@ -644,18 +620,6 @@ export function createProjectFiles(
     return withParent(
       input.path,
       (parent, name) => {
-        let before: FileSnapshot | null = null;
-        const verify = () => {
-          try {
-            const current = readAt(parent, name, input.path);
-            if (!input.base || !baselineEqual(current.baseline, input.base))
-              fail('file_baseline_conflict');
-            before = current;
-          } catch (error) {
-            if (!(missing(error) && input.base === null)) throw error;
-          }
-        };
-        verify();
         const temp = `.kite-write-${randomUUID()}`;
         const fd = io.openAt(parent, temp, 'temporary');
         let published = false;
@@ -665,9 +629,26 @@ export function createProjectFiles(
         try {
           io.write(fd, Buffer.from(input.content));
           io.sync(fd);
-          verify();
+          // Compare once, immediately before publishing the staged bytes.
+          let before: FileSnapshot | null = null;
+          if (input.base !== null) {
+            try {
+              before = readAt(parent, name, input.path);
+            } catch (error) {
+              if (missing(error)) fail('file_baseline_conflict');
+              throw error;
+            }
+            if (!baselineEqual(before.baseline, input.base)) fail('file_baseline_conflict');
+          }
           check();
-          io.publishAt(parent, temp, name, input.base === null);
+          // The native create-only operation atomically rejects an existing target.
+          try {
+            io.publishAt(parent, temp, name, input.base === null);
+          } catch (error) {
+            if (input.base === null && error instanceof AgentError && error.code === 'EEXIST')
+              fail('file_baseline_conflict');
+            throw error;
+          }
           published = true;
           io.sync(parent);
           // POSIX create-only publication temporarily retains exactly our known temp hardlink.
@@ -757,7 +738,7 @@ export function createProjectFiles(
     strict: boolean,
     consume?: (block: Uint8Array) => void,
   ): Generator<void, FileByteSnapshot, void> {
-    const fd = io.openAt(parent, name, 'read', strict);
+    const fd = io.openAt(parent, name, 'read');
     try {
       const before = io.stat(fd);
       if (!before.isFile()) fail('file_not_regular');
@@ -995,14 +976,10 @@ export function createProjectFiles(
         snapshot && (path === 'node_modules' || path.startsWith('node_modules/'))
           ? snapshot.directory(path, io, parent)
           : io.listAt(parent);
-      const result = listing.filter(
-        (entry) => !protectReads || !isProtected([...parts, entry.name].join('/')),
-      );
-      return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return listing.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     };
     if (!cursor) return withParent(sentinel, list);
     check();
-    if (isProtected(sentinel)) fail('file_path_protected');
     return list(projectParent(parts, false));
   }
   /** Cooperative budget; each caller retains ownership of its live handles until finally. */
@@ -1321,7 +1298,6 @@ export function createProjectFiles(
         const path = directory + '/' + name;
         if (segments(name).length !== 1 || segments(path).join('/') !== path)
           fail('file_path_invalid');
-        if (isProtected(path)) fail('file_path_protected');
         return path;
       });
       return trackRead(() =>
@@ -1435,7 +1411,7 @@ export function createProjectFiles(
         (parent, name) => {
           let fd: number | undefined;
           try {
-            fd = io.openAt(parent, name, 'read', true);
+            fd = io.openAt(parent, name, 'read');
           } catch (error) {
             if (!missing(error)) throw error;
           }
@@ -1524,7 +1500,6 @@ export function createProjectFiles(
       if (input.respectIgnore !== undefined && typeof input.respectIgnore !== 'boolean')
         fail('file_search_filter_invalid');
       const scope = segments(input.path ?? '').join('/');
-      if (protectReads && scope && isProtected(scope)) fail('file_path_protected');
       const matcher = compileFileGlob(input.pattern);
       if (input.after !== undefined) {
         const cursor = segments(input.after).join('/');

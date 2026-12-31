@@ -152,7 +152,7 @@ async function run() {
       supervisorPath: built.outputs[0].path,
       bunExecutable: process.execPath,
       shellExecutable: '/bin/sh',
-      host: { controlBase, protectedRoots: [], readonlyAssets: [], runtimeReadOnlyRoots: [] },
+      host: { controlBase },
     },
   });
   const store = await openSqliteStore(profile);

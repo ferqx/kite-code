@@ -166,9 +166,6 @@ server.stop(true);
         },
         host: {
           controlBase: profile.coordinationPath,
-          protectedRoots: [],
-          readonlyAssets: [],
-          runtimeReadOnlyRoots: [],
         },
       },
     });

@@ -34,7 +34,6 @@ test('document delivery identifies only a standalone bundled stage and exact cur
         cwd: root,
         root,
         enabled: true,
-        protectedPaths: [protectedDir],
       });
     const positive = inspect(`${posix}'发布 初稿.pptx'`);
     expect(positive).toMatchObject({ source, sourceRoot: root, outputName: '发布 初稿.pptx' });
@@ -48,14 +47,13 @@ test('document delivery identifies only a standalone bundled stage and exact cur
         powershell: false,
         enabled: true,
         boundWorkspace,
-        protectedPaths: [protectedDir],
       });
     expect(workspaceInput('"$KITE_WORKSPACE_DIR/发布 初稿.pptx"')).toBeUndefined();
     expect(workspaceInput('"$KITE_WORKSPACE_DIR/发布 初稿.pptx"', true)).toEqual(positive);
     expect(workspaceInput('"$KITE_WORKSPACE_DIR/../external.pptx"', true)).toBe('invalid-source');
-    expect(workspaceInput('"$KITE_WORKSPACE_DIR/protected/report.pptx"', true)).toBe(
-      'invalid-source',
-    );
+    expect(workspaceInput('"$KITE_WORKSPACE_DIR/protected/report.pptx"', true)).toMatchObject({
+      source: join(protectedDir, 'report.pptx'),
+    });
     for (const value of [
       '"$KITE_WORKSPACE_DIR/$FILE"',
       '"$KITE_WORKSPACE_DIR/$(pwd)"',
@@ -66,7 +64,6 @@ test('document delivery identifies only a standalone bundled stage and exact cur
     for (const name of [
       outside,
       '../external.pptx',
-      'protected/report.pptx',
       '.private.pptx',
       'linked.pptx',
       'report.pptx:stream',
@@ -106,7 +103,6 @@ test('stage refuses source replacement after Shell review and leaves output empt
       cwd: workspace,
       root: workspace,
       enabled: true,
-      protectedPaths: [],
     });
     if (!delivery || delivery === 'invalid-source') throw Error('fixture_delivery_not_planned');
     await writeFile(path, 'changed file bytes with different size');
@@ -167,9 +163,6 @@ test.skipIf(process.platform !== 'darwin')(
           host: {
             controlBase: control,
             temporaryRoot: staging,
-            protectedRoots: [],
-            readonlyAssets: [],
-            runtimeReadOnlyRoots: [],
           },
         },
       });

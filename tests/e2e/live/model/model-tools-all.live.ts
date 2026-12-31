@@ -520,9 +520,6 @@ try {
         : {}),
       host: {
         controlBase: control,
-        protectedRoots: [profile.dataRoot, control],
-        readonlyAssets: [],
-        runtimeReadOnlyRoots: [],
       },
     },
   });

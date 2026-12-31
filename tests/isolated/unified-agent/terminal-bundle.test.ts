@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
@@ -363,7 +363,7 @@ function close(){return closing??=(async()=>{try{if(agent){const shutdown=agent.
 const interrupt=signal=>{facts.cancellationRequested??=signal;facts.outcome='outcome_unknown';save();process.exitCode=1;if(agent)void close().catch(()=>{});};
 process.on('SIGINT',()=>interrupt('SIGINT'));process.on('SIGTERM',()=>interrupt('SIGTERM'));save();
 try{
-const configuration=await createShellConfiguration({workspaceRoot:workspace,toolIds:['git.worktree'],worktreeHost:{async readRegisteredWorkspaceRoots(){const {storeId}=await store.getMetadata();const page=await store.listWorkspaceDirectory({expectedStoreId:storeId,limit:200});assert.equal(page.nextAfterSeq,null);const roots=[];for(const item of page.items){const current=await store.getWorkspace(item.workspace.id);assert.equal(current.rootUri,item.workspace.rootUri);roots.push(realpathSync(fileURLToPath(current.rootUri)));}return {originStoreId:page.storeId,complete:true,roots,snapshotCursor:page.snapshotCursor};}},options:{platform:process.platform,configurationId:'installed-worktree',env:{PATH:'/usr/bin:/bin',HOME:${JSON.stringify(home)}},bunExecutable:process.execPath,shellExecutable:'/bin/sh',supervisorPath:${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/platform/process/shell-supervisor.js'))},host:{controlBase:join(base,'control'),protectedRoots:[join(base,'control'),join(base,'data')],readonlyAssets:[${JSON.stringify(candidate)}],runtimeReadOnlyRoots:[${JSON.stringify(dirname(runtime))}]}}});
+const configuration=await createShellConfiguration({workspaceRoot:workspace,toolIds:['git.worktree'],worktreeHost:{async readRegisteredWorkspaceRoots(){const {storeId}=await store.getMetadata();const page=await store.listWorkspaceDirectory({expectedStoreId:storeId,limit:200});assert.equal(page.nextAfterSeq,null);const roots=[];for(const item of page.items){const current=await store.getWorkspace(item.workspace.id);assert.equal(current.rootUri,item.workspace.rootUri);roots.push(realpathSync(fileURLToPath(current.rootUri)));}return {originStoreId:page.storeId,complete:true,roots,snapshotCursor:page.snapshotCursor};}},options:{platform:process.platform,configurationId:'installed-worktree',env:{PATH:'/usr/bin:/bin',HOME:${JSON.stringify(home)}},bunExecutable:process.execPath,shellExecutable:'/bin/sh',supervisorPath:${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/platform/process/shell-supervisor.js'))},host:{controlBase:join(base,'control')}}});
 assert.equal(configuration.snapshot.available,true);
 store=await openSqliteStore({dataRoot:join(base,'data'),profile:'probe'});
 const target=join(base,'created');

@@ -6,8 +6,14 @@ mod preview;
 mod sandbox;
 
 #[napi]
-pub fn process_profile(groups:Vec<Vec<String>>,fork:bool,full:bool,network:String,port:u32,source:Option<String>)->napi::Result<String>{
-    kite_process_policy::seatbelt::compile(&groups,fork,full,&network,port,source.as_deref()).map_err(fail)
+pub fn process_profile(
+    groups: Vec<Vec<String>>,
+    fork: bool,
+    full: bool,
+    network: String,
+    port: u32,
+) -> napi::Result<String> {
+    kite_process_policy::seatbelt::compile(&groups, fork, full, &network, port).map_err(fail)
 }
 #[napi]
 pub fn process_directory_filters(roots:Vec<String>)->napi::Result<String>{
@@ -48,7 +54,7 @@ pub(crate) fn fail(code: &str) -> Error {
 thread_local! {
     static DIRECTORY_ENTRY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-/// Count encountered entries, including protected entries omitted from the result.
+/// Count encountered entries before allocating their result records.
 pub(crate) fn consume_directory_entry(remaining: &mut Option<u32>) -> Result<()> {
     #[cfg(test)]
     DIRECTORY_ENTRY_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -112,16 +118,16 @@ pub struct ProjectLeaf {
 
 /// Live resources belong to this object; no native handle or fd crosses Node-API.
 #[napi]
-pub struct NativeFiles {
+pub struct NativeWorkspaceFiles {
     owner: Owner,
 }
 
 #[napi]
-impl NativeFiles {
+impl NativeWorkspaceFiles {
     #[napi(constructor)]
-    pub fn new(root: String, protected: Vec<String>, protect_reads: bool) -> Result<Self> {
+    pub fn new(root: String) -> Result<Self> {
         Ok(Self {
-            owner: Owner::new(root, protected, protect_reads)?,
+            owner: Owner::new(root)?,
         })
     }
     #[napi(getter)]
@@ -141,17 +147,11 @@ impl NativeFiles {
         self.owner.verify_owner(id)
     }
     #[napi]
-    pub fn open_at(
-        &mut self,
-        parent: u32,
-        name: String,
-        kind: String,
-        strict: bool,
-    ) -> Result<u32> {
-        self.owner.open_at(parent, name, kind, strict)
+    pub fn open_at(&mut self, parent: u32, name: String, kind: String) -> Result<u32> {
+        self.owner.open_at(parent, name, kind)
     }
     // A hit only skips enumeration. Every leaf must still be opened and
-    // checked against the current owner, policy, identity and content stamp.
+    // checked against the current owner, identity and content stamp.
     #[napi]
     pub fn project_directory(&mut self, parent: u32, expected: String) -> Result<ProjectDirectory> {
         let stamp = |owner: &mut Owner| -> Result<String> {
@@ -276,7 +276,7 @@ mod directory_tests {
     #[test]
     fn bounded_list_accepts_exact_budget_and_preserves_unlimited_calls() {
         let root = root("boundary");
-        let mut files = NativeFiles::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut files = NativeWorkspaceFiles::new(root.to_string_lossy().into()).unwrap();
         assert!(files.list_at_bounded(files.root(), 0).unwrap().is_empty());
         for name in ["one", "two", "three"] {
             fs::write(root.join(name), b"").unwrap();
@@ -292,25 +292,20 @@ mod directory_tests {
     }
 
     #[test]
-    fn bounded_list_counts_protected_entries_before_filtering() {
-        let root = root("protected");
+    fn bounded_list_counts_all_entries() {
+        let root = root("bounded");
         for name in ["one", "two", "three"] {
             fs::write(root.join(name), b"").unwrap();
         }
-        let mut files = NativeFiles::new(
-            root.to_string_lossy().into(),
-            vec!["one".into(), "two".into(), "three".into()],
-            true,
-        )
-        .unwrap();
-        assert!(files.list_at_bounded(files.root(), 3).unwrap().is_empty());
+        let mut files = NativeWorkspaceFiles::new(root.to_string_lossy().into()).unwrap();
+        assert_eq!(files.list_at_bounded(files.root(), 3).unwrap().len(), 3);
         DIRECTORY_ENTRY_VISITS.with(|visits| visits.set(0));
         assert_eq!(
             files.list_at_bounded(files.root(), 1).err().unwrap().reason,
             "file_directory_entry_limit"
         );
         assert_eq!(DIRECTORY_ENTRY_VISITS.with(|visits| visits.get()), 2);
-        assert!(files.list_at(files.root()).unwrap().is_empty());
+        assert_eq!(files.list_at(files.root()).unwrap().len(), 3);
         files.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
@@ -321,7 +316,7 @@ mod directory_tests {
         for index in 0..10_000 {
             fs::write(root.join(format!("entry-{index}")), b"").unwrap();
         }
-        let mut files = NativeFiles::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut files = NativeWorkspaceFiles::new(root.to_string_lossy().into()).unwrap();
         DIRECTORY_ENTRY_VISITS.with(|visits| visits.set(0));
         assert_eq!(
             files
@@ -341,9 +336,9 @@ mod directory_tests {
         let root = root("held");
         fs::create_dir(root.join("parent")).unwrap();
         fs::write(root.join("parent/original"), b"").unwrap();
-        let mut files = NativeFiles::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut files = NativeWorkspaceFiles::new(root.to_string_lossy().into()).unwrap();
         let parent = files
-            .open_at(files.root(), "parent".into(), "directory".into(), true)
+            .open_at(files.root(), "parent".into(), "directory".into())
             .unwrap();
         #[cfg(unix)]
         {

@@ -304,7 +304,6 @@ export async function createShellConfiguration(input: {
       programEnvironment,
       rgPath: searchAsset.path,
       interpreterPaths: [shell.path, bun.path],
-      protectedPaths: [...(host?.protectedRoots ?? []), ...(host?.protectedFiles ?? [])],
       binding: {
         cwd,
         env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
@@ -336,7 +335,6 @@ export async function createShellConfiguration(input: {
       runtime: bun.path,
       rgPath: searchAsset.path,
       common: gitWrites?.[0]?.path,
-      protectedPaths: riskOptions.protectedPaths,
     };
     const workspaceReadPlan = createReadPlanner(
       readContext,
@@ -363,7 +361,6 @@ export async function createShellConfiguration(input: {
         root: cwd,
         cwd: directory,
         env: options.env,
-        protectedPaths: riskOptions.protectedPaths,
         invocation: classified.officeCli,
         asset: bundledOfficeCliBinding,
       });
@@ -373,7 +370,6 @@ export async function createShellConfiguration(input: {
       gitWrites,
       !!powerShell,
       host ? input.reviewProjectRoot : undefined,
-      riskOptions.protectedPaths,
     );
     const executionDirectory = async (workdir: string | undefined, session: string) => {
       if (workdir !== '$KITE_SCRATCH_DIR') return resolveDirectory(workdir);
@@ -388,7 +384,6 @@ export async function createShellConfiguration(input: {
       host?.controlBase,
       cwd,
       !!powerShell,
-      riskOptions.protectedPaths,
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
@@ -449,7 +444,6 @@ export async function createShellConfiguration(input: {
               cwd,
               gitWrites?.[0]?.path,
               queryGit,
-              riskOptions.protectedPaths,
               signal,
             )
           : canRequestCheckout &&
@@ -464,7 +458,6 @@ export async function createShellConfiguration(input: {
                 queryGit,
                 interpreter.path,
                 searchAsset.path,
-                riskOptions.protectedPaths,
               )
             : undefined;
       let read =
@@ -668,7 +661,6 @@ export async function createShellConfiguration(input: {
       windows
         ? { ...supervisor, windowsSearchPath: windowsEnvironmentPath(options.env) ?? '' }
         : supervisor,
-      riskOptions.protectedPaths,
       input.scriptEngine,
       runtime.ports,
     );

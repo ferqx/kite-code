@@ -71,16 +71,11 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       createPrivateText(join(root, 'task.js'), "console.log(JSON.parse(files['data.json']).n+1)");
       createPrivateText(join(root, 'data.json'), '{"n":41}');
       const plan = (name: string) =>
-        planPreview(root, 'kite run task.js', [], engine, {
+        planPreview(root, 'kite run task.js', engine, {
           read_paths: [name],
           write_paths: ['out.txt'],
         });
       expect(() => plan('../data.json')).toThrow();
-      expect(() =>
-        planPreview(root, 'kite run task.js', [join(root, 'DATA.json')], engine, {
-          read_paths: ['data.json'],
-        }),
-      ).toThrow('preview_root_protected');
       const run = async (bound = plan('data.json')) => {
         const handle = await startPreview(
           job,
@@ -111,7 +106,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       const handle = await startPreview(
         job,
         context(controller.signal),
-        planPreview(root, 'kite dev dist', [], engine, { service: 'dev' }),
+        planPreview(root, 'kite dev dist', engine, { service: 'dev' }),
         owners,
         engine,
       );
@@ -273,8 +268,11 @@ nativeTest(
     });
     const outside = temporaryDirectory('kite-text-broker-');
     try {
-      const source = join(outside, 'report.txt'),
-        target = join(outside, 'summary.txt');
+      const directory = join(outside, 'dev', 'Library');
+      privateDirectory(directory);
+      const source = join(directory, 'report.txt'),
+        target = join(directory, 'summary.txt');
+      createPrivateText(join(directory, 'other.txt'), 'unselected');
       createPrivateText(source, 'sample');
       createPrivateText(
         join(f.workspace, 'task.cjs'),
@@ -364,13 +362,10 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       createPrivateText(input, 'original');
       createPrivateText(join(root, 'copy.js'), 'console.log(Object.values(files)[0])');
       const bind = () =>
-        planPreview(root, 'kite run copy.js', [], engine, {
+        planPreview(root, 'kite run copy.js', engine, {
           read_paths: [input],
           write_paths: [output],
         });
-      expect(() =>
-        planPreview(root, 'kite run copy.js', [other], engine, { read_paths: [input] }),
-      ).toThrow('preview_root_protected');
       const first = bind();
       await expect(
         startPreview(job, context(signal, 'none'), first, owners, engine),
@@ -401,7 +396,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       const allowed = join(other, 'created.txt');
       expect(
         await run(
-          planPreview(root, 'kite run copy.js', [], engine, {
+          planPreview(root, 'kite run copy.js', engine, {
             read_paths: [input],
             write_paths: [allowed],
           }),
@@ -434,7 +429,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
     });
     try {
       const prefix = 'kite get http://127.0.0.1:' + server.port;
-      const plan = (cmd: string) => planPreview(root, cmd, [], undefined, { network: 'localhost' });
+      const plan = (cmd: string) => planPreview(root, cmd, undefined, { network: 'localhost' });
       for (const cmd of [
         'kite get http://127.0.0.1:80',
         'kite get http://10.0.0.1:5000',
@@ -443,7 +438,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
         prefix + '; echo no',
       ])
         expect(() => plan(cmd)).toThrow();
-      expect(() => planPreview(root, prefix, [], undefined, { network: 'public' })).toThrow();
+      expect(() => planPreview(root, prefix, undefined, { network: 'public' })).toThrow();
       const owners = new WeakMap<JobHandle, JobDefinition>(),
         job = {} as JobDefinition;
       const signal = new AbortController().signal;

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -72,9 +72,6 @@ async function openFixture(root: string, source: string, pause: boolean) {
       shellExecutable: '/bin/sh',
       host: {
         controlBase: join(root, 'control'),
-        protectedRoots: [join(root, 'control')],
-        readonlyAssets: [join(root, 'assets')],
-        runtimeReadOnlyRoots: [dirname(process.execPath)],
       },
     },
   });

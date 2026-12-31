@@ -674,7 +674,7 @@ export function withFullAccessFiles(options: {
           ? tool
           : {
               ...tool,
-              description: `${tool.description} Ordinary external absolute file targets use the current permission mode: Full allows, Auto and Request Approval require user authorization. External read results include an edit baseline when the target supports native safe mutation; other readable external targets retain read-only results. Protected resources and inherited restrictions still apply. External files are outside workspace checkpoints.`,
+              description: `${tool.description} Ordinary external absolute file targets use the current permission mode: Full allows, Auto and Request Approval require user authorization. External read results include an edit baseline when the target supports native safe mutation; other readable external targets retain read-only results. Inherited permission limits still apply. External files are outside workspace checkpoints.`,
               inputSchema: {
                 ...tool.inputSchema,
                 properties: {

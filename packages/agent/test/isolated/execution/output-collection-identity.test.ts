@@ -69,7 +69,7 @@ test('output allocation persists complete native identity and leaves launch iden
       discardAfterFailedProducer: expect.any(Function),
     });
     const fact = f.collection.allocation.outputIdentity;
-    const io = createWorkspaceFileIo(fact.canonical, [], true);
+    const io = createWorkspaceFileIo(fact.canonical);
     try {
       const stat = io.stat(io.root);
       expect(fact.device).toBe(String(stat.dev));

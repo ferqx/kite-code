@@ -122,30 +122,15 @@ pub struct Owner {
     root: u32,
     serial: u32,
     path: PathBuf,
-    denied: Vec<PathBuf>,
-    protect_reads: bool,
     uid: String,
     closed: bool,
     uncertain: bool,
 }
 impl Owner {
-    pub fn new(root: String, protected: Vec<String>, protect_reads: bool) -> Result<Self> {
+    pub fn new(root: String) -> Result<Self> {
         let path = Path::new(&root);
         if !path.is_absolute() || root.contains(['\\', '\0']) {
             return Err(fail("file_path_invalid"));
-        }
-        let mut denied = Vec::new();
-        for path in protected {
-            let mut logical = PathBuf::new();
-            let parts: Vec<_> = path.split('/').filter(|s| !s.is_empty()).collect();
-            if parts.is_empty() {
-                return Err(fail("file_path_invalid"));
-            }
-            for name in parts {
-                component(name)?;
-                logical.push(name);
-            }
-            denied.push(logical);
         }
         let mut current = PathBuf::from("/");
         for part in path.components() {
@@ -172,8 +157,6 @@ impl Owner {
             root: 0,
             serial: 0,
             path: path.into(),
-            denied,
-            protect_reads,
             uid: unsafe { libc::getuid() }.to_string(),
             closed: false,
             uncertain: false,
@@ -244,47 +227,10 @@ impl Owner {
         }
         Ok(())
     }
-    fn protected(&self, parent: u32, name: &str) -> Result<bool> {
-        // The engine supplies one validated component at a time; compare actual directory identity.
-        let dir = self.entry(parent)?.object.dir()?;
-        for path in &self.denied {
-            if let Some(leaf) = path.file_name() {
-                if leaf != name {
-                    continue;
-                }
-                let base = path.parent().unwrap_or(Path::new(""));
-                let root = self.entry(self.root)?.object.dir()?;
-                let expected = root.open_dir_nofollow(if base.as_os_str().is_empty() {
-                    Path::new(".")
-                } else {
-                    base
-                });
-                if let Ok(expected) = expected {
-                    let a = facts(expected.dir_metadata().map_err(io_error)?);
-                    let b = facts(dir.dir_metadata().map_err(io_error)?);
-                    if a.identity() == b.identity() {
-                        return Ok(true);
-                    }
-                }
-            }
-        }
-        Ok(false)
-    }
-    pub fn open_at(
-        &mut self,
-        parent: u32,
-        name: String,
-        kind: String,
-        strict: bool,
-    ) -> Result<u32> {
+    pub fn open_at(&mut self, parent: u32, name: String, kind: String) -> Result<u32> {
         self.verify_root()?;
         if name != "." || kind != "directory" {
             component(&name)?;
-        }
-        if (strict || self.protect_reads || kind == "create-directory")
-            && self.protected(parent, &name)?
-        {
-            return Err(fail("file_path_protected"));
         }
         if kind == "create-directory" {
             // One component under the retained parent; never ambient mkdir_all or a followed link.
@@ -362,9 +308,6 @@ impl Owner {
         self.verify_root()?;
         component(&temp)?;
         component(&target)?;
-        if self.protect_reads && self.protected(parent, &target)? {
-            return Err(fail("file_path_protected"));
-        }
         let dir = self.entry(parent)?.object.dir()?;
         if create_only {
             dir.hard_link(temp, dir, target).map_err(io_error)
@@ -372,12 +315,9 @@ impl Owner {
             dir.rename(temp, dir, target).map_err(io_error)
         }
     }
-    pub fn unlink_at(&mut self, parent: u32, name: String, strict: bool) -> Result<()> {
+    pub fn unlink_at(&mut self, parent: u32, name: String, _strict: bool) -> Result<()> {
         self.verify_root()?;
         component(&name)?;
-        if (strict || self.protect_reads) && self.protected(parent, &name)? {
-            return Err(fail("file_path_protected"));
-        }
         self.entry(parent)?
             .object
             .dir()?
@@ -405,9 +345,6 @@ impl Owner {
                 .into_string()
                 .map_err(|_| fail("file_directory_encoding_invalid"))?;
             component(&name)?;
-            if self.protect_reads && self.protected(parent, &name)? {
-                continue;
-            }
             let kind = entry.file_type().map_err(io_error)?;
             entries.push(DirectoryEntry {
                 name,
@@ -487,8 +424,6 @@ impl Drop for Owner {
                 root: self.root,
                 serial: self.serial,
                 path: std::mem::take(&mut self.path),
-                denied: std::mem::take(&mut self.denied),
-                protect_reads: self.protect_reads,
                 uid: std::mem::take(&mut self.uid),
                 closed: false,
                 uncertain: true,
@@ -517,20 +452,15 @@ mod tests {
     #[test]
     fn nested_close_unknown_retains_entire_owner_through_disposal() {
         let root = root("nested-close");
-        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut owner = Owner::new(root.to_string_lossy().into()).unwrap();
         let parent = owner
-            .open_at(
-                owner.root(),
-                "parent".into(),
-                "create-directory".into(),
-                true,
-            )
+            .open_at(owner.root(), "parent".into(), "create-directory".into())
             .unwrap();
         let child = owner
-            .open_at(parent, "child".into(), "create-directory".into(), true)
+            .open_at(parent, "child".into(), "create-directory".into())
             .unwrap();
         let id = owner
-            .open_at(child, "temporary".into(), "temporary".into(), false)
+            .open_at(child, "temporary".into(), "temporary".into())
             .unwrap();
         let fd = owner.entry(id).unwrap().object.raw();
         FAIL_CLOSE.with(|value| value.set(fd));

@@ -44,7 +44,6 @@ test.skipIf(process.platform === 'win32')(
           root,
           cwd: root,
           env: candidateEnv,
-          protectedPaths: [protectedPath],
           asset: () => (verified ? { path, digest: 'verified-digest' } : undefined),
           invocation: c.officeCli,
         });
@@ -56,6 +55,7 @@ test.skipIf(process.platform === 'win32')(
       expect(read?.officeCliDigest).toBe('verified-digest');
       expect(read?.officeCliInputIdentity).toBeTruthy();
       for (const command of [
+        'officecli validate protected-documents/private.docx',
         'officecli --help',
         'officecli --version',
         'officecli help xlsx',
@@ -85,7 +85,6 @@ test.skipIf(process.platform === 'win32')(
         'officecli validate alias.docx',
         'officecli validate hardlink.docx',
         'officecli validate .private.docx',
-        'officecli validate protected-documents/private.docx',
         'officecli get "local document.docx" /body/../../outside',
       ])
         expect(await plan(command), command).toBeUndefined();
@@ -173,7 +172,6 @@ test.skipIf(process.platform !== 'win32')(
           root,
           cwd: root,
           env,
-          protectedPaths: [],
           asset: () => ({ path, digest: 'verified-digest' }),
           invocation: c.officeCli,
         });

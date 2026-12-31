@@ -52,7 +52,6 @@ async function fixture(
         env: { PATH: '/bin' },
         rgPath: '/usr/bin/false',
         interpreterPaths: ['/bin/sh'],
-        protectedPaths: [],
         binding: { fixture: 'native' },
         sanitizedEnvironment: true,
         classify: async () => ({ plainCommands: [['./script.sh']] }),

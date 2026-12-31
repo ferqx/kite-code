@@ -312,9 +312,6 @@ export async function runGitWorktreeLive(
           // mask it: the native worker must canonicalize its own TMPDIR before
           // it can safely rule out temporary targets. Keep this fixture's
           // sensitive profile, supervisor control and evidence unreadable.
-          protectedRoots: [profile.profilePath, control, evidence],
-          readonlyAssets: [join(root, 'assets')],
-          runtimeReadOnlyRoots: [dirname(process.execPath)],
         },
       },
     });

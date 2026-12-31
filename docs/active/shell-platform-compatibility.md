@@ -78,7 +78,7 @@ effects；Workspace 外固定高危身份由 Tool Policy 分类为 `sensitiveExt
 Windows runner 不得安装第二层 protected-path deny。canonical Workspace member 不得因名称被拒绝。按
 [Agent Note 0133](../../.agents/notes/implemented/feature/2026-08-24-mode-aware-sensitive-external-authorization.md)，Full 直接授权；Auto 模式由自动审批模型选择批准、拒绝或请求真人审批；其他模式请求 exact user
 approval，模型异常或 circuit breaker 也升级真人审批。
-2026-11-06 用户调整普通 Shell 路径政策：默认不再额外 deny／mask Kite 的 Host-control base、Profile、配置、认证或整个运行目录。原控制身份、私有目录权限、准确进程监督、取消与 unknown 继续验证；自定义显式限制和 confined 模式保原合同。Linux native 运行验证必需的准确执行 binary RO 挂载保持，不能据路径政策变化取消原 executable identity/digest 检查。
+普通 Shell 与 SDK 都不按目录清单屏蔽控制目录、Profile、配置或运行资源。控制通道身份、操作系统权限、进程监督、取消和结果未知的处理仍然生效。confined 模式保留固定的读写、进程与网络范围。Linux native 运行验证必需的准确执行 binary RO 挂载保持，不能据路径政策变化取消原 executable identity/digest 检查。
 
 当前 Windows 从 Git 定位完整 Git Bash。桌面自动选择仅在该入口明确未发现时采用系统 Windows PowerShell 5.1。用户可以在常规设置中为之后创建的会话明确指定一个解释器。每个会话封存实际选择，WSL 桩不参与发现，资产和进程错误由原路径结算。运行范围见 [Windows Shell 沙箱](windows-shell-sandbox.md)。
 

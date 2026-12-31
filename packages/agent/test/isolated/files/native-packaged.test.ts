@@ -69,16 +69,16 @@ const root=join(import.meta.dirname,'work');mkdirSync(root,{recursive:true});
 const withoutBounded=process.argv[2]==='without-bounded';
 let unboundedCalls=0;
 if(withoutBounded){
- const {NativeFiles}=createRequire(import.meta.url)('./native/files/files.node');
- const originalList=NativeFiles.prototype.listAt;
- Object.defineProperty(NativeFiles.prototype,'listAtBounded',{value:undefined});
- Object.defineProperty(NativeFiles.prototype,'listAt',{value:function(...args){
+ const {NativeWorkspaceFiles}=createRequire(import.meta.url)('./native/files/files.node');
+ const originalList=NativeWorkspaceFiles.prototype.listAt;
+ Object.defineProperty(NativeWorkspaceFiles.prototype,'listAtBounded',{value:undefined});
+ Object.defineProperty(NativeWorkspaceFiles.prototype,'listAt',{value:function(...args){
   unboundedCalls++;return Reflect.apply(originalList,this,args);
  }});
 }
 let io;
 try{
- io=createNativeWorkspaceFileIo(root,[],false);
+ io=createNativeWorkspaceFileIo(root);
  if(withoutBounded){
   assert.throws(()=>io.listAt(io.root,0),{code:'file_native_bounded_listing_unavailable'});
   assert.equal(unboundedCalls,0);

@@ -124,9 +124,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         },
         host: {
           controlBase: root,
-          protectedRoots: [],
-          readonlyAssets: [],
-          runtimeReadOnlyRoots: [],
         },
       };
       await writeFile(engine, 'changed');

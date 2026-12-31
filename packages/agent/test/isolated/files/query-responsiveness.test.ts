@@ -129,7 +129,7 @@ test('search yields to a real macrotask and an independent file read before sett
   expect(siblingBeforeSettlement).toBe(true);
 });
 
-test('responsive glob retains sorted keyset pages, root ** matches, protected roots and no symlink traversal', async () => {
+test('responsive glob retains sorted keyset pages, root ** matches, all directories and no symlink traversal', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-query-contract-')));
   roots.push(root);
   mkdirSync(join(root, 'nested'));
@@ -143,24 +143,24 @@ test('responsive glob retains sorted keyset pages, root ** matches, protected ro
     join(root, 'alias'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
-  const files = createWorkspaceFiles({ root, protectedPaths: ['private'], protectReads: true });
+  const files = createWorkspaceFiles({ root });
   handles.push(files);
   const first = await files.glob({ pattern: '**/*.ts', limit: 2 });
   expect(first).toEqual({ paths: ['a.ts', 'nested/b.ts'], next: 'nested/b.ts' });
   expect(await files.glob({ pattern: '**/*.ts', after: first.next!, limit: 2 })).toEqual({
-    paths: ['z.ts'],
+    paths: ['private/secret.ts', 'z.ts'],
     next: null,
   });
   expect(await files.glob({ pattern: '*.ts' })).toEqual({
-    paths: ['a.ts', 'nested/b.ts', 'z.ts'],
+    paths: ['a.ts', 'nested/b.ts', 'private/secret.ts', 'z.ts'],
     next: null,
   });
   expect(await files.glob({ pattern: '**/*.ts', path: 'nested' })).toEqual({
     paths: ['nested/b.ts'],
     next: null,
   });
-  await expect(files.glob({ pattern: '**/*.ts', path: 'private' })).rejects.toMatchObject({
-    code: 'file_path_protected',
+  await expect(files.glob({ pattern: '**/*.ts', path: 'private' })).resolves.toMatchObject({
+    paths: ['private/secret.ts'],
   });
   await expect(files.glob({ pattern: '**/*.ts', path: 'alias' })).rejects.toBeDefined();
 });
@@ -170,19 +170,14 @@ test('glob pages preserve complete path ordering across file and directory name 
   roots.push(root);
   mkdirSync(join(root, 'a', 'b'), { recursive: true });
   mkdirSync(join(root, 'a', 'private'));
-  const visible = ['a.ts', 'a-1.ts', 'a/child.ts', 'a/b.ts', 'a/b/child.ts'];
+  const visible = ['a.ts', 'a-1.ts', 'a/child.ts', 'a/b.ts', 'a/b/child.ts', 'a/private/secret.ts'];
   for (const path of visible) writeFileSync(join(root, path), path);
-  writeFileSync(join(root, 'a', 'private', 'secret.ts'), 'protected');
   symlinkSync(
     join(root, 'a'),
     join(root, 'alias'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
-  const files = createWorkspaceFiles({
-    root,
-    protectedPaths: ['a/private'],
-    protectReads: true,
-  });
+  const files = createWorkspaceFiles({ root });
   handles.push(files);
 
   async function pages(path: string | undefined, limit: number) {

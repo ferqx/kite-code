@@ -2,6 +2,8 @@
 
 Status: implemented
 
+SDK 按目录指定限制或例外的约定已由[按操作授权目录访问](2027-01-01-agent-directory-access.md)取代。原生身份、来源与恢复核验继续适用。
+
 2026-11-02：本记录的 Workflow 执行及专用外部文件工具范围已由[退役与统一读取决定](2026-11-02-tool-surface-retirement.md)替代。保留原设计理由、历史证据及仍适用的原生身份、权限、取消／未知效果和只读历史约束；当前功能以手册和 owner 为准。
 
 ## Problem

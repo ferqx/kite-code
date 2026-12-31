@@ -35,7 +35,7 @@ function diagnoseWindowsRoot(root: string) {
   for (let index = 0; index <= parts.length; index++) {
     const prefix = win32.join(drive, ...parts.slice(0, index));
     try {
-      createNativeWorkspaceFileIo(prefix, [], false).close();
+      createNativeWorkspaceFileIo(prefix).close();
     } catch (error) {
       let nativePathDiffers: boolean | null = null;
       try {

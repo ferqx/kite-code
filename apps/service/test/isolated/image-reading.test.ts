@@ -202,9 +202,6 @@ async function fixture(withShell = false) {
               graceMs: 20,
               host: {
                 controlBase: profile.coordinationPath,
-                protectedRoots: [],
-                readonlyAssets: [],
-                runtimeReadOnlyRoots: [],
               },
             },
           }

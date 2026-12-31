@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
@@ -43,7 +43,6 @@ export function createShellRiskPreparer(input: {
   programEnvironment?: (scope: ShellRiskScope) => Readonly<Record<string, string>>;
   rgPath: string;
   interpreterPaths: readonly string[];
-  protectedPaths: readonly string[];
   binding: Json;
   sanitizedEnvironment: boolean;
   classify(
@@ -74,29 +73,9 @@ export function createShellRiskPreparer(input: {
         path.replace(/^[a-z]:[\\/]/i, '').includes(':'))
     )
       throw new AgentError('shell_review_ambiguous_path');
-    // Host paths and the Workspace may use different filesystem aliases. Keep
-    // both spellings, and resolve existing protected paths before any byte read.
-    const aliases = await Promise.all(
-      input.protectedPaths.map((value) => realpath(value).catch(() => value)),
-    );
-    signal.throwIfAborted();
-    const denied = [...input.protectedPaths, ...aliases];
-    const rootProtected = denied.some((value) => {
-      const local = relative(resolve(value), workspace);
-      return !local || (local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local));
-    });
-    if (rootProtected) throw new AgentError('shell_review_protected_path');
-    const protectedPaths = denied.flatMap((value) => {
-      const local = relative(workspace, resolve(value));
-      return local && local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local)
-        ? [local.replaceAll('\\', '/')]
-        : [];
-    });
     const files = createWorkspaceFiles({
       root: workspace,
       strictReads: true,
-      protectedPaths,
-      protectReads: true,
     });
     try {
       const local = files.relativePath(resolve(input.cwd, path));

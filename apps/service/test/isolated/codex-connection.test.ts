@@ -159,9 +159,6 @@ async function fixture(
       shellExecutable: '/bin/sh',
       host: {
         controlBase: profile.coordinationPath,
-        protectedRoots: [],
-        readonlyAssets: [],
-        runtimeReadOnlyRoots: [],
       },
     };
   }

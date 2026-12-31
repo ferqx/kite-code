@@ -72,10 +72,7 @@ export class ExecutionRuntime {
       plan.launch.scope.gui
     )
       return;
-    const nativeAvailable =
-      host.nativeAvailable &&
-      this.capabilities.nativeValidation &&
-      this.capabilities.seatbelt !== 'blocked';
+    const nativeAvailable = host.nativeAvailable && this.capabilities.seatbelt !== 'blocked';
     offerShellRecovery(handle, {
       ...host,
       nativeAvailable,
@@ -136,7 +133,7 @@ export class ExecutionRuntime {
           if (
             launch.kind !== 'shell' ||
             !launch.projectValidation ||
-            !this.capabilities.nativeValidation ||
+            !this.capabilities.recovery ||
             !(error instanceof JobStartError) ||
             error.handle ||
             error.message !== 'project_view_unavailable' ||

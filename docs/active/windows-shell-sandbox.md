@@ -289,8 +289,7 @@ durable lifecycle adapter，也不得重新加入 `Bun.spawn`、第二个 runner
 5. `networkMode=off` 从 current user 派生 write-restricted primary token，使用
    `CreateRestrictedToken` 的 `DISABLE_MAX_PRIVILEGE`、`LUA_TOKEN`、`WRITE_RESTRICTED`
    与 capability SID。
-6. persistent Workspace capability ledger 只持久化根 allow ACE；Workspace member 不再生成或刷新
-   名称级 deny。升级时在 Workspace mutex 下只对仍带旧 capability deny ACE 的 snapshot 执行恢复，
+6. [Runner](../../native/windows-sandbox-runner/src/direct_workspace.rs) 只按核准的范围授予工作区能力，不接收路径拒绝清单，也不写入新的路径拒绝项。旧版账本仍保留兼容字段。升级时在 Workspace mutex 下只对仍带旧 capability deny ACE 的 snapshot 执行恢复，
    已被宿主替换且不再带该 ACE 的对象不会套用 stale snapshot。
 7. 只有同一次 invocation 在 `interactionMode=full` 下获得
    `filesystem=full_access, network=allow_all` sealed scope 时，native runner 才使用当前登录用户
@@ -475,7 +474,7 @@ AppContainer 中的框架如果因盘符祖先元数据不可见而收到 realpa
 
 Windows 10 22H2 x64 是最低桌面基线。Windows 11 专有优化必须提供同权限的基础路径。Node 项目在 AppContainer 启动前并行准备只读模块与解释器，二者目录互不重叠。原始解释器和副本仍分别固定并校验摘要，等待两路结束后才可启动。Python 的解释器与依赖共用目录，保持串行。失败不自动重放或切换到宿主执行。
 
-直接工作区 ACL 传播中断后，未完成的持久记录与仍在的根授权可能并存。恢复在工作区互斥锁内先撤下本次能力 SID 的残留根授权，再以同一 SID 重新传播。两个阶段都响应取消，并保留其他身份的权限和受保护目录。直至保护项处理完毕才记录完成。已完成且匹配的工作区不重复传播，恢复不重放业务命令。
+直接工作区 ACL 传播中断后，未完成的持久记录与仍在的根授权可能并存。恢复在工作区互斥锁内先撤下本次能力 SID 的残留根授权，再以同一 SID 重新传播。两个阶段都响应取消并保留其他身份的权限。旧版快照恢复和工作区授权均结束后才记录完成。已完成且匹配的工作区不重复传播，恢复不重放业务命令。
 
 Windows 10 基线上的项目捕获使用原生同目录批读，沿用原有 NtCreateFile 和句柄元数据查询。只在同一次调用内摊分固定父目录链的验证开销，每个文件仍以自己的原始句柄核验。普通 Files 工具、外部授权、网络与进程能力不变。
 

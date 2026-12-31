@@ -28,7 +28,7 @@ import { sealWorktreeDecision } from './worktree-authorization';
 export { toolReviewContract } from '../execution/action-assessment';
 export { shellRiskReviewContractDigest } from '../shell-risk-review';
 export { type ActionRisk, actionRisk } from './action-risk';
-export { filePathHazards, protectedReadPath } from './file-path-hazards';
+export { filePathHazards } from './file-path-hazards';
 export { createUntrustedMcpTool, type UntrustedMcpTool } from './mcp-tool-context';
 export { credential, privateClasses, sensitive } from './review-material';
 

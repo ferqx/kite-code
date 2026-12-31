@@ -38,14 +38,14 @@ test.skipIf(process.platform !== 'win32')(
       privateDirectory(tools);
       createPrivateText(join(root, 'main.cjs'), 'console.log(process.version)');
       createPrivateText(join(root, 'main.py'), 'print(1)');
-      const unavailable = previewPlanner(root, { ...runner, windowsSearchPath: '' }, []);
+      const unavailable = previewPlanner(root, { ...runner, windowsSearchPath: '' });
       for (const name of ['main.cjs', 'main.py'])
         expect(() => unavailable.previewFor(`kite run ${name}`)).toThrow(
           'script_engine_unavailable',
         );
       const node = join(tools, 'node.exe');
       copyFileSync(findExecutable('node.exe')!, node);
-      const selected = previewPlanner(root, { ...runner, windowsSearchPath: `.;"${tools}"` }, []);
+      const selected = previewPlanner(root, { ...runner, windowsSearchPath: `.;"${tools}"` });
       const { engine, preview } = selected.previewFor('kite run main.cjs');
       expect(JSON.parse(engine!.digest)[0].canonical).toBe(node);
       expect(preview.engineDigest).toBe(engine!.digest);

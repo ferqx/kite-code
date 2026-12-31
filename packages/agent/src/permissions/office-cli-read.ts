@@ -30,13 +30,7 @@ function matching(api: typeof posix, left: string, right: string) {
     : left === right;
 }
 
-function inputFile(
-  api: typeof posix,
-  root: string,
-  cwd: string,
-  operand: string,
-  protectedPaths: readonly string[],
-) {
+function inputFile(api: typeof posix, root: string, cwd: string, operand: string) {
   const windows = api === win32;
   const spelling = windows ? normalized(operand) : operand;
   if (
@@ -65,14 +59,6 @@ function inputFile(
     !matching(api, realpathSync.native(path), path)
   )
     return;
-  for (const item of protectedPaths) {
-    if (within(api, item, path)) return;
-    try {
-      if (within(api, realpathSync.native(item), path)) return;
-    } catch {
-      // The original protected spelling still excludes files created there.
-    }
-  }
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n) return;
   return { path, identity: `${stat.dev}:${stat.ino}` };
@@ -84,7 +70,6 @@ export function planBundledOfficeRead(input: {
   readonly root: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  readonly protectedPaths: readonly string[];
   readonly invocation?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   readonly asset: () => Asset | undefined;
 }): OfficeCliReadLaunch | undefined {
@@ -100,8 +85,7 @@ export function planBundledOfficeRead(input: {
     if (
       !within(api, input.root, input.cwd) ||
       privatePath.test(normalized(api.relative(input.root, input.cwd))) ||
-      !matching(api, realpathSync.native(input.cwd), input.cwd) ||
-      input.protectedPaths.some((item) => within(api, item, input.cwd))
+      !matching(api, realpathSync.native(input.cwd), input.cwd)
     )
       return;
     const help =
@@ -112,9 +96,7 @@ export function planBundledOfficeRead(input: {
       (words.length === 4 && verb === 'get' && selector.test(selected!)) ||
       (words.length === 4 && verb === 'query' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(selected!));
     if (!help && !read) return;
-    const file = read
-      ? inputFile(api, input.root, input.cwd, operand!, input.protectedPaths)
-      : undefined;
+    const file = read ? inputFile(api, input.root, input.cwd, operand!) : undefined;
     if (read && !file) return;
     const asset = input.asset();
     if (

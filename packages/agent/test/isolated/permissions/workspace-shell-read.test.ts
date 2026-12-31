@@ -35,10 +35,7 @@ test.skipIf(process.platform !== 'win32')(
         shellExecutable: shell,
         windowsRead: { gitAvailable: true },
       });
-      const plan = createReadPlanner(
-        { root, shell, rgPath: join(root, 'rg.exe'), protectedPaths: [] },
-        git,
-      );
+      const plan = createReadPlanner({ root, shell, rgPath: join(root, 'rg.exe') }, git);
       const read = async (source: string) =>
         plan(source, await policy.classify(source), root, {
           filesystem: 'workspace_write',
@@ -112,7 +109,6 @@ test.skipIf(process.platform === 'win32')(
         cwd: root,
         shell,
         git: '/usr/bin/git',
-        protectedPaths: [join(root, 'private')],
       };
       const plan = async (cmd: string, cwd = root) =>
         workspaceShellRead(
@@ -149,6 +145,7 @@ test.skipIf(process.platform === 'win32')(
         'git worktree list',
         'pwd && ls;',
         "printf 'header\nnext line'; git status --short;",
+        'test -f private',
         'test -d . && test -f a.txt || echo absent',
       ])
         expect(await plan(cmd), cmd).toBeDefined();
@@ -206,7 +203,6 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
         'diff . a.txt',
         'cat ../outside',
         'cat link',
-        'cat private',
         'cat .env',
         'cat key.pem',
         'cat a.txt > b.txt',
@@ -230,7 +226,6 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
         'test -e .env.local',
         'test -e ../absent',
         'test -e link',
-        'test -d private',
         'test -f a.txt -o -f b.txt',
         'test -f a.txt && rm a.txt',
         'cat "$HOME/key"',
@@ -282,7 +277,7 @@ test.skipIf(process.platform !== 'darwin')(
       mkdirSync(root);
       writeFileSync(join(root, 'text with spaces.txt'), 'sample text');
       writeFileSync(join(root, '.env'), 'protected fixture');
-      writeFileSync(join(root, 'private.txt'), 'protected fixture');
+      writeFileSync(join(root, 'private.txt'), 'ordinary fixture');
       const zip = Buffer.from(
         'UEsDBBQAAAAAABG3k11H3dx5AgAAAAIAAAAIAAAAaXRlbS50eHRva1BLAQIUAxQAAAAAABG3k11H3dx5AgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABpdGVtLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=',
         'base64',
@@ -299,13 +294,13 @@ test.skipIf(process.platform !== 'darwin')(
         cwd: root,
         shell,
         runtime: process.execPath,
-        protectedPaths: [join(root, 'private.txt')],
       };
       const policy = await createShellCommandPolicy({ cwd: root, shellExecutable: shell });
       const plan = async (cmd: string) =>
         workspaceShellRead(ctx, (await policy.classify(cmd)).readExpression);
       const hash = await plan("shasum -a 256 -- 'text with spaces.txt' sample.zip");
       const listing = await plan('unzip -l sample.zip');
+      expect(await plan('shasum -a 256 private.txt')).toBeDefined();
       expect(hash).toContain('/usr/bin/shasum');
       expect(listing).toContain('/usr/bin/unzip');
       expect(await plan('unzip -l sample.zip | head -10')).toBeDefined();
@@ -344,7 +339,6 @@ test.skipIf(process.platform !== 'darwin')(
         'shasum -a 256',
         'shasum -a 256 ../outside.zip',
         'shasum -a 256 .env',
-        'shasum -a 256 private.txt',
         'shasum -a 256 sample.zip > output.txt',
         'PERL5OPT=-Mexample shasum -a 256 sample.zip',
         'unzip -l external.zip',
@@ -382,7 +376,6 @@ test.skipIf(process.platform !== 'win32')(
         root: workspace,
         cwd: workspace,
         shell: join(bin, 'bash.exe'),
-        protectedPaths: [],
       };
       const plan = (...argv: string[]) => workspaceShellRead(ctx, { argv });
       expect(plan('shasum', '-a', '256', 'a.txt')).toContain('sha256sum.exe');

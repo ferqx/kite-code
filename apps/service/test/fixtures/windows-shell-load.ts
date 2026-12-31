@@ -120,9 +120,6 @@ const host = createDefaultProcessConfiguration({
     windows: { fullShellExecutable: assets.fullShell, stateRoot },
     host: {
       controlBase: control,
-      protectedRoots: [profile.dataRoot, control],
-      readonlyAssets: [],
-      runtimeReadOnlyRoots: [],
     },
   },
 });

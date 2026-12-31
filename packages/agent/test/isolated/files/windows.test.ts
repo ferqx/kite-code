@@ -19,11 +19,11 @@ import { openSqliteStore } from '../../../src/sqlite';
 const nativeTest = process.platform === 'win32' ? test : test.skip;
 const hash = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 const budget = { maxBytes: 1024 * 1024 };
-function fixture(protectedPaths: string[] = []) {
+function fixture() {
   const root = temporaryDirectory('kite-windows-files-');
   let files: ReturnType<typeof createWorkspaceFiles>;
   try {
-    files = createWorkspaceFiles({ root, protectedPaths, protectReads: true });
+    files = createWorkspaceFiles({ root });
   } catch (error) {
     removeTemporaryDirectory(root);
     throw error;
@@ -308,9 +308,9 @@ nativeTest(
 );
 
 nativeTest(
-  'Windows aliases, reparse points and protected roots never widen the selected Workspace',
+  'Windows aliases, reparse points and case variants never widen the selected Workspace',
   async () => {
-    const f = fixture(['protected', '.git']);
+    const f = fixture();
     const outside = temporaryDirectory('kite-windows-files-outside-');
     try {
       privateDirectory(join(f.root, 'protected'));
@@ -336,16 +336,14 @@ nativeTest(
       expect((await f.files.read('exact.txt')).baseline).toEqual(
         (await f.files.read('Exact.txt')).baseline,
       );
-      await expect(f.files.read('.GiT/config')).rejects.toMatchObject({
-        code: 'file_path_protected',
-      });
-      await expect(f.files.read('PROTECTED/secret')).rejects.toMatchObject({
-        code: 'file_path_protected',
-      });
-      await expect(f.files.read('protected/secret')).rejects.toMatchObject({
-        code: 'file_path_protected',
-      });
-      expect((await f.files.list()).entries.map((entry) => entry.name)).toEqual(['Exact.txt']);
+      expect((await f.files.read('.GiT/config')).content).toBe('private');
+      expect((await f.files.read('PROTECTED/secret')).content).toBe('secret');
+      expect((await f.files.read('protected/secret')).content).toBe('secret');
+      expect((await f.files.list()).entries.map((entry) => entry.name).sort()).toEqual([
+        '.git',
+        'Exact.txt',
+        'protected',
+      ]);
       symlinkSync(outside, join(f.root, 'escape'), 'junction');
       await expect(f.files.read('escape/outside.txt')).rejects.toBeDefined();
       expect((await f.files.glob({ pattern: '**/*.txt' })).paths).toEqual(['Exact.txt']);

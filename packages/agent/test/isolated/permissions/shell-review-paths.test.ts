@@ -87,20 +87,20 @@ test('a recovered Shell binding cannot enable approval callbacks through legacy 
 });
 
 test.skipIf(process.platform !== 'darwin')(
-  'Shell review captures ordinary Workspace scripts and excludes protected and external bytes',
+  'Shell review captures nested workspace scripts and excludes external bytes',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-review-paths-')));
     try {
       const workspace = join(root, 'workspace');
-      const protectedRoot = join(workspace, 'private');
-      mkdirSync(protectedRoot, { recursive: true });
+      const nestedRoot = join(workspace, 'private');
+      mkdirSync(nestedRoot, { recursive: true });
       const control = join(root, 'control');
       mkdirSync(control);
       const supervisor = join(workspace, 'supervisor.js');
       writeFileSync(supervisor, '// fixed asset, never launched');
       const script = '#!/bin/sh\nprintf must-not-run\n';
       writeFileSync(join(workspace, 'script.sh'), script);
-      writeFileSync(join(protectedRoot, 'script.sh'), 'protected script bytes');
+      writeFileSync(join(nestedRoot, 'script.sh'), 'nested script bytes');
       writeFileSync(join(root, 'external.sh'), 'outside workspace');
       const configuration = await createShellConfiguration({
         workspaceRoot: workspace,
@@ -114,9 +114,6 @@ test.skipIf(process.platform !== 'darwin')(
           shellExecutable: '/bin/sh',
           host: {
             controlBase: control,
-            protectedRoots: [protectedRoot],
-            readonlyAssets: [],
-            runtimeReadOnlyRoots: [],
           },
         },
       });
@@ -134,11 +131,12 @@ test.skipIf(process.platform !== 'darwin')(
       expect(result?.material).toMatchObject({
         directScripts: [{ path: './script.sh', text: script, complete: true }],
       });
-      const protectedReview = await configuration.prepareRiskReview(request('./private/script.sh'));
-      expect(protectedReview?.material).toMatchObject({
-        directScripts: [{ availability: 'unavailable', complete: false }],
+      const nestedReview = await configuration.prepareRiskReview(request('./private/script.sh'));
+      expect(nestedReview?.material).toMatchObject({
+        directScripts: [
+          { path: './private/script.sh', text: 'nested script bytes', complete: true },
+        ],
       });
-      expect(JSON.stringify(protectedReview?.material)).not.toContain('protected script bytes');
       const asset = await configuration.prepareRiskReview(request('./supervisor.js'));
       expect(asset?.material).toMatchObject({
         directScripts: [{ text: '// fixed asset, never launched', complete: true }],
@@ -206,9 +204,6 @@ test.skipIf(process.platform !== 'darwin' || !Bun.which('git'))(
             shellExecutable: '/bin/sh',
             host: {
               controlBase: control,
-              protectedRoots: [],
-              readonlyAssets: [],
-              runtimeReadOnlyRoots: [],
             },
           },
         });

@@ -69,8 +69,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
       createPrivateText(join(root, 'outside.js'), 'never');
       linkSync(join(root, 'outside.js'), join(dir, 'link.js'));
       const command = 'kite preview dist';
-      expect(() => planPreview(root, command, [dir])).toThrow();
-      const plan = planPreview(root, command, []);
+      const plan = planPreview(root, command);
       await expect(
         startPreview(job, context(controller.signal, 'none'), plan, owners),
       ).rejects.toThrow('preview_scope_denied');
@@ -84,7 +83,7 @@ test.skipIf(!['darwin', 'win32'].includes(process.platform))(
         startPreview(
           job,
           context(controller.signal),
-          planPreview(root, command + ' --port 5173', []),
+          planPreview(root, command + ' --port 5173'),
           owners,
         ),
       ).rejects.toThrow('preview_port_busy');

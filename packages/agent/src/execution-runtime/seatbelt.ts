@@ -7,8 +7,6 @@ import { processProfile } from '../files-native-binding';
 interface Profile {
   reads?: string[];
   readFiles?: string[];
-  resourceRoot?: string;
-  selectedFiles?: string[];
   metadata?: string[];
   maps: string[];
   executables: string[];
@@ -16,14 +14,7 @@ interface Profile {
   create?: string[];
   locked: string[];
   lockedFiles: string[];
-  privateRoots: string[];
-  deniedFiles: string[];
-  missing: string[];
-  ancestors: string[];
   temp: string[];
-  hidden?: string[];
-  source?: string;
-  sourceAncestors?: string[];
   managed?: string[];
   managedParents?: string[];
   full?: boolean;
@@ -43,23 +34,15 @@ export function compileProfile(p: Profile, port = 0) {
       p.create ?? [],
       p.locked,
       p.lockedFiles,
-      p.privateRoots,
-      p.deniedFiles,
-      p.missing,
-      p.ancestors,
       p.temp,
-      p.hidden ?? [],
-      p.sourceAncestors ?? [],
       p.managed ?? [],
       p.managedParents ?? [],
-      ...(p.executableTemp ? [[p.executableTemp]] : p.selectedFiles?.length ? [[]] : []),
-      ...(p.selectedFiles?.length ? [[p.resourceRoot!], p.selectedFiles] : []),
+      ...(p.executableTemp ? [[p.executableTemp]] : []),
     ],
     !!p.fork,
     !!p.full,
     p.network ?? 'none',
     port,
-    p.source,
   );
 }
 
@@ -69,14 +52,10 @@ export function confinedProfile(
   temp: string,
   readonlyRoots: readonly string[],
   executables: readonly string[],
-  protectedRoots: readonly string[],
-  protectedFiles: readonly string[] = [],
-  missingPrivateParents: readonly string[] = [],
   host?: {
     maps: string[];
-    publish?: string;
-    resourceRoot?: string;
     selectedFiles?: string[];
+    publish?: string;
     lockedInput?: string;
     readFiles?: string[];
     metadata?: string[];
@@ -109,14 +88,8 @@ export function confinedProfile(
       ancestors.add(current);
     }
   }
-  const parents = new Set<string>();
-  for (const path of protectedFiles)
-    for (let current = dirname(path); dirname(current) !== current; current = dirname(current))
-      parents.add(current);
   return compileProfile({
     reads,
-    resourceRoot: host?.resourceRoot,
-    selectedFiles: host?.selectedFiles,
     readFiles: [
       ...executables,
       ...systemFiles,
@@ -129,11 +102,7 @@ export function confinedProfile(
     writes: [workspace, temp],
     create: host?.publish ? [host.publish] : [],
     locked: [...readonlyRoots, ...(host?.lockedInput ? [host.lockedInput] : [])],
-    lockedFiles: [...executables],
-    privateRoots: [...protectedRoots],
-    deniedFiles: [...protectedFiles],
-    missing: [...missingPrivateParents],
-    ancestors: [...parents],
+    lockedFiles: [...executables, ...(host?.selectedFiles ?? [])],
     temp: [temp],
     network: host?.loopback ? 'loopback' : host?.localConnect ? 'localhost' : 'none',
     ...(host?.executableTemp ? { executableTemp: temp } : {}),

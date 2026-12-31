@@ -41,7 +41,6 @@ export interface WorkspaceFileIo {
     parent: number,
     name: string,
     kind: 'directory' | 'create-directory' | 'read' | 'temporary',
-    strict?: boolean,
   ): number;
   projectDirectory?(
     parent: number,
@@ -68,7 +67,7 @@ export interface WorkspaceFileIo {
   sync(id: number): void;
   publishAt(parent: number, temp: string, target: string, createOnly: boolean): void;
   unlinkAt(parent: number, name: string, strict?: boolean): void;
-  /** Optional encountered-entry budget, including protected entries; overflow returns no list. */
+  /** Optional encountered-entry budget, overflow returns no list. */
   listAt(
     parent: number,
     maxEntries?: number,
@@ -80,10 +79,6 @@ export interface WorkspaceFileIo {
   close(): void;
 }
 
-export function createWorkspaceFileIo(
-  root: string,
-  protectedPaths: readonly string[],
-  protectReads: boolean,
-): WorkspaceFileIo {
-  return createNativeWorkspaceFileIo(root, protectedPaths, protectReads);
+export function createWorkspaceFileIo(root: string): WorkspaceFileIo {
+  return createNativeWorkspaceFileIo(root);
 }

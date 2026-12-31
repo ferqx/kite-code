@@ -17,7 +17,6 @@ export async function prepareDocumentDeliveryFixture(root: string, name: string,
     root: workspace,
     cwd: workspace,
     enabled: true,
-    protectedPaths: [],
   });
   if (!delivery || delivery === 'invalid-source') throw Error('fixture_delivery_not_planned');
   return {

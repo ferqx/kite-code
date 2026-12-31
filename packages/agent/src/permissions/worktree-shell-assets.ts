@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { createMacosHostShellJob, type TrustedWorkerLaunch } from '@kite-ai/agent/jobs/shell';
 import { gitWorktreeAssetDirectory } from '@kite-ai/agent/shell';
 import type { JobHandle } from '../extensions';
@@ -323,24 +323,6 @@ export async function createDesktopStartupWorktreeWorker(input: {
         throw new AgentError('worktree_target_changed');
       let output: string;
       if (windowsLaunch) {
-        if (gate) {
-          const plan = command.plan;
-          const inside = (root: string, path: string) => {
-            const remainder = relative(root, path);
-            return (
-              !isAbsolute(remainder) && remainder !== '..' && !remainder.startsWith(`..${sep}`)
-            );
-          };
-          if (
-            !plan ||
-            host.protectedRoots?.some((root) =>
-              [source, plan.commonDir, plan.targetPath].some(
-                (path) => inside(root, path) || inside(path, root),
-              ),
-            )
-          )
-            throw new AgentError('worktree_target_changed');
-        }
         const { guardian, stateRoot, executable, worker } = windowsLaunch;
         await verifyLaunchIdentitiesAsync([guardian, executable, worker], operationSignal);
         output = await runWindowsStartupWorktreeGuardian(
@@ -371,16 +353,18 @@ export async function createDesktopStartupWorktreeWorker(input: {
         );
       } else {
         const workerCommand = buildWorkerCommand(configuration, request, mutation);
-        const readonlyAssets = [
-          ...new Set([
-            ...(host.readonlyAssets ?? []),
-            ...worktree.assets.map(({ path }) => path),
-            ...(!process.versions.bun && gate ? [nodeFfiAsset()] : []),
-          ]),
-        ];
         const jobOptions = {
           ...host,
-          readonlyAssets,
+          bundledRuntime: {
+            roots: host.bundledRuntime?.roots ?? [],
+            assets: [
+              ...new Set([
+                ...(host.bundledRuntime?.assets ?? []),
+                ...worktree.assets.map(({ path }) => path),
+                ...(!process.versions.bun && gate ? [nodeFfiAsset()] : []),
+              ]),
+            ],
+          },
           cwd: source,
           env: profile.env,
           supervisorPath: supervisor!.path,

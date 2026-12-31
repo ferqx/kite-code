@@ -60,7 +60,6 @@ function publicationFailure(error: unknown) {
       return 'conflict';
     case 'project_removal_or_directory_change':
       return 'structure';
-    case 'file_path_protected':
     case 'project_change_unsupported':
     case 'project_view_unsupported':
     case 'unadmitted_result':

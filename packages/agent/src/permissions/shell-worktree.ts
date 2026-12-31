@@ -63,7 +63,6 @@ export async function externalCheckout(
   workspace: string,
   common: string | undefined,
   git: string,
-  protectedPaths: readonly string[],
   signal: AbortSignal,
 ) {
   const parts = checkout.path.split('/');
@@ -80,12 +79,7 @@ export async function externalCheckout(
     )
       return null;
     const target = targetPath(path);
-    if (
-      target !== path ||
-      exists(target) ||
-      protectedPaths.some((root) => containsPath(root, target) || containsPath(target, root))
-    )
-      return null;
+    if (target !== path || exists(target)) return null;
     const temporary = await captureTemporaryWorktreeRoots({
       platform: process.platform,
       temporaryDirectory: tmpdir(),
@@ -220,15 +214,13 @@ export function linkedCheckoutCommand(
   git: string,
   shell: string,
   rgPath: string,
-  protectedPaths: readonly string[],
 ) {
   if (
     containsPath(project, target) ||
     containsPath(target, project) ||
     /[\p{Cc}\p{Cf}]/u.test(target) ||
     sensitive.test(target) ||
-    target.split('/').includes('.git') ||
-    protectedPaths.some((root) => containsPath(root, target) || containsPath(target, root))
+    target.split('/').includes('.git')
   )
     return;
   try {
@@ -245,7 +237,6 @@ export function linkedCheckoutCommand(
           git,
           shell,
           rgPath,
-          protectedPaths,
         },
         expression,
       )

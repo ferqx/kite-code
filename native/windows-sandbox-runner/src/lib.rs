@@ -8,7 +8,6 @@ pub mod acl;
 pub mod appcontainer_profile;
 pub mod direct_workspace;
 pub mod job;
-pub mod protected_paths;
 pub mod protocol;
 pub mod restricted_token;
 pub mod resource_handle;

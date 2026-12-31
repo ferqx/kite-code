@@ -25,13 +25,8 @@ function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-feedback-')));
   const workspace = join(root, 'workspace');
   const external = join(root, 'external');
-  const protectedRoot = join(root, 'private');
-  for (const path of [workspace, external, protectedRoot]) mkdirSync(path);
-  const files = createWorkspaceFiles({
-    root: workspace,
-    protectedPaths: ['protected'],
-    protectReads: true,
-  });
+  for (const path of [workspace, external]) mkdirSync(path);
+  const files = createWorkspaceFiles({ root: workspace });
   const tools = createFileTools(files);
   const context = {
     sessionId: 'session',
@@ -43,7 +38,6 @@ function fixture() {
     root,
     workspace,
     external,
-    protectedRoot,
     files,
     tools,
     context,
@@ -65,13 +59,12 @@ function noParentNotice(result: ToolResult) {
   expect(result.content).not.toContain('empty parent directories may remain');
 }
 
-test('invalid path, invalid arguments and protected targets fail before parent creation without inventing effects', async () => {
+test('invalid path, invalid arguments and cancellations fail before parent creation without inventing effects', async () => {
   const f = fixture();
   try {
     for (const [input, code] of [
       [{ path: 'invalid/../target.txt', content: 'bad', base: null }, 'file_path_invalid'],
       [{ path: 'missing/input.txt', base: null }, 'file_input_invalid'],
-      [{ path: 'protected/deep/file.txt', content: 'bad', base: null }, 'file_path_protected'],
     ] as const) {
       const result = await f.call('write', input);
       expect(result.outcome).toBe('failed');
@@ -331,7 +324,7 @@ test('workspace text recognition checks actual bytes beyond the selected lines',
       expect((await f.call('read', { path: 'bad.log', limit: 1 })).outcome).toBe('failed');
     }
     expect((await f.call('read', { path: 'protected/a.log' })).details).toMatchObject({
-      code: 'file_path_protected',
+      exists: false,
     });
   } finally {
     await f.close();

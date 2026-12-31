@@ -140,18 +140,15 @@ test('managed listener catalogue is scoped to a host binding and revoked on sock
     if (server.listening) server.close();
   }
 });
-test('host policy and platform facts never grant a native fallback on protected roots', () => {
+test('host capabilities reflect the platform and do not authorize execution', () => {
   const mac = detectCapabilities({
     platform: 'darwin',
     host: {
       controlBase: '/control',
-      protectedRoots: ['/protected'],
-      readonlyAssets: [],
-      runtimeReadOnlyRoots: [],
     },
   });
-  expect(mac.nativeValidation).toBeFalse();
-  expect(mac.desktop).toBeFalse();
+  expect(mac.recovery).toBeTrue();
+  expect(mac.desktop).toBeTrue();
   expect(detectCapabilities({ platform: 'win32' }).recovery).toBeFalse();
 });
 
@@ -260,7 +257,7 @@ test('only matching kernel denials contribute resource types to a recovery revie
 });
 
 test.skipIf(process.platform === 'win32')(
-  'host toolchain roots omit workspace, protected paths, aliases and installation secrets',
+  'host toolchain discovery omits writable and control paths, aliases and installation secrets',
   () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'toolchain-path-')));
     try {

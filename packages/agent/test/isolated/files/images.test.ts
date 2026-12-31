@@ -459,7 +459,7 @@ test('image paths use ordinary file permissions, exact input binding and dispatc
       mediaType: 'image/png',
     },
   } as InputFileImport;
-  const files = createWorkspaceFiles({ root: workspace, protectReads: true });
+  const files = createWorkspaceFiles({ root: workspace });
   const scratch = new ShellScratch();
   const adapter = createImageFileReads({
     profilePath: profile,

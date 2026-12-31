@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type AgentRuntime, createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -198,9 +198,6 @@ native(
           host: {
             controlBase: join(root, 'control'),
             // Match the default host: do not protect the parent of its own staging.
-            protectedRoots: [join(root, 'control')],
-            readonlyAssets: [join(root, 'assets')],
-            runtimeReadOnlyRoots: [dirname(process.execPath)],
           },
         },
       });

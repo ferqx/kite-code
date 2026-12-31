@@ -8,11 +8,10 @@ use windows::Win32::Security::Authorization::{
     TREE_SEC_INFO_SET,
 };
 use windows::Win32::Security::{
-    AclSizeInformation, AddAccessAllowedAceEx, AddAccessDeniedAceEx, AddAce, GetAce,
-    GetAclInformation, GetLengthSid, GetSecurityDescriptorLength, InitializeAcl, IsValidAcl,
-    IsValidSid, SetFileSecurityW, ACE_FLAGS, ACL, ACL_REVISION, ACL_SIZE_INFORMATION,
-    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    AclSizeInformation, AddAccessAllowedAceEx, AddAce, GetAce, GetAclInformation, GetLengthSid,
+    GetSecurityDescriptorLength, InitializeAcl, IsValidAcl, IsValidSid, SetFileSecurityW,
+    ACE_FLAGS, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, CONTAINER_INHERIT_ACE,
+    DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
 };
 
 pub const ACCESS_ALLOWED_ACE_TYPE: u8 = 0x00;
@@ -292,31 +291,11 @@ fn append_ace(
     }
 }
 
-/// Rewrite `path`'s DACL as the existing ACEs minus any ACE referencing `sid`,
-/// plus one new allow/deny ACE. Idempotent: re-grants cannot accumulate.
-fn write_dacl_with_ace(
-    path: &str,
-    sid: PSID,
-    access: u32,
-    flags: u32,
-    ace_type: u8,
-    security_information: windows::Win32::Security::OBJECT_SECURITY_INFORMATION,
-    cancel: Option<&dyn Fn() -> bool>,
-) -> Result<(), AclError> {
-    write_dacl_with_aces(
-        path,
-        sid,
-        &[(access, flags, ace_type)],
-        security_information,
-        cancel,
-    )
-}
-
+/// Replace only this capability SID's grants while preserving all unrelated ACEs.
 fn write_dacl_with_aces(
     path: &str,
     sid: PSID,
-    grants: &[(u32, u32, u8)],
-    security_information: windows::Win32::Security::OBJECT_SECURITY_INFORMATION,
+    grants: &[(u32, u32)],
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Result<(), AclError> {
     unsafe {
@@ -344,21 +323,6 @@ fn write_dacl_with_aces(
             });
         }
 
-        for &(access, flags, ace_type) in grants {
-            if ace_type != ACCESS_DENIED_ACE_TYPE {
-                continue;
-            }
-            if let Err(error) =
-                AddAccessDeniedAceEx(new_dacl, ACL_REVISION, ACE_FLAGS(flags), access, sid)
-            {
-                let _ = LocalFree(descriptor);
-                return Err(AclError {
-                    path: path.to_string(),
-                    message: format!("AddAccessDeniedAceEx failed: {error}"),
-                });
-            }
-        }
-
         let target_sid = sid_bytes(sid);
         if !existing_dacl.is_null() {
             let count = read_dacl_state(existing_dacl)
@@ -382,17 +346,15 @@ fn write_dacl_with_aces(
             }
         }
 
-        for &(access, flags, ace_type) in grants {
-            if ace_type == ACCESS_ALLOWED_ACE_TYPE {
-                if let Err(error) =
-                    AddAccessAllowedAceEx(new_dacl, ACL_REVISION, ACE_FLAGS(flags), access, sid)
-                {
-                    let _ = LocalFree(descriptor);
-                    return Err(AclError {
-                        path: path.to_string(),
-                        message: format!("AddAccessAllowedAceEx failed: {error}"),
-                    });
-                }
+        for &(access, flags) in grants {
+            if let Err(error) =
+                AddAccessAllowedAceEx(new_dacl, ACL_REVISION, ACE_FLAGS(flags), access, sid)
+            {
+                let _ = LocalFree(descriptor);
+                return Err(AclError {
+                    path: path.to_string(),
+                    message: format!("AddAccessAllowedAceEx failed: {error}"),
+                });
             }
         }
 
@@ -405,7 +367,7 @@ fn write_dacl_with_aces(
             TreeSetNamedSecurityInfoW(
                 PCWSTR(wide(path).as_ptr()),
                 SE_FILE_OBJECT,
-                security_information,
+                DACL_SECURITY_INFORMATION,
                 owner,
                 group,
                 Some(new_dacl as *const ACL),
@@ -419,7 +381,7 @@ fn write_dacl_with_aces(
             SetNamedSecurityInfoW(
                 PCWSTR(wide(path).as_ptr()),
                 SE_FILE_OBJECT,
-                security_information,
+                DACL_SECURITY_INFORMATION,
                 owner,
                 group,
                 Some(new_dacl as *const ACL),
@@ -441,15 +403,7 @@ fn write_dacl_with_aces(
 
 /// Grant a sandbox capability SID `access` on `path` (idempotent allow).
 pub fn grant_access(path: &str, sid: PSID, access: u32) -> Result<(), AclError> {
-    write_dacl_with_ace(
-        path,
-        sid,
-        access,
-        CONTAINER_AND_OBJECT_INHERIT,
-        ACCESS_ALLOWED_ACE_TYPE,
-        DACL_SECURITY_INFORMATION,
-        None,
-    )
+    write_dacl_with_aces(path, sid, &[(access, CONTAINER_AND_OBJECT_INHERIT)], None)
 }
 
 /// Allow file creation, without granting directory creation or deletion.
@@ -458,14 +412,12 @@ pub(crate) fn grant_private_output(path: &str, sid: PSID) -> Result<(), AclError
         path,
         sid,
         &[
-            (crate::job::GENERIC_READ | 0x02, 0, ACCESS_ALLOWED_ACE_TYPE),
+            (crate::job::GENERIC_READ | 0x02, 0),
             (
                 crate::job::GENERIC_READ | crate::job::GENERIC_WRITE,
                 FILE_ONLY_INHERIT,
-                ACCESS_ALLOWED_ACE_TYPE,
             ),
         ],
-        DACL_SECURITY_INFORMATION,
         None,
     )
 }
@@ -478,13 +430,10 @@ pub fn grant_access_cancellable(
     access: u32,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), AclError> {
-    write_dacl_with_ace(
+    write_dacl_with_aces(
         path,
         sid,
-        access,
-        CONTAINER_AND_OBJECT_INHERIT,
-        ACCESS_ALLOWED_ACE_TYPE,
-        DACL_SECURITY_INFORMATION,
+        &[(access, CONTAINER_AND_OBJECT_INHERIT)],
         Some(cancel),
     )
 }
@@ -501,14 +450,9 @@ pub fn grant_workspace_access_cancellable(
         path,
         sid,
         &[
-            (
-                access,
-                CONTAINER_AND_OBJECT_INHERIT,
-                ACCESS_ALLOWED_ACE_TYPE,
-            ),
-            (FILE_WRITE_DAC, FILE_ONLY_INHERIT, ACCESS_ALLOWED_ACE_TYPE),
+            (access, CONTAINER_AND_OBJECT_INHERIT),
+            (FILE_WRITE_DAC, FILE_ONLY_INHERIT),
         ],
-        DACL_SECURITY_INFORMATION,
         Some(cancel),
     )
 }
@@ -520,59 +464,14 @@ pub(crate) fn withdraw_interrupted_workspace_grant(
     sid: PSID,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), AclError> {
-    write_dacl_with_aces(path, sid, &[], DACL_SECURITY_INFORMATION, Some(cancel))
+    write_dacl_with_aces(path, sid, &[], Some(cancel))
 }
 
 /// Grant a normal identity access to one path without propagating the ACE to
 /// descendants. This is used for directory traversal along an invocation's
 /// already-authorized roots.
 pub fn grant_identity_access(path: &str, sid: PSID, access: u32) -> Result<(), AclError> {
-    write_dacl_with_ace(
-        path,
-        sid,
-        access,
-        0,
-        ACCESS_ALLOWED_ACE_TYPE,
-        DACL_SECURITY_INFORMATION,
-        None,
-    )
-}
-
-/// Exclude a sandbox capability SID from a protected path's effective DACL.
-///
-/// The restricted token retains the caller's normal user groups as well as
-/// a restricted capability SID. A deny ACE for only the restricted SID does
-/// not reliably override an inherited parent allow through the restricted
-/// access check. Instead, protect the DACL, remove the inherited invocation
-/// SID grant, and add a zero-mask deny marker. The marker is access-neutral
-/// but lets cleanup distinguish our protected DACL from a pre-existing one.
-pub fn deny_access(path: &str, sid: PSID, access: u32) -> Result<(), AclError> {
-    let _ = access;
-    write_dacl_with_ace(
-        path,
-        sid,
-        0,
-        0,
-        ACCESS_DENIED_ACE_TYPE,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        None,
-    )
-}
-
-/// Deny the per-invocation guard SID `access` on `path` without changing
-/// inheritance. The approved-filesystem restricted token carries that guard
-/// SID, so the temporary explicit deny overrides inherited grants and lease
-/// cleanup can remove only this invocation's ACE.
-pub fn deny_identity_access(path: &str, sid: PSID, access: u32) -> Result<(), AclError> {
-    write_dacl_with_ace(
-        path,
-        sid,
-        access,
-        0,
-        ACCESS_DENIED_ACE_TYPE,
-        DACL_SECURITY_INFORMATION,
-        None,
-    )
+    write_dacl_with_aces(path, sid, &[(access, 0)], None)
 }
 
 /// Remove every ACE referencing `sid` from `path`'s DACL and restore it.

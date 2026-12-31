@@ -408,9 +408,6 @@ async function fixture(
           : {}),
         host: {
           controlBase: control,
-          protectedRoots: [],
-          readonlyAssets: [],
-          runtimeReadOnlyRoots: [],
         },
       },
     });

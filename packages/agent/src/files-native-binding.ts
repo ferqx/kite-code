@@ -7,7 +7,7 @@ import { AgentError } from './storage/types';
 import type { WorkspaceFileIo } from './tools/files-io';
 
 export const filesNativeAbi = 'kite-files:2/cap-std:4.0.3';
-/** Trusted assembly protection, including the loader chunk and every native companion asset. */
+/** Locations of the loader chunk and native companion assets. */
 export function filesNativeAssets(): readonly URL[] {
   return [new URL(import.meta.url), new URL('./native/files', import.meta.url)];
 }
@@ -27,7 +27,7 @@ interface NativeOwner {
   verifyRoot(): void;
   stat(id: number): NativeStat;
   verifyOwner(id: number): void;
-  openAt(parent: number, name: string, kind: string, strict: boolean): number;
+  openAt(parent: number, name: string, kind: string): number;
   projectDirectory?: WorkspaceFileIo['projectDirectory'];
   readProjectSiblings?: WorkspaceFileIo['readProjectSiblings'];
   read(id: number, length: number): Uint8Array;
@@ -169,7 +169,6 @@ interface Binding {
     full: boolean,
     network: string,
     port: number,
-    source?: string,
   ): string;
   processDirectoryFilters(roots: string[]): string;
   processTunnelHost(authority: string): string;
@@ -184,11 +183,7 @@ interface Binding {
     major: number,
   ): { path: string; content: string } | null;
   backendVersion(): string;
-  NativeFiles: new (
-    root: string,
-    protectedPaths: readonly string[],
-    protectReads: boolean,
-  ) => NativeOwner;
+  NativeWorkspaceFiles: new (root: string) => NativeOwner;
 }
 let binding: Binding | undefined;
 function load(expected?: SpawnAsset): Binding {
@@ -234,7 +229,10 @@ function load(expected?: SpawnAsset): Binding {
     )
       throw new AgentError('file_native_identity_mismatch');
     const value: Binding = createRequire(import.meta.url)(fileURLToPath(asset));
-    if (value.backendVersion?.() !== filesNativeAbi || typeof value.NativeFiles !== 'function')
+    if (
+      value.backendVersion?.() !== filesNativeAbi ||
+      typeof value.NativeWorkspaceFiles !== 'function'
+    )
       throw new AgentError('file_native_identity_mismatch');
     verifiedAsset = Object.freeze({ path: fileURLToPath(asset), sha256: manifest.sha256 });
     binding = value;
@@ -258,13 +256,9 @@ function native<T>(work: () => T): T {
     );
   }
 }
-export function createNativeWorkspaceFileIo(
-  root: string,
-  protectedPaths: readonly string[],
-  protectReads: boolean,
-): WorkspaceFileIo {
+export function createNativeWorkspaceFileIo(root: string): WorkspaceFileIo {
   if (Buffer.from(root).toString('utf8') !== root) throw new AgentError('file_path_invalid');
-  const owner = native(() => new (load().NativeFiles)(root, protectedPaths, protectReads));
+  const owner = native(() => new (load().NativeWorkspaceFiles)(root));
   return Object.freeze({
     root: owner.root,
     createOnlyLeavesTemporary: process.platform !== 'win32',
@@ -289,8 +283,7 @@ export function createNativeWorkspaceFileIo(
       parent: number,
       name: string,
       kind: 'directory' | 'create-directory' | 'read' | 'temporary',
-      strict = false,
-    ) => native(() => owner.openAt(parent, name, kind, strict)),
+    ) => native(() => owner.openAt(parent, name, kind)),
     ...(typeof owner.projectDirectory === 'function'
       ? {
           projectDirectory: (parent: number, expected: string) =>

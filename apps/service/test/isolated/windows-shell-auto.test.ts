@@ -217,9 +217,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               : { kind: 'bash', fullShellExecutable: assets.fullShell, stateRoot },
             host: {
               controlBase: profile.coordinationPath,
-              protectedRoots: [],
-              readonlyAssets: [],
-              runtimeReadOnlyRoots: [],
             },
           },
         });
@@ -1103,9 +1100,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           windows: { kind: 'powershell', powerShell, stateRoot },
           host: {
             controlBase: profile.coordinationPath,
-            protectedRoots: [],
-            readonlyAssets: [],
-            runtimeReadOnlyRoots: [],
           },
         },
       });

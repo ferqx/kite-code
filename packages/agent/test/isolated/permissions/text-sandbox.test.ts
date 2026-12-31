@@ -25,7 +25,7 @@ for (const powershell of [false, true])
         ? "Set-Content -LiteralPath 'notes.txt' -Value 'text' -Encoding ASCII"
         : 'echo text > notes.txt';
       const input = parseShellCommandInput({ command }, 'job', true)!;
-      const planner = textPlanner(path, powershell, [], true);
+      const planner = textPlanner(path, powershell, true);
       try {
         const plan = planner(input, directory);
         if (powershell) {
@@ -33,14 +33,11 @@ for (const powershell of [false, true])
             ...input,
             command: "Set-Content -LiteralPath '报告.md' -Value '完成' -Encoding UTF8",
           };
-          expect(textPlanner(path, true, [], true, 5)(unicode, directory)?.content).toBe(
+          expect(textPlanner(path, true, true, 5)(unicode, directory)?.content).toBe(
             '\uFEFF完成\r\n',
           );
-          expect(textPlanner(path, true, [], true, 7)(unicode, directory)?.content).toBe(
-            '完成\r\n',
-          );
+          expect(textPlanner(path, true, true, 7)(unicode, directory)?.content).toBe('完成\r\n');
         }
-        expect(textPlanner(path, powershell, [target], true)(input, directory)).toBeNull();
         expect(plan?.content).toBe(powershell ? 'text\r\n' : 'text\n');
         expect(planner({ ...input, command: command + '; echo oops' }, directory)).toBeNull();
         expect(
@@ -49,7 +46,6 @@ for (const powershell of [false, true])
             directory,
           ),
         ).toBeNull();
-        expect(textPlanner(path, powershell, [path], true)(input, directory)).toBeNull();
         const never = async (): Promise<never> => {
           throw Error('unexpected process');
         };
@@ -167,7 +163,7 @@ test.skipIf(process.platform !== 'win32')(
         ),
         digest: '0'.repeat(64),
       };
-      const planner = directPlanner(runner, root + '-control', root, false, [], true);
+      const planner = directPlanner(runner, root + '-control', root, false, true);
       writeFileSync(join(root, 'a.txt'), 'original');
       const argv = ['cp', 'a.txt', 'b.txt'];
       const input = parseShellCommandInput({ command: argv.join(' ') }, 'job', true)!;
@@ -249,7 +245,7 @@ test('explicit public egress grants no data from argv and cannot escape the acce
     writeFileSync(join(root, program), 'image');
     writeFileSync(join(root, 'argument'), 'private data');
     const runner = { path: join(root, 'kite-windows-runner.exe'), digest: 'a'.repeat(64) };
-    const planner = directPlanner(runner, root + '-control', root, false, [], true);
+    const planner = directPlanner(runner, root + '-control', root, false, true);
     const command = './' + program + ' argument unknown';
     for (const kind of ['execute', 'job'] as const) {
       const input = parseShellCommandInput(

@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { ShellConfigurationOptions } from '../../src/configuration';
 
@@ -152,9 +152,6 @@ export function mixedShellConfiguration(
     shellExecutable: '/bin/sh',
     host: {
       controlBase: profile.coordinationPath,
-      protectedRoots: [profile.dataRoot, profile.coordinationPath],
-      readonlyAssets: [dirname(supervisorPath)],
-      runtimeReadOnlyRoots: [dirname(process.execPath)],
     },
   };
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import type { JobContext } from '@kite-ai/agent/extensions';
@@ -126,9 +126,6 @@ export async function runGitWorktreeNativePreflight(options: GitWorktreeNativePr
         shellExecutable: '/bin/sh',
         host: {
           controlBase: options.control,
-          protectedRoots: [profile.dataRoot, options.control, join(options.root, 'evidence')],
-          readonlyAssets: [dirname(options.supervisorPath)],
-          runtimeReadOnlyRoots: [dirname(process.execPath)],
         },
       },
     });

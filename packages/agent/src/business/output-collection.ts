@@ -72,7 +72,7 @@ async function openRoot(c: OutputCollection) {
     (await realpath(fact.path)) !== fact.canonical
   )
     throw new AgentError('output_root_changed');
-  const io = createWorkspaceFileIo(fact.canonical, [], true);
+  const io = createWorkspaceFileIo(fact.canonical);
   try {
     io.verifyRoot();
     const s = io.stat(io.root);
@@ -90,12 +90,7 @@ function openFile(io: WorkspaceFileIo, path: string) {
   try {
     const parts = path.split('/');
     for (let i = 0; i < parts.length; i++) {
-      const next = io.openAt(
-        parent,
-        parts[i]!,
-        i === parts.length - 1 ? 'read' : 'directory',
-        true,
-      );
+      const next = io.openAt(parent, parts[i]!, i === parts.length - 1 ? 'read' : 'directory');
       handles.push(next);
       parent = next;
     }
@@ -149,7 +144,6 @@ export async function enumerateOutputFiles(
         parent,
         entry.name,
         entry.kind === 'directory' ? 'directory' : 'read',
-        true,
       );
       try {
         const stat = io.stat(handle);
@@ -188,7 +182,7 @@ export async function prepareOutputDirectory(
   const path = join(identity.canonical, 'out');
   await mkdir(path, { mode: 0o700 });
   const outputIdentity = await launchIdentityAsync(path, false, context.signal);
-  const io = createWorkspaceFileIo(outputIdentity.canonical, [], true);
+  const io = createWorkspaceFileIo(outputIdentity.canonical);
   let nativeIdentity: { device: string; inode: string };
   try {
     await directory(identity);

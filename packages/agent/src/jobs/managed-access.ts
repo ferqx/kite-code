@@ -1,7 +1,7 @@
 import { lstatSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
-import { basename, dirname, isAbsolute, normalize, parse } from 'node:path';
+import { basename, dirname, isAbsolute, normalize } from 'node:path';
 import { resolveTunnel } from '../execution-runtime/network-broker';
 import { managedTarget } from '../execution-runtime/network-scope';
 import type { ShellAccess } from '../shell-access';
@@ -11,15 +11,11 @@ import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 export function externalBinding(name: string, output: boolean) {
   if (!isAbsolute(name)) return null;
   const path = normalize(name);
-  if (
-    path !== name.replaceAll('/', process.platform === 'win32' ? '\\' : '/') ||
-    /(?:^|[\\/])(?:\.\.?|\.\S+|credentials?|secrets?|node_modules|windows|system32|programdata|etc|proc|dev|sys|library|keychains|id_rsa|id_ed25519)(?:[.\\/]|$)/iu.test(
-      path,
-    )
-  )
+  // The managed sandbox accepts exact input/output operands. Bind each one to its
+  // actual parent without classifying unrelated directories by name.
+  if (path !== name.replaceAll('/', process.platform === 'win32' ? '\\' : '/'))
     throw Error('script_path_denied');
   const parent = dirname(path);
-  if (parent === parse(path).root) throw Error('script_path_denied');
   const root = launchIdentity(parent);
   if (root.canonical !== parent || (output && lstatSync(path, { throwIfNoEntry: false })))
     throw Error('script_path_denied');
@@ -35,7 +31,6 @@ export async function withExternalFile<T>(
     root: root.canonical,
     expectedRootIdentity: { dev: root.device, ino: root.inode },
     strictReads: true,
-    protectReads: true,
   });
   try {
     return await op(files, leaf);

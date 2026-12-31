@@ -1391,7 +1391,7 @@ saved 要求 Command applied、准确原 Execution 状态、非准备下一 atte
 
 [本机凭据适配](src/codex-auth.ts)仅读取既有文件型登录和本地模型元数据。目录只采用可见本地缓存和明确支持的模型，来源通过原模型规则校验默认思考程度，Kite 的 `modelOptions` 仍可覆盖。凭据读取使用有界 regular-file descriptor 和严格 UTF-8，凭据与账户原文仅留在私有绑定。路由 ID 绑定认证来源与账户身份。账户切换使旧路由和设置 read-set 失效。空值、相对路径和含 NUL 的可选值不改变手动连接的可用性。
 
-默认普通 Shell 不自动注入 Profile／coordination、用户配置父目录、本机认证文件、Browser 私有目录或整目录运行资产的保护。`controlBase` 仍用于监管 IPC 与身份校验。自定义宿主显式给出的 `protectedRoots`／`protectedFiles`／`readonlyAssets` 及 confined 模式沿用原合同。准确可执行文件的 Linux 只读挂载、资产验真、已批准文件／网络范围、监管、取消和 unknown 仍按 Shell owner 的约束执行。文件工具与图片读取同样采用现有权限策略。
+Service 和 SDK 均由现有权限系统决定文件、Shell 和搜索范围，不接受额外的目录或文件拒绝清单。`controlBase` 用于监管 IPC 与身份校验。confined 模式保持固定的隔离范围。准确可执行文件的 Linux 只读挂载、资产验真、已批准文件／网络范围、监管、取消和 unknown 仍按 Shell owner 的约束执行。文件工具与图片读取同样采用现有权限策略。
 
 正式默认宿主可发现本机凭据。可信嵌入宿主使用自有配置时显式决定是否提供该来源。用户配置通过[用户源](src/user-configuration.ts)投影只读连接，偏好保存只更新用户级配置，包括每个模型的上下文和整条连接共用的可选思考强度，不修改本机登录或缓存目录。用户指定的默认保留，缺少手动模型时才使用可核实的本机选择。坏用户 JSONC 保留原字节并明确拒绝模型配置。
 

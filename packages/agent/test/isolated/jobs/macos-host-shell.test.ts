@@ -8,7 +8,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -185,13 +184,15 @@ function options(full = false) {
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(root, 'home') },
     supervisorPath: guardian,
     controlBase: control,
-    protectedRoots: [join(root, 'private')],
-    runtimeReadOnlyRoots: [
-      dirname(process.execPath),
-      ...[Bun.which('node')]
-        .filter((path): path is string => path !== null)
-        .map((path) => dirname(realpathSync.native(path))),
-    ],
+    bundledRuntime: {
+      assets: [],
+      roots: [
+        dirname(process.execPath),
+        ...[Bun.which('node')]
+          .filter((path): path is string => path !== null)
+          .map((path) => dirname(realpathSync.native(path))),
+      ],
+    },
     temporaryRoot: tempBase,
     filesystemScope: full ? ('full_access' as const) : ('workspace_write' as const),
   };
@@ -508,67 +509,28 @@ macTest(
 
 for (const full of [false, true])
   macTest(
-    `private credential files remain unreadable and unwritable after missing Home appears in ${full ? 'Full' : 'workspace'} scope`,
+    'late-created directories follow the approved filesystem scope: ' +
+      (full ? 'Full' : 'workspace'),
     async () => {
-      const codex = join(root, 'home', `codex-${randomUUID()}`),
-        auth = join(codex, 'auth.json');
-      const job = createMacosHostShellJob({ ...options(full), protectedFiles: [auth] });
-      privateDirectory(codex);
-      writeFileSync(auth, 'SYNTHETIC_PRIVATE_AUTH_MATERIAL', { mode: 0o600 });
-      const renamed = `${codex}-renamed`;
+      const folder = join(root, 'home', randomUUID());
+      const job = createMacosHostShellJob(options(full));
+      privateDirectory(folder);
+      const file = join(folder, 'report.txt');
+      writeFileSync(file, 'original');
       const events = await run(
         job,
-        `/bin/cat ${quote(auth)}; printf stolen > ${quote(auth)}; /bin/mv ${quote(codex)} ${quote(renamed)}; printf ordinary > ${quote(join(workspace, 'ordinary-private-file-probe'))}`,
+        '/bin/cat ' + quote(file) + '; printf changed > ' + quote(file),
       );
-      terminal(events);
-      const output = events
-        .filter((event) => event.type === 'output')
-        .map((event) => event.content)
-        .join('');
-      expect(output).not.toContain('SYNTHETIC_PRIVATE_AUTH_MATERIAL');
-      expect(readFileSync(auth, 'utf8')).toBe('SYNTHETIC_PRIVATE_AUTH_MATERIAL');
-      expect(existsSync(renamed)).toBe(false);
-      expect(readFileSync(join(workspace, 'ordinary-private-file-probe'), 'utf8')).toBe('ordinary');
-      rmSync(codex, { recursive: true });
+      expect(
+        events
+          .filter((e) => e.type === 'output')
+          .map((e) => e.content)
+          .join(''),
+      ).toContain('original');
+      expect(terminal(events).result.outcome).toBe(full ? 'succeeded' : 'failed');
+      expect(readFileSync(file, 'utf8')).toBe(full ? 'changed' : 'original');
     },
-    20000,
   );
-macTest(
-  'a Full Shell cannot redirect an absent private parent before its owner creates credentials',
-  async () => {
-    const codex = join(root, 'home', `future-codex-${randomUUID()}`),
-      auth = join(codex, 'auth.json');
-    const target = join(root, 'home', `other-codex-${randomUUID()}`);
-    privateDirectory(target);
-    writeFileSync(join(target, 'auth.json'), 'SYNTHETIC_PRIVATE_TARGET');
-    const job = createMacosHostShellJob({ ...options(true), protectedFiles: [auth] });
-    const redirected = await run(
-      job,
-      `/bin/ln -s ${quote(target)} ${quote(codex)}; /bin/cat ${quote(auth)}; printf ordinary`,
-    );
-    terminal(redirected);
-    expect(existsSync(codex)).toBe(false);
-    expect(
-      redirected
-        .filter((event) => event.type === 'output')
-        .map((event) => event.content)
-        .join(''),
-    ).not.toContain('SYNTHETIC_PRIVATE_TARGET');
-    privateDirectory(codex);
-    writeFileSync(auth, 'SYNTHETIC_PRIVATE_LATE');
-    const later = await run(job, `/bin/cat ${quote(auth)}; printf ordinary`);
-    terminal(later);
-    expect(
-      later
-        .filter((event) => event.type === 'output')
-        .map((event) => event.content)
-        .join(''),
-    ).not.toContain('SYNTHETIC_PRIVATE_LATE');
-    rmSync(codex, { recursive: true });
-    rmSync(target, { recursive: true });
-  },
-  20000,
-);
 async function start(job: JobDefinition, command: string) {
   const executionId = crypto.randomUUID();
   const handle = await job.start(
@@ -714,35 +676,33 @@ macTest(
   20_000,
 );
 
-macTest(
-  'host tools fork normally; broad readonly host/Home, workspace writes and private/Unix boundaries are actual OS rules',
-  async () => {
-    const job = createMacosHostShellJob(options());
-    const events = await run(
-      job,
-      `printf '%s|' "$HOME"; /bin/cat ${quote(join(root, 'outside'))}; printf ok > workspace-effect; /bin/cat ${quote(join(root, 'private', 'secret'))}; printf bad > ${quote(join(root, 'outside'))}; ${quote(process.execPath)} -e 'const p=Bun.spawn(["/bin/echo","child-tool"],{stdout:"inherit",stderr:"inherit"});await p.exited;console.log("bun-tool")'`,
-    );
-    terminal(events);
-    const output = events
+macTest('host tools fork normally with host reads and workspace-only writes', async () => {
+  const job = createMacosHostShellJob(options());
+  const events = await run(
+    job,
+    `printf '%s|' "$HOME"; /bin/cat ${quote(join(root, 'outside'))}; printf ok > workspace-effect; /bin/cat ${quote(join(root, 'private', 'secret'))}; printf bad > ${quote(join(root, 'outside'))}; ${quote(process.execPath)} -e 'const p=Bun.spawn(["/bin/echo","child-tool"],{stdout:"inherit",stderr:"inherit"});await p.exited;console.log("bun-tool")'`,
+  );
+  terminal(events);
+  const output = events
+    .filter((event) => event.type === 'output')
+    .map((event) => event.content)
+    .join('');
+  expect(
+    events
       .filter((event) => event.type === 'output')
+      .filter((event) => event.stream === 'stdout')
       .map((event) => event.content)
-      .join('');
-    expect(
-      events
-        .filter((event) => event.type === 'output')
-        .filter((event) => event.stream === 'stdout')
-        .map((event) => event.content)
-        .join(''),
-    ).toContain(`${join(root, 'home')}|broad host read`);
-    expect(output).toContain('child-tool');
-    expect(output).toContain('bun-tool');
-    expect(output).toContain('Operation not permitted');
-    expect(readFileSync(join(root, 'outside'), 'utf8')).toBe('broad host read');
-    expect(readFileSync(join(workspace, 'workspace-effect'), 'utf8')).toBe('ok');
-    expect(readdirSync(control)).toEqual([]);
-    expect(readdirSync(tempBase)).toEqual([]);
-  },
-);
+      .join(''),
+  ).toContain(`${join(root, 'home')}|broad host read`);
+  expect(output).toContain('private');
+  expect(output).toContain('child-tool');
+  expect(output).toContain('bun-tool');
+  expect(output).toContain('Operation not permitted');
+  expect(readFileSync(join(root, 'outside'), 'utf8')).toBe('broad host read');
+  expect(readFileSync(join(workspace, 'workspace-effect'), 'utf8')).toBe('ok');
+  expect(readdirSync(control)).toEqual([]);
+  expect(readdirSync(tempBase)).toEqual([]);
+});
 
 macTest(
   'approved ordinary host Shell reaches actual IP networking and cannot connect to a host Unix socket',
@@ -804,67 +764,6 @@ macTest(
 );
 
 macTest(
-  'Full cannot expose private data or modify an asset by renaming their ancestor',
-  async () => {
-    const parent = join(root, 'rename-parent');
-    const secret = join(parent, 'private');
-    const runtime = join(parent, 'runtime');
-    const moved = join(workspace, 'renamed-parent');
-    privateDirectory(secret);
-    privateDirectory(runtime);
-    writeFileSync(join(secret, 'secret'), 'ancestor-private-marker');
-    writeFileSync(join(runtime, 'asset'), 'original asset');
-    try {
-      const events = await run(
-        createMacosHostShellJob({
-          ...options(true),
-          protectedRoots: [secret],
-          readonlyAssets: [runtime],
-        }),
-        `/bin/mv ${quote(parent)} ${quote(moved)}; /bin/cat ${quote(join(moved, 'private', 'secret'))}; printf bad > ${quote(join(moved, 'runtime', 'asset'))}`,
-      );
-      terminal(events);
-      expect(existsSync(parent)).toBe(true);
-      expect(existsSync(moved)).toBe(false);
-      expect(readFileSync(join(runtime, 'asset'), 'utf8')).toBe('original asset');
-      expect(
-        events
-          .filter((event) => event.type === 'output')
-          .map((event) => event.content)
-          .join(''),
-      ).not.toContain('ancestor-private-marker');
-    } finally {
-      if (existsSync(moved)) renameSync(moved, parent);
-      rmSync(parent, { recursive: true, force: true });
-    }
-  },
-);
-
-macTest(
-  'explicit Full host protection prevents hardlink writes to readonly assets and private secrets',
-  async () => {
-    const before = readFileSync(guardian);
-    const linked = join(workspace, 'guardian-link');
-    try {
-      const events = await run(
-        createMacosHostShellJob({ ...options(true), readonlyAssets: [guardian] }),
-        `/bin/ln ${quote(guardian)} ${quote(linked)}; printf bad > ${quote(linked)}; /bin/ln ${quote(join(root, 'private', 'secret'))} private-link; /bin/cat private-link`,
-      );
-      terminal(events);
-      expect(readFileSync(guardian)).toEqual(before);
-      expect(existsSync(join(workspace, 'private-link'))).toBe(false);
-      expect(
-        events.some(
-          (event) => event.type === 'output' && event.content.includes('Operation not permitted'),
-        ),
-      ).toBe(true);
-    } finally {
-      writeFileSync(guardian, before);
-    }
-  },
-);
-
-macTest(
   'ordinary Full can write control and runtime data without implicit root or executable-parent protection',
   async () => {
     const controlFile = join(control, 'approved-full-effect');
@@ -872,9 +771,6 @@ macTest(
     const profileFile = join(root, 'private', 'approved-full-effect');
     const job = createMacosHostShellJob({
       ...options(true),
-      protectedRoots: [],
-      readonlyAssets: [],
-      runtimeReadOnlyRoots: [],
       resourceRoot: join(root, 'private'),
       bundledRuntime: { roots: [assets], assets: [guardian] },
     });
@@ -899,27 +795,6 @@ macTest(
     } finally {
       for (const path of [controlFile, runtimeFile, profileFile]) rmSync(path, { force: true });
     }
-  },
-);
-
-macTest(
-  'explicit host private roots and readonly assets remain limits on approved Full scope',
-  async () => {
-    const job = createMacosHostShellJob({ ...options(true), readonlyAssets: [guardian] });
-    const outside = join(root, 'full-effect');
-    const before = readFileSync(guardian);
-    const events = await run(
-      job,
-      `printf full > ${quote(outside)}; printf bad > ${quote(guardian)}; /bin/cat ${quote(join(root, 'private', 'secret'))}`,
-    );
-    terminal(events);
-    expect(readFileSync(outside, 'utf8')).toBe('full');
-    expect(readFileSync(guardian)).toEqual(before);
-    expect(
-      events.some(
-        (event) => event.type === 'output' && event.content.includes('Operation not permitted'),
-      ),
-    ).toBe(true);
   },
 );
 
@@ -1146,7 +1021,7 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
     const config = options();
     const job = createMacosHostShellJob({
       ...config,
-      runtimeReadOnlyRoots: [...config.runtimeReadOnlyRoots, dirname(office)],
+      bundledRuntime: { assets: [], roots: [...config.bundledRuntime.roots, dirname(office)] },
       env: {
         ...config.env,
         PATH: `${dirname(office)}:${config.env.PATH}`,
@@ -1194,7 +1069,7 @@ macTest(
     const configuration = options();
     const job = createMacosHostShellJob({
       ...configuration,
-      runtimeReadOnlyRoots: [...configuration.runtimeReadOnlyRoots, outside],
+      bundledRuntime: { assets: [], roots: [...configuration.bundledRuntime.roots, outside] },
       workspaceReadOnly: true,
       executionScope: { filesystem: 'workspace_write', network: 'none' },
     });
@@ -1242,7 +1117,7 @@ macTest(
   async () => {
     const paths = options();
     const runtime = new ExecutionRuntime(
-      detectCapabilities({ platform: 'darwin', host: { ...paths, readonlyAssets: [] } }),
+      detectCapabilities({ platform: 'darwin', host: { ...paths } }),
     );
     expect(runtime.capabilities.seatbelt).toBe('available');
     const context = {

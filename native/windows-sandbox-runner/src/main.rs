@@ -6,7 +6,6 @@ mod project_store;
 use base64::Engine;
 use kite_windows_runner::direct_workspace;
 use kite_windows_runner::job;
-use kite_windows_runner::protected_paths::protected_deny_paths;
 use kite_windows_runner::protocol::*;
 use kite_windows_runner::restricted_token::{self, CapabilitySid};
 use kite_windows_runner::{build_bash_command_line, build_powershell_command_line, sha256_reader};
@@ -581,16 +580,6 @@ fn execute_restricted_token_invocation(
     // with both complete filesystem and network scope bypasses restriction;
     // Schannel may remain unavailable under the restricted token.
 
-    // A startup probe owns an empty temporary Workspace and supplies a
-    // capability that is revoked after the probe. It deliberately has no
-    // legacy protected-path DACL snapshots to recover after a crash. Normal
-    // commands use the persistent Workspace ledger; sensitive external paths
-    // are authorized by Tool Policy and therefore do not receive native denies.
-    let deny_paths = if direct.ephemeral_workspace_capability_sid.is_some() {
-        Vec::new()
-    } else {
-        protected_deny_paths(request)
-    };
     let security = direct_workspace::prepare_direct_workspace(
         &request.workspace_root,
         &request.runtime_root,
@@ -601,7 +590,6 @@ fn execute_restricted_token_invocation(
         direct.ephemeral_workspace_capability_sid.as_deref(),
         direct.approved_filesystem_guard_sid.as_deref(),
         requires_approved_filesystem_guard(request.network_mode),
-        &deny_paths,
         &cancelled,
     );
     let security = match security {

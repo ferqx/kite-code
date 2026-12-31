@@ -154,7 +154,6 @@ function git(cwd: string, ...args: string[]) {
 }
 
 async function exerciseRootSwitch(
-  protectProfile = false,
   mode: 'full' | 'auto' = 'full',
   background = false,
   autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' | 'shell' = false,
@@ -297,7 +296,6 @@ async function exerciseRootSwitch(
                   { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
                 ],
               ];
-  if (protectProfile) calls.splice(1);
   let index = 0;
   let searched = false;
   const reviews: Record<string, unknown>[] = [];
@@ -605,13 +603,10 @@ async function exerciseRootSwitch(
             : {}),
           host: {
             controlBase: join(hostRoot, 'control'),
-            // Match the production host: its own staging path is not a protected parent.
-            protectedRoots: [
-              join(hostRoot, 'control'),
-              ...(protectProfile ? [profile.dataRoot] : []),
-            ],
-            readonlyAssets: [join(hostRoot, 'assets')],
-            runtimeReadOnlyRoots: [dirname(process.execPath)],
+            bundledRuntime: {
+              roots: [dirname(process.execPath), join(hostRoot, 'assets')],
+              assets: [],
+            },
           },
         },
       });
@@ -1032,16 +1027,6 @@ async function exerciseRootSwitch(
       expect(existsSync(target)).toBe(false);
       return;
     }
-    if (protectProfile) {
-      expect(tools).toHaveLength(1);
-      expect(tools[0]!.result).toMatchObject({
-        outcome: 'failed',
-        details: { code: 'git_permission_denied', mutation: 'not_started' },
-      });
-      expect(existsSync(target)).toBe(false);
-      expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
-      return;
-    }
     expect(
       tools.map((row) => row.status),
       JSON.stringify(tools.filter((row) => row.status !== 'succeeded').map((row) => row.result)),
@@ -1273,27 +1258,27 @@ native('exit reference requires the exact preceding linked checkout identity', a
 
 native(
   'Shell-created checkout supports absolute edits and per-command workdir without changing the session root',
-  () => exerciseRootSwitch(false, 'full', false, 'shell'),
+  () => exerciseRootSwitch('full', false, 'shell'),
   60000,
 );
 
 nativeWithDefaultHome(
   import.meta.path,
   'public create auto-enters in Auto, next Files and Shell use the checkout, and exit preserves it',
-  () => exerciseRootSwitch(false, 'auto', false, true),
+  () => exerciseRootSwitch('auto', false, true),
   60000,
 );
 
 nativeWithDefaultHome(
   import.meta.path,
   'a prepared Git checkout is preserved and reported when its activation cannot be confirmed',
-  () => exerciseRootSwitch(false, 'auto', false, 'activation-unconfirmed'),
+  () => exerciseRootSwitch('auto', false, 'activation-unconfirmed'),
   60000,
 );
 
 native(
   'public create in a multi-tool Model response stops before Git starts',
-  () => exerciseRootSwitch(false, 'auto', false, 'batch-rejected'),
+  () => exerciseRootSwitch('auto', false, 'batch-rejected'),
   60000,
 );
 
@@ -1305,24 +1290,18 @@ native(
 
 test.skipIf(!onWindows)(
   'Windows switches to an isolated worktree and routes code, PDF and CSV before exit',
-  () => exerciseRootSwitch(false, 'auto'),
+  () => exerciseRootSwitch('auto'),
   90000,
 );
 native(
   'Auto keeps exact Shell risk review after a root change without losing the original Run ceiling',
-  () => exerciseRootSwitch(false, 'auto'),
+  () => exerciseRootSwitch('auto'),
   60000,
 );
 
 native(
   'a dispatched background Shell retains its root after checkout exit without publishing unlinked files',
-  () => exerciseRootSwitch(false, 'full', true),
-  60000,
-);
-
-native(
-  'an explicit protected root denies Git filesystem inspection before entry even in Full mode',
-  () => exerciseRootSwitch(true),
+  () => exerciseRootSwitch('full', true),
   60000,
 );
 

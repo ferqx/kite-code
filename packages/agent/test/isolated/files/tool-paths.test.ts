@@ -20,11 +20,7 @@ function fixture() {
   const root = temporaryDirectory('kite-tool-paths-');
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
-  const files = createWorkspaceFiles({
-    root: workspace,
-    protectedPaths: ['private'],
-    protectReads: true,
-  });
+  const files = createWorkspaceFiles({ root: workspace });
   const captured: string[] = [];
   const tools = createFileTools(files, {
     capture: {
@@ -145,18 +141,16 @@ test('new writes create nested physical parents and keep create-only, capture an
   }
 });
 
-test('parent creation rejects protected scopes, real file blockers, links and cancelled calls with actionable failures', async () => {
+test('parent creation supports nested writes and rejects real file blockers, links and cancelled calls with actionable failures', async () => {
   const f = fixture();
   try {
-    const protectedWrite = await f.call('write', {
+    const nestedWrite = await f.call('write', {
       path: 'private/missing/file.txt',
       content: 'bad',
       base: null,
     });
-    expect(protectedWrite.outcome).toBe('failed');
-    expect(protectedWrite.details).toMatchObject({ code: 'file_path_protected' });
-    expect(protectedWrite.content).toContain('Approval does not bypass');
-    expect(existsSync(join(f.workspace, 'private'))).toBe(false);
+    expect(nestedWrite.outcome).toBe('succeeded');
+    expect(existsSync(join(f.workspace, 'private/missing/file.txt'))).toBe(true);
     createPrivateText(join(f.workspace, 'blocker'), 'keep');
     const blocked = await f.call('write', {
       path: 'blocker/child/file.txt',
@@ -354,11 +348,11 @@ test('Tool path conversion rejects escapes before capture and preserves native p
     }
     // Invalid Windows components are refused by the original native engine, after capture.
     expect(f.captured.filter((path) => path.includes('..') || path.includes(sibling))).toEqual([]);
-    const protectedRead = await f.call('read', {
+    const nestedRead = await f.call('read', {
       path: join(f.workspace, 'private', 'secret.txt'),
     });
-    expect(protectedRead.outcome).toBe('failed');
-    expect(protectedRead.details).toEqual({ code: 'file_path_protected' });
+    expect(nestedRead.outcome).toBe('succeeded');
+    expect(JSON.parse(nestedRead.content).content).toBe('private');
     expect(readFileSync(join(sibling, 'outside.txt'), 'utf8')).toBe('outside');
     expect(readFileSync(join(f.workspace, 'private', 'secret.txt'), 'utf8')).toBe('private');
   } finally {

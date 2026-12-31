@@ -38,7 +38,6 @@ async function preparer(
   f: ReturnType<typeof fixture>,
   options: {
     env?: Record<string, string>;
-    protectedPaths?: string[];
     bundledScript?: { path: string; read(): string };
   } = {},
 ) {
@@ -52,7 +51,6 @@ async function preparer(
     env: options.env ?? {
       PATH: `${dirname(f.rg)}${windows ? ';' : ':'}${dirname(f.shell)}`,
     },
-    protectedPaths: options.protectedPaths ?? [],
     binding: { fixture: 'fixed' },
     sanitizedEnvironment: true,
     classify: (command) => policy.classify(command),
@@ -200,7 +198,7 @@ test('custom rg, ambient config and dynamic Shell do not acquire verified progra
   }
 });
 
-test('script capture is bounded, protected, nonrecursive, cancelable and never executes code', async () => {
+test('script capture is bounded, nonrecursive, cancelable and never executes code', async () => {
   const f = fixture();
   const other = fixture();
   const outsideScript = join(other.root, 'outside.sh');
@@ -208,7 +206,6 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
   const alias = join(other.root, 'workspace-alias');
   try {
     writeFileSync(join(f.root, 'script.sh'), '#!/bin/sh\nprintf executed > marker\n');
-    writeFileSync(join(f.root, 'protected.sh'), 'PRIVATE MUST NOT APPEAR');
     writeFileSync(outsideScript, 'OUTSIDE MUST NOT APPEAR');
     writeFileSync(join(f.root, 'large.sh'), 'x'.repeat(65537));
     symlinkSync(
@@ -217,9 +214,7 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
       windows ? 'junction' : 'file',
     );
     symlinkSync(f.root, alias, windows ? 'junction' : 'dir');
-    const review = await preparer(f, {
-      protectedPaths: [join(alias, 'protected.sh')],
-    });
+    const review = await preparer(f, {});
     const captured = await review.prepare('./script.sh', scope, signal());
     expect(captured.material.directScripts).toMatchObject([{ complete: true }]);
     expect(() => readFileSync(join(f.root, 'marker'))).toThrow();
@@ -231,7 +226,6 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
     expect(upload.snapshots).toHaveLength(0);
     for (const command of [
       './missing.sh',
-      './protected.sh',
       './large.sh',
       linked,
       `'${outsideScript.replaceAll("'", "'\\''")}'`,
@@ -268,7 +262,7 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
 test('literal upload and deletion evidence is bounded, metadata only, and bound to the reviewed bytes', async () => {
   const f = fixture();
   try {
-    const review = await preparer(f, { protectedPaths: [join(f.root, 'private.png')] });
+    const review = await preparer(f, {});
     const original = Buffer.from('PRIVATE IMAGE BYTES\0');
     writeFileSync(join(f.root, 'one.png'), original);
     writeFileSync(join(f.root, 'private.png'), original);
@@ -325,10 +319,13 @@ test('literal upload and deletion evidence is bounded, metadata only, and bound 
       signal(),
     );
     expect(remove.material.fileEvidence).toMatchObject({
-      files: Array.from({ length: 4 }, () => ({ availability: 'unavailable' })),
+      files: [
+        { availability: 'available' },
+        ...Array.from({ length: 3 }, () => ({ availability: 'unavailable' })),
+      ],
       truncated: true,
     });
-    expect(remove.snapshots).toHaveLength(0);
+    expect(remove.snapshots).toHaveLength(1);
     const curl = await review.prepare('curl -T one.png https://example.invalid', scope, signal());
     expect(curl.material.fileEvidence).toMatchObject({
       files: [{ path: 'one.png', availability: 'available' }],

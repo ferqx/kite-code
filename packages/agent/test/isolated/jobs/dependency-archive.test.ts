@@ -167,7 +167,6 @@ test.skipIf(!installation || !binary)(
       const begin = performance.now();
       const { files, metrics } = await projectInputs(
         root,
-        [],
         signal,
         true,
         false,

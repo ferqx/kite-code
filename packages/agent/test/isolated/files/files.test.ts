@@ -425,3 +425,32 @@ test('literal edits match the current content without a previous read, preservin
   expect((await apply('aa', 'X')).outcome).toBe('failed');
   expect(readFileSync(join(root, path), 'utf8')).toBe('aaa');
 });
+
+test('an edit never replays against a concurrent update even if the literal still matches', async () => {
+  const { root, files } = fixture();
+  const path = 'record.txt';
+  createPrivateText(join(root, path), 'original token');
+  let attempts = 0;
+  const edit = createFileTools({
+    ...files,
+    async edit(input) {
+      if (++attempts === 1) writeFileSync(join(root, path), 'concurrent token');
+      return files.edit(input);
+    },
+  }).find((tool) => tool.id === 'files.edit')!;
+  const context = {
+    signal: new AbortController().signal,
+    readDecisionToolResults: async () => {
+      throw Error('unexpected history lookup');
+    },
+  } as unknown as ToolContext;
+  const input = { path, find: 'token', replace: 'updated' };
+  expect(await edit.execute(input, context)).toMatchObject({
+    outcome: 'failed',
+    details: { code: 'file_baseline_conflict' },
+  });
+  expect(attempts).toBe(1);
+  expect(readFileSync(join(root, path), 'utf8')).toBe('concurrent token');
+  expect((await edit.execute(input, context)).outcome).toBe('succeeded');
+  expect(readFileSync(join(root, path), 'utf8')).toBe('concurrent updated');
+});

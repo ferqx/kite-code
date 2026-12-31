@@ -20,7 +20,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 use crate::acl;
-use crate::job::{GENERIC_ALL, RUNTIME_ALLOW, WORKSPACE_ALLOW};
+use crate::job::{RUNTIME_ALLOW, WORKSPACE_ALLOW};
 use crate::protocol::FilesystemScope;
 use crate::restricted_token::CapabilitySid;
 use crate::sha256_hex;
@@ -77,6 +77,7 @@ struct WorkspaceCapabilityLedger {
     version: u32,
     workspace_root: String,
     capability_sid: String,
+    // V3 compatibility only. Restore old snapshots but never install a new path deny.
     #[serde(default)]
     protected_dacl_snapshots: Vec<StoredDaclSnapshot>,
     #[serde(default)]
@@ -95,9 +96,7 @@ pub struct DirectWorkspaceSecurity {
     scratch: Option<(String, Vec<fs::File>)>,
     runtime_capability_index: usize,
     ephemeral_workspace_capability_index: Option<usize>,
-    ephemeral_snapshots: Vec<acl::DaclSnapshot>,
     approved_filesystem_guard_index: Option<usize>,
-    approved_filesystem_guard_paths: Vec<String>,
 }
 
 impl DirectWorkspaceSecurity {
@@ -124,22 +123,10 @@ impl DirectWorkspaceSecurity {
             }
         }
         if let Some(index) = self.ephemeral_workspace_capability_index {
-            for snapshot in self.ephemeral_snapshots.iter().rev() {
-                if let Err(err) = acl::restore_dacl_snapshot(snapshot) {
-                    failures.push(err.to_string());
-                }
-            }
             if let Err(err) =
                 acl::revoke_access(&self.workspace_root, self.capabilities[index].as_psid())
             {
                 failures.push(err.to_string());
-            }
-        }
-        if let Some(index) = self.approved_filesystem_guard_index {
-            for path in self.approved_filesystem_guard_paths.iter().rev() {
-                if let Err(err) = acl::revoke_access(path, self.capabilities[index].as_psid()) {
-                    failures.push(err.to_string());
-                }
             }
         }
         if failures.is_empty() {
@@ -169,7 +156,6 @@ pub fn prepare_direct_workspace(
     ephemeral_workspace_capability_sid: Option<&str>,
     approved_filesystem_guard_sid: Option<&str>,
     enforce_approved_filesystem_guard: bool,
-    protected_paths: &[String],
     cancel: &dyn Fn() -> bool,
 ) -> Result<DirectWorkspaceSecurity> {
     check_cancel(cancel)?;
@@ -228,9 +214,7 @@ pub fn prepare_direct_workspace(
         }
         let mut capabilities = Vec::new();
         let mut ephemeral_workspace_capability_index = None;
-        let mut ephemeral_snapshots = Vec::new();
         let mut approved_filesystem_guard_index = None;
-        let mut approved_filesystem_guard_paths: Vec<String> = Vec::new();
 
         if matches!(filesystem_scope, FilesystemScope::WorkspaceWrite) {
             if let Some(ephemeral_sid) = ephemeral_workspace_capability_sid {
@@ -248,24 +232,13 @@ pub fn prepare_direct_workspace(
                     cancel,
                 )
                 .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
-                for path in existing_workspace_protected_paths(&workspace_root, protected_paths) {
-                    let snapshot = acl::snapshot_dacl(&path).map_err(|source| {
-                        error("restricted_token_acl_snapshot_failed", source.to_string())
-                    })?;
-                    acl::deny_access(&path, workspace_capability.as_psid(), 0).map_err(
-                        |source| error("restricted_token_acl_protect_failed", source.to_string()),
-                    )?;
-                    ephemeral_snapshots.push(snapshot);
-                }
                 ephemeral_workspace_capability_index = Some(capabilities.len());
                 capabilities.push(workspace_capability);
             } else {
-                let workspace_capability = ensure_persistent_workspace_capability(
+                capabilities.push(ensure_persistent_workspace_capability(
                     &workspace_root,
-                    protected_paths,
                     cancel,
-                )?;
-                capabilities.push(workspace_capability);
+                )?);
                 // Reuse the native directory capability ledger. Only this restricted
                 // token receives the additional SIDs; no user-wide write grant.
                 for expected in worktree_roots {
@@ -288,20 +261,12 @@ pub fn prepare_direct_workspace(
                             "overlapping worktree root",
                         ));
                     }
-                    capabilities.push(ensure_persistent_workspace_capability(
-                        &root,
-                        protected_paths,
-                        cancel,
-                    )?);
+                    capabilities.push(ensure_persistent_workspace_capability(&root, cancel)?);
                 }
             }
         }
 
-        // An approved-network invocation runs under the interactive user's
-        // primary token so Schannel can access that user's credential store.
-        // That token cannot carry the compatibility restricted SID. Tool Policy
-        // already owns sensitive-path authorization and supplies no protected
-        // paths, so skip the obsolete lease path entirely.
+        // Preserve the protocol SID for the restricted token. It grants no path access.
         if matches!(filesystem_scope, FilesystemScope::FullAccess)
             && enforce_approved_filesystem_guard
         {
@@ -317,19 +282,6 @@ pub fn prepare_direct_workspace(
                     source.to_string(),
                 )
             })?;
-            for path in existing_protected_paths(protected_paths) {
-                if let Err(source) = acl::deny_identity_access(&path, guard.as_psid(), GENERIC_ALL)
-                {
-                    for guarded_path in approved_filesystem_guard_paths.iter().rev() {
-                        let _ = acl::revoke_access(guarded_path, guard.as_psid());
-                    }
-                    return Err(error(
-                        "restricted_token_acl_protect_failed",
-                        source.to_string(),
-                    ));
-                }
-                approved_filesystem_guard_paths.push(path);
-            }
             approved_filesystem_guard_index = Some(capabilities.len());
             capabilities.push(guard);
         }
@@ -343,9 +295,7 @@ pub fn prepare_direct_workspace(
             scratch: scratch.take(),
             runtime_capability_index,
             ephemeral_workspace_capability_index,
-            ephemeral_snapshots,
             approved_filesystem_guard_index,
-            approved_filesystem_guard_paths,
         })
     })();
 
@@ -411,26 +361,18 @@ pub fn repair_persistent_workspace_capability(workspace_root: &str) -> Result<bo
 
 fn ensure_persistent_workspace_capability(
     workspace_root: &str,
-    protected_paths: &[String],
     cancel: &dyn Fn() -> bool,
 ) -> Result<CapabilitySid> {
     let path = ledger_path(workspace_root)?;
-    ensure_persistent_workspace_capability_at(workspace_root, protected_paths, cancel, &path)
+    ensure_persistent_workspace_capability_at(workspace_root, cancel, &path)
 }
 
 fn ensure_persistent_workspace_capability_at(
     workspace_root: &str,
-    protected_paths: &[String],
     cancel: &dyn Fn() -> bool,
     path: &Path,
 ) -> Result<CapabilitySid> {
     with_workspace_lock_cancellable(workspace_root, cancel, || {
-        // A Workspace capability has no allow ACE outside this Workspace, so
-        // external protected paths are already unavailable in its restricted
-        // write pass. Never mutate or persist those paths in a per-Workspace
-        // ledger: repair intentionally refuses to trust out-of-scope targets.
-        let existing_paths = existing_workspace_protected_paths(workspace_root, protected_paths);
-        let paths_digest = protected_paths_digest(&existing_paths);
         let mut incomplete_on_disk = false;
         let mut ledger = if path.exists() {
             load_ledger(&path, workspace_root)?
@@ -446,7 +388,7 @@ fn ensure_persistent_workspace_capability_at(
                 workspace_root: workspace_root.to_string(),
                 capability_sid: capability.to_string(),
                 protected_dacl_snapshots: Vec::new(),
-                protected_paths_digest: paths_digest.clone(),
+                protected_paths_digest: sha256_hex(b""),
                 setup_complete: false,
             };
             // Persist the intended capability before mutating the DACL.  A
@@ -458,33 +400,21 @@ fn ensure_persistent_workspace_capability_at(
         };
         // Capture this before the current preparation writes its own marker.
         let resuming = !ledger.setup_complete && !incomplete_on_disk;
-        let setup_matches = ledger_setup_matches(&ledger, &paths_digest);
         let capability = CapabilitySid::parse(&ledger.capability_sid)
             .map_err(|source| error("restricted_token_ledger_invalid", source.to_string()))?;
-        let obsolete_snapshots = ledger.protected_dacl_snapshots.iter().any(|stored| {
-            !existing_paths
-                .iter()
-                .any(|path| path_equal(path, &stored.path))
-        });
-        if (!setup_matches || obsolete_snapshots) && !incomplete_on_disk {
+        if !incomplete_on_disk && !ledger_setup_matches(&ledger) {
             // Persist an incomplete marker before any ACL mutation. A crash leaves
             // the next invocation with an unambiguous instruction to revalidate
             // and finish setup under the same per-Workspace mutex.
             ledger.version = LEDGER_VERSION;
-            ledger.protected_paths_digest = paths_digest.clone();
+            ledger.protected_paths_digest = sha256_hex(b"");
             ledger.setup_complete = false;
             write_ledger(&path, &ledger)?;
             incomplete_on_disk = true;
         }
 
-        if obsolete_snapshots {
+        if !ledger.protected_dacl_snapshots.is_empty() {
             for stored in ledger.protected_dacl_snapshots.iter().rev() {
-                if existing_paths
-                    .iter()
-                    .any(|desired| path_equal(desired, &stored.path))
-                {
-                    continue;
-                }
                 if !is_workspace_member_path(workspace_root, &stored.path) {
                     return Err(error(
                         "restricted_token_ledger_invalid",
@@ -508,11 +438,7 @@ fn ensure_persistent_workspace_capability_at(
                     }
                 }
             }
-            ledger.protected_dacl_snapshots.retain(|stored| {
-                existing_paths
-                    .iter()
-                    .any(|desired| path_equal(desired, &stored.path))
-            });
+            ledger.protected_dacl_snapshots.clear();
             write_ledger(&path, &ledger)?;
         }
 
@@ -552,38 +478,6 @@ fn ensure_persistent_workspace_capability_at(
                 .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
         }
 
-        for protected_path in existing_paths {
-            check_cancel(cancel)?;
-            let deny_present = acl::has_ace_for_sid(
-                &protected_path,
-                capability.as_psid(),
-                acl::ACCESS_DENIED_ACE_TYPE,
-            )
-            .map_err(|source| error("restricted_token_acl_protect_failed", source.to_string()))?;
-            if !deny_present {
-                let snapshot = acl::snapshot_dacl(&protected_path).map_err(|source| {
-                    error("restricted_token_acl_snapshot_failed", source.to_string())
-                })?;
-                let stored = encode_snapshot(&snapshot);
-                if let Some(existing) = ledger
-                    .protected_dacl_snapshots
-                    .iter_mut()
-                    .find(|existing| path_equal(&existing.path, &protected_path))
-                {
-                    *existing = stored;
-                } else {
-                    ledger.protected_dacl_snapshots.push(stored);
-                }
-                // The snapshot must be durable before the DACL changes, so an
-                // interrupted setup or a host-side atomic file replacement can
-                // be repaired without applying a stale object's descriptor.
-                ledger.setup_complete = false;
-                write_ledger(&path, &ledger)?;
-                acl::deny_access(&protected_path, capability.as_psid(), 0).map_err(|source| {
-                    error("restricted_token_acl_protect_failed", source.to_string())
-                })?;
-            }
-        }
         if !ledger.setup_complete {
             check_cancel(cancel)?;
             ledger.setup_complete = true;
@@ -593,41 +487,11 @@ fn ensure_persistent_workspace_capability_at(
     })
 }
 
-fn ledger_setup_matches(ledger: &WorkspaceCapabilityLedger, paths_digest: &str) -> bool {
+fn ledger_setup_matches(ledger: &WorkspaceCapabilityLedger) -> bool {
     ledger.version == LEDGER_VERSION
         && ledger.setup_complete
-        && ledger.protected_paths_digest == paths_digest
-}
-
-fn protected_paths_digest(paths: &[String]) -> String {
-    let canonical = paths
-        .iter()
-        .map(|path| path.to_ascii_lowercase())
-        .collect::<Vec<_>>()
-        .join("\0");
-    sha256_hex(canonical.as_bytes())
-}
-
-fn existing_protected_paths(paths: &[String]) -> Vec<String> {
-    let mut result = paths
-        .iter()
-        .filter(|path| Path::new(path).exists())
-        .map(|path| path.trim_end_matches(['\\', '/']).to_string())
-        .collect::<Vec<_>>();
-    result.sort_by_key(|left| left.to_ascii_lowercase());
-    result.dedup_by(|left, right| path_equal(left, right));
-    result
-}
-
-fn existing_workspace_protected_paths(workspace_root: &str, paths: &[String]) -> Vec<String> {
-    workspace_member_protected_paths(workspace_root, existing_protected_paths(paths))
-}
-
-fn workspace_member_protected_paths(workspace_root: &str, paths: Vec<String>) -> Vec<String> {
-    paths
-        .into_iter()
-        .filter(|path| is_workspace_member_path(workspace_root, path))
-        .collect()
+        && ledger.protected_dacl_snapshots.is_empty()
+        && ledger.protected_paths_digest == sha256_hex(b"")
 }
 
 // Keep a non-delete-sharing handle through ACL preparation. A reparse point
@@ -872,6 +736,7 @@ fn write_ledger(path: &Path, ledger: &WorkspaceCapabilityLedger) -> Result<()> {
     result
 }
 
+#[cfg(test)]
 fn encode_snapshot(snapshot: &acl::DaclSnapshot) -> StoredDaclSnapshot {
     StoredDaclSnapshot {
         path: snapshot.path.clone(),
@@ -1011,8 +876,7 @@ mod tests {
             .to_string();
         let ledger_path = root.join("state.json");
         let original =
-            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
-                .unwrap();
+            ensure_persistent_workspace_capability_at(&workspace, &|| false, &ledger_path).unwrap();
 
         // A ready ledger from an earlier binary has only the ordinary write grant.
         acl::grant_access(&workspace, original.as_psid(), WORKSPACE_ALLOW).unwrap();
@@ -1029,7 +893,7 @@ mod tests {
             checks.get() >= 16
         };
         let interrupted =
-            ensure_persistent_workspace_capability_at(&workspace, &[], &cancelled, &ledger_path)
+            ensure_persistent_workspace_capability_at(&workspace, &cancelled, &ledger_path)
                 .err()
                 .unwrap();
         assert_eq!(interrupted.code, PREPARATION_CANCELLED);
@@ -1038,8 +902,7 @@ mod tests {
         assert_eq!(incomplete.capability_sid, original.to_string());
 
         let upgraded =
-            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
-                .unwrap();
+            ensure_persistent_workspace_capability_at(&workspace, &|| false, &ledger_path).unwrap();
         assert_eq!(upgraded.to_string(), original.to_string());
         assert!(acl::has_workspace_file_write_dac(&workspace, upgraded.as_psid()).unwrap());
         assert!(
@@ -1050,8 +913,7 @@ mod tests {
         let ready_ledger = fs::read(&ledger_path).unwrap();
         let ready_dacl = acl::snapshot_dacl(&workspace).unwrap().descriptor;
 
-        ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
-            .unwrap();
+        ensure_persistent_workspace_capability_at(&workspace, &|| false, &ledger_path).unwrap();
         assert_eq!(fs::read(&ledger_path).unwrap(), ready_ledger);
         assert_eq!(
             acl::snapshot_dacl(&workspace).unwrap().descriptor,
@@ -1089,7 +951,7 @@ mod tests {
             checks.get() >= 16
         };
         let failed =
-            ensure_persistent_workspace_capability_at(&workspace, &[], &cancelled, &ledger_path);
+            ensure_persistent_workspace_capability_at(&workspace, &cancelled, &ledger_path);
         assert_eq!(failed.err().unwrap().code, PREPARATION_CANCELLED);
         let ledger = load_ledger(&ledger_path, &workspace).unwrap();
         assert!(!ledger.setup_complete);
@@ -1104,8 +966,7 @@ mod tests {
         )
         .unwrap()));
         let resumed =
-            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
-                .unwrap();
+            ensure_persistent_workspace_capability_at(&workspace, &|| false, &ledger_path).unwrap();
         assert_eq!(resumed.to_string(), ledger.capability_sid);
         assert!(
             load_ledger(&ledger_path, &workspace)
@@ -1191,7 +1052,6 @@ mod tests {
             None,
             None,
             false,
-            &[],
             &cancel,
         );
         assert_eq!(
@@ -1272,15 +1132,12 @@ mod tests {
     }
 
     #[test]
-    fn persistent_protected_paths_never_escape_the_workspace() {
-        let paths = vec![
-            "C:\\Work\\.env".to_string(),
-            "C:\\Users\\runneradmin\\.npmrc".to_string(),
-        ];
-        assert_eq!(
-            workspace_member_protected_paths("C:\\Work", paths),
-            vec!["C:\\Work\\.env".to_string()]
-        );
+    fn legacy_snapshot_repair_is_limited_to_the_workspace() {
+        assert!(is_workspace_member_path(r"C:\Work", r"C:\Work\.env"));
+        assert!(!is_workspace_member_path(
+            r"C:\Work",
+            r"C:\Users\runneradmin\.npmrc"
+        ));
     }
 
     #[test]
@@ -1296,38 +1153,30 @@ mod tests {
 
     #[test]
     fn only_a_complete_current_ledger_has_a_matching_setup_marker() {
-        let digest =
-            protected_paths_digest(&["C:\\Work\\.git".to_string(), "C:\\Work\\.env".to_string()]);
         let mut ledger = WorkspaceCapabilityLedger {
             version: LEDGER_VERSION,
             workspace_root: "C:\\Work".to_string(),
             capability_sid: "S-1-15-3-1".to_string(),
             protected_dacl_snapshots: Vec::new(),
-            protected_paths_digest: digest.clone(),
+            protected_paths_digest: sha256_hex(b""),
             setup_complete: true,
         };
 
-        assert!(ledger_setup_matches(&ledger, &digest));
+        assert!(ledger_setup_matches(&ledger));
         ledger.setup_complete = false;
-        assert!(!ledger_setup_matches(&ledger, &digest));
+        assert!(!ledger_setup_matches(&ledger));
         ledger.setup_complete = true;
         ledger.version = 2;
-        assert!(!ledger_setup_matches(&ledger, &digest));
+        assert!(!ledger_setup_matches(&ledger));
         ledger.version = LEDGER_VERSION;
-        assert!(!ledger_setup_matches(&ledger, "different"));
-    }
-
-    #[test]
-    fn protected_path_digest_is_case_insensitive_but_order_sensitive() {
-        let first =
-            protected_paths_digest(&["C:\\Work\\.env".to_string(), "C:\\Work\\.git".to_string()]);
-        let same_case_folded =
-            protected_paths_digest(&["c:\\work\\.ENV".to_string(), "c:\\work\\.GIT".to_string()]);
-        let reversed =
-            protected_paths_digest(&["C:\\Work\\.git".to_string(), "C:\\Work\\.env".to_string()]);
-
-        assert_eq!(first, same_case_folded);
-        assert_ne!(first, reversed);
+        ledger.protected_paths_digest = "legacy".into();
+        assert!(!ledger_setup_matches(&ledger));
+        ledger.protected_paths_digest = sha256_hex(b"");
+        ledger.protected_dacl_snapshots.push(StoredDaclSnapshot {
+            path: r"C:\Work\.env".into(),
+            descriptor_base64: String::new(),
+        });
+        assert!(!ledger_setup_matches(&ledger));
     }
 
     #[test]

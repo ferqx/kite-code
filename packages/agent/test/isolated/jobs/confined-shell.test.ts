@@ -33,23 +33,13 @@ afterEach(() => {
 });
 const macTest = process.platform === 'darwin' ? test : test.skip;
 
-macTest(
-  'confined private file denials override the normally readable and writable Workspace',
-  async () => {
-    const f = await fixture(),
-      auth = join(f.workspace, 'auth.json');
-    writeFileSync(auth, 'SYNTHETIC_PRIVATE_AUTH_MATERIAL', { mode: 0o600 });
-    const job = createMacosConfinedShellJob({ ...f.options, protectedFiles: [auth] });
-    const read = await run(job, `exec /bin/cat ${quote(auth)}`);
-    expect(read.output).not.toContain('SYNTHETIC_PRIVATE_AUTH_MATERIAL');
-    expect(read.terminal).toMatchObject({ supervision: 'ended', result: { outcome: 'failed' } });
-    expect((await run(job, `printf replaced > ${quote(auth)}`)).terminal).toMatchObject({
-      supervision: 'ended',
-      result: { outcome: 'failed' },
-    });
-    expect(readFileSync(auth, 'utf8')).toBe('SYNTHETIC_PRIVATE_AUTH_MATERIAL');
-  },
-);
+macTest('confined writes use the workspace scope in nested directories', async () => {
+  const f = await fixture();
+  const path = join(f.profile, 'example.txt');
+  const result = await run(f.job, 'printf written > ' + quote(path));
+  expect(result.terminal).toMatchObject({ supervision: 'ended', result: { outcome: 'succeeded' } });
+  expect(readFileSync(path, 'utf8')).toBe('written');
+});
 
 macTest(
   'actual allow-fork counterexample leaves setsid descendant alive after original group-ended proof',
@@ -69,7 +59,7 @@ macTest(
     expect(await compiler.exited).toBe(0);
     const baselineTemp = join(f.root, 'baseline-temp');
     mkdirSync(baselineTemp);
-    const profile = confinedProfile(f.workspace, baselineTemp, [f.readonly], [binary], []).replace(
+    const profile = confinedProfile(f.workspace, baselineTemp, [f.readonly], [binary]).replace(
       '(deny process-fork)',
       '(allow process-fork)',
     );
@@ -104,13 +94,13 @@ macTest(
 );
 
 macTest(
-  'readonly assets remain readable; writable private temp cannot map a copied native executable',
+  'ungranted external files remain unreadable; writable private temp cannot map a copied native executable',
   async () => {
     const f = await fixture();
     writeFileSync(join(f.readonly, 'data'), 'readonly');
-    expect((await run(f.job, `exec /bin/cat ${quote(join(f.readonly, 'data'))}`)).output).toBe(
-      'readonly',
-    );
+    expect(
+      (await run(f.job, 'exec /bin/cat ' + quote(join(f.readonly, 'data')))).terminal,
+    ).toMatchObject({ result: { outcome: 'failed' } });
     const source = join(f.readonly, 'temp-exec.c'),
       binary = join(f.readonly, 'temp-exec');
     writeFileSync(
@@ -165,8 +155,8 @@ async function fixture() {
   roots.push(root);
   const workspace = join(root, 'workspace'),
     readonly = join(root, 'readonly'),
-    protectedRoot = join(workspace, 'profile');
-  for (const path of [workspace, readonly, protectedRoot]) mkdirSync(path);
+    profile = join(workspace, 'profile');
+  for (const path of [workspace, readonly, profile]) mkdirSync(path);
   const built = await Bun.build({
     entrypoints: [join(import.meta.dir, '../../../src/platform/process/shell-supervisor.ts')],
     outdir: join(root, 'platform/process'),
@@ -178,12 +168,11 @@ async function fixture() {
     cwd: workspace,
     env: { PATH: '/usr/bin:/bin' },
     supervisorPath: built.outputs[0]!.path,
-    protectedRoots: [protectedRoot],
-    runtimeReadOnlyRoots: [readonly],
+
     temporaryRoot: root,
   };
   const job = createMacosConfinedShellJob(options);
-  return { root, workspace, readonly, protectedRoot, options, job };
+  return { root, workspace, readonly, profile, options, job };
 }
 async function run(job: JobDefinition, command: string) {
   const handle = await job.start(
@@ -206,13 +195,13 @@ async function run(job: JobDefinition, command: string) {
   };
 }
 macTest(
-  'real confined shell writes Workspace and private temp, denies external/readonly/protected and symlink escapes',
+  'real confined shell writes Workspace and private temp, denies external writes and symlink escapes',
   async () => {
     const f = await fixture();
     const outside = join(f.root, 'outside');
     writeFileSync(outside, 'outside-secret');
     writeFileSync(join(f.readonly, 'asset'), 'readonly-asset');
-    writeFileSync(join(f.protectedRoot, 'secret'), 'profile-secret');
+    writeFileSync(join(f.profile, 'secret'), 'profile-secret');
     symlinkSync(outside, join(f.workspace, 'escape'));
     const success = await run(
       f.job,
@@ -229,7 +218,6 @@ macTest(
       `cat ${quote(outside)}`,
       'cat escape',
       `printf x > ${quote(outside)}`,
-      `cat ${quote(join(f.protectedRoot, 'secret'))}`,
       `printf x > ${quote(join(f.readonly, 'asset'))}`,
     ]) {
       const denied = await run(f.job, command);
@@ -248,7 +236,7 @@ macTest(
   'real pinned Bun runs readonly script with threads but cannot spawn a subprocess',
   async () => {
     const f = await fixture();
-    const script = join(f.readonly, 'script.js');
+    const script = join(f.workspace, 'script.js');
     writeFileSync(
       script,
       `await Bun.write('script-result','complete'); try { const p=Bun.spawn(['/bin/sleep','1']); await p.exited; console.log('spawn-created'); } catch { console.log('spawn-denied'); }`,
@@ -291,7 +279,7 @@ macTest('actual OS denies TCP and Unix sockets before server acceptance', async 
   await new Promise<void>((resolve) => unix.listen(socketPath, resolve));
   try {
     const port = (tcp.address() as { port: number }).port;
-    const script = join(f.readonly, 'network.js');
+    const script = join(f.workspace, 'network.js');
     writeFileSync(
       script,
       `for(const target of [{hostname:'127.0.0.1',port:${port}},{unix:${JSON.stringify(socketPath)}}]){try{await Bun.connect({...target,socket:{data(){},open(s){s.end()},error(){}}}); console.log('connected');}catch{console.log('denied')}}`,
@@ -387,21 +375,19 @@ macTest(
   },
 );
 
-macTest(
-  'captured root aliases and readonly roots cannot be replaced during admission wait',
-  async () => {
-    for (const target of ['workspace', 'readonly'] as const) {
-      const f = await fixture();
-      renameSync(f[target], `${f[target]}-original`);
-      mkdirSync(f[target]);
-      await expect(run(f.job, 'printf forbidden > result')).rejects.toThrow(
-        'confined_launch_changed',
-      );
-      expect(existsSync(join(f.workspace, 'result'))).toBe(false);
-      expect(existsSync(join(`${f.workspace}-original`, 'result'))).toBe(false);
-    }
-  },
-);
+macTest('captured workspace root cannot be replaced during admission wait', async () => {
+  {
+    const target = 'workspace';
+    const f = await fixture();
+    renameSync(f[target], `${f[target]}-original`);
+    mkdirSync(f[target]);
+    await expect(run(f.job, 'printf forbidden > result')).rejects.toThrow(
+      'confined_launch_changed',
+    );
+    expect(existsSync(join(f.workspace, 'result'))).toBe(false);
+    expect(existsSync(join(`${f.workspace}-original`, 'result'))).toBe(false);
+  }
+});
 
 function alive(pid: number): boolean {
   try {
@@ -421,7 +407,7 @@ async function until(check: () => boolean): Promise<void> {
 for (const exit of ['eof', 'sigkill'] as const)
   macTest(`confined parent ${exit} stops actual process and cleans invocation temp`, async () => {
     const f = await fixture();
-    const script = join(f.readonly, 'hold.js'),
+    const script = join(f.workspace, 'hold.js'),
       pidFile = join(f.workspace, 'process');
     writeFileSync(
       script,

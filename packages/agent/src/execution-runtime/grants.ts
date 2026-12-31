@@ -34,7 +34,7 @@ export function bindRecoveryTemp(
 // Only on a proposed repeat. A different task's edits also invalidate the
 // original view. Do not read contents, follow links or infer authorship.
 export async function verifyUnchangedWorkspace(root: string, since: bigint, signal: AbortSignal) {
-  const io = createWorkspaceFileIo(root, [], true);
+  const io = createWorkspaceFileIo(root);
   let remaining = 8192;
   function check(stamp: bigint) {
     // A concurrent editor can also advance ctime. Never claim the process
@@ -52,7 +52,7 @@ export async function verifyUnchangedWorkspace(root: string, since: bigint, sign
       signal.throwIfAborted();
       const path = join(dir, name);
       if (kind === 'directory') {
-        const child = io.openAt(parent, name, 'directory', true);
+        const child = io.openAt(parent, name, 'directory');
         try {
           await visit(child, path, depth + 1, device);
         } finally {

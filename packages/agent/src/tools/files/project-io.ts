@@ -3,7 +3,7 @@ import type { FileIdentity } from '../files';
 import type { WorkspaceFileIo } from '../files-io';
 
 export function projectStamp(io: WorkspaceFileIo, parent: number, name: string) {
-  const fd = io.openAt(parent, name, 'read', true);
+  const fd = io.openAt(parent, name, 'read');
   try {
     io.verifyOwner(fd);
     const stat = io.stat(fd);
@@ -26,7 +26,7 @@ export function createProjectDirectory(
     throw new AgentError('file_baseline_conflict');
   let fd: number;
   try {
-    fd = io.openAt(parent, name, 'create-directory', true);
+    fd = io.openAt(parent, name, 'create-directory');
   } catch (error) {
     if (error instanceof AgentError && error.code === 'EEXIST')
       throw new AgentError('file_baseline_conflict');

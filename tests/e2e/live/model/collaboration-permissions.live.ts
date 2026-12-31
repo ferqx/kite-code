@@ -122,9 +122,6 @@ export async function createLivePermissionHost(input: {
       shellExecutable: '/bin/sh',
       host: {
         controlBase: control,
-        protectedRoots: [input.profile.dataRoot, control, assets],
-        readonlyAssets: [assets],
-        runtimeReadOnlyRoots: [dirname(process.execPath)],
       },
     };
   }

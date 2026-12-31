@@ -11,10 +11,10 @@ afterEach(async () => {
   for (const owner of owners.splice(0)) await owner.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-function fixture(options: { protectedPaths?: string[]; protectReads?: boolean } = {}) {
+function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-search-')));
   roots.push(root);
-  const files = createWorkspaceFiles({ root, ...options });
+  const files = createWorkspaceFiles({ root });
   owners.push(files);
   const put = (path: string, content: string | Buffer) => writeFileSync(join(root, path), content);
   const dir = (path: string) => mkdirSync(join(root, path), { recursive: true });
@@ -182,8 +182,8 @@ test('scoped discovery inherits ancestor ignores without reopening excluded pare
   ).toEqual(['packages/hidden/nested/a.ts']);
 });
 
-test('ignore options cannot grant access to protected files or follow links', async () => {
-  const { files, root, put, dir } = fixture({ protectedPaths: ['private'], protectReads: true });
+test('search covers ordinary subtrees without following links', async () => {
+  const { files, root, put, dir } = fixture();
   dir('private');
   put('private/key', 'needle');
   put('a', 'needle');
@@ -193,11 +193,11 @@ test('ignore options cannot grant access to protected files or follow links', as
     process.platform === 'win32' ? 'junction' : 'file',
   );
   const result = await files.search({ text: 'needle', respectIgnore: false });
-  expect(result.matches.map((m) => m.path)).toEqual(['a']);
+  expect(result.matches.map((m) => m.path)).toEqual(['a', 'private/key']);
   expect(result.scope?.skipped.links).toBe(1);
   await expect(
     files.search({ path: 'private/key', text: 'needle', respectIgnore: false }),
-  ).rejects.toMatchObject({ code: 'file_path_protected' });
+  ).resolves.toMatchObject({ matches: [{ path: 'private/key' }] });
   await expect(files.search({ path: 'alias', text: 'needle' })).rejects.toMatchObject({
     code: 'file_not_regular',
   });

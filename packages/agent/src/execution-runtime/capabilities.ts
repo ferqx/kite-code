@@ -49,7 +49,6 @@ export function detectCapabilities(
 ) {
   const { host, windows, platform } = options;
   const seatbelt = platform === 'darwin' && !!host;
-  const protectedPaths = !!(host?.protectedRoots?.length || host?.protectedFiles?.length);
   const backend = windows
     ? windows.kind === 'native-git-bash'
       ? 'windows-native-git-bash'
@@ -59,17 +58,12 @@ export function detectCapabilities(
       : 'posix';
   return {
     backend,
-    desktop: !!host && !protectedPaths,
+    desktop: !!host,
     recovery: seatbelt,
-    loginSession: seatbelt && !protectedPaths && hasLoginSession(),
+    loginSession: seatbelt && hasLoginSession(),
     hasBundledRuntime: !!(
       host?.bundledRuntime?.assets.length || host?.bundledRuntime?.roots.length
     ),
-    nativeValidation:
-      seatbelt &&
-      !protectedPaths &&
-      !host?.readonlyAssets?.length &&
-      !host?.runtimeReadOnlyRoots?.length,
     // Unknown platforms rely on their own native launch result. A blocked
     // boundary is never silently replaced by a less restrictive one.
     seatbelt: seatbelt ? seatbeltAvailability() : ('unknown' as Capability),

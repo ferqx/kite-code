@@ -147,7 +147,7 @@ test.skipIf(!installedPowerShell7)(
           platform: 'win32',
           configurationId: 'powershell-7-fixture',
           bunExecutable: process.execPath,
-          host: { controlBase, protectedRoots: [], readonlyAssets: [], runtimeReadOnlyRoots: [] },
+          host: { controlBase },
         },
       });
       const tool = config.extensions
@@ -231,7 +231,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             shellExecutable: powerShell.executable.canonical,
             env: { PATH: powerShell.systemDirectory, USERPROFILE: root },
             windows: { kind: 'powershell', powerShell, stateRoot },
-            host: { controlBase, protectedRoots: [], readonlyAssets: [], runtimeReadOnlyRoots: [] },
+            host: { controlBase },
           },
         });
         for (const mode of ['accept_edits', 'auto', 'full'] as const) {
@@ -514,10 +514,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           windows: { kind: 'powershell', powerShell, stateRoot },
           host: {
             controlBase: control,
-            protectedRoots: [],
-            protectedFiles: [join(path, 'hidden.png')],
-            readonlyAssets: [],
-            runtimeReadOnlyRoots: [],
           },
         },
       });

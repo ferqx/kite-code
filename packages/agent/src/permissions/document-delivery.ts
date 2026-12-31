@@ -22,14 +22,6 @@ function contained(parent: string, path: string) {
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-function canonicalOrOriginal(path: string) {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
-}
-
 function literal(raw: string, powershell: boolean) {
   if (powershell && /^[\p{L}\p{N}_.:/-]+$/u.test(raw)) return raw;
   if (!powershell && /^[^\s"'`$;&|<>(){}*?[\]!#~\\‘’“”]+$/u.test(raw)) return raw;
@@ -58,7 +50,6 @@ export function describeDocumentDelivery(input: {
   powershell: boolean;
   enabled: boolean;
   boundWorkspace?: boolean;
-  protectedPaths: readonly string[];
 }): DocumentDelivery | 'invalid-source' | undefined {
   if (!input.enabled) return;
   const prefix = input.powershell ? powershellPrefix : posixPrefix;
@@ -94,12 +85,9 @@ export function describeDocumentDelivery(input: {
   try {
     const canonical = realpathSync.native(path);
     if (
-      (process.platform === 'win32'
+      process.platform === 'win32'
         ? canonical.toLowerCase() !== path.toLowerCase()
-        : canonical !== path) ||
-      input.protectedPaths.some(
-        (root) => contained(root, path) || contained(canonicalOrOriginal(root), path),
-      )
+        : canonical !== path
     )
       return 'invalid-source';
     // Checking the full chain separately also rejects aliases that happen to
@@ -208,7 +196,7 @@ export function officePublication(command: string) {
 type BoundDelivery = ReturnType<typeof describeDocumentDelivery>;
 
 export async function createDocumentDelivery(
-  input: { workspaceRoot: string; protectedPaths: readonly string[]; binding: Json },
+  input: { workspaceRoot: string; binding: Json },
   options: ShellConfigurationOptions,
 ) {
   const powershell = options.windows?.kind === 'powershell';

@@ -91,7 +91,7 @@ test('file edit and write share an exact parent slot across atomic replacement a
   try {
     mkdirSync(join(root, 'nested'));
     writeFileSync(join(root, 'nested', 'file.txt'), 'first');
-    const files = createWorkspaceFiles({ root, protectedPaths: ['private'] });
+    const files = createWorkspaceFiles({ root });
     const tools = createFileTools(files);
     const behaviors = createFileToolBehaviors({
       tools,
@@ -99,7 +99,7 @@ test('file edit and write share an exact parent slot across atomic replacement a
         return {
           workspaceId: 'workspace',
           root,
-          files: createWorkspaceFiles({ root, protectedPaths: ['private'] }),
+          files: createWorkspaceFiles({ root }),
         };
       },
     });

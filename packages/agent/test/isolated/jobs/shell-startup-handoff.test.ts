@@ -95,7 +95,7 @@ try{
  if(scenario.startsWith('macos-start-cancelled')||scenario.startsWith('macos-e2big')){
   const workspace=root+'/workspace';const controlBase=root+'/control';const temporaryRoot=root+'/temp';
   for(const path of [workspace,controlBase,temporaryRoot])mkdirSync(path);
-  const options={cwd:workspace,controlBase,temporaryRoot,protectedRoots:[],filesystemScope:'workspace_write',env:{PATH:'/usr/bin:/bin',SCENARIO:scenario,FIXTURE_ROOT:root}};
+  const options={cwd:workspace,controlBase,temporaryRoot,filesystemScope:'workspace_write',env:{PATH:'/usr/bin:/bin',SCENARIO:scenario,FIXTURE_ROOT:root}};
   const macosJob=createMacosHostShellJob({...options,supervisorPath:root+'/guardian.js'});
   if(scenario.startsWith('macos-e2big')){
    const result=await macosJob.start({command:'never executed'},{sessionId:'s',executionId:'startup',signal:new AbortController().signal}).catch(error=>error);

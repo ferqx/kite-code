@@ -1037,9 +1037,6 @@ int main(void) {
             graceMs: 20,
             host: {
               controlBase: join(f.root, 'control'),
-              protectedRoots: [f.profile.dataRoot, join(f.root, 'control')],
-              readonlyAssets: [join(f.root, 'assets')],
-              runtimeReadOnlyRoots: [dirname(process.execPath)],
             },
           },
         });

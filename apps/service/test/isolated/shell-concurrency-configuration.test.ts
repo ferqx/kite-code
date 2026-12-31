@@ -62,9 +62,6 @@ test.skipIf(process.platform !== 'win32')(
         },
         host: {
           controlBase: control,
-          protectedRoots: [profile.dataRoot, control],
-          readonlyAssets: [],
-          runtimeReadOnlyRoots: [],
         },
       },
     });

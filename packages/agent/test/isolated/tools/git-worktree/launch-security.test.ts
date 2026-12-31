@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import * as shell from '@kite-ai/agent/shell';
 import type { AuthorizationRequest, JobEvent, JobHandle } from '../../../../src/extensions';
 import { isReadOnlyTaskTool } from '../../../../src/extensions/task/roles';
@@ -87,9 +87,6 @@ macos(
           ...options,
           host: {
             controlBase: control,
-            protectedRoots: [],
-            readonlyAssets: [],
-            runtimeReadOnlyRoots: [],
           },
         },
       };
@@ -176,9 +173,6 @@ for (const backend of ['legacy', 'host'] as const)
                 ? createMacosHostShellJob({
                     ...options,
                     controlBase: control,
-                    protectedRoots: [],
-                    readonlyAssets: [assets],
-                    runtimeReadOnlyRoots: [dirname(await realpath(process.execPath))],
                     temporaryRoot,
                     filesystemScope: 'workspace_write',
                   })
@@ -233,9 +227,6 @@ for (const backend of ['legacy', 'host'] as const)
             ? createMacosHostShellJob({
                 ...ordinaryOptions,
                 controlBase: control,
-                protectedRoots: [],
-                readonlyAssets: [assets],
-                runtimeReadOnlyRoots: [dirname(await realpath(process.execPath))],
                 temporaryRoot,
                 filesystemScope: 'workspace_write',
               })
@@ -390,9 +381,6 @@ macos(
       supervisorPath: join(assets, 'shell-supervisor.js'),
       bunExecutable: process.execPath,
       controlBase: control,
-      protectedRoots: [],
-      readonlyAssets: [assets],
-      runtimeReadOnlyRoots: [dirname(await realpath(process.execPath))],
       temporaryRoot,
       filesystemScope: 'workspace_write',
       env: {

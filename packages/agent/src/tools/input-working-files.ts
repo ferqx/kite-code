@@ -67,7 +67,7 @@ export function createWorkingInputFiles(): WorkingInputFilesPort {
         throw new AgentError('input_preparation_invalid');
       const parts = artifactRelativePath(input.reference.hash).split('/');
       const root = fileURLToPath(input.rootUri);
-      const io = createWorkspaceFileIo(root, [], false);
+      const io = createWorkspaceFileIo(root);
       const handles: number[] = [];
       let parent = io.root;
       const verify = () => {
@@ -75,7 +75,7 @@ export function createWorkingInputFiles(): WorkingInputFilesPort {
         io.verifyRoot();
       };
       const readExisting = async () => {
-        const fd = io.openAt(parent, parts[2]!, 'read', true);
+        const fd = io.openAt(parent, parts[2]!, 'read');
         try {
           const before = io.stat(fd);
           if (!before.isFile() || before.nlink !== 1n)
@@ -96,7 +96,7 @@ export function createWorkingInputFiles(): WorkingInputFilesPort {
         if (input.existing && !sameIdentity(rootIdentity, input.existing.rootIdentity))
           throw new AgentError('input_preparation_changed');
         for (const part of parts.slice(0, -1)) {
-          parent = io.openAt(parent, part, 'directory', true);
+          parent = io.openAt(parent, part, 'directory');
           handles.push(parent);
           io.verifyOwner(parent);
         }

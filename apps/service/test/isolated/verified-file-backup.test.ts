@@ -32,11 +32,7 @@ test('native exact backup proof is scoped, independent, bounded, and tied to ori
   const root = temporaryDirectory('kite-verified-backup-');
   privateDirectory(join(root, dir));
   writeFileSync(join(root, path), original);
-  const files = createWorkspaceFiles({
-    root,
-    protectReads: true,
-    protectedPaths: [dir + '/protected.txt'],
-  });
+  const files = createWorkspaceFiles({ root });
   const signal = new AbortController().signal;
   const read = () => files.inspectIdentity(path, true);
   const command = (text: string) => ({ kind: 'run.start', content: text });
@@ -96,8 +92,11 @@ test('native exact backup proof is scoped, independent, bounded, and tied to ori
     expect(await verify(`Do not back up ${path} to ${backup}.`)).toBeUndefined();
     expect(await verify(`Back up ${path} to ${backup} or ${dir}/other.txt.`)).toBeUndefined();
     expect(await verify(`Do not back up ${dir}/unrelated.txt to ${backup}.`)).toBeUndefined();
-    writeFileSync(join(root, dir, 'protected.txt'), original);
-    expect(await verify(`Back up ${path} to ${dir}/protected.txt.`)).toBeUndefined();
+    writeFileSync(join(root, dir, 'alternate.txt'), original);
+    expect(await verify(`Back up ${path} to ${dir}/alternate.txt.`)).toMatchObject({
+      path: `${dir}/alternate.txt`,
+      sourceHash: proof.sourceHash,
+    });
     writeFileSync(join(root, backup), original.toUpperCase());
     expect(await verify()).toBeUndefined();
     writeFileSync(join(root, backup), original);

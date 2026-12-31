@@ -348,9 +348,6 @@ async function holdWindowsRemoval(
               : {}),
             host: {
               controlBase: control,
-              protectedRoots: [],
-              readonlyAssets: [],
-              runtimeReadOnlyRoots: [],
             },
           },
         });

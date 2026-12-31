@@ -4,7 +4,7 @@ import { runtimeEnvironment } from '../platform/runtime';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
 import { canonicalDirectory, readOrdinaryFile, utf8 } from '../tools/git-worktree/paths';
 import { limits } from '../tools/git-worktree/protocol';
-import { protectedReadPath as sensitive } from './file-path-hazards';
+import { readReviewPath as sensitive } from './file-path-hazards';
 import { gitQuery, gitVerbOffset } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import {
@@ -25,7 +25,6 @@ interface ReadContext {
   common?: string;
   onLinkedGitRead?: () => void;
   onWorktreeList?: (common: string) => void;
-  protectedPaths: readonly string[];
 }
 
 function within(root: string, path: string) {
@@ -49,8 +48,7 @@ function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = f
     return (
       local(ctx, parent) &&
       lstatSync(parent).isDirectory() &&
-      !sensitive.test(relative(ctx.root, target)) &&
-      !ctx.protectedPaths.some((root) => within(root, target))
+      !sensitive.test(relative(ctx.root, target))
     );
   }
   const physical = realpathSync.native(path);
@@ -58,8 +56,7 @@ function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = f
   return (
     ((stat.isFile() && stat.nlink === 1) || (!fileOnly && stat.isDirectory())) &&
     within(ctx.root, physical) &&
-    !sensitive.test(relative(ctx.root, physical)) &&
-    !ctx.protectedPaths.some((root) => within(root, physical))
+    !sensitive.test(relative(ctx.root, physical))
   );
 }
 
@@ -86,7 +83,7 @@ export function simpleGitConfig(anchor: ReturnType<typeof inspectWorktreeSource>
 
 // Git checks the existence of each checkout marker while reporting pruning
 // eligibility. Bind metadata for verified backlinks only, never a sibling tree.
-function checkoutMarkers(common: string, protectedPaths: readonly string[]) {
+function checkoutMarkers(common: string) {
   const registrations = join(common, 'worktrees');
   if (!lstatSync(registrations, { throwIfNoEntry: false })?.isDirectory()) return [];
   const dir = opendirSync(registrations);
@@ -105,12 +102,7 @@ function checkoutMarkers(common: string, protectedPaths: readonly string[]) {
           '',
         );
         const file = resolve(admin, raw);
-        if (
-          basename(file) !== '.git' ||
-          /[\p{Cc}\p{Cf}]/u.test(file) ||
-          protectedPaths.some((root) => within(root, file))
-        )
-          continue;
+        if (basename(file) !== '.git' || /[\p{Cc}\p{Cf}]/u.test(file)) continue;
         const anchor = inspectWorktreeSource(dirname(file));
         if (anchor.kind === 'linked' && anchor.gitDir === admin && anchor.commonDir === common)
           markers.push(file);
@@ -796,7 +788,7 @@ export function createReadPlanner(
         ...ctx,
         onWorktreeList(common) {
           if (process.platform === 'darwin' && !markers.has(common))
-            markers.set(common, checkoutMarkers(common, ctx.protectedPaths));
+            markers.set(common, checkoutMarkers(common));
         },
         onLinkedGitRead: () => {
           linkedGitRead = true;

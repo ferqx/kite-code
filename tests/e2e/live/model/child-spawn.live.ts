@@ -201,9 +201,6 @@ export async function createChildSpawnFixture(input: {
         shellExecutable: '/bin/sh',
         host: {
           controlBase: control,
-          protectedRoots: [profile.dataRoot, evidence, control],
-          readonlyAssets: [join(input.root, 'assets'), join(input.root, 'configuration-assets')],
-          runtimeReadOnlyRoots: [dirname(process.execPath), dirname(rg)],
         },
       },
     });

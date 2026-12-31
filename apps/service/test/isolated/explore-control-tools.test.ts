@@ -110,9 +110,6 @@ async function scenario(options: { networkOff?: boolean; shell?: 'general' | 'ex
               },
               host: {
                 controlBase: control,
-                protectedRoots: [profile.dataRoot, control],
-                readonlyAssets: [],
-                runtimeReadOnlyRoots: [],
               },
             },
           }

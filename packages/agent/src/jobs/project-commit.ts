@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants, lstatSync, writeSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, rename, unlink } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   filePreviewHeaderBytes,
@@ -106,22 +106,16 @@ async function captureResult(
 export async function projectTree(
   root: LaunchIdentity,
   destination: string | undefined,
-  protectedPaths: readonly string[],
   signal: AbortSignal,
   selection?: FileSelection,
   publishedDatabases?: ReadonlyMap<string, string>,
 ) {
   const tree: ProjectTree = { files: new Map(), directories: new Map() };
-  const excludes = protectedPaths
-    .map((path) => relative(root.canonical, path))
-    .filter((path) => path && path !== '..' && !path.startsWith('../') && !isAbsolute(path));
   const files = createProjectFiles(
     {
       root: root.canonical,
       expectedRootIdentity: { dev: root.device, ino: root.inode },
       strictReads: true,
-      protectReads: true,
-      protectedPaths: excludes,
     },
     true,
   );
@@ -163,6 +157,8 @@ export async function projectTree(
     const identity = launchIdentity(join(root.canonical, directory));
     if (identity.device !== root.device || identity.canonical !== join(root.canonical, directory))
       throw Error('project_view_invalid');
+    // A staging directory inside the workspace must not be copied into itself.
+    if (destination && identity.canonical === destination) return;
     tree.directories.set(directory, { device: identity.device, inode: identity.inode });
     if (destination) await mkdir(join(destination, directory), { mode: 0o700 });
     if (selection && destination) {
@@ -172,7 +168,7 @@ export async function projectTree(
       return;
     }
     signal.throwIfAborted();
-    // A single sorted, protected listing for this directory. Paging the public
+    // A single sorted listing for this directory. Paging the public
     // list API repeatedly enumerates the same directory on large projects.
     const listing = files.projectEntries(directory);
 
@@ -402,7 +398,6 @@ async function reconcile(
     const records = createWorkspaceFiles({
       root: active,
       strictReads: true,
-      protectReads: true,
       expectedRootIdentity: { dev: journal.device, ino: journal.inode },
     });
     try {
@@ -493,7 +488,6 @@ export async function commitProject(input: {
   root: LaunchIdentity;
   view: LaunchIdentity;
   control: LaunchIdentity;
-  protectedPaths: readonly string[];
   before: ProjectTree;
   selection?: FileSelection;
   task?: string;
@@ -507,7 +501,7 @@ export async function commitProject(input: {
   const { root, view, control, signal, before } = input;
   signal.throwIfAborted();
   verifyLaunchIdentities([root, view, control]);
-  const after = await projectTree(view, undefined, [], signal, input.selection);
+  const after = await projectTree(view, undefined, signal, input.selection);
   // Observe the bounded, stopped view before eligibility checks can reject the
   // entire batch. A later stage must not mistake the untouched originals for it.
   if (input.observeRevisions) {
@@ -551,12 +545,6 @@ export async function commitProject(input: {
         input.publishedDatabases.set(join(root.canonical, path), after.baseline.hash);
   };
   const addedSet = new Set(added);
-  if (
-    input.protectedPaths.some((p) =>
-      p.split('/').some((_, i, parts) => addedSet.has(parts.slice(0, i + 1).join('/'))),
-    )
-  )
-    throw Error('project_conflict');
   const key = createHash('sha256')
     .update(JSON.stringify([root.device, root.inode]))
     .digest('hex');
@@ -566,15 +554,12 @@ export async function commitProject(input: {
       root: view.canonical,
       expectedRootIdentity: { dev: view.device, ino: view.inode },
       strictReads: true,
-      protectReads: true,
     });
     try {
       const files = createProjectFiles(
         {
           root: root.canonical,
           strictReads: true,
-          protectReads: true,
-          protectedPaths: input.protectedPaths,
           expectedRootIdentity: { dev: root.device, ino: root.inode },
         },
         true,
@@ -745,7 +730,6 @@ export async function commitProject(input: {
               root: journal.canonical,
               expectedRootIdentity: { dev: journal.device, ino: journal.inode },
               strictReads: true,
-              protectReads: true,
             });
             try {
               for (const { change, base, index } of published.reverse()) {

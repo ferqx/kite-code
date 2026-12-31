@@ -369,7 +369,7 @@ export async function fixture(
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
     durableWorkspace?: boolean;
-    runtimeAssets?: 'bundled' | 'custom' | 'mixed';
+    runtimeAssets?: 'bundled';
     macosGui?: true;
     desktopCli?: string;
     desktopCliDigest?: string;
@@ -522,8 +522,7 @@ export async function fixture(
                       ? { desktopCliDigest: options.desktopCliDigest }
                       : {}),
                     ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
-                    protectedRoots: [],
-                    ...(options.runtimeAssets === 'bundled' || options.runtimeAssets === 'mixed'
+                    ...(options.runtimeAssets === 'bundled' || options.office
                       ? {
                           bundledRuntime: {
                             assets: [built.outputs[0]!.path],
@@ -534,14 +533,6 @@ export async function fixture(
                           },
                         }
                       : {}),
-                    readonlyAssets:
-                      options.runtimeAssets === 'custom' || options.runtimeAssets === 'mixed'
-                        ? [built.outputs[0]!.path]
-                        : [],
-                    runtimeReadOnlyRoots:
-                      options.office && options.runtimeAssets !== 'bundled'
-                        ? [options.office.bin]
-                        : [],
                   },
                 }
               : {}),

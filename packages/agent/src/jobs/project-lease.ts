@@ -159,7 +159,6 @@ async function verifyMovedTree(dir: LaunchIdentity, project: NodeProject, signal
       root: dir.canonical,
       expectedRootIdentity: { dev: dir.device, ino: dir.inode },
       strictReads: true,
-      protectReads: true,
     },
     true,
   );

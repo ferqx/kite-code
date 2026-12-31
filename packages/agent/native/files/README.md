@@ -4,7 +4,7 @@ macOS 的[新目录发布](src/build_output.rs)同时服务构建输出及普通
 
 本 crate 由 Agent 的 [构建 companion](../../scripts/build-native-files.ts)编译；[唯一加载器](../../src/files-native-binding.ts)接回原 `WorkspaceFileIo`，不增加 Model Tool、权限来源或恢复状态。正式构建只携带原生资产，不携带或调用编译器。源码开发先运行根 `bun run build:files-native`；根安装脚本也构建该资产。
 
-[预览策略](src/preview.rs)仅接受固定静态目录和精确端口，资源白名单逐段排除隐藏路径、设备名、数据流、编码分隔符和源映射。文件内容通过同一 NativeFiles 后端读取。PowerShell 字面量创建支持 -LiteralPath、无通配的 -Path 和位置路径，可选 -NoNewline。省略编码时，只接受 PowerShell 7 或 5.1 的 ASCII 内容，7 另支持非 ASCII 文本。
+[预览策略](src/preview.rs)仅接受固定静态目录和精确端口，资源白名单逐段排除隐藏路径、设备名、数据流、编码分隔符和源映射。文件内容通过同一原生后端读取。PowerShell 字面量创建支持 -LiteralPath、无通配的 -Path 和位置路径，可选 -NoNewline。省略编码时，只接受 PowerShell 7 或 5.1 的 ASCII 内容，7 另支持非 ASCII 文本。
 
 跨平台 [sandbox_text](src/sandbox.rs) 将一条完整的 Bash 或 PowerShell 字面量命令编译成文件名和内容，不能启动解释器。目标仅限单层普通名称及 txt、md、csv 后缀。PowerShell 的 ASCII 仅接受 ASCII 输入，UTF8 在 5.1 保留 BOM，在 7 不加 BOM。调用方在[派发前](../../src/permissions/text-sandbox.ts)复核授权并使用 NativeFiles 提交新文件。
 
@@ -15,6 +15,8 @@ macOS 的[新目录发布](src/build_output.rs)同时服务构建输出及普通
 Rust 固定1.97.1，cap-std／cap-fs-ext 固定4.0.3，napi-rs 和官方 windows-sys 的准确依赖由 [Cargo.lock](Cargo.lock)封存。Windows 固定 x64 MSVC 和静态 CRT；Linux 目标为 GNU libc，macOS 按实际 CPU 构建。构建显式选定目标，清除常见 Rust compiler／target／flags 环境覆盖，并记录 crate 配置及来源摘要。其他平台的编译检查不替代本机运行资格。
 
 Windows DLL 在 [build.rs](build.rs)固定 `/DEPENDENTLOADFLAG:0x800`，将其静态导入的解析限制到 System32；不依赖每个 DLL 名都在 KnownDLLs 中，也不修改进程全局搜索状态。[Microsoft 合同](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170)适用于 Windows10 RS1及以上。搬迁测试直接读取实际 PE 的 x64／PE32+、无 delay import 与 DependentLoadFlags，再在 Bun／Node 实际加载；`dumpbin /LOADCONFIG`另核编译输出。
+
+内部 `NativeWorkspaceFiles(root)` 只接收工作区根目录。目录枚举、相对打开和发布不接收目录策略。TypeScript 加载器检查构造器名，避免混用旧版原生模块。源码更新后通过 `bun run build:files-native` 同步本地模块。
 
 ## 库与项目策略的分工
 
@@ -36,7 +38,7 @@ Linux 的 cap-std 目录能力使用 `O_PATH`，不能直接 fsync。目录 sync
 
 ABI `kite-files:2/cap-std:4.0.3` 增加内部 `create-directory` 打开种类，只创建原父能力下的单个新目录。POSIX 用 `create_dir_with(0700)` 后 no-follow 打开；Windows 以 `FILE_CREATE` 取得原目录 HANDLE，使用本人私有 DACL，先登记再核身份，取得未知保原父链。既有目录冲突返回 `EEXIST`，不在 native 内跟随或重试。上层仅对新建工作区文件补父目录，详细范围和失败语义归 [Files owner](../../src/tools/files/README.md#新建文件的父目录与失败反馈)。系统权限拒绝保留 `EACCES`，不再混为一般 IO 错误。
 
-`WorkspaceFileIo.listAt(parent, maxEntries?)` 的可选预算限制实际遇到的目录项（不含 `.`／`..`，包含保护规则过滤的项）。有预算时只调用独立 native `listAtBounded`；同ABI旧 companion 即使通过自身 manifest／binary 校验，缺少此方法仍以 `file_native_bounded_listing_unavailable` 拒绝，绝不向可能忽略多余参数的旧 `listAt` 回退。省略预算的既有调用继续走不限额 `listAt`。Unix 在原目录迭代器取得条目后、名称转换与过滤前扣减；Windows 继续沿原 HANDLE 使用固定64KiB批缓冲，在解析单项后、名称分配与过滤前扣减。遇到首个超额项即返回 `file_directory_entry_limit`，不返回部分列表，也不先构造完整目录数组。参数只属于内部文件能力 API，ABI、工具和协议版本不变。[Shell collector](../../src/business/output-collection.README.md)传入剩余总预算，并在同步 native 调用前后让出事件循环检查取消；条目数量约束不构成阻塞 OS／文件系统调用的硬时延承诺。
+`WorkspaceFileIo.listAt(parent, maxEntries?)` 的可选预算限制实际遇到的目录项（不含 `.`／`..`）。有预算时只调用独立 native `listAtBounded`；同ABI旧 companion 即使通过自身 manifest／binary 校验，缺少此方法仍以 `file_native_bounded_listing_unavailable` 拒绝，绝不向可能忽略多余参数的旧 `listAt` 回退。省略预算的既有调用继续走不限额 `listAt`。Unix 在原目录迭代器取得条目后、名称转换与过滤前扣减；Windows 继续沿原 HANDLE 使用固定64KiB批缓冲，在解析单项后、名称分配与过滤前扣减。遇到首个超额项即返回 `file_directory_entry_limit`，不返回部分列表，也不先构造完整目录数组。参数只属于内部文件能力 API，ABI、工具和协议版本不变。[Shell collector](../../src/business/output-collection.README.md)传入剩余总预算，并在同步 native 调用前后让出事件循环检查取消；条目数量约束不构成阻塞 OS／文件系统调用的硬时延承诺。
 
 ## 构建与验证
 
@@ -70,7 +72,7 @@ Windows 打开条目时直接从登记句柄时获取的元数据判断目录类
 
 目录的创建与打开共用目录遍历访问掩码，均不共享删除。只有参与发布的临时文件请求重命名所需的删除权。应用层始终使用原始父句柄完成嵌套文件创建和发布。Windows Server 2022、2025 用同一原生用例核对新建两层目录后的原句柄写入和读取。
 
-readProjectSiblings 仅用于 Windows 受保护的项目快照。每批按实际层级传入已固定目录的局部 ID，拒绝跳级、已关闭或非目录条目；逐级复核前后身份与变更时间。最多 32 个叶子，读完使累计达到 1 MiB 的文件即返回，单个文件仍受剩余预算与 12 MiB 上限约束。每个文件核对保护路径、单链接、所有者、最终路径、完整 EOF 和前后状态。异常不会返回已读前缀。关闭失败沿用原有保留规则。
+readProjectSiblings 仅用于 Windows 项目快照。每批按实际层级传入已固定目录的局部 ID，拒绝跳级、已关闭或非目录条目；逐级复核前后身份与变更时间。最多 32 个叶子，读完使累计达到 1 MiB 的文件即返回，单个文件仍受剩余预算与 12 MiB 上限约束。每个文件核对单链接、所有者、最终路径、完整 EOF 和前后状态。异常不会返回已读前缀。关闭失败沿用原有保留规则。
 
 Windows 批次可以接收与叶子一一对应的上轮元数据标识。仅当卷、文件 ID、长度、修改与变化时间匹配时省略普通依赖内容，仍验证当前打开权限、单链接、身份与读前后状态。命中项按真实大小计入预算，由宿主验证之前保存的内容摘要。原生扩展不提供复用标识。
 

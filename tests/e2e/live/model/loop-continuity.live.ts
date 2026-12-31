@@ -529,9 +529,6 @@ try {
       shellExecutable: '/bin/sh',
       host: {
         controlBase: control,
-        protectedRoots: [profile.dataRoot, control, evidence],
-        readonlyAssets: [join(output, 'assets')],
-        runtimeReadOnlyRoots: [dirname(process.execPath), dirname(rg)],
       },
     },
   });

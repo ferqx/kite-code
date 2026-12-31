@@ -13,6 +13,29 @@ import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { projectOperation } from '../../../src/permissions/shell-invocation';
 import { createProjectFiles } from '../../../src/tools/files';
 
+test.skipIf(process.platform !== 'darwin')(
+  'a nested project copy includes its siblings without copying itself',
+  async () => {
+    const root = temporaryDirectory('kite-copy-');
+    try {
+      const staging = join(root, 'temp');
+      mkdirSync(staging);
+      writeFileSync(join(staging, 'sibling.txt'), 'original');
+      const destination = join(staging, 'view');
+      const tree = await projectTree(
+        launchIdentity(root),
+        destination,
+        new AbortController().signal,
+      );
+      expect([...tree.files.keys()]).toEqual(['temp/sibling.txt']);
+      expect(readdirSync(join(destination, 'temp'))).toEqual(['sibling.txt']);
+      expect(readFileSync(join(destination, 'temp/sibling.txt'), 'utf8')).toBe('original');
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+);
+
 for (const scenario of [
   'success',
   'conflict',
@@ -36,7 +59,7 @@ for (const scenario of [
         writeFileSync(join(origin, 'source.txt'), 'original');
         const root = launchIdentity(origin);
         const abort = new AbortController();
-        const before = await projectTree(root, view, [], abort.signal);
+        const before = await projectTree(root, view, abort.signal);
         writeFileSync(join(view, 'a.txt'), 'added');
         writeFileSync(join(view, 'source.txt'), 'modified');
         if (scenario === 'conflict') writeFileSync(join(origin, 'source.txt'), 'new user data');
@@ -84,7 +107,6 @@ for (const scenario of [
           control: launchIdentity(control),
           view: launchIdentity(view),
           executionId: 'fixture',
-          protectedPaths: [],
           checkPublication: () => {
             scratch.checkPublication();
             if (scenario === 'cancel') abort.abort();
@@ -158,7 +180,6 @@ test('project profile accepts complete literal jobs and excludes ambiguous targe
 for (const scenario of [
   'concurrent-folder',
   'changed-source',
-  'protected',
   'second-root',
   'overwrite',
   'empty',
@@ -174,7 +195,7 @@ for (const scenario of [
       writeFileSync(join(origin, 'source.txt'), 'source');
       const root = launchIdentity(origin),
         signal = new AbortController().signal;
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       mkdirSync(join(copy, 'dist'));
       writeFileSync(join(copy, 'dist/app.js'), 'compiled');
       if (scenario === 'concurrent-folder') {
@@ -193,7 +214,6 @@ for (const scenario of [
         control: launchIdentity(control),
         view: launchIdentity(copy),
         executionId: 'fixture',
-        protectedPaths: scenario === 'protected' ? ['dist/secret.txt'] : [],
         checkPublication: () => {},
       });
       await expect(task).rejects.toThrow();
@@ -216,7 +236,6 @@ for (const scenario of [
   'wrong-type',
   'truncated',
   'build',
-  'protected',
   'mixed',
 ] as const)
   test.skipIf(process.platform !== 'darwin')('document publication ' + scenario, async () => {
@@ -232,7 +251,7 @@ for (const scenario of [
       if (scenario === 'overwrite') writeFileSync(target, 'existing');
       const root = launchIdentity(origin),
         signal = new AbortController().signal;
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       if (scenario === 'race') writeFileSync(target, 'existing');
       const bytes = Buffer.from('%PDF-1.7\n%\0\n' + (scenario === 'truncated' ? '' : '%%EOF\n'));
       if (scenario === 'build') mkdirSync(join(copy, 'dist'));
@@ -245,7 +264,6 @@ for (const scenario of [
         control: launchIdentity(control),
         view: launchIdentity(copy),
         executionId: 'fixture',
-        protectedPaths: scenario === 'protected' ? [name] : [],
         task: scenario === 'build' ? 'build' : undefined,
         checkPublication: () => {},
       });
@@ -267,7 +285,6 @@ for (const scenario of [
   'existing',
   'fresh',
   'conflict',
-  'protected',
   'config',
   'executable',
   'private',
@@ -289,7 +306,7 @@ for (const scenario of [
       if (scenario === 'overwrite') writeFileSync(join(origin, file), 'original');
       const root = launchIdentity(origin),
         signal = new AbortController().signal;
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       mkdirSync(join(copy, output), { recursive: true });
       writeFileSync(join(copy, file), data);
       if (scenario === 'conflict') mkdirSync(join(origin, output));
@@ -305,7 +322,6 @@ for (const scenario of [
         control: launchIdentity(control),
         view: launchIdentity(copy),
         executionId: 'fixture',
-        protectedPaths: scenario === 'protected' ? [file] : [],
         checkPublication: () => {},
       });
       if (scenario === 'existing' || scenario === 'fresh' || scenario === 'multiple') {
@@ -335,7 +351,7 @@ test.skipIf(process.platform !== 'darwin')(
       mkdirSync(control);
       const root = launchIdentity(origin),
         signal = new AbortController().signal;
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       const large = Buffer.alloc(20 * 1024 * 1024, 42);
       writeFileSync(join(copy, 'asset.raw'), large);
       for (let i = 0; i < 130; i++) writeFileSync(join(copy, 'part-' + i + '.csv'), 'a,b');
@@ -347,13 +363,12 @@ test.skipIf(process.platform !== 'darwin')(
         control: launchIdentity(control),
         view: launchIdentity(copy),
         executionId: 'fixture',
-        protectedPaths: [],
         checkPublication: () => budget.checkPublication(),
       });
       expect(readdirSync(origin)).toHaveLength(131);
       expect(readFileSync(join(origin, 'asset.raw')).equals(large)).toBeTrue();
       const copy2 = join(dir, 'copy2');
-      const baseline = await projectTree(root, copy2, [], signal);
+      const baseline = await projectTree(root, copy2, signal);
       for (let i = 0; i < 130; i++) writeFileSync(join(copy2, 'part-' + i + '.csv'), 'changed');
       await commitProject({
         root,
@@ -362,7 +377,6 @@ test.skipIf(process.platform !== 'darwin')(
         control: launchIdentity(control),
         view: launchIdentity(copy2),
         executionId: 'second',
-        protectedPaths: [],
         checkPublication: () => budget.checkPublication(),
       });
       expect(readFileSync(join(origin, 'part-129.csv'), 'utf8')).toBe('changed');
@@ -384,7 +398,7 @@ test.skipIf(process.platform !== 'darwin')(
       mkdirSync(control);
       const root = launchIdentity(original),
         signal = new AbortController().signal;
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       writeFileSync(join(copy, 'out.dat'), 'data');
       const open = fsPromises.open;
       const failure = Object.assign(new Error('fixture full'), { code: 'ENOSPC' });
@@ -402,7 +416,6 @@ test.skipIf(process.platform !== 'darwin')(
             control: launchIdentity(control),
             view: launchIdentity(copy),
             executionId: 'fixture',
-            protectedPaths: [],
             checkPublication: () => {},
           }),
         ).rejects.toThrow('fixture full');
@@ -424,7 +437,7 @@ for (const scenario of ['cancel', 'concurrent', 'changed-source'] as const)
     'streaming publication stops on ' + scenario,
     async () => {
       const dir = temporaryDirectory('kite-stream-interrupt-');
-      const files = createProjectFiles({ root: dir, strictReads: true, protectReads: true });
+      const files = createProjectFiles({ root: dir, strictReads: true });
       try {
         const source = join(dir, 'source.bin'),
           target = join(dir, 'target.bin');
@@ -476,7 +489,7 @@ test.skipIf(process.platform !== 'darwin')(
       const abort = new AbortController(),
         signal = abort.signal,
         root = launchIdentity(origin);
-      const before = await projectTree(root, copy, [], signal);
+      const before = await projectTree(root, copy, signal);
       writeFileSync(join(copy, 'a.txt'), original + ' changed');
       writeFileSync(join(copy, 'b.dat'), 'new');
       const open = fsPromises.open;
@@ -493,7 +506,6 @@ test.skipIf(process.platform !== 'darwin')(
             control: launchIdentity(control),
             view: launchIdentity(copy),
             executionId: 'fixture',
-            protectedPaths: [],
             checkPublication: () => {},
           }),
         ).rejects.toThrow('cancelled-after-first');
@@ -524,7 +536,7 @@ for (const scenario of ['mixed', 'conflict', 'cancel', 'retry'] as const)
       const root = launchIdentity(origin),
         abort = new AbortController(),
         signal = abort.signal;
-      const before = await projectTree(root, view, [], signal);
+      const before = await projectTree(root, view, signal);
       const files = [
         '报告 (1).csv',
         '报告 (1).tsv',
@@ -555,7 +567,6 @@ for (const scenario of ['mixed', 'conflict', 'cancel', 'retry'] as const)
           control: launchIdentity(control),
           signal,
           executionId: 'mixed',
-          protectedPaths: [],
           checkPublication: () => {
             scope.checkPublication();
             if (scenario === 'cancel' && ++checks === 7) abort.abort();
@@ -600,7 +611,7 @@ test.skipIf(process.platform !== 'darwin')(
       for (const file of ['a.txt', 'b.txt']) writeFileSync(join(workspace, file), 'original');
       const makeCommit = async (name: string) => {
         const copy = join(directory, name);
-        const before = await projectTree(root, copy, [], signal);
+        const before = await projectTree(root, copy, signal);
         return {
           copy,
           commit: () =>
@@ -609,7 +620,6 @@ test.skipIf(process.platform !== 'darwin')(
               before,
               view: launchIdentity(copy),
               control: launchIdentity(control),
-              protectedPaths: [],
               signal,
               executionId: name,
               checkPublication() {},
@@ -662,7 +672,7 @@ test.skipIf(process.platform !== 'darwin')(
         signal = new AbortController().signal;
       const scope = new ShellScratch();
       const capture = (to: string) =>
-        projectTree(root, to, [], signal, undefined, scope.publishedDatabases);
+        projectTree(root, to, signal, undefined, scope.publishedDatabases);
       const before = await capture(view);
       expect(existsSync(join(view, 'old.db'))).toBeFalse();
       writeFileSync(join(view, 'generated.sqlite'), 'result');
@@ -672,7 +682,6 @@ test.skipIf(process.platform !== 'darwin')(
         view: launchIdentity(view),
         control: launchIdentity(control),
         signal,
-        protectedPaths: [],
         executionId: 'database',
         checkPublication: () => scope.checkPublication(),
         publishedDatabases: scope.publishedDatabases,
@@ -702,7 +711,7 @@ test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
         root = launchIdentity(origin);
       const run = async (id: string, prepare: (path: string) => void) => {
         const view = join(dir, id);
-        const before = await projectTree(root, view, [], signal);
+        const before = await projectTree(root, view, signal);
         prepare(view);
         return commitProject({
           root,
@@ -710,7 +719,6 @@ test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
           view: launchIdentity(view),
           control: launchIdentity(control),
           signal,
-          protectedPaths: [],
           executionId: id,
           checkPublication() {},
         });

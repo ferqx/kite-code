@@ -8,9 +8,9 @@
 
 macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在原进程明确停止或宿主确认项目测试副本超限且进程未启动时消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。普通工作区恢复先核对工作区变化，已写入文件时保留第一次结果。旧收集器额外核实原输出目录身份及空目录状态。隔离项目测试仅在审批后读取单个已核实的安装文件。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
 
-对无法局部补权的嵌套沙箱、系统运行资源拒绝及项目测试副本超限，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。宿主自定义保护路径和只读资源始终阻止原生恢复。仅当批准范围明确包含 Kite 自带资源时，原生进程才可按当前用户权限访问这些资源。原生进程沿用监督、停止和取消链，不取得 GUI 授权。原生执行使用较短的私有临时目录，避免嵌套工具的 Unix 套接字路径过长。草稿任务复核原目录身份，若原生进程缺少 HOME 则按当前账号补全。新进程也失败时返回其结果，不再扩权。
+对无法局部补权的嵌套沙箱、系统运行资源拒绝及项目测试副本超限，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。仅当批准范围明确包含 Kite 自带资源时，原生进程才可按当前用户权限访问这些资源。原生进程沿用监督、停止和取消链，不取得 GUI 授权。原生执行使用较短的私有临时目录，避免嵌套工具的 Unix 套接字路径过长。草稿任务复核原目录身份，若原生进程缺少 HOME 则按当前账号补全。新进程也失败时返回其结果，不再扩权。
 
-[Rust Seatbelt 生成](../../../../native/process-policy/src/seatbelt.rs)从已核读写根、程序、保护项、网络类别及可选代理端点编译 macOS 规则。Windows 私有工作目录支持绑定解释器与单结果核验，多连接代理只连接原宿主端点。
+[Rust Seatbelt 生成](../../../../native/process-policy/src/seatbelt.rs)从已核读写根、程序、只读输入、网络类别及可选代理端点编译 macOS 规则。Windows 私有工作目录支持绑定解释器与单结果核验，多连接代理只连接原宿主端点。
 
 [静态开发预览](static-preview.ts)只在显式 preview 请求下由宿主绑定 127.0.0.1。Rust 校验目录、端口、资源路径和类型。请求须匹配实际 Host 与随机 URL 前缀，按原生文件句柄及根身份重新读取，单文件最多 8 MiB，无目录索引、脚本解释器或代理。首选端口在监听前遇到 EACCES 或 EADDRINUSE 才可尝试一次动态端口。精确端口、状态未知和取消不重试。终止时关闭连接、停止读取、释放根句柄。[受限缓存](private-caches.ts)在启动前把常见 Python、npm、Bun、XDG 缓存指向 Job 临时目录。程序运行后报告的拒绝不触发原命令重放。
 
@@ -30,7 +30,7 @@ run format 只发布已存在的普通文本。run build 仅接受 dist、build 
 
 [写回](project-commit.ts)适用于 macOS Auto 默认目录下符合隔离条件的 Python、Node、Bun、Shell 脚本或内联程序，以及简单 echo、printf 和带引号结束标记的 cat 文本重定向。程序内容视为不可信，不能直接写原目录。自动执行仍须持有本次 Job 的有效授权。进程树结束后在原工作区身份锁下校验父目录和每个目标基线。绑定只负责写回生命周期。恢复日志按每批 128 条分段，跨批共享一笔事务。拒绝删除、清空非空文件、未获准的文件类型和项目配置变更。先保存已有文件前像、目标摘要和意图，再逐个有条件发布。提交凭据先同步再改名，提交后同步失败保留未知结果。提交前失败按相反顺序仅回退仍能证明归属的版本和仍为空的自建目录。多文件对其他进程不是瞬间可见的原子事务。下次同工作区写回时核对未结束日志，全部符合前像或后像才能清理，混合或不同版本保留证据并返回 `project_outcome_unknown`。日志不能触发脚本重跑或对用户文件的自动修复。见[写回用例](../../test/isolated/jobs/project-view.test.ts)。
 
-普通脚本可在已有目录和多个新目录同时新建普通数据，包含视频、压缩包和无专用预览器的二进制。受保护路径、程序头、可执行位及敏感配置仍被拒绝。按实际工作区组件校验文件名，普通数据与会话归档命名分离。已有数据库保持私有，同一绑定只重新纳入自身发布且摘要相符的数据库。单一同卷新目录可以独占改名，混合输出及跨卷的普通数据在工作区固定父目录下逐级创建。宿主用[有界文件类型识别](../../../trajectory/src/file-preview-format.ts)核对 Office ZIP 的文件头、中央目录、通用部件以及与扩展名对应的主部件，声明为 PDF 时核对文件头及结束标记，无后缀数据不强制命名。这里只识别格式，不解压、不验证内容语义。文件须在原副本中不存在，写回仍按不存在基线创建，沿用保护路径和整批检查。构建、格式化和字面参数副本保留各自的限制。[交付回归](../../../../apps/service/test/isolated/shell-document-delivery.test.ts)核对实际 Office 文件字节与最终链接。
+普通脚本可在已有目录和多个新目录同时新建普通数据，包含视频、压缩包和无专用预览器的二进制。写回仍拒绝程序头、可执行位及敏感配置。按实际工作区组件校验文件名，普通数据与会话归档命名分离。已有数据库保持私有，同一绑定只重新纳入自身发布且摘要相符的数据库。单一同卷新目录可以独占改名，混合输出及跨卷的普通数据在工作区固定父目录下逐级创建。宿主用[有界文件类型识别](../../../trajectory/src/file-preview-format.ts)核对 Office ZIP 的文件头、中央目录、通用部件以及与扩展名对应的主部件，声明为 PDF 时核对文件头及结束标记，无后缀数据不强制命名。这里只识别格式，不解压、不验证内容语义。文件须在原副本中不存在，写回仍按不存在基线创建并核对整批变更。构建、格式化和字面参数副本保留各自的限制。[交付回归](../../../../apps/service/test/isolated/shell-document-delivery.test.ts)核对实际 Office 文件字节与最终链接。
 
 已确认停止的可写项目副本在检查写回资格之前比较文件基线。宿主把变动前的文件身份摘要和原内容摘要保存在 Job 结果中。非零退出仅核对副本并保留原失败状态，不进入写回。无法完整读取副本时不推断文件变更。后续同轮交付的版本检查见[文件交付](../tools/documents/README.md#成品路径与交付)。
 
@@ -90,7 +90,7 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 可信宿主可通过 `ShellJobOptions.outputCollection.prepare(context, runtimeTemp)` 异步登记本次实际 Job 的输出 allocation，并返回注入业务进程的环境变量及 `cleanupTransferred: true`。准备位于进程派发前，不进入同步 `trustedWorkerLaunch` resolver，不改变 Shell 模型参数、definition version 或 native 协议。macOS 的 `host.temporaryRoot` 可指向持久协调区；Workspace 包含该 staging base 时允许创建身份封存的独立 Job 子目录，只沿原 Workspace 及准确 runtimeTemp 写范围授权，不额外授权整个 Profile。
 
-`host.trustedExecutables` 接收宿主确认的准确可执行文件，加入 macOS 的显式 executable identity 与派发前摘要复核，不以 readonlyAssets 目录替代执行授权，也不开放安装目录写权限。输出准备回调从可序列化配置中分离后才克隆，只有 live Job 持有回调，持久 snapshot 不含函数。
+`host.trustedExecutables` 接收宿主确认的准确可执行文件，加入 macOS 的显式 executable identity 与派发前摘要复核，不因此授予安装目录写权限。输出准备回调从可序列化配置中分离后才克隆，只有 live Job 持有回调，持久 snapshot 不含函数。
 
 只有登记成功才转移 runtimeTemp 的递归删除责任。macOS 的 guardian 请求不再携带可选 runtimeTemp 清理字段，但仍在 identities 中核验原目录；Windows 保留所有停止、IPC、句柄和监听器收口，仅跳过已移交目录的旧删除。登记后启动失败或取消也不能删除已交给 collector 的资源；失败 producer 的暂存由持久收集状态与恢复负责，不自动交付。登记失败仍先清理原身份目录，清理未知不能伪装成已确认无副作用的启动失败。显式 legacy POSIX 工厂没有 runtimeTemp，因此不自动获得此能力。
 
@@ -148,7 +148,7 @@ Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式�
 
 固定 Git Worker 的额外目录在 Windows 通过 directWorkspace 的可选 worktreeRoots 传递目录和身份。原生准备层在授权前核对卷号、文件 ID、重解析点与规范路径，并在设置 ACL 期间持有禁止删除共享的目录句柄。普通 Shell 从直接登记或切入的关联工作树运行时，命令的 workspace_write 范围包含本仓库双向核验的 Git 公共目录，随同工作目录参与命令摘要校验。macOS 按相同目录身份生成本次沙箱范围。该范围包含 Git 的索引、引用、对象及仓库配置，不包含主仓库的工作文件。只读启动和单次 workdir 不产生此授权。
 
-可写工作区范围仍由 [原生准备层](../../../../native/windows-sandbox-runner/src/direct_workspace.rs) 使用 [Windows 可回调的继承传播](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-treesetnamedsecurityinfow)。工作区锁等待和传播均可取消。首次在同一工作区锁内持久写入一次未完成账本，传播后再写完成标记。涉及保护路径快照的修改仍先持久保存快照，根 ACE 已存在也不能代替后代准备完成。取消时未创建业务进程且本次临时 ACL 已撤销，才返回原协议的已取消／清理确认回执，撤销不确定仍保 unknown。首次完整传播随文件数增长，完成后复用原账本，下一条命令补全准备时只运行自身。
+可写工作区范围仍由 [原生准备层](../../../../native/windows-sandbox-runner/src/direct_workspace.rs) 使用 [Windows 可回调的继承传播](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-treesetnamedsecurityinfow)。工作区锁等待和传播均可取消。首次在同一工作区锁内持久写入一次未完成账本，传播后再写完成标记。Runner 仅恢复旧版账本遗留的 DACL 快照，不新建路径拒绝项。根 ACE 已存在也不能代替后代准备完成。取消时未创建业务进程且本次临时 ACL 已撤销，才返回原协议的已取消／清理确认回执，撤销不确定仍保 unknown。首次完整传播随文件数增长，完成后复用原账本，下一条命令补全准备时只运行自身。
 
 历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL、沙盒服务管理程序和内置 rg。普通 Shell 解析运行时只校验 Runner 和兼容 DLL 的摘要，安装和卸载操作还需分别校验 `Install Kite Sandbox Server.exe` 和 `Uninstall Kite Sandbox Server.exe`，查询状态不触发提权。打包验收始终检查完整文件集。未知关闭保 owner，冷读取不从 PID 重建或重跑。
 
@@ -232,7 +232,7 @@ PowerShell 的 5 个 Job 虽均记录 exit 0，逐行检查仍发现 `officecli 
 
 Shell 工具没有图形入口。macOS 电脑操作在内部 Job 中以 `gui` 绑定目标名，必须与固定动作、应用身份和授权一致。
 
-[固定桌面操作](desktop-application.ts)沿用图形 Job 的监督和取消。派发核对已接纳的应用身份和模式。Service 的辅助功能预检与实际 GUI 进程的权限可能不同，后者在操作前独立检查。打开文稿只发送一次请求，窗口尚未出现或临时窗口在标题读取时消失，可有限次重新观察。前台输入后短暂等候标题控件更新，复核窗口实例、字段正文与文稿 URL，独立保存仍须匹配最新状态。[执行程序](desktop-app-worker.mjs)只从最新窗口选择唯一名称的控件，按进程和窗口核对操作前后的观测。多窗口返回候选，要求显式选择。拒绝过期引用和重名控件。空白文本框赋值使用辅助功能接口，目标文本文件需与唯一窗口标题匹配，打开空白文本和保存按[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)核实路径，[协作回归](../../../../apps/service/test/isolated/desktop-user-interaction.test.ts)覆盖被动查看、选项变化、内容变化和进程替换。新建文档可在同一 Job 内绑定新窗口并通过其关闭按钮触发后台保存。核对文稿 URL 和正文，停止于用户接管或冲突，禁止普通点击关闭原生窗口。输入须核对完整文稿 URL，保存时比对有界 UTF-8 内容及文件描述符身份，调用者再独立回读。底层错误仅映射有限代码和交付状态，不带原始错误正文。只有已验证的电脑动作可以在 Aqua 域启动固定程序。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。配置了显式私有保护的宿主不提供该能力。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
+[固定桌面操作](desktop-application.ts)沿用图形 Job 的监督和取消。派发核对已接纳的应用身份和模式。Service 的辅助功能预检与实际 GUI 进程的权限可能不同，后者在操作前独立检查。打开文稿只发送一次请求，窗口尚未出现或临时窗口在标题读取时消失，可有限次重新观察。前台输入后短暂等候标题控件更新，复核窗口实例、字段正文与文稿 URL，独立保存仍须匹配最新状态。[执行程序](desktop-app-worker.mjs)只从最新窗口选择唯一名称的控件，按进程和窗口核对操作前后的观测。多窗口返回候选，要求显式选择。拒绝过期引用和重名控件。空白文本框赋值使用辅助功能接口，目标文本文件需与唯一窗口标题匹配，打开空白文本和保存按[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)核实路径，[协作回归](../../../../apps/service/test/isolated/desktop-user-interaction.test.ts)覆盖被动查看、选项变化、内容变化和进程替换。新建文档可在同一 Job 内绑定新窗口并通过其关闭按钮触发后台保存。核对文稿 URL 和正文，停止于用户接管或冲突，禁止普通点击关闭原生窗口。输入须核对完整文稿 URL，保存时比对有界 UTF-8 内容及文件描述符身份，调用者再独立回读。底层错误仅映射有限代码和交付状态，不带原始错误正文。只有已验证的电脑动作可以在 Aqua 域启动固定程序。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
 
 macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等待完整就绪的总期限为 15 秒。总期限覆盖 broker 启动、认证、原执行资产复核及命令启动。macOS Shell broker 在收到取消或父进程断开时结束待认证的启动，按原标签请求清理本次监督服务。命令已发送时，取消沿原监督通道请求停止。认证超时和提前取消后的通道清理、迟到认证及慢握手由[通道回归](../../test/isolated/jobs/darwin-launchd-channel.test.ts)核对。
 
@@ -244,7 +244,7 @@ macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等
 
 [运行目录清理](launch-identity.ts)在 Electron 宿主内通过 original-fs 检查和删除真实目录项，避免把开发制品中的 ASAR 文件当作可遍历的子目录。不改变进程全局归档设置。同步监督器和异步清理均核对原目录身份，不跟随替换的链接。
 
-[host-preparation](host-preparation.ts)捕获真实 canonical Workspace、controlBase、自定义显式保护／只读资产，以及所选运行时、Shell、guardian 和 sandbox-exec 的 dev、ino、mode 与文件摘要。可信 host 可提供 `executionScope`，由[范围 helper](../execution-runtime/sandbox.ts)一次解析独立 filesystem/network tuple；正式 Service 始终从最终接纳的 dispatch snapshot 提供这一 resolver，人工/模型批准不改整场权限。Workspace 仅写授权 Workspace/本次 temp，Full 允许普通宿主写；network=none 拒全部网络，包括 Unix socket，internet 开 IP，Workspace 仍拒 Unix bind/outbound。旧显式低层 `filesystemScope` 工厂保其原联网 ABI，不作为新正式默认权限。所有后代继承 Seatbelt，宿主 HOME 与工具链保留；默认 Service 不再自动增加 Profile、配置、认证、controlBase 或整运行目录遮挡；自定义显式 private roots／只读资产仍拒相应访问与祖先 unlink，Full 不覆盖这些显式宿主上限。temp 在 Workspace 外、0700、拒 native exec/map；注入环境变量仍移除。同 UID 非合作外部替换仍属原可信宿主边界。
+[host-preparation](host-preparation.ts)捕获真实 canonical Workspace、controlBase 以及所选运行时、Shell、guardian 和 sandbox-exec 的 dev、ino、mode 与文件摘要。可信 host 可提供 `executionScope`，由[范围 helper](../execution-runtime/sandbox.ts)一次解析独立 filesystem/network tuple；正式 Service 始终从最终接纳的 dispatch snapshot 提供这一 resolver，人工/模型批准不改整场权限。Workspace 仅写授权 Workspace/本次 temp，Full 允许普通宿主写；network=none 拒全部网络，包括 Unix socket，internet 开 IP，Workspace 仍拒 Unix bind/outbound。旧显式低层 `filesystemScope` 工厂保其原联网 ABI，不作为新正式默认权限。所有后代继承 Seatbelt，宿主 HOME 与工具链保留。temp 在 Workspace 外、0700、拒 native exec/map；注入环境变量仍移除。同 UID 非合作外部替换仍属原可信宿主边界。
 
 [launchd broker](../platform/process/darwin-launchd-supervisor.ts)以随机准确标签在本用户的 Background 会话注册 guardian。Shell guardian 及其命令进程使用 `ProcessType=Standard` 的资源调度。共享 helper 为 MCP 和 Browser 选择 `Background` 调度，[MCP owner](../mcp/README.md#显式-stdio-guardian-port)维护其独立标签、coalition 和有界双向 RPC。控制文件/Unix socket 位于当前用户私有权限的监管目录，秘密握手独立于公开 Job nonce，先核 launchctl 返回的准确 guardian PID，再传业务帧。相对 socket 路径支持长 Profile 路径。guardian 在启动业务前取得[owned resource coalition](../platform/process/darwin-owned-coalition.ts)，原自身 unique/pidversion/coalition 稳定且内核 task count 必须为 1。fork/exec/setsid/orphan 后代仍属于该资源 coalition。有界 PID 观察只用于选择成员，信号用内核原 pidversion audit token，绝不回退数值 kill。
 
@@ -266,33 +266,23 @@ launchd 启动失败先标记原启动结束并关闭本 server 已接纳的全�
 
 [真实 host 测试](../../test/isolated/jobs/macos-host-shell.test.ts)11项/65断言已在 macOS26.7.1 arm64/Bun1.4.2 运行通过：宿主工具/fork/HOME/广泛读取、两种写范围、IP与带无沙箱正例的Unix拒绝、实际 Full 父目录 rename/hardlink拒绝、自然根退出后的 setsid/grandchildren、重复取消/无关存活、长控制路径、输出gap和父 EOF/SIGKILL及准确标签已撤销后的清理。夹具先完整关闭 PID 记录，再原子发布就绪路径；父退出场景核三项均为正整数后才观察实际后代。原清理断言和观察期限保持。默认消费者、最终 Ask/Full 快照、源码树外/持久输出及持续负载分别归[Service owner](../../../../apps/service/README.md#默认-shell-装配)和[韧性 owner](../../../../docs/active/runtime-resilience-qualification.md)。这些不等于跨平台、全部原生资源指标或完整发布 qualification。
 
-自定义普通 host 与 confined 工厂仍可显式接可信 `protectedFiles`，与必须存在且为目录的 `protectedRoots` 分开。[私有文件准备](protected-files.ts)只观察路径及最近存在父目录的 metadata，不读认证正文或计算文件摘要；派发前核父目录和 canonical 名称，允许原文件缺失、稍后创建或正常原子轮换。macOS 规则拒绝原路径／canonical 名称的读取、写入与映射，并保护祖先改名及尚不存在父目录的重定向。认证位于授权 Workspace 内也不取得读取资格。[实际私有文件回归](../../test/isolated/jobs/protected-files.test.ts)覆盖默认 host、Workspace／Full、缺失路径、轮换及低层 confined 工厂，普通 Workspace 写入继续可用。
-
-## Profile Skill 的准确只读来源
-
-本节保留原 Workflow verifier 的低层隔离取舍和历史验证。执行调用链已退役，以下工厂与 helper 不构成当前 Skill 执行入口。
-
-[read-only-source](read-only-source.ts)只接可信verifier在原来源复核后提供的准确canonical Skill cwd。来源必须是保护根的严格子树，不能包含原Workspace或其他保护根，与control双向不重叠；原Workspace仍不能位于保护根内，confined拒绝此选项。全部原目录和祖先身份仍在派发前复验；不是模型参数、通用文件grant或新的恢复控制权。
-
-macOS host在读取deny中精确减去该子树及必要祖先metadata，单独拒绝祖先data／xattr读取；整保护根write／unlink／ioctl和native exec-map禁止保留，Full也不能移动原来源或其祖先。
-
-原目录投影保原cwd、相对导入及忽略目录资源；`contract.files`仍只约束其实际参与摘要的文件，不把该集合当完整目录镜像。外部不合作同UID最后一刻替换仍是原可信宿主边界。[原生verifier整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/packages/agent/test/isolated/business/skill-workflow-host-verifier.test.ts)实际核macOS Workspace／Full下完整读取、私有保护、source drift、准确取消与超时的原coalition结束；[正式Service整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)另核完整Run／proof和cold零重放。取舍见[原来源决定](../../../../.agents/notes/implemented/architecture/2026-10-10-profile-workflow-read-only-original-source.md)。
+SDK 的普通和受限 Shell 工厂均按执行范围装配。[受管脚本](managed-access.ts)按已获准的准确路径绑定外部输入和新建目标，不因父目录名称扩大或缩小范围。宿主通过权限系统声明允许的操作，无额外的目录清单、私有文件清单或 Skill 只读投影。Skill 脚本使用实际目录及本次 Shell 权限。
 
 ## 固定 macOS confined Shell
 
-同一公开 `@kite-ai/agent/jobs/shell` leaf 的 `createMacosConfinedShellJob(options)` 接受原 `ShellJobOptions` 与可信宿主的 `runtimeReadOnlyRoots?: readonly string[]`、`protectedRoots: readonly string[]`、`temporaryRoot?: string`。唯一 Job input 仍为 `{command}`，没有 Model/HTTP 可选 launcher、profile、网络模式或隔离声明。factory 只捕获事实，不启动进程；真正 start 在普通权限和资源等待后核原 canonical Workspace、只读及保护目录、固定运行时与 Shell、guardian、`/usr/bin/sandbox-exec` 文件 identity/digest，guardian 接收私有帧后再次复核。profile 固定生成于内存，`-p` 原字节及 digest 随私有 executable/argv tuple 使用；缺平台、缺资产、漂移、无效 profile 都不回退普通 Shell。
+`@kite-ai/agent/jobs/shell` 的 `createMacosConfinedShellJob(options)` 接受 `ShellJobOptions` 和可选的 `temporaryRoot`。Job 输入只有 `{command}`。工厂记录工作区、临时目录和可执行文件身份。启动时复核工作区、固定运行时、Shell、guardian 和 `/usr/bin/sandbox-exec`，guardian 接收私有帧后再次复核。沙箱规则在内存中生成，原始字节和摘要绑定本次启动。平台或资产缺失、身份变化、规则无效均不会回退到普通 Shell。
 
 [macOS 宿主启动](host-preparation.ts)核对打包依赖的身份，并按实际执行范围提供读取或执行能力。打包目录和 Profile 不自动成为禁写目录。附件按本次选中的文件逐一校验和只读绑定。默认 Shell 不按目录名称屏蔽查询。
 
-[macOS 宿主启动](host-preparation.ts)只为经核验的默认工作树创建 Job 增加本次目标和 Git 公共元数据目录的写入规则。缺失的父目录仅允许按准确名称创建，原有只读及受保护路径规则继续生效。创建授权随该次启动结束，普通 Shell 不继承创建目标的父目录权限。
+[macOS 宿主启动](host-preparation.ts)只为经核验的默认工作树创建 Job 增加本次目标和 Git 公共元数据目录的写入规则。缺失的父目录仅允许按准确名称创建，其他操作仍受原批准范围限制。创建授权随该次启动结束，普通 Shell 不继承创建目标的父目录权限。
 
-[Seatbelt](../execution-runtime/seatbelt.ts) 固定 restricted read、Workspace write、network deny。显式只读根允许读、拒绝写；protected roots 覆盖 Workspace allow，拒绝读/写/映射。只选明确系统运行依赖与固定 runtime，不从 PATH 搜索 Bun/Node 或自动放行 Homebrew/home。仅显式选择受限工厂的宿主传入自身限制，默认 Agent 不注入目录清单；readonly 根只表示 OS 路径权限，不证明其中的脚本来源或内容没变。业务调用者仍负责原声明/binding、最后业务新鲜度和完整只读脚本/资产封存，不能仅 hash 原可写脚本后重新执行它。
+[Seatbelt](../execution-runtime/seatbelt.ts) 限定读取范围，只允许写入工作区和本次临时目录，并关闭网络。系统依赖与可执行文件按固定身份选择，不从 PATH 自动扩充。只读任务、已选附件原件和准确程序的只读约束来自各自的执行范围。
 
 每次 start 建立独立 0700 temp，设置 HOME/TMPDIR/TMP/TEMP；temp base 必须在 Workspace 外，避免任务重命名其宿主容器。显式禁止 temp 的 process-exec 和 file-map-executable；仅遗漏 allow 不构成拒绝。loader/startup 注入环境变量被移除，其他 env 仍由可信宿主显式选择。真实原组停止后 guardian 删除原 dev/ino temp，覆盖父 EOF/SIGKILL；清理身份变化或停止不可核实保留 unknown，不删除替换目录。该文件核验与 spawn 不宣称跨文件系统原子，不能防住任意同 UID 外部攻击者的最后一刻替换。
 
 此 factory **固定禁止 process-fork**。当前实际 macOS 资格确认 Bun JS 与线程正常运行，但 Bun.spawn、fork、libc daemon 和原 session-leader setsid 均被拒绝；same-sandbox signal 无权终止无关进程。需要子进程的脚本不在本 factory 支持范围，须如实失败，不借用户批准扩大权限。普通 createShellJob 仍保持 POSIX 监督契约：真实 allow-fork+setsid 反例证明原 process group 消失后仍可有活 daemon，因此普通 groupStopped 不代表任意已逃逸进程树消失，不能把它当完整进程隔离。confined factory 的 stopped 资格依赖固定 deny-fork 的实际 OS 边界；不开一个可选 allow-fork 模式并沿用同样证明。
 
-[真实 confined 测试](../../test/isolated/jobs/confined-shell.test.ts)覆盖原 allow-fork 逃逸反例、固定 fork/daemon/setsid/foreign signal 拒绝，Workspace/temp 写与 readonly/protected/外部/symlink 拒绝，TCP+Unix 零接收、temp native exec 拒绝、factory/guardian root/profile 漂移零启动、TERM 忽略强停、父 EOF/SIGKILL 与私有 temp 清理、完整公开 manifest 源码树外 guardian 定位及缺资产拒绝。普通 Shell 原后代/自然退出/输出预算测试同时复验。当前实际资格仅为 macOS。
+[真实 confined 测试](../../test/isolated/jobs/confined-shell.test.ts)覆盖原 allow-fork 逃逸反例、固定 fork/daemon/setsid/foreign signal 拒绝，Workspace/temp 写与 外部写入和符号链接越界拒绝，TCP+Unix 零接收、temp native exec 拒绝、factory/guardian root/profile 漂移零启动、TERM 忽略强停、父 EOF/SIGKILL 与私有 temp 清理、完整公开 manifest 源码树外 guardian 定位及缺资产拒绝。普通 Shell 原后代/自然退出/输出预算测试同时复验。当前实际资格仅为 macOS。
 
 动态服务在同一监听器下按请求读取 server.js，GET 和 HEAD 的 api 路由只传方法、相对路径和查询串。离线脚本只接收声明的 UTF-8 输入，输出经 Files 以 base=null 创建。创建状态不明时返回 unknown，不重试。
 
@@ -322,7 +312,7 @@ Windows 常驻服务的 Job 只允许一个进程，框架在来宾内使用原�
 
 活动监听记录只存在于当前 Shell 配置内，按会话和根命令隔离。只对原回环地址、端口、路径前缀匹配的 GET 复用，关闭时中断关联请求。工作附件从宿主解析已选输入，并复核原生目录和文件身份，不能用于输出。
 
-pnpm 仅把项目内 node_modules/.pnpm 下的同名包链接解释为依赖边。通过原生 Files 复查物理内容，并以普通文件展开当前依赖链，保留文件预算、保护目录和卷限制。循环引用利用 Node 向上查找，不复制宿主链接。Windows 仅在传送项目副本时增大原有管道分块，保持队列预算和取消证明。
+pnpm 仅把项目内 node_modules/.pnpm 下的同名包链接解释为依赖边。通过原生 Files 复查物理内容，并以普通文件展开当前依赖链，保留文件预算和卷限制。循环引用利用 Node 向上查找，不复制宿主链接。Windows 仅在传送项目副本时增大原有管道分块，保持队列预算和取消证明。
 
 [开发服务更新](framework-updates.ts)复用原回环监听，限定同源、原前缀、协议和来宾生成的令牌。只向已连接客户端发送受限更新和整页刷新事件，不透传浏览器帧、来宾任意事件或宿主文件路径。Vite 使用来宾中的客户端模块图失效与更新判定。Next.js Pages 在页面源码变化后使缓存失效并刷新浏览器。取消时终止连接、轮询与实例。
 
