@@ -770,7 +770,19 @@ export function withFullAccessFiles(options: {
                       ...result,
                       content: `${result.content}\nNative file close also failed: ${error instanceof Error ? error.message : codeOf(error)}`,
                     };
-                  return failure(error, context, !read && result.outcome === 'succeeded');
+                  const closed = failure(error, context, !read && result.outcome === 'succeeded');
+                  if (
+                    (result.details as Record<string, Json> | undefined)?.fileOutputError ===
+                    'snapshot_publication_failed'
+                  )
+                    return {
+                      ...closed,
+                      details: {
+                        ...(closed.details as Record<string, Json>),
+                        fileOutputError: 'snapshot_publication_failed',
+                      },
+                    };
+                  return closed;
                 }
                 return result;
               },

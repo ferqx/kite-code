@@ -471,7 +471,7 @@ for (const phase of restartPhases) {
   );
 }
 
-test('same-file batch reports one unknown effect for both original calls and does not write again', async () => {
+test('same-file batch reports confirmed edits and one snapshot failure without writing again', async () => {
   const original = 'alpha 1\nbeta 2\n';
   const updated = 'alpha 11\nbeta 22\n';
   const f = await fixture({
@@ -501,7 +501,16 @@ test('same-file batch reports one unknown effect for both original calls and doe
     const snapshot = (await f.store.listExecutions('s')).filter(
       (value) => value.definitionId === 'files.edit',
     );
-    expect(snapshot.map((value) => value.status)).toEqual(['outcome_unknown', 'outcome_unknown']);
+    expect(snapshot.map((value) => value.status)).toEqual(['succeeded', 'succeeded']);
+    expect(snapshot.find((value) => value.authorization?.dispatched)?.result).toMatchObject({
+      details: { fileOutputError: 'snapshot_publication_failed' },
+    });
+    expect(
+      f.requests[2]!.messages.filter(
+        (message) =>
+          message.role === 'tool' && message.content.includes('snapshot_publication_failed'),
+      ),
+    ).toHaveLength(1);
     expect(snapshot.filter((value) => value.authorization?.dispatched)).toHaveLength(1);
     expect(readFileSync(f.target, 'utf8')).toBe(updated);
     const evidence = statSync(f.target, { bigint: true });

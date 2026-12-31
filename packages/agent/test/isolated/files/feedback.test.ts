@@ -339,3 +339,35 @@ test('workspace text recognition checks actual bytes beyond the selected lines',
     await f.close();
   }
 });
+
+test('confirmed edit preserves its receipt when snapshot publication fails', async () => {
+  const f = fixture();
+  try {
+    let attempts = 0;
+    writeFileSync(join(f.workspace, 'output.txt'), 'old');
+    const result = await f.call('edit', { path: 'output.txt', find: 'old', replace: 'saved' }, {
+      ...f.context,
+      artifacts: {
+        async publish() {
+          attempts++;
+          throw Error('offline');
+        },
+      },
+    } as unknown as ToolContext);
+    expect(readFileSync(join(f.workspace, 'output.txt'), 'utf8')).toBe('saved');
+    expect(attempts).toBe(1);
+    expect(result.outcome).toBe('succeeded');
+    expect(result.details).toMatchObject({
+      fileChange: expect.any(Object),
+      fileOutputError: 'snapshot_publication_failed',
+    });
+    expect(JSON.parse(result.content)).toMatchObject({
+      baseline: expect.any(Object),
+      fileOutputError: 'snapshot_publication_failed',
+    });
+    expect(result.artifactRefs).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain('offline');
+  } finally {
+    await f.close();
+  }
+});

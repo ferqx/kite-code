@@ -337,7 +337,7 @@ test('stale baseline and a changed prepared parent are rejected before publicati
   }
 });
 
-test('cancellation before native work has no effect; postpublication artifact failure remains unknown', async () => {
+test('cancellation before native work has no effect; snapshot failure preserves the confirmed external write', async () => {
   const f = fixture();
   try {
     const path = join(f.external, 'report.txt'),
@@ -360,10 +360,10 @@ test('cancellation before native work has no effect; postpublication artifact fa
         },
       } as unknown as ToolContext['artifacts'],
     });
-    expect(result.outcome).toBe('outcome_unknown');
-    expect(result.content).toContain('Do not repeat');
+    expect(result.outcome).toBe('succeeded');
+    expect(JSON.parse(result.content).fileOutputError).toBe('snapshot_publication_failed');
     expect(result.details).toMatchObject({
-      code: 'file_publish_outcome_unknown',
+      fileOutputError: 'snapshot_publication_failed',
       workspaceCheckpoint: false,
     });
     expect(readFileSync(path, 'utf8')).toBe('published');
@@ -446,7 +446,7 @@ test('the established outer read v5 bridge still returns a complete Full externa
   }
 });
 
-test('a native close fault preserves an already-unknown publication and its original diagnostic', () => {
+test('a native close fault remains unknown with a safe snapshot failure code', () => {
   const entry = new URL('../../../src/files.ts', import.meta.url).href;
   const binding = fileURLToPath(new URL('../../../src/files-native-binding.ts', import.meta.url));
   const child = Bun.spawnSync(
@@ -490,7 +490,8 @@ test('a native close fault preserves an already-unknown publication and its orig
   const facts = JSON.parse(child.stdout.toString().trim());
   expect(facts.result.outcome).toBe('outcome_unknown');
   expect(facts.result.details.code).toBe('file_publish_outcome_unknown');
-  expect(facts.result.content).toContain('original snapshot failure');
+  expect(facts.result.details.fileOutputError).toBe('snapshot_publication_failed');
+  expect(JSON.stringify(facts.result)).not.toContain('original snapshot failure');
   expect(facts.result.content).toContain('owned close failure');
   expect(facts.publications).toBe(1);
   expect(facts.content).toBe('published');

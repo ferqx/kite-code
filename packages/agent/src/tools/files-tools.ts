@@ -595,6 +595,7 @@ export function createFileTools(
         const mutationResult =
           d.name === 'write' || d.name === 'edit' ? (value as FileSnapshot) : undefined;
         let delivery: ArtifactRef | undefined;
+        let fileOutputError: string | undefined;
         if (mutationResult && context.artifacts && options.snapshot !== false) {
           try {
             delivery = await context.artifacts.publish({
@@ -602,12 +603,8 @@ export function createFileTools(
               content: Buffer.from(mutationResult.content),
               mediaType: 'text/plain',
             });
-          } catch (error) {
-            // The file already changed. Do not report a safe-to-retry failed write.
-            throw new AgentError(
-              'file_publish_outcome_unknown',
-              error instanceof Error ? error.message : String(error),
-            );
+          } catch {
+            fileOutputError = 'snapshot_publication_failed';
           }
         }
         const change = mutationResult?.change;
@@ -617,6 +614,7 @@ export function createFileTools(
                 path: (value as { path: string }).path,
                 baseline: (value as { baseline: unknown }).baseline,
                 base_ref: modelReference('file', context.executionId),
+                ...(fileOutputError ? { fileOutputError } : {}),
                 ...(change
                   ? {
                       fileChange: change,
@@ -666,13 +664,14 @@ export function createFileTools(
           outcome: 'succeeded',
           content,
           ...(delivery ? { artifactRefs: [delivery] } : {}),
-          ...(change || delivery || (d.name === 'edit' && context.fileEditBatch)
+          ...(change || delivery || fileOutputError || (d.name === 'edit' && context.fileEditBatch)
             ? {
                 details: {
                   ...(d.name === 'edit' && context.fileEditBatch
                     ? { fileEditBatchDigest: context.fileEditBatch.digest }
                     : {}),
                   ...(change ? { fileChange: change } : {}),
+                  ...(fileOutputError ? { fileOutputError } : {}),
                   ...(delivery
                     ? { fileOutput: { path: mutationResult!.path, snapshot: delivery } }
                     : {}),
