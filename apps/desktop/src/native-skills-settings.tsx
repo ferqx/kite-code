@@ -26,7 +26,6 @@ import type {
   NativeSkillsScope,
 } from './native-bridge';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
-import { useRefreshAfterSettings } from './native-plugin-catalogue';
 import { PluginSkillBody } from './native-plugin-reading';
 import { CatalogueCard, CatalogueDetail, StoreIcon } from './native-plugin-storefront';
 import { NativeSettingsListRow } from './native-settings-list-row';
@@ -197,7 +196,6 @@ export function NativeSkillsSettings({
   panelHost,
   editorControl,
   onError: errorHandler,
-  settingsOpen = false,
   addFrom,
   workspaceId,
   marketplaces,
@@ -217,7 +215,6 @@ export function NativeSkillsSettings({
   panelHost: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onError?: (message: string) => void;
-  settingsOpen?: boolean;
   addFrom?: { readonly trigger: HTMLElement };
   workspaceId?: string;
   marketplaces?: readonly NativeInstalledPlugin[];
@@ -485,7 +482,6 @@ export function NativeSkillsSettings({
     if (provided) setPanel({ identity, kind: 'market', workspaceId, id });
     else setPanel({ identity, kind: 'detail', id });
   }
-  useRefreshAfterSettings(settingsOpen, () => setRefresh((value) => value + 1));
   const registration = useRef<typeof addFrom>(undefined);
   const registering = useRef(false);
   const currentWorkspace = useRef(workspaceId);
@@ -1116,9 +1112,7 @@ export function NativeSkillsSettings({
                 <Switch
                   aria-label={settingsCopy('enable0', { 0: String(projectEntry.name) })}
                   checked={projectEntry.enabled}
-                  disabled={
-                    projectBusy || settingsOpen || loadedProject?.error === 'invalid_native_request'
-                  }
+                  disabled={projectBusy || loadedProject?.error === 'invalid_native_request'}
                   onCheckedChange={(value) => void changeProject(value ? 'enable' : 'disable')}
                 />
                 <SkillMenu
@@ -1128,7 +1122,6 @@ export function NativeSkillsSettings({
                     projectFile && projectFile.folderLabel !== '.'
                       ? {
                           busy: projectBusy,
-                          disabled: settingsOpen,
                           confirm: () => setConfirmProject(projectPanel),
                         }
                       : undefined

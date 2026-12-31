@@ -52,6 +52,7 @@ const recoveryState = (
 /** The ordinary Root bridge remains the only application authority. */
 export function NativeSettingsRoot({
   port,
+  activation = 1,
   bridge,
   state: props,
   onClose,
@@ -61,6 +62,7 @@ export function NativeSettingsRoot({
   onUnavailable,
 }: {
   port: NativeSettingsBridge;
+  activation?: number;
   bridge: NativeBridge;
   state: Omit<NativeSettingsState, 'instanceId'>;
   onClose(): void;
@@ -70,7 +72,7 @@ export function NativeSettingsRoot({
   onUnavailable(): void;
 }) {
   const [instanceId] = useState(() => crypto.randomUUID());
-  const opening = useRef(true);
+  const presented = useRef(0);
   const lastPresentation = useRef<string | undefined>(undefined);
   const live = useRef({
     props,
@@ -94,8 +96,6 @@ export function NativeSettingsRoot({
     let active = true;
     const reads = new Map<string, Release>();
     const settingsReaders = new Map<string, NativeRequest>();
-    const originalFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const release = (request: NativeRequest) => void bridge.request(request).catch(() => {});
     const unwatch = port.watchActions((action) => {
       if (!active || action.instanceId !== instanceId) return;
@@ -216,27 +216,24 @@ export function NativeSettingsRoot({
       active = false;
       unwatch();
       port.close(instanceId);
-      opening.current = true;
+      presented.current = 0;
       lastPresentation.current = undefined;
       for (const request of settingsReaders.values()) release(request);
       for (const request of reads.values()) release(request);
-      requestAnimationFrame(() => {
-        if (originalFocus?.isConnected && !originalFocus.closest('[inert]'))
-          originalFocus.focus({ preventScroll: true });
-      });
     };
   }, [port, bridge, instanceId]);
   useLayoutEffect(() => {
     try {
       const snapshot = JSON.stringify(props);
-      if (!opening.current && snapshot === lastPresentation.current) return;
-      port.present({ ...props, instanceId }, opening.current);
+      const opening = presented.current !== activation;
+      if (!opening && snapshot === lastPresentation.current) return;
+      port.present({ ...props, instanceId }, opening);
       lastPresentation.current = snapshot;
-      opening.current = false;
+      presented.current = activation;
     } catch {
       live.current.onUnavailable();
       live.current.onClose();
     }
-  }, [port, props, instanceId]);
+  }, [activation, port, props, instanceId]);
   return null;
 }

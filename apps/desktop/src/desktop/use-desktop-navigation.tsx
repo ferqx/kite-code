@@ -75,7 +75,6 @@ export function useDesktopNavigation(
     historyObservation,
     selected,
     confirmFullPermission,
-    settingsOpen,
     viewIntent,
     pending,
     permissionWriting,
@@ -152,7 +151,7 @@ export function useDesktopNavigation(
     setLibraryOpen,
     pluginNavigation,
     pluginBackLink,
-    setSettingsOpen,
+    setSettingsRequest,
     frame,
     searchAvailable,
     history,
@@ -310,8 +309,7 @@ export function useDesktopNavigation(
       displayedSelection &&
       displayedSelection.session.id === selected.current &&
       !displayedSelection.session.parentSessionId &&
-      displayedSelection.session.deletedAt === null &&
-      !settingsOpen
+      displayedSelection.session.deletedAt === null
         ? JSON.stringify([permissionScope, viewIntent.current])
         : undefined,
     revision: permissionFacts
@@ -733,7 +731,6 @@ export function useDesktopNavigation(
       !ids.length ||
       !referenceDraftWorkspace ||
       !referenceDraftSession ||
-      settingsOpen ||
       primaryUtility !== undefined
     )
       return;
@@ -759,7 +756,6 @@ export function useDesktopNavigation(
     referenceDraftScope,
     referenceDraftWorkspace,
     referenceDraftSession,
-    settingsOpen,
     primaryUtility,
     unavailablePromptReferences,
   ]);
@@ -1199,7 +1195,7 @@ export function useDesktopNavigation(
     });
   }
   function openSettings() {
-    setSettingsOpen(true);
+    setSettingsRequest((value) => value + 1);
   }
   function openConversation(sessionId: string) {
     guardPluginNavigation(() => enterConversation(sessionId));
@@ -1276,7 +1272,6 @@ export function useDesktopNavigation(
       !directory ||
       state?.callerUnavailable ||
       state?.backgroundUnavailable ||
-      settingsOpen ||
       readLifecycle.current.quitting
     )
       return;

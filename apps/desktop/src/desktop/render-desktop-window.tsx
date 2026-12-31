@@ -25,14 +25,14 @@ export function renderDesktopWindow(
   sessionElement: ReturnType<typeof renderSessionPage>,
 ) {
   const {
-    setSettingsOpen,
+    setSettingsRequest,
     bridge,
     readLifecycle,
     setEditor,
     theme,
     settingsSaved,
     showOperationMessage,
-    settingsOpen,
+    settingsRequest,
     settingsPort,
     setError,
     workspaceNameEditor,
@@ -63,7 +63,7 @@ export function renderDesktopWindow(
 
   const settingsActions = {
     bridge,
-    onClose: () => setSettingsOpen(false),
+    onClose: () => setSettingsRequest(0),
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
     onSaved: settingsSaved,
@@ -91,9 +91,10 @@ export function renderDesktopWindow(
           {sessionPage}
         </ProjectSkillsProvider>
       </ChildAgentIconSlotsContext.Provider>
-      {settingsOpen &&
+      {settingsRequest > 0 &&
         (settingsPort ? (
           <NativeSettingsRoot
+            activation={settingsRequest}
             {...settingsActions}
             port={settingsPort}
             state={settingsSnapshot}

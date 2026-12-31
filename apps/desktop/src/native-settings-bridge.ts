@@ -26,8 +26,7 @@ export const nativeSettingsReplyChannel = 'kite:native:settings-reply';
 export const nativeSettingsStateChannel = 'kite:native:settings-state';
 export const nativeSettingsOverlayEventChannel = 'kite:native:settings-event';
 export const nativeSettingsOverlayRequestChannel = 'kite:native:settings-request';
-export const nativeSettingsActiveChannel = 'kite:native:settings-active';
-export const nativeSettingsPresentedChannel = 'kite:native:settings-presented';
+export const nativeSettingsRequestCloseChannel = 'kite:native:settings-request-close';
 
 export type { NativeSettingsSelection } from './native-bridge';
 
@@ -98,6 +97,7 @@ export interface NativeSettingsOverlayBridge {
   ): () => void;
   ready(): void;
   presented(instanceId: string): void;
+  watchClose(instanceId: string, close: () => void): () => void;
   request(instanceId: string, request: NativeRequest): Promise<NativeResult>;
   action(instanceId: string, intent: NativeSettingsIntent): void;
 }

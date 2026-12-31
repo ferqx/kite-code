@@ -1,4 +1,4 @@
-import type { IpcMainEvent, View, WebContents, WebContentsView } from 'electron';
+import type { BaseWindow, IpcMainEvent, View, WebContents, WebContentsView } from 'electron';
 import {
   focusNativeWindowContent,
   keepNativeOverlayOnTop,
@@ -6,22 +6,27 @@ import {
 } from './native-overlay-layer';
 import type { NativeRootWindow } from './native-root-window';
 
-/** Shared transparent native modal mechanics. Each typed host owns authority and disposal. */
-export function createNativeModalSurface(options: {
-  window: NativeRootWindow;
-  url: string;
-  createView(): WebContentsView;
-  priority: number;
-  activeChannel: string;
-  unavailable: string;
-  cancel(): void;
-  unavailableError(error: Error): void;
-  retainOnHide?: boolean;
-  openLink?(url: string): void;
-}) {
+type Presentation =
+  | { priority: number; activeChannel: string; createWindow?: never }
+  | { createWindow(): BaseWindow; requestClose(): void };
+
+/** Shared view lifecycle. Only overlays reserve input in the parent window. */
+export function createNativeModalSurface(
+  options: Presentation & {
+    window: NativeRootWindow;
+    url: string;
+    createView(): WebContentsView;
+    unavailable: string;
+    cancel(): void;
+    unavailableError(error: Error): void;
+    retainOnHide?: boolean;
+    openLink?(url: string): void;
+  },
+) {
   const parent = options.window;
   const content = parent.contentView;
   const root = parent.webContents;
+  let standalone: BaseWindow | undefined;
   let view: WebContentsView | undefined;
   let release: (() => void) | undefined;
   let preparing: Promise<void> | undefined;
@@ -33,18 +38,18 @@ export function createNativeModalSurface(options: {
   let previous: { contents: WebContents; frame: WebContents['mainFrame'] } | undefined;
   const protectedContents = new Map<WebContents, () => void>();
   const focus = () => {
-    if (active && !parent.isDestroyed() && parent.isFocused())
+    if (!options.createWindow && active && !parent.isDestroyed() && parent.isFocused())
       focusNativeWindowContent(parent, root);
   };
   const sync = () => {
     if (!view || parent.isDestroyed() || view.webContents.isDestroyed()) return;
-    const [width = 0, height = 0] = parent.getContentSize();
+    const [width = 0, height = 0] = (standalone ?? parent).getContentSize();
     const bounds = view.getBounds();
     if (bounds.x !== 0 || bounds.y !== 0 || bounds.width !== width || bounds.height !== height)
       view.setBounds({ x: 0, y: 0, width, height });
     const zoom = root.getZoomFactor();
     if (view.webContents.getZoomFactor() !== zoom) view.webContents.setZoomFactor(zoom);
-    keepNativeOverlayOnTop(parent);
+    if (!standalone) keepNativeOverlayOnTop(parent);
   };
   const protect = (child: View) => {
     if (!('webContents' in child) || child === view) return;
@@ -78,7 +83,10 @@ export function createNativeModalSurface(options: {
     release?.();
     release = undefined;
     if (current) {
-      if (!parent.isDestroyed()) content.removeChildView(current);
+      const owner = standalone ?? parent;
+      if (!owner.isDestroyed()) owner.contentView.removeChildView(current);
+      if (standalone && !standalone.isDestroyed()) standalone.destroy();
+      standalone = undefined;
       if (!current.webContents.isDestroyed())
         current.webContents.close({ waitForBeforeUnload: false });
     }
@@ -93,12 +101,21 @@ export function createNativeModalSurface(options: {
       view = current;
       current.setBackgroundColor('#00000000');
       current.setVisible(active);
-      release = reserveNativeOverlay(parent, {
-        view: current,
-        priority: options.priority,
-        active: () => active && current.getVisible(),
-        protect,
-      });
+      if (options.createWindow) {
+        standalone = options.createWindow();
+        standalone.contentView.addChildView(current);
+        standalone.on('resize', sync);
+        standalone.on('close', (event) => {
+          event.preventDefault();
+          if (active) options.requestClose();
+        });
+      } else
+        release = reserveNativeOverlay(parent, {
+          view: current,
+          priority: options.priority,
+          active: () => active && current.getVisible(),
+          protect,
+        });
       sync();
       focus();
       const contents = current.webContents;
@@ -108,8 +125,8 @@ export function createNativeModalSurface(options: {
         !disposed &&
         view === current &&
         !parent.isDestroyed() &&
-        parent.isVisible() &&
-        !parent.isMinimized() &&
+        (standalone ?? parent).isVisible() &&
+        !(standalone ?? parent).isMinimized() &&
         current.getVisible() &&
         !contents.isDestroyed() &&
         contents.mainFrame.url.split('#')[0] === options.url;
@@ -165,6 +182,11 @@ export function createNativeModalSurface(options: {
     if (value === active) return;
     active = value;
     activation++;
+    if (options.createWindow) {
+      if (view && !view.webContents.isDestroyed()) view.setVisible(value);
+      if (!value && standalone && !standalone.isDestroyed()) standalone.hide();
+      return;
+    }
     if (value) {
       const focused = content.children.find(
         (child) =>
@@ -247,6 +269,7 @@ export function createNativeModalSurface(options: {
   };
   return {
     prepare,
+    owner: () => standalone,
     sync,
     setActive,
     dispose,
@@ -276,7 +299,12 @@ export function createNativeModalSurface(options: {
       if (active && view) {
         sync();
         view.setVisible(true);
-        focus();
+        if (standalone) {
+          if (standalone.isMinimized()) standalone.restore();
+          standalone.show();
+          standalone.focus();
+          view.webContents.focus();
+        } else focus();
       }
     },
   };

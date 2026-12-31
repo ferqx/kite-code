@@ -63,19 +63,21 @@ export async function settingsHistory(page: Page, url: string) {
   for (let i = 0; i < 5; i++) {
     const marker = await page.evaluate(() => window.renderPerformanceFixture.stream('a', true));
     markers.push(marker);
-    // Release each service event separately, including a normal observer scheduling interval.
-    await page.waitForTimeout(200);
+    await ready('a', marker);
+    assert.deepEqual(await readAnchor(), anchor);
     assert.ok(await dialog.isVisible());
     assert.equal(
       await original.evaluate((node, value) => node.textContent?.includes(value), marker),
-      false,
+      true,
     );
   }
-  const pausedReads = await page.evaluate(
+  const liveReads = await page.evaluate(
     (before) => window.renderPerformanceFixture.reads().slice(before),
     before,
   );
-  assert.deepEqual(pausedReads, []);
+  assert.ok(liveReads.length >= markers.length);
+  assert.ok(liveReads.every((read) => read.sessionId === 'a' && read.kind !== 'full'));
+  assert.ok(liveReads.some((read) => read.count === 1));
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   await ready('a', markers.at(-1)!);
@@ -85,26 +87,17 @@ export async function settingsHistory(page: Page, url: string) {
       sameViewport: original === node,
       top: node?.scrollTop,
       text: node?.textContent,
-      ids: [...(node?.querySelectorAll('.message[data-message-id]') ?? [])].map((row) =>
-        row.getAttribute('data-message-id'),
-      ),
     };
   });
   assert.equal(resumed.sameViewport, true);
   assert.equal(resumed.top, parked);
   assert.deepEqual(await readAnchor(), anchor);
-  assert.deepEqual(
-    resumed.ids,
-    Array.from({ length: 60 }, (_, i) => [`u-a-${i}`, `m-a-${i}`]).flat(),
-  );
   assert.deepEqual(resumed.text?.match(/TAIL-A-[1-5](?!\d)/g), markers);
-  const catchUpReads = await page.evaluate(
-    (before) => window.renderPerformanceFixture.reads().slice(before),
-    before,
+  const closeReads = await page.evaluate(
+    (offset) => window.renderPerformanceFixture.reads().slice(offset),
+    before + liveReads.length,
   );
-  assert.ok(catchUpReads.length > 0 && catchUpReads.length <= 2);
-  assert.ok(catchUpReads.every((read) => read.sessionId === 'a' && read.kind !== 'full'));
-  assert.ok(catchUpReads.some((read) => read.count === 1));
+  assert.deepEqual(closeReads, []);
   await select('b');
   await ready('b', 'TAIL-B-0');
   const last = await page.evaluate(() => window.renderPerformanceFixture.stream('a', true));
@@ -129,15 +122,21 @@ export async function settingsHistory(page: Page, url: string) {
   );
   await original.dispose();
   assert.deepEqual(await readAnchor(), anchor);
+  // Select all after measuring the restored viewport to mount off-screen rows too.
+  await page.keyboard.press('ControlOrMeta+A');
+  const ids = await viewport
+    .locator('.message[data-message-id]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-message-id')));
+  assert.deepEqual(ids, Array.from({ length: 60 }, (_, i) => [`u-a-${i}`, `m-a-${i}`]).flat());
   assert.deepEqual(errors, []);
   return {
     parked,
     anchor,
-    pausedReads,
-    catchUpReads,
+    liveReads,
+    closeReads,
     returnReads,
     markers,
-    restoredRows: resumed.ids.length,
+    restoredRows: ids.length,
     errors,
   };
 }

@@ -1,6 +1,6 @@
 import { pluginApp } from '@kite-ai/plugins';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import type { NativeSettingsState } from './native-settings-bridge';
@@ -348,17 +348,6 @@ export async function removePluginAndData(
   )
     throw Error('plugin_remove_result_unavailable');
   return result;
-}
-
-// The native settings view has a separate renderer. Revalidate on return
-// without remounting the open form, dropping a draft or changing focus.
-export function useRefreshAfterSettings(covered: boolean, refresh: () => void) {
-  const previous = useRef(covered);
-  const resume = useEffectEvent(refresh);
-  useEffect(() => {
-    if (previous.current && !covered) resume();
-    previous.current = covered;
-  }, [covered]);
 }
 
 export function useMarketCatalogue(

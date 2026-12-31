@@ -127,7 +127,6 @@ export function useTranscript(
     expandedExecutions,
     directoryProjection,
     utilityView,
-    settingsOpen,
     primaryUtility,
     scheduledDetail,
     settingsRevision,
@@ -1778,7 +1777,6 @@ export function useTranscript(
       : [],
     !preparing &&
       !utilityView &&
-      !settingsOpen &&
       selected.current === selection?.session.id &&
       historyState.phase !== 'unavailable'
       ? selection

@@ -278,7 +278,6 @@ export async function settingsFixture(
               marketplaceBrowse={marketplaceBrowse}
               navigation={navigation}
               onDetailChange={onDetailChange}
-              settingsOpen={false}
               onReturnToSession={onReturnToSession}
               onTryExample={onTryExample}
             />

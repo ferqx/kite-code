@@ -149,7 +149,6 @@ export function useConversationInput(
     inputDeliveries,
     dispatchingInputDraft,
     sending,
-    settingsOpen,
     showInputError,
     replyPreparation,
     firstWorktreeStatus,
@@ -1510,7 +1509,7 @@ export function useConversationInput(
         run.sessionId === inputScope?.sessionId,
     );
   let inputIssue: { id: string; phase: 'failed' | 'unknown'; reason?: string } | undefined;
-  if (inputScope && !sending && !settingsOpen && !utilityView) {
+  if (inputScope && !sending && !utilityView) {
     if (failedBeforeRun)
       inputIssue = { id: rejectedId, phase: 'failed', reason: rejectedInputs.get(rejectedId) };
     else if (

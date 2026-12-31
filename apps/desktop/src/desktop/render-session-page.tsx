@@ -78,7 +78,6 @@ export function renderSessionPage(
     preparing,
     firstWorktreeOwnsPreparation,
     state,
-    settingsOpen,
     historyState,
     historyObservation,
     resolvedChoice,
@@ -522,7 +521,6 @@ export function renderSessionPage(
         timerActive:
           turnActivity?.status === 'running' &&
           !turnActivity.executionUnconfirmed &&
-          !settingsOpen &&
           !utilityView &&
           !state?.backgroundUnavailable &&
           !directory?.unavailable,
@@ -533,11 +531,9 @@ export function renderSessionPage(
         scope: JSON.stringify([conversationDomScope, reasoningAccessEpoch]),
         revision: JSON.stringify([state?.historyEpoch ?? 0, domMembership.current.revision]),
         retainGallery:
-          !settingsOpen &&
           workspaceView.previewScopeAvailable &&
           (workspaceView.refreshingPreview || historyMetadataLoading),
         readActive:
-          !settingsOpen &&
           !!selection &&
           selected.current === selection.session.id &&
           !selection.viewLoading &&
@@ -760,7 +756,7 @@ export function renderSessionPage(
                 : undefined
             }
             notices={approvalPresentation.notices}
-            paused={!!currentToast || settingsOpen}
+            paused={!!currentToast}
             onLookup={async (notice) => {
               if (
                 !state ||
@@ -1044,7 +1040,6 @@ export function renderSessionPage(
               !sessionUnavailable &&
               !directory?.unavailable
             }
-            settingsOpen={settingsOpen}
             registrationRevision={state?.pluginCatalogueRevision}
             marketplaceBrowse={marketplaceBrowse}
             navigation={pluginNavigation}

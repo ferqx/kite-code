@@ -393,11 +393,10 @@ export function NativePluginDirectory({
       editorControl={editorControl}
       onRequestEditorClose={onRequestEditorClose}
       submissions={submissions}
-      settingsOpen={page.settingsOpen}
       addFrom={addFrom?.choice === 'mcp' ? addFrom : undefined}
       onDirectory={setConnections}
       query={tab === 'mcp' ? query : ''}
-      showWorkspaceReview={tab === 'mcp' && !page.settingsOpen}
+      showWorkspaceReview={tab === 'mcp'}
       listFocus={searchField}
       marketplaces={customPlugins}
       marketSession={marketSession}
@@ -439,7 +438,6 @@ export function NativePluginDirectory({
           {catalogueNotice}
           <NativeSkillsSettings
             onTry={page.onTryExample}
-            settingsOpen={page.settingsOpen}
             surface="catalogue"
             bridge={bridge}
             generation={generation}

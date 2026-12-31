@@ -17,6 +17,7 @@ import {
 } from '@kite-ai/service/paired';
 import {
   app,
+  BaseWindow,
   type BrowserWindowConstructorOptions,
   ClipboardItem,
   clipboard,
@@ -98,7 +99,7 @@ import {
   onNativeRootReady,
 } from './native-root-window';
 import { createNativeSessionSearchHost } from './native-session-search-host';
-import { createNativeSettingsHost } from './native-settings-host';
+import { createNativeSettingsHost, createSettingsWindow } from './native-settings-host';
 import {
   attachWindowsAcrylic,
   selectWindowMaterial,
@@ -1331,7 +1332,7 @@ function createDesktopRoot(
       url: new URL('session-search.html', rendererUrl).href,
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('session-search'),
-      higherModalActive: () => globalDialog.active() || imageGallery.active() || settings.active(),
+      higherModalActive: () => globalDialog.active() || imageGallery.active(),
     });
     if (!secondary) sessionSearchOwner = sessionSearch;
     const settings = createNativeSettingsHost({
@@ -1342,6 +1343,7 @@ function createDesktopRoot(
       url: new URL('settings.html', rendererUrl).href,
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('settings'),
+      createWindow: () => createSettingsWindow(BaseWindow, nativeText('settings')),
       openRepository: (url) => {
         void openDesktopExternal(url).catch(() => {
           if (window && !window.isDestroyed())
@@ -1366,10 +1368,7 @@ function createDesktopRoot(
       createView: () => createModalView('preview-menu'),
       applicationIcons: previewApplicationIcons,
       higherModalActive: () =>
-        globalDialog.active() ||
-        imageGallery.active() ||
-        sessionSearch.active() ||
-        settings.active(),
+        globalDialog.active() || imageGallery.active() || sessionSearch.active(),
     });
 
     const rootContents = window.webContents;
@@ -1420,7 +1419,6 @@ function createDesktopRoot(
             !globalDialog.active() &&
             !imageGallery.active() &&
             !sessionSearch.active() &&
-            !settings.active() &&
             window &&
             !window.isDestroyed() &&
             window.webContents.mainFrame.url.split('#')[0] === rendererUrl
@@ -1455,8 +1453,7 @@ function createDesktopRoot(
                 !quitting &&
                 !globalDialog.active() &&
                 !imageGallery.active() &&
-                !sessionSearch.active() &&
-                !settings.active(),
+                !sessionSearch.active(),
             }),
           );
           const menu =
@@ -1730,7 +1727,7 @@ function createDesktopRoot(
           !paired?.desktopWorktreeSettings
         )
           throw Error('desktop_worktree_settings_unavailable');
-        const selected = await dialog.showOpenDialog(owner, {
+        const selected = await dialog.showOpenDialog(settings.owner() ?? owner, {
           title: nativeText('chooseWorktreeFolder'),
           properties: ['openDirectory'],
         });
@@ -1777,6 +1774,7 @@ function createDesktopRoot(
       },
       async confirmStorage(kind, labels, treeScope) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
+        settings.focusConfirmation();
         return globalDialog.confirm(
           { kind, labels, language: nativeDialogLanguage() },
           new AbortController().signal,
@@ -1785,6 +1783,7 @@ function createDesktopRoot(
       },
       async confirmArchiveDeletion(label) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
+        settings.focusConfirmation();
         return globalDialog.confirm(
           { kind: 'archive-deletion', language: nativeDialogLanguage(), label },
           new AbortController().signal,
@@ -1806,6 +1805,7 @@ function createDesktopRoot(
       },
       async confirmProviderRemoval(summary) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
+        settings.focusConfirmation();
         return globalDialog.confirm(
           { kind: 'provider-removal', language: nativeDialogLanguage(), ...summary },
           new AbortController().signal,

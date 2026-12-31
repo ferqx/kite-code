@@ -23,7 +23,6 @@ export function createPageOptions(
     editor,
     theme,
     state,
-    settingsOpen,
     worktreeInSession,
     historyState,
     cachedComposer,
@@ -100,7 +99,6 @@ export function createPageOptions(
   // Reattach the exact conversation's controls while Main revalidates its selected view.
   const restoreInteractiveConversation =
     readingParent &&
-    !settingsOpen &&
     !worktreeInSession &&
     !!directory &&
     !directory.unavailable &&

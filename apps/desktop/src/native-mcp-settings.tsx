@@ -43,7 +43,6 @@ import {
   type McpFeedbackNotice,
   mcpFeedbackNotices,
 } from './native-mcp-feedback';
-import { useRefreshAfterSettings } from './native-plugin-catalogue';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { StoreIcon } from './native-plugin-storefront';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
@@ -133,7 +132,6 @@ export function NativeMcpSettings({
   editorControl,
   onRequestEditorClose,
   addFrom,
-  settingsOpen = false,
   switchesOnly = false,
   showWorkspaceReview = false,
   onDirectory,
@@ -153,7 +151,6 @@ export function NativeMcpSettings({
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose?: () => void;
   addFrom?: { readonly trigger: HTMLElement };
-  settingsOpen?: boolean;
   switchesOnly?: boolean;
   showWorkspaceReview?: boolean;
   onDirectory?(state: { empty: boolean; writable: boolean }): void;
@@ -365,7 +362,6 @@ export function NativeMcpSettings({
       setReview(undefined);
     } else if (result) setReadError('mcp_source_unavailable');
   }
-  useRefreshAfterSettings(settingsOpen, () => void read());
   function closePanel(restore = true) {
     resetTools();
     continueLogin.current = undefined;

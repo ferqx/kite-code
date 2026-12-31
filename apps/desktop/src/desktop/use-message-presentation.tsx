@@ -88,7 +88,6 @@ export function useMessagePresentation(
     messages,
     generation,
     historyEpoch,
-    settingsOpen,
     historyObservation,
     verifiedReplyBodies,
     renderVerifiedReply,
@@ -783,7 +782,6 @@ export function useMessagePresentation(
     )
       return null;
     const assistantInView =
-      !settingsOpen &&
       !state.backgroundUnavailable &&
       !directory?.unavailable &&
       !message.originMessage &&
@@ -1537,19 +1535,10 @@ export function useMessagePresentation(
           forward: pageHistoryAction(1),
         }}
         applicationEnabled={
-          startup === 'ready' &&
-          !pending &&
-          !removingWorkspace &&
-          !settingsOpen &&
-          !readLifecycle.current.quitting
+          startup === 'ready' && !pending && !removingWorkspace && !readLifecycle.current.quitting
         }
         onAction={(action) => {
-          if (
-            startupPhase.current !== 'ready' ||
-            writing.current ||
-            readLifecycle.current.quitting ||
-            settingsOpen
-          )
+          if (startupPhase.current !== 'ready' || writing.current || readLifecycle.current.quitting)
             return;
           if (action === 'settings') openSettings();
           else {

@@ -17,31 +17,43 @@ import {
   type NativeSettingsRequest,
   type NativeSettingsState,
   nativeSettingsActionChannel,
-  nativeSettingsActiveChannel,
   nativeSettingsCloseChannel,
   nativeSettingsId,
   nativeSettingsOverlayEventChannel,
   nativeSettingsOverlayRequestChannel,
   nativeSettingsPresentChannel,
-  nativeSettingsPresentedChannel,
   nativeSettingsPrewarmChannel,
   nativeSettingsReplyChannel,
+  nativeSettingsRequestCloseChannel,
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
 import type { NativePluginProgress } from '../src/plugin-bridge';
 import { createNativeModalSurface } from './native-modal-surface';
 import type { NativeRootWindow } from './native-root-window';
 
+export function createSettingsWindow(Window: typeof import('electron').BaseWindow, title: string) {
+  return new Window({
+    title,
+    show: false,
+    autoHideMenuBar: true,
+    width: 980,
+    height: 740,
+    minWidth: 480,
+    minHeight: 400,
+  });
+}
+
 const unavailable = { ok: false, code: 'native_settings_unavailable' } as const;
 const notDispatched = { ok: false, code: 'native_settings_not_dispatched' } as const;
 
-/** This view owns hit testing only. Authority stays on the existing Root request route. */
+/** The independent window uses the same scoped Root request route. */
 export function createNativeSettingsHost(options: {
   window: NativeRootWindow;
   ipcMain: import('./native-modal-ipc').NativeModalIpc;
   rootUrl: string;
   url: string;
   createView: () => WebContentsView;
+  createWindow: () => import('electron').BaseWindow;
   theme: () => 'light' | 'dark';
   higherModalActive: () => boolean;
   prewarm?: boolean;
@@ -78,8 +90,9 @@ export function createNativeSettingsHost(options: {
   };
   const surface = createNativeModalSurface({
     ...options,
-    priority: 40,
-    activeChannel: nativeSettingsActiveChannel,
+    requestClose: () => {
+      if (state && !closing) surface.send(nativeSettingsRequestCloseChannel, state.instanceId);
+    },
     unavailable: 'native_settings_unavailable',
     cancel: () => finish(),
     unavailableError: () => finish('unavailable'),
@@ -116,6 +129,7 @@ export function createNativeSettingsHost(options: {
       }
       state = presentation(value);
       send();
+      if (opening && surface.isReady()) surface.present();
       return;
     }
     if (!opening) return;
@@ -125,17 +139,10 @@ export function createNativeSettingsHost(options: {
     }
     options.onOpen?.();
     state = presentation(value);
-    // Reserve input before the overlay's first frame. Do not resize or hide underlying views.
-    // Plugin triggers live in Root even when a browser view had native focus.
     surface.setActive(true);
-    void surface
-      .prepare()
-      .then(() => {
-        if (state?.instanceId === value.instanceId) surface.present();
-      })
-      .catch(() => {
-        if (state?.instanceId === value.instanceId) finish('unavailable');
-      });
+    void surface.prepare().catch(() => {
+      if (state?.instanceId === value.instanceId) finish('unavailable');
+    });
     send();
   };
   const rootClose = (event: IpcMainEvent, instanceId: unknown) => {
@@ -169,7 +176,7 @@ export function createNativeSettingsHost(options: {
         !closing &&
         !root.isDestroyed()
       )
-        root.send(nativeSettingsPresentedChannel);
+        surface.present();
       return;
     }
     if (
@@ -261,6 +268,13 @@ export function createNativeSettingsHost(options: {
   window.once('closed', dispose);
   return {
     active: () => !!state,
+    owner: surface.owner,
+    focusConfirmation() {
+      if (state && surface.owner()?.isFocused() && !window.isDestroyed()) {
+        if (window.isMinimized()) window.restore();
+        window.show();
+      }
+    },
     dispose,
     dismiss: () => finish(),
     treeRemovalStarted(event: NativeTreeRemovalStarted) {

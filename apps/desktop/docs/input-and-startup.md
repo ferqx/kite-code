@@ -647,7 +647,7 @@ Windows 设置页的 `.desktop-settings-header` 不再预留额外高度，`.set
 
 [菜单 owner](../electron/native-window-menu.ts)定义中文原生项，[Main](../electron/main.ts)安装隐藏的窗口菜单以保留原生快捷键，再用相同模板通过 [Electron Menu.popup](https://www.electronjs.org/docs/latest/api/menu#menupopupoptions)打开完整菜单或指定分类。完整菜单原生呈现「文件」「编辑」「视图」「帮助」四个子菜单。编辑、缩放、全屏、隐藏与退出使用 Electron roles，退出仍经过原 `before-quit` 与 `settleDesktopQuit`。文件前三项沿固定事件返回原 renderer controller 的 `prepareConversation`、`addWorkspace` 与设置状态。Ctrl+N／O／, 在 Main 的 `before-input-event` 中按同一固定动作分发，拒绝组词、重复和额外修饰键，并阻止重复进入原生 accelerator。F10／Alt 导航留给 renderer。准备中、原 mutation 进行中或退出中不进入页面操作，迟到事件同样核当前状态。进入新对话保留原草稿，添加空间保持原准确选择及登记路径。
 
-Windows 原生设置使用独立的顶层设置视图；设置打开时 Main 不派发新对话、添加空间或重复打开设置的自定义应用菜单命令，关闭后恢复。设置不会因外部鼠标或失焦自动关闭；下拉菜单的 Escape 先退出菜单，再退出表单或设置。
+Windows 打开[设置窗口](window-and-navigation.md#设置浮窗)后，主窗口应用菜单仍可新建对话、添加空间或重新聚焦设置。设置不会因外部鼠标或失焦自动关闭；下拉菜单的 Escape 先退出菜单，再退出表单或设置。
 
 2026-11-01，Windows x64／Bun1.4.3，`be57a4a1d`加当前工作树：在现有development Electron44.3.0窗口复现双击“默认编辑器”退回主页面；修复后逐步核对常规下拉框双击、提供商未提交表单的输入框选词与预设下拉框双击、第一次Escape关闭编辑栏／第二次关闭设置，配置未提交并恢复原会话。原[窗口操作回归](../test/isolated/native-window-actions-dom.test.tsx)在修复前以焦点守卫聚焦复现设置卸载，修复后核外部焦点／第二次pointerdown不关闭、原事件取消、菜单仍可调用及Select／设置两级Escape；整文件1项／34断言通过。连同原[页面壳](../test/isolated/native-new-conversation-dom.test.tsx)共82项／1776断言、Desktop类型检查和定向Biome通过。范围为当前开发窗口及上述DOM事件，不代替完整安装发行或其他平台验证。
 

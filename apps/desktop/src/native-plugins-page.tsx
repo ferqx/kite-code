@@ -32,7 +32,6 @@ export type PluginPageOptions = {
   viewport: RefObject<HTMLDivElement | null>;
   controls: RefObject<HTMLDivElement | null>;
   paused: boolean;
-  settingsOpen: boolean;
   selecting: boolean;
   registrationRevision?: number;
   onTryExample?(draft: string): void;
@@ -41,7 +40,6 @@ export type PluginPageOptions = {
 export function NativePluginsPage({
   bridge,
   state,
-  settingsOpen,
   selectingSession = false,
   registrationRevision,
   onTryExample,
@@ -52,7 +50,6 @@ export function NativePluginsPage({
 }: {
   bridge: NativeSettingsRequestPort;
   state: PageState;
-  settingsOpen: boolean;
   selectingSession?: boolean;
   registrationRevision?: number;
   onTryExample?(draft: string): void;
@@ -143,7 +140,7 @@ export function NativePluginsPage({
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    if (settingsOpen || discard) return;
+    if (discard) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !editor.current)
         return;
@@ -188,8 +185,7 @@ export function NativePluginsPage({
           page={{
             viewport,
             controls,
-            paused: settingsOpen || selectingSession,
-            settingsOpen,
+            paused: selectingSession,
             selecting: selectingSession,
             registrationRevision,
             browse: marketplaceBrowse,

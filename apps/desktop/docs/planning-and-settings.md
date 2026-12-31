@@ -504,7 +504,7 @@ Native 的 [消息投影](../src/native-presentation.ts)将准确 `firstOutput: 
 
 原生历史由 [NativeHistory](../src/native-history.ts)在首次选择、冷重开、观察 epoch 变化或变更游标失效时分页建立完整基线。读取固定 Store、Session、选择代次与 highWaterSeq，EOF 精确替换阅读快照，包含移除记录。校准期间保留已发布正文，完整扫描失败仅合入合法前缀并撤销操作资格。完整会话时间线与当前 Model context 分开，rewind 不隐藏原消息，活动历史不设累计条数或字节截断。
 
-同一窗口切回会话或关闭设置时，Renderer 可以用已发布的完整快照申请接续。只有 [Main](../electron/message-history-resume.ts) 持有相同 generation、Store、工作区、Session、epoch 和正文格式的完整读数，且已核实新选择和新 View 游标，才从持久变更恢复。Main 同步重建原消息读取所需的身份，Renderer 按 ID 合入更新和移除，保留未变对象。Main 最多保留 12 项、估算合计 16 MiB、单项 4 MiB，增量请求和响应都有预算。任一方缺少完整依据、变更过密或超预算时回到原分页读取。设置覆盖期间只保留新正文通知的目标游标，返回后追至最新覆盖范围。任务执行、回执和权限核实继续由原 owner 负责。[真实 HTTP 回归](../test/isolated/native-history-incremental-http.test.ts)
+同一窗口切回会话时，Renderer 可以用已发布的完整快照申请接续。只有 [Main](../electron/message-history-resume.ts) 持有相同 generation、Store、工作区、Session、epoch 和正文格式的完整读数，且已核实新选择和新 View 游标，才从持久变更恢复。Main 同步重建原消息读取所需的身份，Renderer 按 ID 合入更新和移除，保留未变对象。Main 最多保留 12 项、估算合计 16 MiB、单项 4 MiB，增量请求和响应都有预算。任一方缺少完整依据、变更过密或超预算时回到原分页读取。设置窗口打开期间仍按原游标持续读取正文，开关设置不触发历史接续。任务执行、回执和权限核实继续由原 owner 负责。[真实 HTTP 回归](../test/isolated/native-history-incremental-http.test.ts)
 
 Service声明`message_changes`时，同一连续scope随后调用[Client](../../../packages/client/README.md#消息历史增量)读取持久变更。`historyCursor`只来自同View的`snapshotCursor`；正文SSE只提供可能领先View的`historyTargetCursor`唤醒，不能作为基线或ACK。增量首页面从Store取得序号上界，后页固定该上界；同一`seq`的正文追加、旧输入替换标记、压缩和子结果等依赖投影均按原消息ID合并。每个最多200事件的批次完成全部候选页面后才原子发布及推进变更游标，失败不提交半批；未变化对象保原引用，普通增量不进入history loading，也不增加发送前全量重读。当前服务未提供窗口能力时使用完整分页读取。Main保留每页预算、准入和late隔离，纯正文事件不再触发View GET；Run、执行与权限元数据继续独立刷新，外来名称及历史回收事件可唤起关联正文。实际失败撤销准入；replay失效则刷新View和epoch，重新完整校准。取舍见[持久历史游标](../../../.agents/notes/implemented/architecture/2026-10-24-native-history-change-cursor.md)。
 

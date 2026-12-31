@@ -568,11 +568,6 @@ export function registerHandoffTests() {
       await f.edit('unchanged extension-settings draft 雪🙂', '当前会话私有草稿');
       const draft = f.input('当前会话私有草稿');
       const reads = [...conversationReads()];
-      const catchUp = expect.objectContaining({
-        method: 'messages',
-        sessionId: 'a',
-        afterSeq: '0',
-      });
       const tab = (title: string) =>
         act(async () => {
           const button = [
@@ -588,7 +583,7 @@ export function registerHandoffTests() {
       await pressEscape();
       expect(f.host.querySelector('.desktop-settings-dialog')).toBeNull();
       expect(f.input('当前会话私有草稿') === draft).toBe(true);
-      expect(conversationReads()).toEqual([...reads, catchUp]);
+      expect(conversationReads()).toEqual(reads);
       await f.click('插件');
       const editor = () => f.host.querySelector('.plugin-page-editor')!;
       await tab('MCP');

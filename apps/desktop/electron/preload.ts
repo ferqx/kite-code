@@ -103,11 +103,9 @@ import {
   isNativeSettingsState,
   type NativeSettingsBridge,
   nativeSettingsActionChannel,
-  nativeSettingsActiveChannel,
   nativeSettingsCloseChannel,
   nativeSettingsId,
   nativeSettingsPresentChannel,
-  nativeSettingsPresentedChannel,
   nativeSettingsPrewarmChannel,
   nativeSettingsReplyChannel,
   projectNativeSettingsReply,
@@ -155,15 +153,6 @@ ipcRenderer.on(previewMenuActiveChannel, (_event, active: unknown) =>
 ipcRenderer.on(nativeSessionSearchActiveChannel, (_event, active: unknown) =>
   setModalActive('session-search', active),
 );
-ipcRenderer.on(nativeSettingsActiveChannel, (_event, active: unknown) => {
-  if (typeof active !== 'boolean') return;
-  setModalActive('settings', active);
-  if (!active) document.documentElement?.removeAttribute('data-native-settings-painted');
-});
-ipcRenderer.on(nativeSettingsPresentedChannel, () => {
-  if (activeModals.has('settings'))
-    document.documentElement?.setAttribute('data-native-settings-painted', '');
-});
 const nativeSettings: NativeSettingsBridge = {
   prewarm() {
     ipcRenderer.send(nativeSettingsPrewarmChannel);

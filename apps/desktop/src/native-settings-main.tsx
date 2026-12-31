@@ -21,11 +21,7 @@ function Settings({
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
   useLayoutEffect(() => {
-    // Allow the committed dialog a frame before changing the backing renderer.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => port.presented(instanceId));
-    });
-    return () => cancelAnimationFrame(frame);
+    port.presented(instanceId);
   }, [port, instanceId]);
   const bridge = useMemo(
     () => ({
@@ -41,6 +37,7 @@ function Settings({
       bridge={bridge}
       state={state}
       retentionKey={port}
+      watchClose={port.watchClose}
       onClose={() => port.action(instanceId, { type: 'close' })}
       onEditorChange={(editor) => port.action(instanceId, { type: 'editor', editor })}
       onThemeChange={(theme) => port.action(instanceId, { type: 'theme', theme })}

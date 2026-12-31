@@ -417,6 +417,7 @@ export async function mainFixture(
       reload = options.reload;
       return () => {};
     },
+    async prepareDesktopProfile() {},
     async acquireDesktopProfileAccess() {
       if (++profileCalls === barrierService && barrier === 'profile') {
         entered.resolve();
@@ -651,13 +652,13 @@ export async function mainFixture(
     './native-session-search-host':
       'export const createNativeSessionSearchHost = () => ({ syncTheme() {}, dismiss() {}, active: () => false });',
     './native-settings-host':
-      'export const createNativeSettingsHost = () => ({ syncTheme() {}, dismiss() {}, active: () => false });',
+      'export const createSettingsWindow = () => {}; export const createNativeSettingsHost = () => ({ focusConfirmation() {}, syncTheme() {}, dismiss() {}, active: () => false });',
     './native-preview-menu-host': `${prefix}export const createNativePreviewMenuHost = f.register;`,
     './native-root-window':
       prefix +
       'export const createNativeRootWindow = (...args) => new f.electron.BrowserWindow(...args); export const onNativeRootReady = (window, receive) => { window.once("ready-to-show", receive); return () => window.off("ready-to-show", receive); }; export const nativeRootWindowMenu = () => [];',
     './private-data': exports(['openPrivateData']),
-    './profile-access': exports(['acquireDesktopProfileAccess']),
+    './profile-access': exports(['acquireDesktopProfileAccess', 'prepareDesktopProfile']),
     './windows-access': exports(['loadWindowsAccess']),
     './windows-desktop-shell':
       exports(['openFromWindowsDesktop']) + '\nexport const windowsDesktopUrlLimit = 2081;',

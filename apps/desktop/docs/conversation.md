@@ -132,7 +132,7 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 旧观察面板的以下记录只说明兼容组件及当时的验收范围。当前普通主会话不提供单独的「Agent 浏览器」按钮，也不根据 Job 自动展开面板。
 
-[Observer](../src/agent-browser-observer.ts)沿原 Main Extension 读取身份调用 `browser.view`，只持一份最新帧；隐藏、设置覆盖、不可见或卸载时释放观察句柄并撤销旧操作资格。[View decoder](../src/agent-browser-view.ts)核 envelope、generation／seq、帧和选取引用；页面内容不能提供新的读取或执行权。人工 handoff／resume／input／select／close 仍走原 Action 和持久 Command，未知只查原 commandId；原提交跨面板重开继续查询，不重发输入。主进程和公开 HTTP 协议未增加浏览器专用旁路。
+[Observer](../src/agent-browser-observer.ts)沿原 Main Extension 读取身份调用 `browser.view`，只持一份最新帧；隐藏、不可见或卸载时释放观察句柄并撤销旧操作资格。[View decoder](../src/agent-browser-view.ts)核 envelope、generation／seq、帧和选取引用；页面内容不能提供新的读取或执行权。人工 handoff／resume／input／select／close 仍走原 Action 和持久 Command，未知只查原 commandId；原提交跨面板重开继续查询，不重发输入。主进程和公开 HTTP 协议未增加浏览器专用旁路。
 
 [Panel](../src/agent-browser-panel.tsx)通过 `SessionPage.workspaceTab` 进入现有 `SessionTabs` model／标签条，与普通网页、变更和子会话共用右侧标签栏。同一次提交中的 workspace 和 child 请求均合并到最新标签状态。首次请求将原可拖动分栏调到62%内容宽度；会话右侧停靠区统一最小宽度320px，含Agent标签时仍可调至85%上限；中心区无法同时容纳正文与停靠区时暂撤下视口，并保留当前标签以便恢复。切tab、收起保留组件、注释历史帧及尚未加入卡片的备注，只把 `visible=false` 传给Observer；More浮层同步关闭，网页Job生命周期不归Tabs。指向模式的document Escape监听仅在可见时注册，处理时再核当前visible，后台tab不消费前台键盘；返回后可继续备注，可见时Esc仍退出并丢弃尚未加入的备注。明确打开请求按scope／requestId去重并选中现有标签；新准确Job可重新呈现，关闭后同一Job不反复打开。换会话沿原scope清标签，关闭Agent标签只结束观察，不派发browser.close。
 
@@ -891,7 +891,7 @@ Message Scroller 的视口与内容容器接入 [TanStack Virtual](../../../pack
 
 离开会话时，窗口为最近访问且已确认落盘的草稿保留最多 8 个非当前条目、估算 4 MiB 文本及签名。清理同时移除本机文本副本及其保存状态，下次进入从原私有草稿读取。当前草稿、未保存编辑、保存失败及仍待回执消歧的版本继续由原会话持有。
 
-Windows 的[导航与草稿回归](../test/session-navigation-browser-cases.fixture.ts)在设置覆盖期间逐次送入 5 个 `messages.changed` 通知，后台正文读取为零。关闭后补齐变更，原节点按原顺序显示全部 120 条消息，手动滚动位置与锚点保持。连续访问 25 个会话后，强制回收时可达的阅读区和已保存草稿各有 9 个。重开已淘汰会话会重新读取私有草稿和历史，并显示期间已写入的新版本。
+[导航与草稿回归](../test/session-navigation-browser-cases.fixture.ts)在设置打开期间逐次送入 5 个 `messages.changed` 通知，逐次核对增量更新和阅读锚点，关闭时没有额外读取。原节点按原顺序显示全部 120 条消息，手动滚动位置与锚点保持。连续访问 25 个会话后，强制回收时可达的阅读区和已保存草稿各有 9 个。重开已淘汰会话会重新读取私有草稿和历史，并显示期间已写入的新版本。
 
 同一 Chrome 生产构建在 180 轮历史中接收 32 个纯正文分片，每片只读取末条消息，全量状态读取为零。在第 2 至 22 片之间逐字键入 22 个字符，每次输入和最终草稿均完整。32 片顺序正确，逐帧采样的手动滚动位置和锚点偏移保持。两次运行分别录到 4 个和 6 个超过 50 ms 的主线程任务，最长分别为 63 和 56 ms。频繁全量状态通知另由原[持续流式压力场景](../test/render-performance-browser-runner.fixture.ts)覆盖。
 

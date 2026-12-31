@@ -270,10 +270,10 @@ test('actual Native page retains window actions and connects Windows menus to th
     expect(settings).not.toBeNull();
     await act(async () => rejectZoom(Error('native_window_failed')));
     pendingZoom = undefined;
-    expect(dom.window.document.querySelector('.native-toast')).toBeNull();
+    expect(!!dom.window.document.querySelector('.native-toast')).toBe(true);
     await act(async () => menuAction!('add-workspace'));
     expect(settings.isConnected).toBe(true);
-    expect(calls.some((request) => request.method === 'workspace.pick')).toBe(false);
+    expect(calls.some((request) => request.method === 'workspace.pick')).toBe(true);
     const focusGuard = dom.window.document.querySelector<HTMLElement>('[data-radix-focus-guard]')!;
     expect(focusGuard).not.toBeNull();
     await act(async () => focusGuard.focus());
@@ -326,7 +326,7 @@ test('actual Native page retains window actions and connects Windows menus to th
     expect(dom.window.document.querySelector('.desktop-settings-dialog')).toBeNull();
     expect(
       calls.slice(before).filter((request) => request.method === 'workspace.pick'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(
       calls.some((request) =>
         ['conversation.submit', 'input.submit', 'session.create', 'cancel'].includes(

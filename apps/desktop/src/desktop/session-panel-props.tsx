@@ -35,7 +35,6 @@ export function sessionPanelProps(
     selected,
     preparing,
     state,
-    settingsOpen,
     bridge,
     generation,
     agentBrowserRequest,
@@ -211,7 +210,7 @@ export function sessionPanelProps(
       : !preparing && !utilityView && selection?.canReadTrajectory === true
         ? ({ visible, closeButton }) => (
             <NativeTrajectory
-              visible={visible && !settingsOpen}
+              visible={visible}
               closeButton={closeButton}
               bridge={bridge}
               generation={state?.generation ?? generation.current}
@@ -228,13 +227,12 @@ export function sessionPanelProps(
       parent: childParent,
       scope: JSON.stringify([childRootGeneration, childDisplay?.storeId, reasoningAccessEpoch]),
       revision: JSON.stringify([state?.historyEpoch ?? 0, domMembership.current.revision]),
-      restoreInteractive: !settingsOpen && environment.childDisplayAvailable,
-      interactive: !settingsOpen && childReadAvailable,
+      restoreInteractive: environment.childDisplayAvailable,
+      interactive: childReadAvailable,
       readActive: ({ sessionId, executionId }) => {
         const detail = environment.childForTab(sessionId, executionId);
         if (!detail?.facts) return undefined;
         return (
-          !settingsOpen &&
           childReadAvailable &&
           nativeChildReadingAvailable(detail) &&
           (!!childReading ||
@@ -272,7 +270,6 @@ export function sessionPanelProps(
           onOpeningNeedsHistory={environment.setChildOpeningNeedsHistory}
           executionUnconfirmed={executionUnconfirmed}
           readActive={
-            !settingsOpen &&
             childReadAvailable &&
             (!!childReading ||
               (!!selection && selected.current === selection.session.id && !directory?.unavailable))

@@ -146,7 +146,7 @@ export function useDesktopState(
   startupPhase.current = startup;
   const startupDirectoryUnavailable = useRef(false);
   const theme = useNativeTheme();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsRequest, setSettingsRequest] = useState(0);
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const [sessionHeaderHost, setSessionHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -702,7 +702,7 @@ export function useDesktopState(
     utilityView ? undefined : state?.selection?.session.id,
     utilityView ? undefined : viewIntent.current,
     pageIntent.current,
-    settingsOpen ? 'settings' : utilityView ? primaryUtility : preparing ? 'new' : 'conversation',
+    utilityView ? primaryUtility : preparing ? 'new' : 'conversation',
   ]);
   const {
     message: operationMessage,
@@ -722,7 +722,6 @@ export function useDesktopState(
       preparing ? firstSubmission?.creation.sessionId : state?.selection?.session.id,
       pageIntent.current,
       utilityView,
-      settingsOpen,
     ]),
   );
   const draftFeedbackScope = JSON.stringify([
@@ -1304,7 +1303,7 @@ export function useDesktopState(
     planModes,
     boundWorktreeDraft,
     showOperationMessage,
-    settingsOpen,
+    settingsRequest,
     agentBrowserPresentation,
     setAgentBrowserRequest,
     setToolsOpen,
@@ -1391,7 +1390,7 @@ export function useDesktopState(
     setScheduledDetail,
     searchStore,
     setLibraryOpen,
-    setSettingsOpen,
+    setSettingsRequest,
     searchAvailable,
     removingWorkspace,
     setRemovingWorkspace,

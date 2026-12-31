@@ -108,7 +108,6 @@ export function useDesktopWorkspace(
     boundWorktreeDraft,
     showOperationMessage,
     utilityView,
-    settingsOpen,
     agentBrowserPresentation,
     setAgentBrowserRequest,
     setBrowserLeaseRestore,
@@ -556,7 +555,7 @@ export function useDesktopWorkspace(
     showOperationMessage,
   ]);
   useEffect(() => {
-    if (preparing || utilityView || settingsOpen) return;
+    if (preparing || utilityView) return;
     const keys = agentBrowserPresentationKeys(selection, selected.current);
     // Discover retained pages without taking over the user's dock or selection.
     if (agentBrowserPresentation.current.observe(keys))
@@ -568,7 +567,6 @@ export function useDesktopWorkspace(
     selection,
     preparing,
     utilityView,
-    settingsOpen,
   ]);
   useEffect(() => {
     let lastTask = 0;
@@ -1010,7 +1008,6 @@ export function useDesktopWorkspace(
     !state.selection.viewLoading &&
     !state.selection.permissionUnavailable &&
     !directory?.unavailable &&
-    !settingsOpen &&
     !utilityView
       ? state.selection
       : undefined;
@@ -1084,7 +1081,7 @@ export function useDesktopWorkspace(
     activeChildTab !== childHistoryPresented;
   const [environmentVisible, setEnvironmentVisible] = useState(false);
   const usagePresentationScope =
-    displayedSelection?.canReadHistoryPreviews && !settingsOpen && !utilityView && !pendingReading
+    displayedSelection?.canReadHistoryPreviews && !utilityView && !pendingReading
       ? JSON.stringify([
           state?.generation,
           displayedSelection.storeId,
@@ -1261,7 +1258,7 @@ export function useDesktopWorkspace(
     display: state?.outputFilesDisplay,
     openingOutputs: historyState.window?.openingOutputs,
     readBaselineOutputs: canReadSavedOutputs && !deferOpeningMetadata,
-    referencesVisible: !!displayedSelection && environmentVisible && !settingsOpen,
+    referencesVisible: !!displayedSelection && environmentVisible,
     deferSourceRead: deferOpeningMetadata,
     available:
       !state?.backgroundUnavailable &&
@@ -1546,7 +1543,6 @@ export function useDesktopWorkspace(
   );
   const toolMessages = useNativeToolMessages({
     bridge,
-    suspended: settingsOpen,
     generation: state?.generation ?? generation.current,
     selection: !preparing && !utilityView ? selection : undefined,
     savedSelection: savedToolSelection,
@@ -1570,7 +1566,7 @@ export function useDesktopWorkspace(
     [onPlanVisibility],
   );
   const environment = useNativeEnvironment({
-    summaryVisible: environmentVisible && !settingsOpen,
+    summaryVisible: environmentVisible,
     shellCommands: displayedSelection ? shellCommands : undefined,
     plan: planProgress.active && (
       <PlanExecutionProgress
@@ -1588,7 +1584,7 @@ export function useDesktopWorkspace(
     selection: displayedSelection ? state?.selection : undefined,
     childReading,
     childDisplay,
-    childPaused: settingsOpen || (!childReading && selectionHandoff),
+    childPaused: !childReading && selectionHandoff,
     preview: environmentPreview,
     // Main advances this counter across selections within one caller generation.
     revision: Math.max(
@@ -1608,7 +1604,6 @@ export function useDesktopWorkspace(
     connectionInterrupted: !!state?.backgroundUnavailable,
     paused:
       selectionHandoff ||
-      settingsOpen ||
       (!environmentVisible &&
         !!state?.selection?.canReadHistoryPreviews &&
         historyState.phase === 'loading' &&
@@ -1775,7 +1770,7 @@ export function useDesktopWorkspace(
     },
   });
   const readingPreviewSource = !!libraryPreview && libraryPreviewTarget !== 'unavailable';
-  const observeParentHistory = !settingsOpen && (readingParent || readingPreviewSource);
+  const observeParentHistory = readingParent || readingPreviewSource;
   parentHistoryVisible.current = observeParentHistory;
   useLayoutEffect(() => {
     const reading = selectionRead.current;
@@ -1810,7 +1805,7 @@ export function useDesktopWorkspace(
   }, [history, coveredHistoryNotice, selected, selectionRead, observeParentHistory, state]);
   const fileTargets = useNativeFileTargets({
     bridge,
-    suspended: settingsOpen || pauseParentHistoryMetadata,
+    suspended: pauseParentHistoryMetadata,
     generation: state?.generation ?? generation.current,
     selection: readingParent ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,

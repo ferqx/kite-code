@@ -9,6 +9,7 @@ import {
   nativeSettingsId,
   nativeSettingsOverlayEventChannel,
   nativeSettingsOverlayRequestChannel,
+  nativeSettingsRequestCloseChannel,
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
 import { connectNativeLanguage } from './native-language-preload';
@@ -32,6 +33,13 @@ const bridge: NativeSettingsOverlayBridge = {
     };
     ipcRenderer.on(nativeEventChannel, receive);
     return () => ipcRenderer.off(nativeEventChannel, receive);
+  },
+  watchClose(instanceId, close) {
+    const receive = (_event: Electron.IpcRendererEvent, id: unknown) => {
+      if (nativeSettingsId(id) && id === instanceId) close();
+    };
+    ipcRenderer.on(nativeSettingsRequestCloseChannel, receive);
+    return () => ipcRenderer.off(nativeSettingsRequestCloseChannel, receive);
   },
   ready() {
     ipcRenderer.send(nativeSettingsOverlayEventChannel, 'ready');

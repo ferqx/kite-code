@@ -11,10 +11,6 @@ import {
   nativeImageGalleryEventChannel,
   nativeImageGalleryStateChannel,
 } from '../../src/native-image-gallery-bridge';
-import {
-  nativeSettingsActiveChannel,
-  nativeSettingsPresentedChannel,
-} from '../../src/native-settings-bridge';
 
 async function preload(entry: string) {
   const result = await Bun.build({
@@ -137,21 +133,14 @@ test('Root presentation bridge rejects extra authority and modal inertness aggre
   expect(f.root.inert).toBe(true);
 });
 
-test('the settings backdrop waits for presentation while admission still reserves input', async () => {
+test('settings do not reserve Root input or paint over it', async () => {
   const f = await preload('preload');
-  const backdrop = 'data-native-settings-painted';
-  f.ipc.emit(nativeSettingsActiveChannel, {}, true);
-  expect(f.attributes.has(backdrop)).toBe(false);
-  expect(f.root.inert).toBe(true);
-  f.ipc.emit(nativeSettingsPresentedChannel, {});
-  expect(f.attributes.has(backdrop)).toBe(true);
-  f.ipc.emit(nativeSettingsActiveChannel, {}, 'false');
-  expect(f.attributes.has(backdrop)).toBe(true);
+  f.ipc.emit('kite:native:settings-active', {}, true);
+  f.ipc.emit('kite:native:settings-presented', {});
+  expect(f.root.inert).toBe(false);
+  expect(f.attributes.has('data-native-settings-painted')).toBe(false);
   f.ipc.emit(nativeGlobalDialogActiveChannel, {}, true);
-  f.ipc.emit(nativeSettingsActiveChannel, {}, false);
-  expect(f.attributes.has(backdrop)).toBe(false);
-  f.ipc.emit(nativeSettingsPresentedChannel, {});
-  expect(f.attributes.has(backdrop)).toBe(false);
+  f.ipc.emit('kite:native:settings-active', {}, false);
   expect(f.root.inert).toBe(true);
   f.ipc.emit(nativeGlobalDialogActiveChannel, {}, false);
   expect(f.root.inert).toBe(false);

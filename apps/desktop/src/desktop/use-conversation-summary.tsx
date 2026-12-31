@@ -64,7 +64,6 @@ export function useConversationSummary(
     firstWorktreeOwnsPreparation,
     recoveryVisibilityChanged,
     history,
-    settingsOpen,
     messages,
     resolvedChoice,
     modelChoices,
@@ -503,7 +502,7 @@ export function useConversationSummary(
     selection: displayedSelection ? state?.selection : undefined,
     executionObservation,
     historyEpoch: state?.historyEpoch ?? 0,
-    suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
+    suspended: !!state?.callerUnavailable || !!state?.backgroundUnavailable,
     retry: refresh,
   });
   const currentModel = resolvedChoice?.identity === choiceIdentity ? resolvedChoice : undefined;
@@ -524,7 +523,7 @@ export function useConversationSummary(
     historyComplete: historyState.phase === 'complete',
     pauseReads:
       pauseUsageReads || (historyState.phase === 'loading' && historyObservation === 'pending'),
-    suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
+    suspended: !!state?.callerUnavailable || !!state?.backgroundUnavailable,
   });
   const updateContextEstimate = useEffectEvent(contextUsage.estimateReady);
   const usageLoadingAvailable =
@@ -589,8 +588,7 @@ export function useConversationSummary(
       workspaceSnapshots.current.set(summaryKey, workspaceGit);
   }, [workspaceSnapshots, summaryKey, currentWorkspaceGit, workspaceGit]);
   const changesGeneration = state?.generation ?? generation.current;
-  const changesVisible = workspaceChangesVisible && !settingsOpen;
-  const worktreeChangesVisible = changesVisible || (environmentVisible && !settingsOpen);
+  const worktreeChangesVisible = workspaceChangesVisible || environmentVisible;
   const relatedChanges = useNativeWorkspaceChangePair({
     bridge,
     generation: changesGeneration,
@@ -736,7 +734,7 @@ export function useConversationSummary(
           ...(activity.branch === null ? { detached: true as const } : {}),
         }
       : undefined;
-  const observeChanges = activityRoot ? worktreeChangesVisible : changesVisible;
+  const observeChanges = activityRoot ? worktreeChangesVisible : workspaceChangesVisible;
   const observation = useNativeWorkspaceChangeObservation({
     bridge,
     generation: changesGeneration,
@@ -749,7 +747,7 @@ export function useConversationSummary(
       !worktreePair &&
       !relatedChanges.pending,
     side: activity?.checkout,
-    summaryOnly: !!activityRoot && !changesVisible,
+    summaryOnly: !!activityRoot && !workspaceChangesVisible,
     verifiedRoot:
       activityRoot ??
       displayedSelection?.workspaceGit ??
@@ -774,7 +772,7 @@ export function useConversationSummary(
     enabled: worktreeChangesVisible,
     side: 'source',
     verifiedRoot: worktreePair?.source,
-    summaryOnly: !changesVisible,
+    summaryOnly: !workspaceChangesVisible,
   });
   const createdWorktreeChanges = useNativeWorkspaceChangeObservation({
     bridge,
@@ -783,7 +781,7 @@ export function useConversationSummary(
     enabled: worktreeChangesVisible,
     side: 'worktree',
     verifiedRoot: worktreePair?.worktree,
-    summaryOnly: !changesVisible,
+    summaryOnly: !workspaceChangesVisible,
   });
   const changesByWorktree = { source: sourceChanges, worktree: createdWorktreeChanges };
   const liveSummary = workspaceChangeSummary(

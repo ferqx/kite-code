@@ -7,7 +7,7 @@ import {
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
 import { NativeArchiveSettings } from './native-archive-settings';
 import type {
@@ -110,6 +110,7 @@ type SettingsProps = {
   onThemeChange(theme: ThemePreference): void;
   onSaved(commit?: NativeSettingsCommit): void;
   retentionKey?: object;
+  watchClose?: import('./native-settings-bridge').NativeSettingsOverlayBridge['watchClose'];
 };
 
 export function NativeSettingsWorkspace({
@@ -120,6 +121,7 @@ export function NativeSettingsWorkspace({
   onThemeChange,
   onSaved,
   retentionKey,
+  watchClose,
 }: SettingsProps) {
   const settingsCopy = useTranslation('settings');
 
@@ -190,6 +192,13 @@ export function NativeSettingsWorkspace({
   };
   const closeEditor = () => guard(() => editorControl.current?.close());
   const closeSettings = () => guard(onClose);
+  const requestClose = useEffectEvent(() => {
+    if (!discard) closeSettings();
+  });
+  useLayoutEffect(
+    () => watchClose?.(state.instanceId, () => requestClose()),
+    [watchClose, state.instanceId],
+  );
   const changePage = (value: NativeSettingsPage) =>
     guard(() => {
       editorControl.current?.close();
@@ -198,12 +207,12 @@ export function NativeSettingsWorkspace({
   return (
     <ErrorFeedbackContext.Provider value={feedback.report}>
       <Dialog
+        modal={false}
         open
         onOpenChange={(open) => {
           if (!open && !discard) closeSettings();
         }}
       >
-        <div className="native-settings-backdrop" aria-hidden="true" />
         <DialogContent
           className="kite-client desktop-settings-dialog native-settings-floating"
           ref={setToastHost}
@@ -225,6 +234,10 @@ export function NativeSettingsWorkspace({
               target.focus({ preventScroll: true });
           }}
           onEscapeKeyDown={(event) => {
+            if (document.activeElement?.closest('.client-panels')) {
+              event.preventDefault();
+              return;
+            }
             if (
               event.target instanceof Element &&
               (event.target.hasAttribute('data-model-window-input') ||

@@ -13,14 +13,13 @@ import {
   isNativeSettingsState,
   type NativeSettingsState,
   nativeSettingsActionChannel,
-  nativeSettingsActiveChannel,
   nativeSettingsCloseChannel,
   nativeSettingsOverlayEventChannel,
   nativeSettingsOverlayRequestChannel,
   nativeSettingsPresentChannel,
-  nativeSettingsPresentedChannel,
   nativeSettingsPrewarmChannel,
   nativeSettingsReplyChannel,
+  nativeSettingsRequestCloseChannel,
   nativeSettingsStateChannel,
   projectNativeSettingsReply,
   projectNativeSettingsState,
@@ -242,8 +241,26 @@ function fixture({ failFirstCreation = false, prewarm = true } = {}) {
   });
   const external: string[] = [];
   let creations = 0;
+  const independent = Object.assign(new EventEmitter(), {
+    contentView: { ...content, children: [] as Surface[] },
+    shows: 0,
+    focuses: 0,
+    focus() {
+      this.focuses++;
+    },
+    show() {
+      this.shows++;
+    },
+    hide() {},
+    destroy() {},
+    isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+    getContentSize: () => [900, 700],
+  });
   const host = createNativeSettingsHost({
     prewarm,
+    createWindow: () => independent as unknown as import('electron').BaseWindow,
     window: window as unknown as NativeRootWindow,
     ipcMain: ipc as unknown as IpcMain,
     rootUrl,
@@ -264,6 +281,7 @@ function fixture({ failFirstCreation = false, prewarm = true } = {}) {
   const layerSource = source(layer.webContents);
   return {
     host,
+    independent,
     external,
     root,
     browser,
@@ -341,7 +359,7 @@ test('settings prewarm loads the hidden surface without admitting input or data'
     expect(f.creations()).toBe(1);
     expect(f.layer.visible).toBeFalse();
     expect(f.host.active()).toBeFalse();
-    expect(f.root.webContents.sent(nativeSettingsActiveChannel)).toEqual([]);
+    expect(f.independent.shows).toBe(0);
     f.ready();
     expect(f.layer.webContents.sent(nativeSettingsStateChannel)).toEqual([null]);
     expect(
@@ -452,30 +470,37 @@ test('settings forwards progress only for its matching outstanding request', asy
   }
 });
 
-test('settings reserve full-window native hit testing without moving browser documents or Office, and survive temporary window loss', () => {
+test('settings use an independent window and preserve Root and preview input', () => {
   const f = fixture();
   try {
     const b = f.browser.bounds;
     const o = f.preview.bounds;
     f.open();
     f.presented();
-    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(0);
+    expect(f.independent.shows).toBe(0);
     f.ready();
     expect(f.layer.webContents.sent(nativeSettingsStateChannel)).toEqual([
       { ...state, theme: 'dark' },
     ]);
     f.presented('previous');
     f.presented('first', { sender: f.root.webContents, senderFrame: f.root.webContents.mainFrame });
-    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(0);
+    expect(f.independent.shows).toBe(0);
     f.presented();
-    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(1);
+    expect(f.independent.shows).toBe(1);
+    expect(f.independent.focuses).toBe(1);
+    f.open(state, false);
+    expect(f.independent.focuses).toBe(1);
+    f.open();
+    expect(f.independent.focuses).toBe(2);
+    expect(f.creations()).toBe(1);
     const shield = new Surface('file:///kite/shield.html');
     addNativeWindowView(
       f.window as unknown as NativeRootWindow,
       shield as unknown as WebContentsView,
     );
-    expect(f.window.contentView.children.at(-1)).toBe(f.layer);
-    expect(f.layer.bounds).toEqual({ x: 0, y: 0, width: 1000, height: 800 });
+    expect(f.window.contentView.children.at(-1)).toBe(shield);
+    expect(f.independent.contentView.children).toEqual([f.layer]);
+    expect(f.layer.bounds).toEqual({ x: 0, y: 0, width: 900, height: 700 });
     f.window.emit('blur');
     f.window.emit('hide');
     f.window.emit('minimize');
@@ -489,16 +514,21 @@ test('settings reserve full-window native hit testing without moving browser doc
     f.browser.webContents.emit('before-mouse-event', event);
     expect(blocked).toBe(0);
     f.root.webContents.emit('before-input-event', event);
+    f.root.webContents.emit('before-mouse-event', event);
+    expect(blocked).toBe(0);
+    f.independent.emit('close', event);
     expect(blocked).toBe(1);
+    expect(f.layer.webContents.sent(nativeSettingsRequestCloseChannel)).toEqual(['first']);
+    expect(f.host.active()).toBeTrue();
     f.intent({ type: 'close' });
     expect(f.actions().at(-1)).toEqual({ type: 'close', instanceId: 'first' });
     f.close('wrong');
     expect(f.host.active()).toBeTrue();
     f.close();
     expect(f.host.active()).toBeFalse();
-    expect(f.root.webContents.sent(nativeSettingsActiveChannel)).toEqual([true, false]);
+    expect(f.layer.visible).toBeFalse();
     f.presented();
-    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(1);
+    expect(f.independent.shows).toBe(2);
     f.open(state, false);
     expect(f.host.active()).toBeFalse();
   } finally {

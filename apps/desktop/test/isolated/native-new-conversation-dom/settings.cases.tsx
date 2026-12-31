@@ -9,9 +9,47 @@ import type {
   NativeState,
 } from '../../../src/native-bridge';
 import { promptValue } from '../../native-page-dom.fixture';
+import { fixture as sessionFixture } from '../native-session-shell-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerSettingsTests() {
+  test('opening settings keeps verified usage and allows switching conversations without closing settings', async () => {
+    const f = sessionFixture({ active: false, contextUsage: true });
+    const usage = () => f.query('.composer-context-usage')?.getAttribute('aria-label');
+    const reads = () =>
+      f.requests.filter((request) => request.method === 'toolMessages.contextUsage').length;
+    try {
+      await f.render();
+      await f.until(() => usage() === '上下文占用约 2.1%');
+      const breakdown = () => f.query('.summary-context-tokens')?.textContent;
+      const original = breakdown();
+      expect(original).toContain('会话消息500');
+      const before = reads();
+      const ring = f.query('.composer-context-usage');
+      await act(async () => f.query<HTMLButtonElement>('[aria-label="打开设置"]').click());
+      const dialog = document.querySelector('.desktop-settings-dialog');
+      expect(dialog).not.toBeNull();
+      expect(f.query('.composer-context-usage')).toBe(ring);
+      expect(usage()).toBe('上下文占用约 2.1%');
+      expect(breakdown()).toBe(original);
+      expect(reads()).toBe(before);
+      await f.click('b');
+      await f.ready('b');
+      await f.until(() => usage() === '上下文占用约 4.4%');
+      expect(dialog?.isConnected).toBe(true);
+      expect(breakdown()).toContain('会话消息6.6K');
+      const afterSwitch = reads();
+      await act(async () =>
+        dialog!.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click(),
+      );
+      expect(dialog?.isConnected).toBe(false);
+      expect(usage()).toBe('上下文占用约 4.4%');
+      expect(reads()).toBe(afterSwitch);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('desktop update stays beside settings through download, retry and confirmation', async () => {
     const f = fixture();
     let notify!: (state: import('../../../src/desktop-update-bridge').UpdateState) => void;
@@ -782,7 +820,7 @@ export function registerSettingsTests() {
     }
   });
 
-  test('settings suspend history while open and revalidate only the selected conversation on return', async () => {
+  test('settings keep the conversation interactive without restarting history', async () => {
     const f = fixture();
     async function openSettings() {
       await act(() => {
@@ -816,11 +854,6 @@ export function registerSettingsTests() {
       expect(settingsButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
       const reads = [...conversationReads()];
       const before = historyReads().length;
-      const catchUp = expect.objectContaining({
-        method: 'messages',
-        sessionId: 'a',
-        afterSeq: '0',
-      });
       await openSettings();
       const dialog = f.host.querySelector<HTMLElement>('.desktop-settings-dialog[role="dialog"]');
       expect(dialog).not.toBeNull();
@@ -851,7 +884,11 @@ export function registerSettingsTests() {
       expect(page.style.opacity).toBe('');
       expect(page.style.pointerEvents).toBe('');
       expect(page.hasAttribute('inert')).toBe(false);
-      expect(f.host.querySelector('.native-settings-backdrop') !== null).toBe(true);
+      expect(f.host.querySelector('.native-settings-backdrop')).toBeNull();
+      expect(page.closest('[aria-hidden="true"],[inert]')).toBeNull();
+      await act(async () => input.focus());
+      expect(f.host.activeElement).toBe(input);
+      expect(f.host.querySelector('.desktop-settings-dialog')).toBe(dialog);
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
       const modelReads = f.calls.filter((call) => call.method === 'settings.models.read').length;
@@ -933,8 +970,8 @@ export function registerSettingsTests() {
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
       expect(f.selected()).toBe('a');
-      expect(conversationReads()).toEqual([...reads, catchUp]);
-      expect(historyReads()).toHaveLength(before + 1);
+      expect(conversationReads()).toEqual(reads);
+      expect(historyReads()).toHaveLength(before);
       await openSettings();
       await f.click('模型提供商');
       expect(f.calls.filter((call) => call.method === 'settings.models.read')).toHaveLength(
@@ -959,10 +996,8 @@ export function registerSettingsTests() {
       expect(f.host.activeElement).toBe(settingsButton);
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
-      expect(conversationReads()).toEqual([...reads, catchUp, catchUp]);
-      expect(historyReads()).toHaveLength(before + 2);
-      for (const read of historyReads().slice(before))
-        expect(read).toMatchObject({ generation: 1, expectedStoreId: 'store', sessionId: 'a' });
+      expect(conversationReads()).toEqual(reads);
+      expect(historyReads()).toHaveLength(before);
       expect(f.calls.some((call) => call.method === 'conversation.send')).toBe(false);
     } finally {
       await f.close();
