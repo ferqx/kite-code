@@ -285,11 +285,7 @@ try {
   // Fractional display scaling can snap the 1px border to a physical pixel.
   assert.ok(Math.abs(initialLayout.screenWidth + 2 * initialLayout.border - 272) < 0.05);
   assert.ok(initialLayout.height > initialLayout.screenHeight);
-  await page
-    .locator(
-      '.browser-task-heading, .browser-task > .conversation-trace > .conversation-trace-trigger',
-    )
-    .waitFor();
+  await page.locator('.browser-task > .conversation-trace > .conversation-trace-trigger').waitFor();
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
   assert.deepEqual(initial, ['false,0,0', 'false,1,0']);
@@ -382,14 +378,14 @@ try {
   });
   await page.screenshot({ path: join(root, 'background-dark.png'), scale: 'css' });
   const browserRow = page.locator(
-    '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
+    '.browser-task > .conversation-trace > .conversation-trace-trigger:visible',
   );
   assert.equal(await browserRow.count(), 1);
   assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
   assert.ok(
     await card.evaluate(
       (node) =>
-        node.nextElementSibling?.matches('.browser-task-heading, .conversation-trace') &&
+        node.nextElementSibling?.matches('.conversation-trace') &&
         !node.closest(
           '.agent-turn-content, .conversation-trace, .conversation-trace-process, [data-slot="trace"]',
         ),
@@ -529,10 +525,7 @@ try {
   assert.deepEqual(resumed, { ...original, visible: true });
   await dismiss();
   await browserRow.click();
-  await page
-    .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
-    .first()
-    .waitFor();
+  await page.locator('.browser-task .conversation-trace-steps > *').first().waitFor();
   phase('same_live_page_dismissed_again');
   await select('Browser B', 'browser-b');
   const hidden = await until(
@@ -648,11 +641,7 @@ try {
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
   assert.equal(await browserRow.getAttribute('aria-expanded'), 'true');
   assert.ok(await browserRow.isVisible());
-  assert.ok(
-    (await page
-      .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
-      .count()) >= 2,
-  );
+  assert.ok((await page.locator('.browser-task .conversation-trace-steps > *').count()) >= 2);
   await page
     .locator('.browser-task')
     .screenshot({ path: join(root, 'completed-steps.png'), scale: 'css' });
@@ -748,7 +737,7 @@ try {
     await thoughts.nth(2).waitFor();
     assert.equal(await thoughts.count(), 3);
     assert.equal(await thoughtGroup.locator('.browser-task').count(), 0);
-    assert.equal(await turn.locator('.browser-task-heading').count(), 0);
+    assert.equal(await thoughtToggle.count(), 1);
     assert.equal(
       (await thoughtGroup.locator('.conversation-trace-steps .tool-activity').count()) >= 2,
       true,
@@ -765,7 +754,7 @@ try {
     await archivedCard.locator('img').waitFor();
     assert.equal(await archivedCard.locator('img').getAttribute('src'), thumbnail);
     assert.equal(await archivedCard.locator('.browser-task-status').isVisible(), true);
-    assert.equal(await archivedCard.locator('.browser-task-icon').isVisible(), false);
+    assert.equal(await archivedCard.locator('..').locator('.browser-task-return').count(), 0);
     assert.equal(await browserRow.isVisible(), true);
     assert.equal(await archivedCard.locator('.browser-task-screen').isVisible(), true);
     assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
@@ -832,14 +821,9 @@ try {
   assert.equal(await restoredCard.isDisabled(), true);
   assert.equal(await restoredCard.locator('.browser-task-caption').innerText(), '核对行程收藏状态');
   await cold
-    .locator(
-      '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
-    )
+    .locator('.browser-task > .conversation-trace > .conversation-trace-trigger:visible')
     .click();
-  await cold
-    .locator('.browser-task-steps li, .browser-task .conversation-trace-steps > *')
-    .first()
-    .waitFor();
+  await cold.locator('.browser-task .conversation-trace-steps > *').first().waitFor();
   assert.equal(await observePage(), null);
   assert.deepEqual(await facts(), terminal);
   await restoredCard.screenshot({ path: join(root, 'archived-restarted.png') });

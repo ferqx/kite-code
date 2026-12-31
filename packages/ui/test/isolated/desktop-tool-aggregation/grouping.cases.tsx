@@ -967,7 +967,7 @@ export function registerGroupingTests() {
             root.querySelector('.tool-activity-summary')?.getAttribute('data-status'),
           ).toBeNull();
         } else if (item.shell.operation === 'execute' && item.label === '已停止') {
-          expect(root.querySelector('.tool-activity-summary')?.textContent).toContain('· 已停止');
+          expect(root.querySelector('.tool-activity-summary')?.textContent).toBe('命令停止运行');
         } else {
           expect(root.querySelector('.tool-activity-summary')?.textContent).not.toContain(
             item.label,

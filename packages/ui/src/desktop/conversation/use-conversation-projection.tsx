@@ -20,9 +20,10 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
-import { ToolActivity } from '../ToolActivity';
+import { ToolActivity, ToolRow } from '../ToolActivity';
 import {
   browserActivityLabel,
+  browserReceiptLabel,
   browserResultUnconfirmed,
   browserStartupFailureDetail,
   completedBrowserTool,
@@ -31,6 +32,7 @@ import {
   computerTargetLabel,
   incompleteBrowserTrace,
   latestRunningTraceTool,
+  toolTarget,
   toolTraceLabel,
   toolTraceParts,
   traceActionSummaries,
@@ -214,6 +216,7 @@ export function useConversationProjection(
       placement: 'standalone' | 'process' | 'result' | 'trace' = 'standalone',
       {
         traceSummaryTitle,
+        directTraceDetails = false,
         parentDisclosureOpen = true,
         defaultImageOpen,
         showReplyMetadata = true,
@@ -221,6 +224,7 @@ export function useConversationProjection(
         turnOutputs,
       }: {
         traceSummaryTitle?: string;
+        directTraceDetails?: boolean;
         parentDisclosureOpen?: boolean;
         defaultImageOpen?: boolean;
         showReplyMetadata?: boolean;
@@ -346,7 +350,7 @@ export function useConversationProjection(
                 aggregate,
                 expanded: expanded[activityKey],
                 inTrace,
-                directTraceDetails: false,
+                directTraceDetails,
                 traceSummaryTitle,
                 parentDisclosureOpen,
                 defaultImageOpen,
@@ -374,6 +378,7 @@ export function useConversationProjection(
           messages={group}
           aggregate={aggregate}
           inTrace={inTrace}
+          directTraceDetails={directTraceDetails}
           traceSummaryTitle={traceSummaryTitle}
           parentDisclosureOpen={parentDisclosureOpen}
           defaultImageOpen={defaultImageOpen}
@@ -709,17 +714,10 @@ export function useConversationProjection(
           const row = group[0]!;
           if (row.tracePending) continue;
           const card = row.browserNoPage ? undefined : browserOwner.get(row.id);
-          const issue =
-            !!card &&
-            ['failed', 'rejected', 'unknown', 'recovery_required'].includes(row.status ?? '');
+          const issue = !!card && !!browserReceiptLabel(row);
           // A terminal open receipt belongs to the trace even when it is the
           // only action. Its starting preview must not draw a second copy.
-          if (
-            card &&
-            row === firstActions.get(card) &&
-            (browserResultUnconfirmed(row) || browserStartupFailureDetail(row))
-          )
-            traceCards.add(card);
+          if (card && issue && row === firstActions.get(card)) traceCards.add(card);
           if (
             priorBrowser &&
             (row.role === 'thinking' || (card === priorBrowser && (issue || priorBrowserIssue)))
@@ -940,6 +938,16 @@ export function useConversationProjection(
                 false))
           : unsuccessful ||
             (expanded[turnKey] ?? (pendingChildren || (previousProcess?.open ?? ongoing)));
+        const pendingReplyLabel =
+          holdReplyHeader &&
+          activity?.status === 'running' &&
+          activity.executionUnconfirmed &&
+          !activity.unavailable &&
+          !activity.hideRunningStatus &&
+          !shared &&
+          !separateWaitingLabel
+            ? previousProcess?.liveReply?.runningLabel
+            : undefined;
         if (!agentSummaryContinuation && lastTurnEntry) {
           if (showElapsed || retainProcess)
             traceProcesses.set(turnKey, {
@@ -949,6 +957,10 @@ export function useConversationProjection(
                 ? {
                     liveReply: {
                       key: liveReplyKey,
+                      runningLabel:
+                        showRunning && !activity?.automaticAgentSummary
+                          ? runningTurnLabel()
+                          : pendingReplyLabel,
                       headerVisible: !!(
                         hasProcess ||
                         sharedHeader ||
@@ -979,28 +991,32 @@ export function useConversationProjection(
                 : (separateWaitingLabel ?? uiText('activity'));
         const waitingInSummary =
           hasProcess && !showElapsed && !!separateWaitingLabel && !showRunning;
-        const statusContent = showRunning ? (
-          <RunningTurnStatus
-            startedAtMs={
-              sharedHeader?.kind === 'running'
-                ? sharedHeader.startedAtMs
-                : activity?.responsePhase === 'reconnecting'
-                  ? undefined
-                  : timing?.turnStartedAtMs
-            }
-            timerUntilMs={
-              sharedHeader?.kind === 'running' ? sharedHeader.timerUntilMs : activity?.timerUntilMs
-            }
-            label={processLabel}
-          />
-        ) : (
-          <span
-            className="agent-turn-status-label"
-            role={waitingInSummary || sharedHeader?.kind === 'notice' ? 'status' : undefined}
-          >
-            {processLabel}
-          </span>
-        );
+        const statusContent =
+          showRunning || pendingReplyLabel ? (
+            <RunningTurnStatus
+              startedAtMs={
+                sharedHeader?.kind === 'running'
+                  ? sharedHeader.startedAtMs
+                  : activity?.responsePhase === 'reconnecting'
+                    ? undefined
+                    : timing?.turnStartedAtMs
+              }
+              timerUntilMs={
+                sharedHeader?.kind === 'running'
+                  ? sharedHeader.timerUntilMs
+                  : activity?.timerUntilMs
+              }
+              label={pendingReplyLabel ?? processLabel}
+              pendingLabel={pendingReplyLabel ? processLabel : undefined}
+            />
+          ) : (
+            <span
+              className="agent-turn-status-label"
+              role={waitingInSummary || sharedHeader?.kind === 'notice' ? 'status' : undefined}
+            >
+              {processLabel}
+            </span>
+          );
         const turnActive =
           !sealed &&
           !ended &&
@@ -1049,11 +1065,15 @@ export function useConversationProjection(
             </div>
           );
         };
-        const renderBlock = (block: Block, index: number, browserChain = false): ReactNode => {
+        const renderBlock = (
+          block: Block,
+          index: number,
+          browser?: { historyLabel?: string; pageAction?: ReactNode },
+        ): ReactNode => {
           if (!Array.isArray(block)) {
             const { card, trace } = block;
-            const traceContent = trace ? renderBlock(trace, index, true) : undefined;
-            if (!card) return traceContent ?? null;
+            if (!card) return trace ? renderBlock(trace, index, {}) : null;
+            const history = trace ?? card.history;
             // A terminal turn can arrive one read before the last browser
             // receipt. Do not treat an intermediate observation as cleanup.
             const awaitingReceipt =
@@ -1069,15 +1089,13 @@ export function useConversationProjection(
                 key={card.key}
                 turnId={card.key}
                 messages={card.history}
-                traceContent={traceContent}
-                onTraceOpen={
-                  trace?.[0]
-                    ? (open) =>
-                        onTraceToggle(
-                          `activity-group:${trace[0]!.presentationKey ?? trace[0]!.id}`,
-                          open,
-                        )
-                    : undefined
+                renderTrace={(label, pageAction) =>
+                  history.length
+                    ? renderBlock(history, index, {
+                        historyLabel: trace ? undefined : label,
+                        pageAction,
+                      })
+                    : null
                 }
                 cancelling={activity?.status === 'cancelling'}
                 ended={
@@ -1088,6 +1106,8 @@ export function useConversationProjection(
               />
             );
           }
+          const browserChain = !!browser;
+          const cardHistory = browser?.historyLabel !== undefined;
           const first = block[0]!;
           if (isImageGenerationTool(first))
             return (
@@ -1136,6 +1156,11 @@ export function useConversationProjection(
                 ((browserChain || !hasBrowserTask) &&
                   !activeReasoning &&
                   completedBrowserTrace(tools)));
+          const receiptLabel =
+            browserChain && steps.length === 1 ? browserReceiptLabel(first) : undefined;
+          const singleReceipt =
+            !!receiptLabel &&
+            (browserResultUnconfirmed(first) || !!browserStartupFailureDetail(first));
           const computer = isComputerTraceStep(first);
           const outcome = mcpLoginTraceOutcome(tools, interaction);
           const parts =
@@ -1187,10 +1212,16 @@ export function useConversationProjection(
               key={id}
               id={id}
               steps={steps}
-              label={summary}
+              groupSingleStep={browserChain}
+              iconAction={browser?.pageAction}
+              label={
+                receiptLabel
+                  ? [receiptLabel, toolTarget(first)].filter(Boolean).join(' · ')
+                  : (browser?.historyLabel ?? summary)
+              }
               browserSummary={browserSummary}
-              target={parts?.[1]}
-              headingTool={summaryTool}
+              target={cardHistory || receiptLabel ? undefined : parts?.[1]}
+              headingTool={cardHistory ? first : summaryTool}
               chainActive={currentTrace && turnActive && !activity?.unavailable}
               running={running}
               showProgress={showProgress}
@@ -1210,14 +1241,18 @@ export function useConversationProjection(
               restoredExpanded={restoredExpanded.current}
               onToggle={onTraceToggle}
               renderTool={(item, parentDisclosureOpen, traceSummaryTitle) =>
-                renderGroup(
-                  [
-                    steps.length === 1 && !item.settled && activity?.executionUnconfirmed
-                      ? { ...item, executionUnconfirmed: true }
-                      : item,
-                  ],
-                  'trace',
-                  { parentDisclosureOpen, traceSummaryTitle },
+                cardHistory && item.toolName === 'shell_execute' ? (
+                  <ToolRow message={item} label={uiText('ranCommand')} hideTarget />
+                ) : (
+                  renderGroup(
+                    [
+                      steps.length === 1 && !item.settled && activity?.executionUnconfirmed
+                        ? { ...item, executionUnconfirmed: true }
+                        : item,
+                    ],
+                    'trace',
+                    { parentDisclosureOpen, traceSummaryTitle, directTraceDetails: singleReceipt },
+                  )
                 )
               }
               renderReasoning={renderReasoning}

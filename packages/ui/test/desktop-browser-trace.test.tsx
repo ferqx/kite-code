@@ -80,7 +80,9 @@ test('one browser trace contains actions, intervening thoughts, and real failure
     await act(async () => heading.click());
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
     expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
-    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(0);
+    expect(
+      card!.querySelectorAll(':scope > .conversation-trace > .conversation-trace-trigger'),
+    ).toHaveLength(1);
     await draw(
       [
         ...start,
@@ -131,11 +133,14 @@ test('the open browser disclosure survives a later failed action and keeps its o
     const first = step('打开复测页');
     await draw([first]);
     const preview = host.querySelector('.browser-task')!;
-    await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
+    const original = preview.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    original.focus();
+    await act(async () => original.click());
     expect(preview.textContent).toContain(first.target!);
     await draw([first, step('填写差值', 'failed')]);
     expect(host.querySelector('.browser-task')).toBe(preview);
-    expect(preview.querySelector('.browser-task-heading')).toBeNull();
+    expect(preview.querySelector('.conversation-trace-trigger')).toBe(original);
+    expect(document.activeElement).toBe(original);
     const heading = preview.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
     expect(heading.textContent).toBe('已执行浏览器操作');
     expect(heading.getAttribute('aria-expanded')).toBe('true');
@@ -268,9 +273,7 @@ test('a retained page after a failed browser chain has one visible trace heading
         </BrowserTasksContext>,
       );
     });
-    const group = host.querySelector<HTMLElement>(
-      '.browser-task[data-browser-trace][data-compact]',
-    )!;
+    const group = host.querySelector<HTMLElement>('.browser-task[data-compact]')!;
     expect(group).not.toBeNull();
     const pageButton = group.querySelector<HTMLButtonElement>('.browser-task-card')!;
     expect(pageButton.hidden).toBe(true);
@@ -302,6 +305,75 @@ const startupUnknownReceipt = JSON.stringify({
   message:
     'The browser lost confirmation while binding the target page or starting its navigation. The target page may have closed or its control connection may have been interrupted. The last action sent to the browser may or may not have completed; its result remains unknown. Do not replay it, retry it under another key, or automatically create or refresh a replacement page.',
 });
+
+for (const open of [false, true]) {
+  test(`browser receipt retains its focused trace and disclosure (open=${open})`, async () => {
+    await withConversationRoot(async (host, root) => {
+      const draw = (phase: 'running' | 'unknown' | 'completed') =>
+        act(async () => {
+          const running = phase === 'running';
+          const page = {
+            title: 'Page',
+            sequence: 1,
+            controlled: running,
+            control: running ? ('active' as const) : ('released' as const),
+          };
+          const step: Message = {
+            id: running ? 'live' : 'saved',
+            presentationKey: 'open',
+            turnId: 'run',
+            role: 'tool',
+            toolName: 'browser_execute',
+            dispatchCommitted: true,
+            target: '查询南京最近天气',
+            status: running ? 'running' : 'unknown',
+            settled: !running,
+            text: running ? '' : startupUnknownReceipt,
+          };
+          root.render(
+            <BrowserTasksContext value={new Map([['run', page]])}>
+              <Conversation
+                traceTurns
+                selected
+                connected
+                loading={false}
+                saveReading={() => {}}
+                messages={[
+                  user('request'),
+                  step,
+                  ...(phase === 'completed' ? [terminal('run', 'completed')] : []),
+                ]}
+                turnActivity={{
+                  turnId: 'run',
+                  status: phase === 'completed' ? 'completed' : 'running',
+                }}
+              />
+            </BrowserTasksContext>,
+          );
+        });
+      await draw('running');
+      const selector = '.browser-task .conversation-trace-trigger';
+      const heading = host.querySelector<HTMLButtonElement>(selector)!;
+      heading.focus();
+      if (open) await act(async () => heading.click());
+      const row = host.querySelector('.browser-task .tool-activity');
+      if (open) expect(row).not.toBeNull();
+      for (const phase of ['unknown', 'completed'] as const) {
+        await draw(phase);
+        expect(host.querySelectorAll(selector)).toHaveLength(1);
+        expect(host.querySelector(selector)).toBe(heading);
+        expect(document.activeElement).toBe(heading);
+        expect(heading.getAttribute('aria-expanded')).toBe(String(open));
+        expect(heading.textContent).toBe('结果未知 · 查询南京最近天气');
+        expect(host.querySelector('.browser-task .tool-activity')).toBe(row);
+        expect(host.querySelector('.browser-task')?.textContent).not.toContain(
+          'browser_startup_outcome_unknown',
+        );
+        if (open) expect(row?.textContent).toContain('请先核对');
+      }
+    });
+  });
+}
 
 const startupLoadFailureReceipt = (error: 'connection_refused' | 'name_not_resolved') =>
   JSON.stringify({
@@ -409,28 +481,45 @@ for (const [kind, status, receipt, label, detail] of [
             );
           });
         await draw();
-        expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(0);
+        expect(host.querySelectorAll('.browser-task .conversation-trace-trigger')).toHaveLength(
+          mode === 'no-page' ? 0 : 1,
+        );
         const outer = host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
         if (outer?.getAttribute('aria-expanded') === 'false') await act(async () => outer.click());
         const trace = [
           ...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger'),
         ].find((node) => node.textContent?.includes(mode === 'mixed' ? '已执行浏览器操作' : label));
         if (trace?.getAttribute('aria-expanded') === 'false') await act(async () => trace.click());
+        const direct = mode === 'retained' || mode === 'cold';
+        if (direct) {
+          expect(trace?.textContent).toContain(unknown.target!);
+          expect(trace?.getAttribute('aria-expanded')).toBe('true');
+        }
         const items = [
           ...host.querySelectorAll<HTMLElement>('[data-browser-operation].tool-activity'),
-        ].filter((node) => node.textContent?.includes(unknown.target!));
+        ].filter((node) => direct || node.textContent?.includes(unknown.target!));
         expect(items).toHaveLength(1);
         const item = items[0]!;
         const toggle = item.querySelector<HTMLButtonElement>('button.tool-activity-summary');
         if (toggle?.getAttribute('aria-expanded') !== 'true')
           await act(async () => toggle?.click());
-        expect(item.textContent).toContain(label);
+        expect((direct ? trace : item)?.textContent).toContain(label);
+        if (direct) expect(toggle).toBeNull();
         expect(item.textContent).toContain(detail);
         expect(host.textContent).not.toContain(JSON.parse(receipt).error);
         expect(host.textContent).not.toContain('已使用浏览器');
         expect(item.textContent).not.toContain('等待审批');
         expect(unknown.text).toBe(receipt);
         expect(opened).toBe(0);
+        const returnToPage = host.querySelector<HTMLButtonElement>('.browser-task-return');
+        if (mode === 'retained' || mode === 'mixed') {
+          expect(returnToPage).not.toBeNull();
+          await act(async () => returnToPage!.click());
+          expect(opened).toBe(1);
+          expect(trace?.getAttribute('aria-expanded')).toBe('true');
+        } else {
+          expect(returnToPage).toBeNull();
+        }
       });
     });
 
@@ -474,4 +563,68 @@ test('known startup load detail does not reinterpret ambiguous or other browser 
       approval: { state: 'awaiting_user', source: 'user' },
     }),
   ).toBeUndefined();
+});
+
+test('a bound browser action has one title through wait, receipt and turn settlement', async () => {
+  await withConversationRoot(async (host, root) => {
+    const draw = async (status: Message['status'], waitingForText = false) => {
+      const active = status === 'queued' || status === 'running';
+      const page = {
+        title: 'Local',
+        sequence: 1,
+        controlled: active,
+        control: active ? ('active' as const) : ('released' as const),
+        waitingForText: waitingForText ? (true as const) : undefined,
+      };
+      const row: Message = {
+        id: 'action',
+        role: 'tool',
+        toolName: 'browser_execute',
+        turnId: 'run',
+        dispatchCommitted: status !== 'queued',
+        status,
+        settled: !active,
+        target: '查询本地天气',
+        text: '',
+      };
+      await act(async () =>
+        root.render(
+          <BrowserTasksContext value={new Map([['run', page]])}>
+            <Conversation
+              traceTurns
+              selected
+              connected
+              messages={[user('query'), row]}
+              loading={false}
+              saveReading={() => {}}
+              turnActivity={{ turnId: 'run', status: 'running' }}
+            />
+          </BrowserTasksContext>,
+        ),
+      );
+    };
+    await draw('queued');
+    const title = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
+    title.focus();
+    for (const [status, waiting] of [
+      ['running', false],
+      ['running', true],
+      ['failed', false],
+      ['rejected', false],
+      ['not_executed', false],
+      ['unknown', false],
+      ['recovery_required', false],
+      ['cancelled', false],
+    ] as const) {
+      await draw(status, waiting);
+      expect(host.querySelectorAll('.conversation-trace-trigger')).toHaveLength(1);
+      expect(host.querySelector('.conversation-trace-trigger')).toBe(title);
+      expect(document.activeElement).toBe(title);
+      expect(title.textContent).toContain('查询本地天气');
+      expect(title.textContent).not.toContain('进行中');
+      expect(host.querySelector('.tool-activity')).toBeNull();
+    }
+  });
 });

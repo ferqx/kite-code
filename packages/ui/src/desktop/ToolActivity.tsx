@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
+import { computerToolPresentation } from './ComputerToolStep';
 import {
   CodeBlock,
   CodeBlockActions,
@@ -337,12 +338,14 @@ export function ToolRow({
   message,
   openFile,
   fileOpenBlocked,
+  hideTarget,
   label,
 }: {
   message: Message;
   openFile?: (path: string) => void;
   fileOpenBlocked?: boolean;
   label?: string;
+  hideTarget?: boolean;
   showReadFailure?: boolean;
 }) {
   useLanguage();
@@ -352,7 +355,7 @@ export function ToolRow({
     message.toolName === 'browser_execute' &&
     !toolFailureTitle(message) &&
     !browserResultUnconfirmed(message);
-  const target = toolTarget(message);
+  const target = hideTarget ? undefined : toolTarget(message);
   const file = ['read_file', 'edit_file', 'write_file', 'planning.read', 'planning.write'].includes(
     message.toolName ?? '',
   );
@@ -637,6 +640,8 @@ export function ToolActivity({
     (isAskPublicationReceipt(message.toolResult?.stdout) || isAskPublicationReceipt(message.text));
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
+  const computer =
+    inTrace && !grouped && !unverified ? computerToolPresentation(message) : undefined;
   const resultAttachments =
     !grouped && !unverified && !!renderImages && !!hasResultAttachments?.(message);
   const generationIssue = !grouped && !unverified ? imageGenerationIssue(message) : undefined;
@@ -765,27 +770,28 @@ export function ToolActivity({
         : messages.some((item) => traceStatus(item) === 'pending')
           ? 'pending'
           : undefined;
-  const canExpand =
-    !originalDenied &&
-    !agent &&
-    !summaryOnly &&
-    (grouped || itemIssue || message.status !== 'not_executed') &&
-    ((!read && !planWrite) || itemIssue) &&
-    (!edit || itemIssue) &&
-    (grouped || shell || itemIssue || !pendingReview) &&
-    (grouped ||
-      itemIssue ||
-      shell ||
-      !!ask ||
-      message.toolName === 'task' ||
-      !!webFetchBatch ||
-      (followUp && !!childDetail) ||
-      !!mcpSearch ||
-      !!receipt ||
-      !!message.text ||
-      (imageOnly && !!renderImages) ||
-      resultAttachments ||
-      (hasChildren?.(message) ?? Boolean(getChildren())));
+  const canExpand = computer
+    ? !!computer.renderResult && !originalDenied
+    : !originalDenied &&
+      !agent &&
+      !summaryOnly &&
+      (grouped || itemIssue || message.status !== 'not_executed') &&
+      ((!read && !planWrite) || itemIssue) &&
+      (!edit || itemIssue) &&
+      (grouped || shell || itemIssue || !pendingReview) &&
+      (grouped ||
+        itemIssue ||
+        shell ||
+        !!ask ||
+        message.toolName === 'task' ||
+        !!webFetchBatch ||
+        (followUp && !!childDetail) ||
+        !!mcpSearch ||
+        !!receipt ||
+        !!message.text ||
+        (imageOnly && !!renderImages) ||
+        resultAttachments ||
+        (hasChildren?.(message) ?? Boolean(getChildren())));
   // Closing must not mount a different receipt (or a new aggregate member)
   // just to animate it out. The next open uses the latest membership.
   const disclosed = useRef<readonly string[]>([]);
@@ -874,6 +880,7 @@ export function ToolActivity({
         : executionResult(message, diagnostics);
   const status = outcome?.label;
   const showDetailStatus =
+    !(directTraceDetails && browser) &&
     status &&
     !statusInTitle &&
     !(failureTitle && outcome?.kind === 'failed') &&
@@ -949,42 +956,50 @@ export function ToolActivity({
           <ToolMessageIcon className="tool-activity-kind-icon" message={marker} moving={moving} />
         )}
       </TraceIcon>
-      <TraceTitle
-        className="tool-activity-marker-content"
-        data-web-fetch={(webFetchTitle && !!target) || undefined}
-        title={
-          grouped || followUp || message.toolName === 'send_agent_message'
-            ? label
-            : shell
-              ? commandSummary?.slice(0, 2048)
-              : undefined
-        }
-        aria-live={grouped || ownSummaryTitle ? 'polite' : undefined}
-        aria-atomic={grouped || ownSummaryTitle ? 'true' : undefined}
-      >
-        <span className="tool-activity-title tool-label">{label}</span>
-        {browser && showTarget && target && !message.approval && (
-          <span aria-hidden="true"> · </span>
-        )}
-        {!grouped && message.mcpLogin && status && (
-          <span className="tool-step-target" aria-live="polite">
-            {status}
-          </span>
-        )}
-        {showTarget &&
-          target &&
-          (shell ? (
-            <code className="tool-command tool-label">{shortCommand}</code>
-          ) : (
-            <span className="tool-step-target" title={target}>
-              {ask ? `· ${target}` : target}
+      {computer ? (
+        <TraceTitle>{computer.title}</TraceTitle>
+      ) : (
+        <TraceTitle
+          className="tool-activity-marker-content"
+          data-web-fetch={(webFetchTitle && !!target) || undefined}
+          title={
+            grouped || followUp || message.toolName === 'send_agent_message'
+              ? label
+              : shell
+                ? commandSummary?.slice(0, 2048)
+                : undefined
+          }
+          aria-live={grouped || ownSummaryTitle ? 'polite' : undefined}
+          aria-atomic={grouped || ownSummaryTitle ? 'true' : undefined}
+        >
+          <span className="tool-activity-title tool-label">{label}</span>
+          {browser && showTarget && target && !message.approval && (
+            <span aria-hidden="true"> · </span>
+          )}
+          {!grouped && message.mcpLogin && status && (
+            <span className="tool-step-target" aria-live="polite">
+              {status}
             </span>
-          ))}
-        {shellStopStatus && <TraceDescription>· {shellStopStatus}</TraceDescription>}
-        {summaryOnly &&
-          message.toolName === 'browser_execute' &&
-          message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
-      </TraceTitle>
+          )}
+          {showTarget &&
+            target &&
+            (shell ? (
+              <code className="tool-command tool-label">{shortCommand}</code>
+            ) : (
+              <span className="tool-step-target" title={target}>
+                {ask ? `· ${target}` : target}
+              </span>
+            ))}
+          {shellStopStatus && <TraceDescription>· {shellStopStatus}</TraceDescription>}
+          {browser && message.browserWaitExpired && (
+            <TraceDescription> · {uiText('timedOutWaitingForTextOnThe')}</TraceDescription>
+          )}
+          {summaryOnly &&
+            message.toolName === 'browser_execute' &&
+            message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
+        </TraceTitle>
+      )}
+      {computer?.observed && <span className="computer-tool-observed">{computer.observed}</span>}
       {requestedApplication && (
         <span
           className="tool-approval-application"
@@ -1011,7 +1026,7 @@ export function ToolActivity({
   return (
     <TraceCollapsible asChild open={showDetail} onOpenChange={onToggle}>
       <article
-        className={`message tool-activity${imageOnly ? ' tool-image-activity' : ''}${grouped ? ' tool-activity-aggregate' : ''}${shell ? ' shell-activity' : ''}${agent ? ' child-agent-activity' : ''}${running || pendingReview ? ' is-running' : ''}`}
+        className={`message tool-activity${computer ? ' computer-tool-step' : ''}${imageOnly ? ' tool-image-activity' : ''}${grouped ? ' tool-activity-aggregate' : ''}${shell ? ' shell-activity' : ''}${agent ? ' child-agent-activity' : ''}${running || pendingReview ? ' is-running' : ''}`}
         data-browser-operation={(!grouped && message.toolName === 'browser_execute') || undefined}
         data-agent-message-send={
           (!grouped && message.toolName === 'send_agent_message') || undefined
@@ -1110,7 +1125,12 @@ export function ToolActivity({
         ) : canExpand || ((multiplePages || followUp) && !directTraceDetails) ? (
           <TraceCollapsibleTrigger asChild aria-controls={panelId}>
             <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
-              <Button variant="ghost" readOnly={!canExpand} {...preheat}>
+              <Button
+                variant="ghost"
+                className={computer ? 'computer-tool-trigger' : undefined}
+                readOnly={!canExpand}
+                {...preheat}
+              >
                 {heading}
               </Button>
             </TraceLine>
@@ -1129,7 +1149,7 @@ export function ToolActivity({
           <DeferredProcessContent
             trace
             id={panelId}
-            className="tool-activity-content"
+            className={directTraceDetails && browser ? undefined : 'tool-activity-content'}
             open={showDetail}
             render={() => {
               if (
@@ -1142,6 +1162,7 @@ export function ToolActivity({
                     )))
               )
                 return null;
+              if (computer) return computer.renderResult?.();
               // Successful image receipts contain internal metadata, never a text result.
               if (imageOnly && messages.every((item) => item.status === 'completed'))
                 return imageThumbnails();

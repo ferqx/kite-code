@@ -288,7 +288,8 @@ export function registerCollaborationTests() {
         shell: { command, jobStatus: 'cancelled', output: 'one\n' },
       });
       expect(f.host.querySelector('.shell-output')).toBe(output);
-      expect(row.textContent).toContain('已停止');
+      expect(row.textContent).toContain('命令停止运行');
+      expect(row.textContent).not.toContain('已停止');
       expect(output.textContent).toContain('已停止');
       const unknown = project([planned], { ...stoppingJob, status: 'outcome_unknown' });
       expect(unknown[0]).toMatchObject({

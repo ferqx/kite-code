@@ -82,7 +82,7 @@ export interface ToolActivityState {
 export type TraceProcessPresentation = {
   open: boolean;
   liveProcess?: boolean;
-  liveReply?: { key: string; headerVisible: boolean };
+  liveReply?: { key: string; headerVisible: boolean; runningLabel?: string };
 };
 
 export type RetainedEntry = {
@@ -208,15 +208,25 @@ export function RunningTurnStatus({
   startedAtMs,
   timerUntilMs,
   label = runningTurnLabel(),
+  pendingLabel,
 }: {
   startedAtMs?: number;
   timerUntilMs?: number;
   label?: string;
+  pendingLabel?: string;
 }) {
   const active = useConversationReadActive();
   const timerActive = useContext(ConversationTimerContext) ?? active;
   const [now, setNow] = useState(Date.now);
+  const [expired, setExpired] = useState(false);
   useEffect(() => {
+    if (pendingLabel) {
+      // The final text can precede its Run receipt by one store update.
+      // Freeze the existing clock, without announcing or extending live activity.
+      const timeout = setTimeout(() => setExpired(true), 120);
+      return () => clearTimeout(timeout);
+    }
+    setExpired(false);
     if (!timerActive || startedAtMs === undefined || !Number.isFinite(startedAtMs)) return;
     let timeout: ReturnType<typeof setTimeout>;
     const deadline = timerUntilMs ?? Infinity;
@@ -230,12 +240,18 @@ export function RunningTurnStatus({
     };
     tick(true);
     return () => clearTimeout(timeout);
-  }, [timerActive, startedAtMs, timerUntilMs]);
+  }, [timerActive, startedAtMs, timerUntilMs, pendingLabel]);
+  if (pendingLabel && expired)
+    return <span className="agent-turn-status-label">{pendingLabel}</span>;
   const displayedAt = Math.max(startedAtMs ?? now, Math.min(now, timerUntilMs ?? Infinity));
   const elapsed = turnElapsedMilliseconds(startedAtMs, displayedAt);
   return (
-    <span className="agent-turn-status-label agent-turn-running">
-      <span role="status">{label}</span>
+    <span
+      className={
+        pendingLabel ? 'agent-turn-status-label' : 'agent-turn-status-label agent-turn-running'
+      }
+    >
+      <span role={pendingLabel ? undefined : 'status'}>{label}</span>
       {elapsed !== undefined && ` ${formatTurnElapsed(elapsed)}`}
     </span>
   );

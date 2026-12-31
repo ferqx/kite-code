@@ -1,20 +1,30 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { useId } from 'react';
-import { Button } from './components/ui/button';
-import {
-  TraceCollapsible,
-  TraceCollapsibleTrigger,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from './components/ui/trace';
-import { DeferredProcessContent } from './DeferredProcessContent';
-import { useTranslation } from './i18n';
-import { ToolMessageIcon } from './ToolMessageIcon';
-import { approvalLabel, computerTargetLabel, ToolApproval } from './tool-activity-labels';
+import { displayText } from './i18n';
+import { computerTargetLabel } from './tool-activity-labels';
 import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
+
+export function isComputerStep(message: Message | undefined) {
+  return (
+    !!message &&
+    message.role === 'tool' &&
+    message.toolName === 'computer_execute' &&
+    !!message.computerScript &&
+    !!message.target &&
+    (!message.approval ||
+      message.approval.state === 'approved' ||
+      (message.approval.source === 'auto' &&
+        !message.settled &&
+        (message.approval.state === 'checking' || message.approval.state === 'reviewing'))) &&
+    !message.toolStopping &&
+    !message.decisionRefresh &&
+    // The host keeps the verified request during live-to-receipt handoff.
+    // An actual unknown outcome has its own recovery row.
+    ((message.executionUnconfirmed && message.status === undefined) ||
+      message.status === 'queued' ||
+      message.status === 'running' ||
+      (message.status === 'completed' && message.dispatchCommitted !== false))
+  );
+}
 
 function completedResult(step: Message) {
   if (step.status !== 'completed' || !canDisplayToolOutcome(step)) return;
@@ -32,16 +42,8 @@ function scriptValue(value: unknown) {
   return typeof value === 'string' && value.length ? value : JSON.stringify(value, null, 2);
 }
 
-export function ComputerToolStep({
-  step,
-  open,
-  onToggle,
-}: {
-  step: Message;
-  open: boolean;
-  onToggle: (open: boolean) => void;
-}) {
-  const t = useTranslation('activity');
+export function computerToolPresentation(step: Message) {
+  if (!isComputerStep(step)) return;
   const result = completedResult(step);
   const action = result && step.computerAction;
   function observed() {
@@ -53,108 +55,72 @@ export function ComputerToolStep({
         : action.target;
     switch (kind) {
       case 'none':
-        return t('computerNone');
+        return displayText('activity', 'computerNone');
       case 'doubleClick':
-        return t('computerDoubleClick', [target]);
+        return displayText('activity', 'computerDoubleClick', [target]);
       case 'rightClick':
-        return t('computerRightClick', [target]);
+        return displayText('activity', 'computerRightClick', [target]);
       case 'scroll':
-        return t('computerScroll', [target]);
+        return displayText('activity', 'computerScroll', [target]);
       case 'press':
-        return t('computerPress', [target]);
+        return displayText('activity', 'computerPress', [target]);
       case 'wait':
-        return t('computerWait', [target]);
+        return displayText('activity', 'computerWait', [target]);
       case 'drag':
-        return t('computerDrag', [target]);
+        return displayText('activity', 'computerDrag', [target]);
       case 'point':
-        return t('computerPoint', [target]);
+        return displayText('activity', 'computerPoint', [target]);
       case 'click':
-        return t('computerClick', [target]);
+        return displayText('activity', 'computerClick', [target]);
       case 'setValue':
-        return t('computerSet', [target]);
+        return displayText('activity', 'computerSet', [target]);
       case 'launch':
-        return t('computerLaunch', [target]);
+        return displayText('activity', 'computerLaunch', [target]);
       case 'status':
-        return t('computerAccess');
+        return displayText('activity', 'computerAccess');
       case 'save':
-        return t('computerSave', [target]);
+        return displayText('activity', 'computerSave', [target]);
       case 'open':
-        return t('computerOpen', [target]);
+        return displayText('activity', 'computerOpen', [target]);
       case 'snapshot':
-        return t('computerSnapshot', [target]);
+        return displayText('activity', 'computerSnapshot', [target]);
       default:
         return undefined;
     }
   }
   const fact = observed();
   const intent = step.computerDescription?.trim();
-  const approval = approvalLabel(step);
   const description =
     action?.kind === 'none' ? fact : intent || fact || computerTargetLabel(step.target);
-  const panelId = useId();
-  const expanded = !!result && open;
-  const heading = (
-    <>
-      <TraceIcon>
-        <ToolMessageIcon message={step} />
-      </TraceIcon>
-      <TraceTitle>
-        {t('computerOperation')}{' '}
-        <bdi title={intent && description === intent ? t('computerIntent', [intent]) : undefined}>
+  return {
+    title: (
+      <>
+        {displayText('activity', 'computerOperation')}{' '}
+        <bdi
+          title={
+            intent && description === intent
+              ? displayText('activity', 'computerIntent', [intent])
+              : undefined
+          }
+        >
           {description}
         </bdi>
-      </TraceTitle>
-      {approval && <ToolApproval message={step} label={approval} insideSummary={!!result} />}
-      {action?.kind === 'save' && intent && <span className="computer-tool-observed">{fact}</span>}
-      {result && (
-        <TraceIcon className="tool-activity-chevron">
-          <HugeiconsIcon icon={ArrowDown01Icon} />
-        </TraceIcon>
-      )}
-    </>
-  );
-  return (
-    <TraceCollapsible
-      className="computer-tool-step tool-activity"
-      open={expanded}
-      onOpenChange={onToggle}
-    >
-      {result ? (
-        <TraceCollapsibleTrigger asChild aria-controls={panelId}>
-          <TraceLine asChild className="tool-activity-summary">
-            <Button variant="ghost" className="computer-tool-trigger">
-              {heading}
-            </Button>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-      ) : (
-        <TraceLine
-          className="tool-activity-summary"
-          status={!step.settled && !step.executionUnconfirmed ? 'running' : undefined}
-        >
-          {heading}
-        </TraceLine>
-      )}
-      <DeferredProcessContent
-        trace
-        id={panelId}
-        className="tool-activity-content"
-        open={expanded}
-        render={() =>
-          result && (
-            <>
-              {result.output && result.value !== null && (
-                <pre className="computer-tool-log" dir="auto">
-                  {result.output}
-                </pre>
-              )}
-              <pre className="computer-tool-result" dir="auto">
-                {result.value === null && result.output ? result.output : scriptValue(result.value)}
+      </>
+    ),
+    observed: action?.kind === 'save' && intent ? fact : undefined,
+    renderResult: result
+      ? () => (
+          <>
+            {result.output && result.value !== null && (
+              <pre className="computer-tool-log" dir="auto">
+                {result.output}
               </pre>
-            </>
-          )
-        }
-      />
-    </TraceCollapsible>
-  );
+            )}
+            <pre className="computer-tool-result" dir="auto">
+              {result.value === null && result.output ? result.output : scriptValue(result.value)}
+            </pre>
+          </>
+        )
+      : undefined,
+  };
 }

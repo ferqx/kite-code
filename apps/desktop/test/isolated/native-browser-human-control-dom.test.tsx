@@ -383,8 +383,8 @@ test('one card follows the newest exact task tab across progress and release, wi
     expect(card.getAttribute('aria-label')).toBe('在内置浏览器中查看 Page target');
     expect(f.tab('manual').getAttribute('aria-selected')).toBe('true');
     expect(f.tab('target').getAttribute('aria-description')).toBe('Agent 正在操作');
-    const heading = card.nextElementSibling!;
-    expect(heading.matches('.browser-task-heading')).toBe(true);
+    const heading = card.nextElementSibling!.querySelector('.conversation-trace-trigger')!;
+    expect(heading).not.toBeNull();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(
       card.closest(
@@ -402,8 +402,12 @@ test('one card follows the newest exact task tab across progress and release, wi
         await f.flush(() => summary.click());
       expect(summary.getAttribute('aria-expanded')).toBe(String(expanded));
       expect(f.card()).toBe(card);
-      expect(f.card().nextElementSibling).toBe(heading);
-      expect(document.querySelectorAll('.browser-task-heading')).toHaveLength(1);
+      expect(f.card().nextElementSibling?.querySelector('.conversation-trace-trigger')).toBe(
+        heading,
+      );
+      expect(document.querySelectorAll('.browser-task .conversation-trace-trigger')).toHaveLength(
+        1,
+      );
       expect(document.querySelectorAll('.browser-task-card')).toHaveLength(1);
     }
     await f.flush(() => card.click());

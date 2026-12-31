@@ -1301,18 +1301,6 @@
   width: 100%;
   min-width: 0;
 }
-.kite-client .browser-task-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--conversation-text-size);
-  line-height: var(--conversation-line-height);
-}
-.kite-client .browser-task-icon {
-  width: var(--ui-icon-size, 14px);
-  height: var(--ui-icon-size, 14px);
-}
 .kite-client .browser-task-card {
   display: flex;
   flex-direction: column;
@@ -1332,7 +1320,7 @@
 .kite-client .browser-task-card:hover:not(:disabled) {
   background: var(--control-selected);
 }
-.kite-client :is(.browser-task-heading, .browser-task-card):focus-visible {
+.kite-client .browser-task-card:focus-visible {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
 }
@@ -1500,53 +1488,51 @@
   align-items: center;
   column-gap: 6px;
 }
-.kite-client .browser-task:not([data-compact]) > .browser-task-heading {
-  margin-top: var(--conversation-block-gap);
-}
-.kite-client .browser-task[data-browser-trace] > .conversation-trace {
+.kite-client .browser-task > .conversation-trace {
+  margin-block: 0;
   flex: 1 1 100%;
   min-width: 0;
 }
-.kite-client .browser-task[data-browser-trace]:not([data-compact]) > .conversation-trace {
-  margin-top: var(--conversation-block-gap);
-}
-.kite-client .browser-task[data-browser-trace] > .browser-task-card[hidden] {
-  display: none;
-}
-.kite-client .browser-task-heading {
-  padding: 0;
-  border: 0;
-  background: none;
-  text-align: start;
-  min-width: 0;
-  max-width: 100%;
-  flex-basis: 100%;
-  cursor: pointer;
-}
-.kite-client .browser-task-heading:hover {
-  color: var(--foreground);
-}
-.kite-client .browser-task-heading bdi {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.kite-client .browser-task-heading svg {
-  flex-shrink: 0;
-}
-.kite-client .browser-task[data-compact] .browser-task-card {
-  width: auto;
+.kite-client .browser-task-return {
+  float: inline-start;
+  display: grid;
+  place-items: center;
+  width: var(--ui-icon-size);
+  height: var(--conversation-line-height);
+  margin-inline-end: 6px;
   padding: 0;
   border: none;
-  background: none;
-  container-type: normal;
   color: var(--muted-foreground);
-  font: inherit;
+  background: none;
 }
-.kite-client .browser-task[data-compact] .browser-task-heading {
-  flex: 1;
+.kite-client .browser-task-return:hover {
+  color: var(--foreground);
 }
-.kite-client .browser-task[data-compact] :is(.browser-task-screen, .browser-task-details),
+.kite-client .browser-task > .browser-task-card {
+  margin-bottom: var(--conversation-block-gap);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Only a mounted preview collapses. A restored receipt starts at its final size. */
+  .kite-client .browser-task > .browser-task-card[hidden] {
+    interpolate-size: allow-keywords;
+    transition:
+      display 240ms allow-discrete,
+      height 240ms ease-in-out,
+      margin-bottom 240ms ease-in-out,
+      padding-block 240ms ease-in-out,
+      border-block-width 160ms ease-in-out,
+      opacity 140ms ease-out;
+  }
+}
+.kite-client .browser-task > .browser-task-card[hidden] {
+  display: none;
+  height: 0;
+  padding-block: 0;
+  margin-bottom: 0;
+  border-block-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .kite-client .browser-task-screen:has(.browser-panel-notice) .browser-task-viewport {
   display: none;
 }
@@ -1564,27 +1550,6 @@
   background: var(--background);
   font-size: 12px;
 }
-.kite-client .browser-task-panel {
-  flex-basis: 100%;
-}
-.kite-client .browser-task-steps {
-  margin: var(--conversation-block-gap) 0 0 7px;
-  padding: 0 0 0 14px;
-  border-left: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--conversation-text-size);
-  line-height: var(--conversation-line-height);
-}
-.kite-client .browser-task-steps li {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  overflow-wrap: anywhere;
-}
-.kite-client .browser-task-steps li + li {
-  margin-top: 6px;
-}
-
 .kite-client .browser-task[data-result] .browser-task-card {
   max-width: 100%;
   width: 264px;

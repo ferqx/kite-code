@@ -58,6 +58,7 @@ function group(
 function drawTask(
   host: HTMLElement,
   root: Parameters<Parameters<typeof withConversationRoot>[0]>[1],
+  renderIds = false,
 ) {
   const cards = () => [...host.querySelectorAll<HTMLButtonElement>('.browser-task-card')];
   const labels = () => cards().map((c) => c.querySelector('.browser-task-status')?.textContent);
@@ -79,7 +80,7 @@ function drawTask(
             messages={messages}
             loading={false}
             saveReading={() => {}}
-            renderMessage={(m) => m.id}
+            renderMessage={renderIds ? (message) => message.id : undefined}
             turnActivity={{ turnId: turn, status: 'running' }}
             pendingTraceToolTurns={pendingTraceToolTurns}
           />
@@ -104,10 +105,14 @@ test('a handoff settles with its own turn while a later turn can still reuse the
     expect(labels()).toEqual(['已结束']);
     expect(cards()[0]).toBe(first);
     expect(first?.disabled).toBe(false);
-    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    expect(first?.hidden).toBe(true);
+    expect(host.querySelector('.browser-task-return')).not.toBeNull();
+    const heading = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
     await act(async () => heading.click());
-    const panel = host.querySelector('.browser-task-panel')!;
-    expect(panel.querySelectorAll('.browser-task-steps li')).toHaveLength(1);
+    const panel = host.querySelector('[data-slot="trace-collapsible-content"]')!;
+    expect(panel.querySelectorAll('.conversation-trace-steps > *')).toHaveLength(1);
     expect(panel.textContent).not.toContain('已结束');
     expect(first?.getAttribute('aria-description')).toBe('已结束');
     await act(async () => heading.click());
@@ -134,7 +139,7 @@ test('a handoff settles with its own turn while a later turn can still reuse the
     await draw(done, 'next');
     expect(labels()).toEqual(['已结束', '已完成']);
     expect(cards()[0]?.disabled).toBe(true);
-    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(2);
+    expect(host.querySelectorAll('.browser-task .conversation-trace-trigger')).toHaveLength(2);
   });
 });
 
@@ -238,7 +243,7 @@ test('one card follows the latest consecutive task through completion, handoff a
     await draw(done);
     expect(labels()).toEqual(['已完成']);
     expect(cards()[0]?.disabled).toBe(true);
-    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task .conversation-trace-trigger')).toHaveLength(1);
     expect(host.querySelector('.conversation-trace .browser-task')).toBeNull();
   });
 });
@@ -290,7 +295,7 @@ test('a handoff reveals the verified tab even after reading a different draft la
 test('unrelated guidance and file reads neither release a held task nor resume a waiting page', async () => {
   for (const phase of ['active', 'handoff'] as const) {
     await withConversationRoot(async (host, root) => {
-      const { draw, labels, cards } = drawTask(host, root);
+      const { draw, labels, cards } = drawTask(host, root, true);
       const task = step('run', 'booking', phase);
       const pages = [live('a', 1, phase === 'active')];
       const expected = [phase === 'active' ? 'Agent 正在操作' : '等待用户操作'];
@@ -518,7 +523,7 @@ test('returning to a still active turn cannot revive a handoff after the last ta
 
 test('a later browser request stays at the newest position through release, restart and another handoff', async () => {
   await withConversationRoot(async (host, root) => {
-    const { draw, labels, cards } = drawTask(host, root);
+    const { draw, labels, cards } = drawTask(host, root, true);
     const first = step('run', 'first', 'handoff');
     const prose: Message = {
       id: 'after handoff',
@@ -594,7 +599,7 @@ test('a reattached page stays on the new pending row between native release and 
 });
 test('listing tabs before unrelated work cannot anchor the next card above that work', async () => {
   await withConversationRoot(async (host, root) => {
-    const { draw, labels, cards } = drawTask(host, root);
+    const { draw, labels, cards } = drawTask(host, root, true);
     const first = step('run', 'first', 'finish');
     const listed: Message = {
       ...step('run', 'list'),
@@ -659,7 +664,7 @@ test('a confirmed release takes priority over tab restoration when the next task
 });
 test('a rejected stale handle stays on its own row and does not change the next task status', async () => {
   await withConversationRoot(async (host, Root) => {
-    const { draw, labels } = drawTask(host, Root);
+    const { draw, labels } = drawTask(host, Root, true);
     const stale: Message = {
       ...step('run', 'stale'),
       settled: true,
@@ -707,10 +712,13 @@ test('idle observations keep the task open until finish and history expands with
     const wait = step('run', '等待生成', 'active', ['a'], '生成第二镜');
     const page = live('a', 1, false);
     await draw([first], 'run', [page]);
-    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    const heading = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
     await act(async () => heading.click());
     const record = cards()[0]!.parentElement!;
-    const steps = () => [...record.querySelectorAll('li')].map((row) => row.textContent);
+    const steps = () =>
+      [...record.querySelectorAll('.conversation-trace-steps > *')].map((row) => row.textContent);
     const command: Message = {
       id: 'code',
       role: 'tool',
@@ -748,7 +756,9 @@ test('closing the last page keeps the completed card and its expanded steps in p
     const card = cards()[0]!;
     const image = card.querySelector('img');
     expect(image).not.toBeNull();
-    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    const heading = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
     await act(async () => heading.click());
     for (const state of ['checking', 'closed'] as const) {
       await draw(messages, 'run', [], 'run', state);
@@ -832,7 +842,11 @@ test('a dispatched wait shows ongoing work until cancelled, with no synthetic co
     );
     expect(labels()).toEqual(['已停止']);
     expect(host.textContent).not.toContain('你已停止');
-    expect(host.textContent?.match(/已停止/g)).toHaveLength(1);
+    expect(cards()[0]?.hidden).toBe(true);
+    const headings = host.querySelectorAll('.browser-task .conversation-trace-trigger');
+    expect(headings).toHaveLength(1);
+    expect(headings[0]?.textContent).toBe('已停止 · waiting');
+    expect(host.querySelector('.tool-activity-summary')).toBeNull();
     expect(cards()[0]?.parentElement?.dataset.compact).toBe('true');
   });
 });
@@ -848,8 +862,10 @@ test('an expired observation alone does not claim browser success or failure', a
     };
     await draw([expired, terminal('run', 'completed')], 'run', [live('a', 1, false)]);
     expect(labels()).toEqual(['已结束']);
-    await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
-    expect(host.querySelector('.browser-task-steps')?.textContent).toContain('等待到期');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.browser-task .conversation-trace-trigger')!.click(),
+    );
+    expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('等待到期');
   });
 });
 
@@ -874,10 +890,16 @@ test('nested script waits update in place and finish without a stale waiting tit
     expect(card.textContent).not.toContain('等待');
     await draw([first, { ...done, browserActionReceipt: true }], 'run', [live('a', 1, false)]);
     expect(card.querySelector('.browser-task-caption')?.textContent).toBe(done.target!);
-    await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
-    expect(host.querySelectorAll('.browser-task-steps li')).toHaveLength(2);
-    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
-    const panel = host.querySelector('[data-slot="trace-collapsible"] > .browser-task-panel')!;
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.browser-task .conversation-trace-trigger')!.click(),
+    );
+    expect(host.querySelectorAll('.conversation-trace-steps > *')).toHaveLength(2);
+    const heading = host.querySelector<HTMLButtonElement>(
+      '.browser-task .conversation-trace-trigger',
+    )!;
+    const panel = host.querySelector(
+      '[data-slot="trace-collapsible"] > [data-slot="trace-collapsible-content"]',
+    )!;
     expect(heading.getAttribute('aria-controls')).toBe(panel.id);
     expect(heading.querySelector('.conversation-trace-chevron svg')).not.toBeNull();
     expect(panel.getAttribute('data-state')).toBe('open');
@@ -885,6 +907,6 @@ test('nested script waits update in place and finish without a stale waiting tit
     expect(panel.getAttribute('data-state')).toBe('closed');
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     await act(async () => heading.click());
-    expect(panel.querySelectorAll('li')).toHaveLength(2);
+    expect(panel.querySelectorAll('.conversation-trace-steps > *')).toHaveLength(2);
   });
 });

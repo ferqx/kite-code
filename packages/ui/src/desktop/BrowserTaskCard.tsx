@@ -1,11 +1,10 @@
-import { ArrowDown01Icon, BrowserIcon } from '@hugeicons/core-free-icons';
+import { BrowserIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   createContext,
   type ReactNode,
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -16,16 +15,12 @@ import { BrowserTaskPreview } from './BrowserTaskPreview';
 import { type BrowserTaskRoute, browserTaskGroups } from './browser-task-groups';
 import { browserTaskRecords } from './browser-task-records';
 import { NativeButton } from './components/ui/button';
-import { TraceCollapsible, TraceIcon } from './components/ui/trace';
-import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
-import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
+import { ToolGlyphIcon } from './ToolMessageIcon';
 import {
-  browserActivityLabel,
   browserResultUnconfirmed,
   completedBrowserTool,
-  toolTarget,
   usedBrowserLabel,
 } from './tool-activity-labels';
 import type { Message } from './types';
@@ -231,66 +226,23 @@ function browserTaskStatus(
   return 'running';
 }
 
-function stepLabel(item: Message) {
-  if (browserResultUnconfirmed(item)) return displayText('activity', 'outcomeUnknown');
-  if (item.toolName === 'shell_execute') return displayText('activity', 'ranCommand');
-  if (!item.browserWaitExpired && (completedBrowserTool(item) || item.status === 'running'))
-    return browserActivityLabel(item);
-  const status = stepStatus(item);
-  return toolTarget(item)
-    ? `${browserActivityLabel(item)} · ${status}`
-    : `${displayText('activity', 'browserAction')} · ${status}`;
-}
-
-function stepStatus(item: Message) {
-  if (item.browserWaitExpired) return displayText('activity', 'timedOutWaitingForTextOnThe');
-  switch (item.status) {
-    case 'failed':
-      return displayText('activity', 'browserActionFailed');
-    case 'rejected':
-      return displayText('activity', 'denied');
-    case 'cancelled':
-    case 'interrupted':
-      return displayText('activity', 'stopped');
-    case 'not_executed':
-      return displayText('activity', 'notRun');
-    case 'queued':
-      return displayText('activity', 'waitingToRun');
-    case 'unknown':
-    case 'recovery_required':
-      return displayText('activity', 'outcomeUnknown');
-    default:
-      return displayText('activity', 'awaitingConfirmation');
-  }
-}
-
 export function BrowserTaskCard({
   turnId,
   messages,
-  traceContent,
-  onTraceOpen,
+  renderTrace,
   outcome,
   cancelling,
   ended,
 }: {
   turnId: string;
   messages: readonly Message[];
-  traceContent?: ReactNode;
-  onTraceOpen?: (open: boolean) => void;
+  renderTrace?: (label: string, pageAction?: ReactNode) => ReactNode;
   outcome?: Message['turnTerminalStatus'];
   cancelling?: boolean;
   ended?: boolean;
 }) {
   const uiText = useTranslation('activity');
 
-  const panelId = useId();
-  const [expanded, setExpanded] = useState(false);
-  const hadTrace = useRef(false);
-  useLayoutEffect(() => {
-    const hasTrace = traceContent !== undefined;
-    if (hasTrace && !hadTrace.current && expanded) onTraceOpen?.(true);
-    hadTrace.current = hasTrace;
-  }, [traceContent, expanded, onTraceOpen]);
   const page = useContext(BrowserTasksContext).get(turnId);
   const active = useConversationReadActive();
   const lastPage = useRef<{ turnId: string; identity: string; title: string } | undefined>(
@@ -451,7 +403,9 @@ export function BrowserTaskCard({
         item.browserOperation !== 'wait' &&
         item.target !== waitedTarget,
     )?.target ??
-    (status === 'stopped' && last?.target
+    ((status === 'stopped' ||
+      (status === 'running' && (last?.status === 'running' || last?.status === 'queued'))) &&
+    last?.target
       ? last.target
       : status
         ? statusLabels[status]
@@ -487,35 +441,31 @@ export function BrowserTaskCard({
     : page.background
       ? uiText('restoreBackgroundPage')
       : uiText('viewInBuiltInBrowser');
-  const browserIcon = (
-    <ToolGlyphIcon kind="browser" className="browser-task-icon" moving={active && live} />
-  );
+  const pageLabel = caption ? `${label} ${caption}` : label;
+  const openPage = () => page.open?.(page.relatedPages);
   return (
-    <TraceCollapsible
-      open={expanded}
-      onOpenChange={setExpanded}
+    <div
       className="browser-task"
       data-result={result || undefined}
       data-compact={compact || undefined}
-      data-browser-trace={traceContent !== undefined || undefined}
     >
       <NativeButton
         type="button"
         ref={cardRef}
-        hidden={compact && traceContent !== undefined}
+        hidden={compact}
+        inert={compact || undefined}
         className="browser-task-card"
         data-state={status}
         data-live={live || undefined}
         data-background={page.background || undefined}
         data-archived={archived}
-        aria-label={caption ? `${label} ${caption}` : label}
+        aria-label={pageLabel}
         aria-description={statusText}
         aria-controls={archived ? undefined : 'session-tabs'}
         title={archived ? label : page.title}
         disabled={!page.open || !active}
-        onClick={() => page.open?.(page.relatedPages)}
+        onClick={openPage}
       >
-        {compact && browserIcon}
         <span className="browser-task-details">
           <span className="browser-task-bar">
             <span className="browser-task-surface">
@@ -545,45 +495,22 @@ export function BrowserTaskCard({
           />
         </span>
       </NativeButton>
-      {traceContent ?? (
-        <>
+      {renderTrace?.(
+        [uiText('browserAction'), status === 'unknown' ? statusLabels.unknown : title].join(' · '),
+        compact && page.open && !archived ? (
           <NativeButton
             type="button"
-            className="browser-task-heading"
-            aria-controls={panelId}
-            aria-expanded={expanded}
-            disabled={!messages.length}
-            onClick={() => setExpanded(!expanded)}
+            className="browser-task-return"
+            aria-label={pageLabel}
+            aria-controls="session-tabs"
+            title={page.title}
+            disabled={!active}
+            onClick={openPage}
           >
-            {!compact && browserIcon}
-            <bdi>
-              {displayText('activity', 'browserAction')} ·{' '}
-              {status === 'unknown' ? statusLabels.unknown : title}
-            </bdi>
-            {!!messages.length && (
-              <TraceIcon className="conversation-trace-chevron">
-                <HugeiconsIcon icon={ArrowDown01Icon} />
-              </TraceIcon>
-            )}
+            <ToolGlyphIcon kind="browser" moving={false} />
           </NativeButton>
-          <DeferredProcessContent
-            trace
-            id={panelId}
-            className="browser-task-panel"
-            open={expanded}
-            render={() => (
-              <ol className="browser-task-steps">
-                {messages.map((item) => (
-                  <li key={item.presentationKey ?? item.id}>
-                    <ToolMessageIcon message={item} />
-                    <bdi>{stepLabel(item)}</bdi>
-                  </li>
-                ))}
-              </ol>
-            )}
-          />
-        </>
+        ) : undefined,
       )}
-    </TraceCollapsible>
+    </div>
   );
 }

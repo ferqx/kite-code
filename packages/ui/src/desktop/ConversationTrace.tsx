@@ -9,7 +9,6 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
-import { ComputerToolStep } from './ComputerToolStep';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -27,6 +26,8 @@ import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
 import { approvalLabel, executionResult, isToolMoving } from './tool-activity-labels';
 import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
+
+export { isComputerStep } from './ComputerToolStep';
 
 export const traceKey = (boundary: Message) =>
   `trace-after:${boundary.presentationKey ?? boundary.id}`;
@@ -71,29 +72,6 @@ export function computerTraceIssue(steps: readonly Message[]) {
     if (outcome.kind !== 'hidden') return outcome.label;
   }
   return undefined;
-}
-
-export function isComputerStep(message: Message | undefined) {
-  return (
-    !!message &&
-    message.role === 'tool' &&
-    message.toolName === 'computer_execute' &&
-    !!message.computerScript &&
-    !!message.target &&
-    (!message.approval ||
-      message.approval.state === 'approved' ||
-      (message.approval.source === 'auto' &&
-        !message.settled &&
-        (message.approval.state === 'checking' || message.approval.state === 'reviewing'))) &&
-    !message.toolStopping &&
-    !message.decisionRefresh &&
-    // The host keeps the verified request during live-to-receipt handoff.
-    // An actual unknown outcome has its own recovery row.
-    ((message.executionUnconfirmed && message.status === undefined) ||
-      message.status === 'queued' ||
-      message.status === 'running' ||
-      (message.status === 'completed' && message.dispatchCommitted !== false))
-  );
 }
 
 export const isConversationTraceStep = (message: Message) =>
@@ -200,6 +178,8 @@ export function ConversationTrace({
   label,
   target,
   browserSummary,
+  groupSingleStep,
+  iconAction,
   headingTool,
   chainActive,
   running,
@@ -222,6 +202,8 @@ export function ConversationTrace({
   label: string;
   target?: string;
   browserSummary?: boolean;
+  groupSingleStep?: boolean;
+  iconAction?: ReactNode;
   headingTool?: Message;
   chainActive?: boolean;
   running: boolean;
@@ -245,7 +227,8 @@ export function ConversationTrace({
   // Late reads can temporarily hide a step. Once this segment has a group
   // disclosure it owns that disclosure until the segment itself is retired.
   const committedGroup = useRef(false);
-  const grouped = steps.length > 1 || committedGroup.current || isComputerTraceStep(first);
+  const grouped =
+    !!groupSingleStep || steps.length > 1 || committedGroup.current || isComputerTraceStep(first);
   useLayoutEffect(() => {
     if (steps.length > 1) committedGroup.current = true;
   }, [steps.length]);
@@ -298,18 +281,20 @@ export function ConversationTrace({
       data-reasoning={!firstTool || thinkingNow || undefined}
       status={running ? 'running' : undefined}
     >
-      <TraceIcon>
-        {thinkingNow || !summaryTool ? (
-          <ThoughtIcon active={thinkingNow && showProgress} />
-        ) : browserSummary && !headingTool ? (
-          <ToolGlyphIcon kind="browser" moving={false} />
-        ) : (
-          <ToolMessageIcon
-            message={summaryTool}
-            moving={running && showProgress && isToolMoving(summaryTool)}
-          />
-        )}
-      </TraceIcon>
+      {!iconAction && (
+        <TraceIcon>
+          {thinkingNow || !summaryTool ? (
+            <ThoughtIcon active={thinkingNow && showProgress} />
+          ) : browserSummary && !headingTool ? (
+            <ToolGlyphIcon kind="browser" moving={false} />
+          ) : (
+            <ToolMessageIcon
+              message={summaryTool}
+              moving={running && showProgress && isToolMoving(summaryTool)}
+            />
+          )}
+        </TraceIcon>
+      )}
       <TraceTitle
         title={summaryPreview ? undefined : target ? label + ' ' + target : label}
         aria-live={summaryPreview ? 'off' : 'polite'}
@@ -337,6 +322,7 @@ export function ConversationTrace({
       open={showSteps}
       onOpenChange={(next) => onToggle(id, next)}
     >
+      {grouped && iconAction}
       {grouped && (
         <NativeButton
           type="button"
@@ -363,22 +349,13 @@ export function ConversationTrace({
           >
             {steps.map((step) => {
               const stepKey = step.presentationKey ?? step.id;
-              const detailKey = `activity:${stepKey}`;
               if (step.role === 'tool')
                 return (
                   <Fragment key={stepKey}>
-                    {isComputerStep(step) ? (
-                      <ComputerToolStep
-                        step={step}
-                        open={expanded[detailKey] === true}
-                        onToggle={(next) => onToggle(detailKey, next)}
-                      />
-                    ) : (
-                      renderTool(
-                        step,
-                        detailsOpen,
-                        grouped ? undefined : (interactionTitle ?? completedTitle),
-                      )
+                    {renderTool(
+                      step,
+                      detailsOpen,
+                      grouped ? undefined : (interactionTitle ?? completedTitle),
                     )}
                   </Fragment>
                 );

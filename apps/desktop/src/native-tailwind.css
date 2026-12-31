@@ -1283,9 +1283,7 @@ html[data-native-window][data-platform="windows"] .kite-client .sidebar-fold {
 }
 
 html[data-native-window][data-platform="windows"] .kite-client .sidebar-header {
-  min-height: 0;
-  padding-block: 10px 0;
-  padding-inline: 16px var(--sidebar-header-end-padding);
+  display: none;
 }
 
 html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])

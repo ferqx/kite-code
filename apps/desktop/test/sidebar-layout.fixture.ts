@@ -561,6 +561,10 @@ export async function verifyWindowsBackdropLayout(
         const contentSurface = getComputedStyle(windowFrame, '::before');
         return {
           material,
+          navigationTopGap:
+            panels[2]!.querySelector('.primary-navigation')!.getBoundingClientRect().top -
+            panels[2]!.getBoundingClientRect().top,
+          brandVisible: mark.getClientRects().length > 0,
           tintAlpha: alpha(navigationSurface.backgroundColor),
           markAlpha: Array.from(mark.querySelectorAll('path'), (path) =>
             alpha(getComputedStyle(path).fill),
@@ -686,6 +690,8 @@ export async function verifyWindowsBackdropLayout(
       );
       assert.equal(mode.toolbarBackground, 'rgba(0, 0, 0, 0)');
       assert.equal(mode.sidebarBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(mode.brandVisible, false);
+      assert.equal(mode.navigationTopGap, 8);
       assert.equal(mode.contentSurfaceBackground, mode.contentBackground);
       assert.ok(Math.abs(mode.navigationSurfaceWidth - mode.navigationWidth) < 0.05);
       assert.ok(Math.abs(mode.contentSurfaceLeft - mode.navigationWidth) < 0.05);

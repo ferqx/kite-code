@@ -685,9 +685,9 @@ Windows 10、Windows 11 与实色回退采用相同的满宽工作区。包含�
 
 2026-11-25，Windows x64 build 26300／Electron 44.3.0 的隔离 Root 在 `63de7c773` 加本次变更上运行旧版 Acrylic 路径，核对 DWM 接受自有窗口句柄、拒绝无效句柄，窗体调宽、最大化还原和隐藏重显仍可用。实色回退时 Root 样本与实色内容一致。屏幕取样未可靠验证后方窗口颜色透出，Windows 10 原生合成和安装版仍待实机验证。Chromium 额外核对两个窗口宽度、深浅主题和减少透明共 40 组样式，Windows 三种材质的工作区尺寸与描边一致。当前工作树 `d758976dc` 加本次变更的 [Root](../test/isolated/native-root-window.test.ts)和[窗口 IPC](../test/native-window-ipc.test.ts)共 19 项通过，覆盖版本分支、系统重查、窗口重显和实色恢复。后续修复覆盖同名的两个基线失败。[Windows 启动负例](../test/isolated/windows-node-access.test.ts)补全 Electron 协议桩并核对缺交接时预览 scheme 注册、路径读取、原生模块加载、factory 和子进程启动均为零。[窗口操作 DOM](../test/isolated/native-window-actions-dom.test.tsx)提供真实形状的草稿读写回执，核对缩放失败 Toast、草稿保留、切换设置后的迟到失败、菜单准入及两级 Escape。Windows Node-API 与交接回归共 14 项通过，窗口、菜单、IPC 与设置宿主回归共 15 项通过。
 
-Windows `.sidebar-header` 的左／右内边距分别为16／10px，使 Kite 标题与主要导航、空间图标的左边缘对齐。桌面共用收展按钮的展开位置消费同一 `--sidebar-header-end-padding`，收起位置消费标题起始内边距；Windows 与 Vibrancy 沿用内容顶部定位，macOS 收起位置避让原窗口按钮区。按钮位于共享面板边界的零宽轨道，不受导航200px最小内容宽度的裁切，窗口拖动排除仍由 `no-drag` 保持。macOS 收起后按钮覆盖会话 header 内的 `.session-sidebar-toggle` 占位，该占位同样声明 `no-drag`，使原生拖拽区域明确扣除按钮所在位置；只给外部按钮声明 `no-drag` 仍可能被 header 的拖拽区域截获。
+Windows 原生窗口隐藏整个 `.sidebar-header`，左栏不显示 Kite 图标和名称，主导航与独立顶栏之间保留共享的 8px 间距。桌面共用收展按钮的展开位置使用 `--sidebar-header-end-padding`，收起位置消费标题起始内边距；Windows 与 Vibrancy 沿用内容顶部定位，macOS 收起位置避让原窗口按钮区。按钮位于共享面板边界的零宽轨道，不受导航200px最小内容宽度的裁切，窗口拖动排除仍由 `no-drag` 保持。macOS 收起后按钮覆盖会话 header 内的 `.session-sidebar-toggle` 占位，该占位同样声明 `no-drag`，使原生拖拽区域明确扣除按钮所在位置；只给外部按钮声明 `no-drag` 仍可能被 header 的拖拽区域截获。
 
-玻璃导航的 `.sidebar-header` 不再单独添加顶部材质间距，`--native-panel-inset` 统一为 0。Windows 标题行取消共享48px最小高度，由品牌内容和顶部10px内边距撑开，主导航顶部外边距沿共享8px；品牌、侧栏按钮、会话标题与操作按钮共用垂直中心。收展按钮两种状态均沿原 `--sidebar-toggle-top` 在最外层Group内定位，不再重复计入材质留白。macOS／Linux 沿共享48px标题高度居中。2026-10-23 的隔离浏览器加载当前生产 CSS 与标题结构，深浅主题、Mica／实色、1200／600px八组测得四处中心相同，侧栏收起与恢复时按钮中心不变；标题行随28／40px内容行高增为42／54px，主导航间距保持8px。该证据只覆盖浏览器布局，不代替完整 Electron 窗口交互或原生材质合成验收；2026-10-19 旧52px标题行的历史几何结果不作为当前自适应标题行的验收依据。
+玻璃导航的 `.sidebar-header` 不再单独添加顶部材质间距，`--native-panel-inset` 统一为 0。收展按钮两种状态均沿原 `--sidebar-toggle-top` 在最外层 Group 内定位，不再重复计入材质留白。macOS／Linux 沿共享48px标题高度居中。
 
 2026-10-25，macOS／Electron44.3.0：隔离 `hiddenInset` 窗口以系统鼠标事件复现收起后按钮不接收 pointerdown／click，而DOM点击仍能展开；占位排除拖拽后，系统点击可反复收展，邻近标题空白仍能原生拖窗。当前48px header与32px按钮保持。浏览器窗口回归同时核深浅主题下占位完整覆盖按钮、header仍为drag、占位为no-drag；CDP点击仅验证DOM交互，系统鼠标证据单独核实，未重验正式安装包。
 

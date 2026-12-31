@@ -450,6 +450,28 @@ export function confirmedToolSuccess(message: Message) {
   );
 }
 
+/** A confirmed browser outcome belongs to its page trace, including a lone first step. */
+export function browserReceiptLabel(message: Message) {
+  if (message.toolName !== 'browser_execute' || !message.settled || !canDisplayToolOutcome(message))
+    return;
+  switch (message.status) {
+    case 'unknown':
+    case 'recovery_required':
+      return browserResultUnconfirmed(message) ? toolTraceLabel(message) : undefined;
+    case 'failed':
+      return toolTraceLabel(message);
+    case 'rejected':
+      return displayText('activity', 'denied');
+    case 'cancelled':
+    case 'interrupted':
+      return displayText('activity', 'stopped');
+    case 'not_executed':
+      return displayText('activity', 'notRun');
+    default:
+      return undefined;
+  }
+}
+
 /** A settled unknown outcome is not a request for human approval. */
 export function browserResultUnconfirmed(message: Message) {
   return (

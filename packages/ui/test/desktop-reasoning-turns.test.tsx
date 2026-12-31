@@ -50,7 +50,10 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
           </BrowserTasksContext.Provider>,
         );
       });
-    const rows = () => [...host.querySelectorAll('.conversation-trace, .browser-task')];
+    const rows = () =>
+      [...host.querySelectorAll('.conversation-trace, .browser-task')].filter(
+        (row) => !row.parentElement?.classList.contains('browser-task'),
+      );
     const toggle = (item: Element) =>
       item.querySelector<HTMLButtonElement>(':scope > .conversation-trace-trigger');
     const start = [...before, first, after[0]!];
@@ -59,7 +62,9 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     await draw(start);
     const [preceding, card, following] = rows();
     expect(rows()).toHaveLength(3);
-    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('浏览器操作 · 查看页面');
+    expect(card?.querySelector('.conversation-trace-trigger')?.textContent).toBe(
+      '浏览器操作 · 查看页面',
+    );
     expect(card?.closest('.agent-turn-content,.conversation-trace')).toBeNull();
     expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('false');
     expect(toggle(following!)).toBeNull();
@@ -81,7 +86,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     expect(card?.querySelector('.browser-task-caption bdi')?.textContent).toBe('检查路线');
     expect(host.querySelectorAll('.browser-task')).toHaveLength(1);
     expect(host.querySelectorAll('.conversation-trace-process .browser-task')).toHaveLength(0);
-    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task .conversation-trace-trigger')).toHaveLength(1);
     expect(toggle(rows()[3]!)).toBeNull();
     await draw(
       interleaved.map((item) =>
@@ -153,7 +158,7 @@ test('each browser action separates image galleries while the turn keeps one bro
     expect([...rows].map((row) => row.querySelectorAll('.generated-image-slide').length)).toEqual([
       2, 0, 2, 1,
     ]);
-    const title = rows[1]?.querySelector('.browser-task-heading')?.textContent;
+    const title = rows[1]?.querySelector('.conversation-trace-trigger')?.textContent;
     expect(title).toBe('浏览器操作 · 已完成');
     expect(host.querySelector('.agent-turn-content .generated-images')).toBeNull();
     expect(host.querySelectorAll('.generated-image-rail')).toHaveLength(2);
@@ -226,7 +231,7 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(viewport?.getAttribute('aria-hidden')).toBe('true');
     expect(viewport.children).toHaveLength(1);
     expect(viewport.querySelector('svg')?.innerHTML).toBe(
-      host.querySelector('.browser-task-icon')!.innerHTML,
+      host.querySelector('.browser-task .conversation-trace-trigger svg')!.innerHTML,
     );
     expect(card.textContent).not.toContain('未保留网页预览');
     expect(card.querySelector('.browser-task-caption')?.textContent).toBe('');
@@ -1917,4 +1922,47 @@ test('one visible stop tool has its own row beside a standalone child creation',
   expect(rows[0]?.closest('[data-direct-trace-tool]')).not.toBeNull();
   expect(rows[1]?.closest('.conversation-trace')).toBeNull();
   dom.window.close();
+});
+
+test('a reply receipt freezes the clock without a live announcement and falls back on a sustained gap', async () => {
+  await withConversationRoot(async (host, root) => {
+    const start = Date.now() - 4000;
+    const reply: Message = {
+      id: 'reply',
+      role: 'assistant',
+      turnId: 'run',
+      text: '完成',
+      streaming: true,
+      settled: false,
+      turnStartedAtMs: start,
+    };
+    const draw = async (executionUnconfirmed: boolean) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            saveReading={() => {}}
+            messages={[user('request'), reply]}
+            turnActivity={{ turnId: 'run', status: 'running', executionUnconfirmed }}
+          />,
+        ),
+      );
+    await draw(false);
+    const header = host.querySelector('.agent-turn-summary')!;
+    const label = header.textContent;
+    expect(label).toContain('进行中');
+    await draw(true);
+    expect(host.querySelector('.agent-turn-summary')).toBe(header);
+    expect(header.textContent).toBe(label);
+    expect(header.querySelector('[role="status"]')).toBeNull();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 160));
+    });
+    expect(header.textContent).toBe('处理过程');
+    await draw(false);
+    expect(header.textContent).toContain('进行中');
+  });
 });

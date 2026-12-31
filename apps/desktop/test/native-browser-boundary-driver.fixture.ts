@@ -581,9 +581,7 @@ try {
         );
         assert.equal(
           await page
-            .locator(
-              '.browser-task-heading:visible, .browser-task > .conversation-trace > .conversation-trace-trigger:visible',
-            )
+            .locator('.browser-task > .conversation-trace > .conversation-trace-trigger:visible')
             .count(),
           firstCount,
         );
@@ -870,7 +868,7 @@ try {
     assert.equal(
       await cold
         .locator(
-          '.browser-task-heading[aria-expanded="false"]:visible, .browser-task > .conversation-trace > .conversation-trace-trigger[aria-expanded="false"]:visible',
+          '.browser-task > .conversation-trace > .conversation-trace-trigger[aria-expanded="false"]:visible',
         )
         .count(),
       states.length,
