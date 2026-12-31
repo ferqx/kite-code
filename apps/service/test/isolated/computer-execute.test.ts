@@ -117,6 +117,24 @@ if (process.argv[2] === '--fixture') {
           await f.submit(commandId);
           const action = await f.card('computer.action');
           expect(action.request).toMatchObject({ options: [{ kind: 'once' }] });
+          if (mode === 'accept_edits' && target === 'Delete') {
+            // Allow the initial observation wait to expire. The original approval
+            // and its parent must remain live, with no duplicate or native input.
+            await Bun.sleep(11000);
+            const pending = await f.card('computer.action');
+            expect(pending.id).toBe(action.id);
+            const waiting = await f.store.listExecutions('s');
+            const approval = waiting.find((row) => row.id === action.executionId)!;
+            const parent = waiting.find((row) => row.id === approval.parentExecutionId)!;
+            expect(approval.status).toBe('planned');
+            expect(['planned', 'dispatching', 'running']).toContain(parent.status);
+            expect(waiting.filter((row) => row.definitionId === 'computer.action')).toHaveLength(1);
+            expect(
+              waiting.filter(
+                (row) => row.definitionId === 'shell.command' && row.authorization?.dispatched,
+              ),
+            ).toHaveLength(2);
+          }
           await f.runtime.answerInteraction({
             ...f.base,
             presentationSessionId: 's',

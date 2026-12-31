@@ -6,6 +6,7 @@ import type { CapabilityDescription } from '../permissions';
 import { actionRisk } from '../permissions/action-risk';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { credential } from '../permissions/review-material';
+import { AgentError } from '../storage/types';
 
 const jobId = 'computer.action';
 type ObservedAction = {
@@ -75,7 +76,18 @@ export async function reviewComputerAction(context: ToolContext, action: Observe
     cancellation: 'attached',
     request: { kind: 'job', definitionId: jobId, definitionVersion: '1', input },
   });
-  const executed = await context.operations.wait(ref, { signal: context.signal });
+  // Waiting for a person's decision is not an execution timeout. Keep the
+  // original attached approval job alive across observation timeouts.
+  let executed: Awaited<ReturnType<ToolContext['operations']['wait']>>;
+  for (;;) {
+    context.signal.throwIfAborted();
+    try {
+      executed = await context.operations.wait(ref, { signal: context.signal });
+      break;
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.code !== 'wait_timeout') throw error;
+    }
+  }
   context.signal.throwIfAborted();
   if (
     executed.status !== 'succeeded' ||
