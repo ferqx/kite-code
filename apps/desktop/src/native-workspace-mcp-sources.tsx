@@ -19,7 +19,10 @@ export function NativeWorkspaceMcpSources({
   onDirectory(hasRows: boolean): void;
 }) {
   const copy = useTranslation('settings');
-  const [rows, setRows] = useState<NativeWorkspaceMcpDirectory['sources']>([]);
+  const [directory, setDirectory] = useState<NativeWorkspaceMcpDirectory>();
+  const [refresh, setRefresh] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState<string>();
   const active = useRef(false);
@@ -30,7 +33,14 @@ export function NativeWorkspaceMcpSources({
   );
   useEffect(() => {
     active.current = true;
+    return () => {
+      active.current = false;
+      clearDirectory();
+    };
+  }, []);
+  useEffect(() => {
     let live = true;
+    if (refresh > 0) setReading(true);
     void read()
       .then((result) => {
         if (
@@ -39,21 +49,29 @@ export function NativeWorkspaceMcpSources({
           'kind' in result &&
           result.kind === 'settings.workspaceMcp.directory' &&
           'sources' in result
-        )
-          setRows(result.sources);
+        ) {
+          setDirectory(result);
+          setReadFailed(false);
+          setFailed(undefined);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setReadFailed(true);
+      })
+      .finally(() => {
+        if (live) setReading(false);
+      });
     return () => {
       live = false;
-      active.current = false;
-      clearDirectory();
     };
-  }, []);
-  const matched = rows.filter(
+  }, [refresh]);
+  const status = directory?.reviewStatus;
+  const matched = (directory?.sources ?? []).filter(
     ({ name, reviewId }) => reviewId && name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  useEffect(() => onDirectory(matched.length > 0), [onDirectory, matched.length]);
-  if (!matched.length) return null;
+  const visible = !!(matched.length || status || failed || readFailed);
+  useEffect(() => onDirectory(visible), [onDirectory, visible]);
+  if (!visible) return null;
   return (
     <section className="plugin-settings-mcp" aria-label={copy('workspaceMcpSources')}>
       <h3>{copy('workspaceMcpSources')}</h3>
@@ -65,7 +83,7 @@ export function NativeWorkspaceMcpSources({
             size="sm"
             variant="secondary"
             aria-label={copy('workspaceMcpReviewSourceNamed', { 0: name })}
-            disabled={submitting}
+            disabled={submitting || reading || !!failed || readFailed}
             onClick={async () => {
               if (!reviewId || flight.current) return;
               flight.current = true;
@@ -96,7 +114,28 @@ export function NativeWorkspaceMcpSources({
           </Button>
         </div>
       ))}
-      {failed && <p role="alert">{copy('workspaceMcpReviewRequestFailed', { 0: failed })}</p>}
+      {readFailed && <p role="alert">{copy('settingsUnreadableRefreshList')}</p>}
+      {status === 'other_session' && <p>{copy('workspaceMcpReviewInOtherChat')}</p>}
+      {failed && !readFailed && (
+        <p role="alert">{copy('workspaceMcpReviewRequestFailed', { 0: failed })}</p>
+      )}
+      {status === 'pending' && (
+        <Button type="button" size="sm" variant="secondary" onClick={onReturnToSession}>
+          {copy('returnToChat')}
+        </Button>
+      )}
+      {status === 'unknown' && <p role="alert">{copy('resultPendingConfirmation')}</p>}
+      {(status || failed || readFailed) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={reading}
+          onClick={() => setRefresh((n) => n + 1)}
+        >
+          {copy('retryLoadingMCP')}
+        </Button>
+      )}
     </section>
   );
 }

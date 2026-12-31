@@ -921,6 +921,35 @@ export function createDefaultPermissionConfiguration(options: {
                 .digest('hex'),
             }
           : description;
+      if (
+        policy.mode === 'auto' &&
+        policy.workspaceTrust &&
+        request.kind === 'tool' &&
+        description.hardAllowed &&
+        !description.requiresApproval &&
+        Object.keys(request.input as object).length === 1
+      ) {
+        const facts = evidence.facts;
+        if (typeof facts.configDigest === 'string' && typeof facts.captureDigest === 'string') {
+          const live = await mcp.readLiveConnection?.(
+            {
+              storeId: command.originStoreId,
+              sessionId: request.sessionId,
+              serverId: evidence.serverId,
+              configDigest: facts.configDigest,
+              captureDigest: facts.captureDigest,
+            },
+            request.signal,
+          );
+          if (live)
+            return {
+              ...bound,
+              effects: ['read'] as const,
+              safeRead: true,
+              mcpLiveConnectionId: live,
+            };
+        }
+      }
       if (evidence.openingTimeout)
         return { ...bound, hardAllowed: false, denialReason: 'mcp_connection_unavailable' };
       if (

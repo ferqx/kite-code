@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
-import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
+import type { AuthorizationRequest, Json, PermissionDecision } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -77,6 +77,11 @@ export async function fixture(options: {
   actionHistory?: boolean;
   verifySource?: boolean;
   beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
+  afterAuthorize?: (
+    request: AuthorizationRequest,
+    decision: PermissionDecision,
+    paths: Paths,
+  ) => void | Promise<void>;
   assistantText?: (step: number) => string;
   assistantReasoning?: (step: number) => string;
   businessFinish?: (body: Body, step: number) => 'length' | 'eof' | 403 | undefined;
@@ -444,6 +449,20 @@ export async function fixture(options: {
         binding.permissions.shellReviewer.actionHistory = options.actionHistory;
       if (options.verifySource && binding.permissions?.shellReviewer)
         binding.permissions.shellReviewer.evidenceDomains = ['files'];
+      if (options.afterAuthorize && binding.permissions) {
+        const permissions = binding.permissions;
+        return {
+          ...binding,
+          permissions: {
+            ...permissions,
+            async authorize(request: AuthorizationRequest) {
+              const decision = await permissions.authorize(request);
+              await options.afterAuthorize!(request, decision, paths);
+              return decision;
+            },
+          },
+        };
+      }
       return binding;
     },
     store: observedStore,
@@ -483,6 +502,7 @@ export async function fixture(options: {
     storeId,
     configurationPath,
     management,
+    locks,
     databasePath: profile.databasePath,
     profilePath: profile.profilePath,
     requests,

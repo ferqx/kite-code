@@ -405,7 +405,7 @@ test('real Core saves the preview in original Execution receipts; repeated call 
   }
 });
 
-test('workspace snapshot publication failure preserves the actual write and reports unknown delivery', async () => {
+test('workspace snapshot publication failure preserves the actual write and reports snapshot failure', async () => {
   const f = fixture();
   try {
     const tool = createFileTools(f.files).find((tool) => tool.id === 'files.write')!;
@@ -420,7 +420,7 @@ test('workspace snapshot publication failure preserves the actual write and repo
         },
       } as unknown as Parameters<typeof tool.execute>[1],
     );
-    expect(result.outcome).toBe('outcome_unknown');
+    expect(result.outcome).toBe('succeeded');
     expect(result.artifactRefs).toBeUndefined();
     expect(readFileSync(join(f.root, 'report.md'), 'utf8')).toBe('actual saved body');
   } finally {

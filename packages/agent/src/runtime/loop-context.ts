@@ -276,6 +276,7 @@ export function createLoopContext(
             cancel,
             fileOrder?.readiness,
             reads,
+            fileOrder?.observeCreation,
           )
         : undefined;
       liveRun.toolAdmission = current;
@@ -1035,7 +1036,9 @@ export function createLoopContext(
       }
       try {
         const dependency = fileOrder?.waits.get(call.id);
-        if (dependency) await waitForFileCall(dependency, signal);
+        const cancelledFileDependency = dependency
+          ? await waitForFileCall(dependency, signal)
+          : false;
         const decisionSources = structuredClone(liveRun.captured);
         const modelRequests = new Map(structuredClone([...liveRun.capturedRequests.entries()]));
         const decisionRequests = new Map(modelRequests);
@@ -1526,6 +1529,7 @@ export function createLoopContext(
           checkAcceptedChildFreshness: checkToolSources,
           onRequirementsRegistered,
           fileMutationBatch: fileOrder?.mutationBatch(call.id),
+          ...(cancelledFileDependency ? { fileDependencyCancelled: true as const } : {}),
           toolAdmission: liveRun.toolAdmission?.forCall(call.id),
           toolBatchSize: liveRun.toolBatchSize,
           unavailableRecoveryVersion:
@@ -1533,7 +1537,8 @@ export function createLoopContext(
               ? resumed?.webApprovalRecovery?.unavailableCalls.get(call.id)
               : undefined,
         };
-        if (batch && batchLeader) {
+        if (batch && batchLeader && cancelledFileDependency) batch.resolve(null);
+        if (batch && batchLeader && !cancelledFileDependency) {
           const results = await this.execution.fileEditBatchExecution(
             toolScope,
             definition,
@@ -1563,6 +1568,7 @@ export function createLoopContext(
               : undefined;
           })(),
         );
+        if (outcome.exactUndispatchedRetirement) fileOrder?.retire(call.id);
         if (
           outcome.result.outcome === 'succeeded' &&
           call.model?.name === 'search_tools' &&

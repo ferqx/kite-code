@@ -4,6 +4,8 @@ import {
   type BackgroundExecutionItem,
   ClientError,
   type Command,
+  type Execution,
+  type Interaction,
   canonicalCallerCommandRequest,
   canonicalModelBody,
   readOrdinaryCommandApplication,
@@ -262,6 +264,32 @@ export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
     phase: row.phase === 'submitting' ? 'unknown' : row.phase,
   };
 }
+/** A pending approval identifies its exact undispatched tool, or existing cancellable Job. */
+function pendingApprovalExecution(execution: Execution, card?: Interaction) {
+  const human = execution.authorization?.human;
+  return (
+    ((execution.kind === 'tool' &&
+      execution.status === 'planned' &&
+      execution.authorization?.dispatched !== true) ||
+      (execution.kind === 'job' &&
+        ['planned', 'dispatching', 'running'].includes(execution.status))) &&
+    execution.cancelRequestedAt === null &&
+    human?.state === 'pending' &&
+    !human.accepted &&
+    (!card ||
+      (card.kind === 'approval' &&
+        card.state === 'pending' &&
+        card.executionId === execution.id &&
+        card.sessionId === execution.sessionId &&
+        card.originStoreId === execution.originStoreId &&
+        card.runId === execution.runId &&
+        card.definitionId === execution.definitionId &&
+        card.definitionVersion === execution.definitionVersion &&
+        card.id === human.interactionId &&
+        card.revision === human.revision))
+  );
+}
+
 /** Node main owns durable requests. A persisted row grants no cold POST authority. */
 export class NativeCallerJournal {
   private readonly first = new Map<
@@ -369,12 +397,42 @@ export class NativeCallerJournal {
       { backgroundRoot: root.session.id, beforePersist: verify, beforeDispatch: verify },
     );
   }
+  /** Main supplies the displayed exact approval; the renderer cannot name a child Session. */
+  async prepareApprovalStop(card: Interaction, commandId: string, verify: () => void) {
+    const storeId = this.client.serverInfo?.storeId;
+    const subjectId = this.client.serverInfo?.subjectId;
+    if (!storeId || !subjectId || card.originStoreId !== storeId)
+      throw Error('caller_scope_unavailable');
+    const fresh = await this.client.getInteraction(card.presentationSessionId, card.id, {
+      storeId,
+      origin: 'current',
+    });
+    if (fresh.state !== 'pending' || callerCanonical(fresh) !== callerCanonical(card))
+      throw Error('caller_scope_unavailable');
+    verify();
+    return this.prepareIntent(
+      card.sessionId,
+      {
+        kind: 'execution.cancel',
+        expectedStoreId: storeId,
+        commandId,
+        executionId: card.executionId,
+      },
+      undefined,
+      {
+        backgroundRoot: card.presentationSessionId,
+        approval: fresh,
+        beforePersist: verify,
+      },
+    );
+  }
   private async prepareIntent(
     sessionId: string,
     raw: NativeCallerCommandRequest,
     draft?: NativeCallerIntent['draft'],
     {
       backgroundRoot,
+      approval,
       submission,
       referenceSpan,
       beforePersist,
@@ -384,6 +442,7 @@ export class NativeCallerJournal {
       editSignal,
     }: {
       backgroundRoot?: string;
+      approval?: Interaction;
       submission?: BrowserDraftDocument;
       referenceSpan?: readonly [number, number];
       beforePersist?: () => Promise<void> | void;
@@ -458,7 +517,7 @@ export class NativeCallerJournal {
         execution.id !== request.executionId ||
         execution.sessionId !== sessionId ||
         execution.originStoreId !== scope.storeId ||
-        execution.kind !== 'job' ||
+        !(approval ? pendingApprovalExecution(execution, approval) : execution.kind === 'job') ||
         !['planned', 'dispatching', 'running'].includes(execution.status)
       )
         throw Error('caller_scope_unavailable');
@@ -746,7 +805,7 @@ export class NativeCallerJournal {
             execution.id !== r.executionId ||
             execution.originStoreId !== row.intent.scope.storeId ||
             execution.sessionId !== row.intent.scope.sessionId ||
-            execution.kind !== 'job' ||
+            !(execution.kind === 'job' || pendingApprovalExecution(execution)) ||
             !['planned', 'dispatching', 'running'].includes(execution.status)
           )
             throw Error('caller_scope_unavailable');

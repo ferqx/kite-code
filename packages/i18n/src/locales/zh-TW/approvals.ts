@@ -128,6 +128,8 @@ export default {
   'siteConsentQuestion': '允許 Kite 存取{0}嗎？',
   'allowAllWebsites': '允許所有網站',
   'allowWebsiteOnce': '允許一次',
+  'stopPendingOperation': '停止此操作',
+  'stopPendingOperationUnknown': '停止結果未知',
   'allowThisWebsite': '允許存取此網站',
   'websiteSessionNote': '網站授權僅在本對話內有效。',
   'searchConsent': '允許 Kite 搜尋以下內容嗎？',

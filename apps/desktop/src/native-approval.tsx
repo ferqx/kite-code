@@ -11,6 +11,7 @@ import {
 } from '@kite-ai/ui';
 import { Approval, type ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { useRef, useState } from 'react';
 import { nativeFileEditBatchApproval } from './native-file-edit-batch-approval';
 import { nativeMcpApprovalAction } from './native-mcp-action-label';
 import { nativeKnownToolAction } from './native-tool-facts';
@@ -372,6 +373,8 @@ export function NativeApproval({
   interaction,
   disabled,
   onAnswer,
+  onCancelOperation,
+  cancellationPhase,
   completeContent,
   submission,
   presentationPhase,
@@ -386,12 +389,29 @@ export function NativeApproval({
   interaction: Interaction;
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
+  onCancelOperation?: () => Promise<'stopping' | 'unknown' | undefined>;
+  cancellationPhase?: 'stopping' | 'unknown';
   completeContent?: string;
   submission?: InteractionSubmission;
   presentationPhase?: 'submitting' | 'unknown' | 'failed';
   attachment?: { phase: 'idle' | 'loading' | 'failed' | 'loaded'; retry?: () => void };
 }) {
   const uiText = useTranslation('activity');
+  const cancelling = useRef(false);
+  const [localCancellation, setLocalCancellation] = useState<'stopping' | 'unknown'>();
+  const stopPhase = cancellationPhase ?? localCancellation;
+  const cancelOperation = onCancelOperation
+    ? async () => {
+        if (cancelling.current || stopPhase || disabled || presentationPhase) return;
+        cancelling.current = true;
+        setLocalCancellation('stopping');
+        try {
+          setLocalCancellation(await onCancelOperation());
+        } finally {
+          cancelling.current = false;
+        }
+      }
+    : undefined;
 
   let request = object(interaction.request);
   if (requiresInteractionAttachment(interaction)) {
@@ -757,13 +777,17 @@ export function NativeApproval({
         tooltipText={batch || application ? undefined : tooltipText}
         attachment={attachment}
         status={
-          (presentationPhase ?? submission?.phase) === 'unknown'
-            ? uiText('approvalOutcomeUnknownCheckOriginalSubmission')
-            : (presentationPhase ?? submission?.phase) === 'failed'
-              ? uiText('approvalSubmissionFailedCheckOriginalSubmission')
-              : presentationPhase === 'submitting'
-                ? displayText('interaction', 'submittingAnswer')
-                : undefined
+          stopPhase === 'unknown'
+            ? uiText('stopPendingOperationUnknown')
+            : stopPhase === 'stopping'
+              ? uiText('stopping')
+              : (presentationPhase ?? submission?.phase) === 'unknown'
+                ? uiText('approvalOutcomeUnknownCheckOriginalSubmission')
+                : (presentationPhase ?? submission?.phase) === 'failed'
+                  ? uiText('approvalSubmissionFailedCheckOriginalSubmission')
+                  : presentationPhase === 'submitting'
+                    ? displayText('interaction', 'submittingAnswer')
+                    : undefined
         }
         options={allowedOptions}
         onceLabel={onceLabel}
@@ -773,11 +797,14 @@ export function NativeApproval({
           webFetch,
           policy: verifiedPolicy,
         })}
-        disabled={disabled || !!presentationPhase || !onAnswer}
+        disabled={disabled || !!presentationPhase || !!stopPhase || !onAnswer}
+        onCancelOperation={cancelOperation ? () => void cancelOperation() : undefined}
         onDecide={(decision) => {
           if (
             disabled ||
             presentationPhase ||
+            stopPhase ||
+            cancelling.current ||
             !onAnswer ||
             (decision !== null &&
               ((ordinaryMcp && !mcpSummary) ||

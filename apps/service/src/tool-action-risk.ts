@@ -215,6 +215,7 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       reasons,
       {
         identity: d.mutationEvidence?.stamp ?? d.revision,
+        ...(read && d.fileReadTarget ? { fileReadTarget: d.fileReadTarget } : {}),
         ...(!read && !edit && d.mutationEvidence?.file
           ? { fileTarget: d.mutationEvidence.file }
           : {}),

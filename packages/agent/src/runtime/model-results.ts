@@ -14,7 +14,7 @@ import {
   type Json,
   USER_STOPPED_UNDISPATCHED_TOOL,
 } from '../storage/types';
-import { toolFailurePresentation } from '../tool-failure-presentation';
+import { actionReviewRefusal, toolFailurePresentation } from '../tool-failure-presentation';
 import { freeze, type ModelHistoryCache } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -543,6 +543,26 @@ export async function formatModelResult(
       const humanDenied =
         execution.authorization?.human?.state === 'answered' &&
         execution.authorization.human.decision === 'deny';
+      // Inline action reviews belong to this execution and attempt. Their stored
+      // reason differs from the wrapped denial in details. Neither is trusted prose.
+      const check = execution.authorization?.check;
+      if (
+        notDispatched &&
+        !humanDenied &&
+        execution.status === 'failed' &&
+        check?.executionId === execution.id &&
+        check.status === 'succeeded' &&
+        check.decision === 'reject' &&
+        details?.code === 'permission_denied' &&
+        details.dispatchCommitted === false &&
+        details.adapterAttempted === false
+      )
+        return actionReviewRefusal(
+          check.reason,
+          owner === 'builtin.files' &&
+            execution.definitionId === 'files.write' &&
+            execution.definitionVersion === '3',
+        );
       const failure = toolFailurePresentation({
         result,
         notDispatched,

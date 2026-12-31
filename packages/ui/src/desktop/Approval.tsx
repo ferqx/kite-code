@@ -74,6 +74,7 @@ export function Approval({
   scopePresentation,
   disabled,
   onDecide,
+  onCancelOperation,
   embedded = false,
 }: {
   embedded?: boolean;
@@ -110,6 +111,7 @@ export function Approval({
   >;
   disabled: boolean;
   onDecide: (optionId: string | null) => void;
+  onCancelOperation?: () => void;
 }) {
   const uiText = useTranslation('activity');
 
@@ -154,6 +156,11 @@ export function Approval({
           </>
         )}
         <div className="approval-actions">
+          {onCancelOperation && !status && (
+            <Button variant="ghost" disabled={disabled} onClick={onCancelOperation}>
+              {uiText('stopPendingOperation')}
+            </Button>
+          )}
           {status ? (
             <span className="approval-submission" role="status" title={status}>
               {status}
@@ -321,6 +328,11 @@ export function Approval({
         <p className="approval-application-scope">{directCopy.description}</p>
       )}
       <div className="approval-actions" data-direct={direct ? true : undefined}>
+        {onCancelOperation && !status && (
+          <Button variant="ghost" disabled={disabled} onClick={onCancelOperation}>
+            {uiText('stopPendingOperation')}
+          </Button>
+        )}
         {status ? (
           <span className="approval-submission" role="status" title={status}>
             {status}

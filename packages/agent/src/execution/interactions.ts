@@ -44,7 +44,9 @@ import { shellRefusal } from './shell-assessment';
 import { reviewOperation } from './shell-review';
 import {
   canCommitShellRead,
+  independentManualApproval,
   independentRead,
+  nativeCreationProbes,
   type ToolDispatchAdmission,
 } from './tool-dispatch-admission';
 
@@ -639,6 +641,7 @@ export class InteractionGate {
     const admissionRevision = scope.readAdmission?.read?.revision;
     const cursor = (await this.store.getMetadata()).lastChangeCursor;
     scope.onAdmissionPhase?.('policyStarted');
+    let creation = scope.previousPolicy ? undefined : scope.readAdmission?.observeCreation?.();
     let decision = await this.currentDecision(request);
     scope.onAdmissionPhase?.('policyReturned');
     scope.signal.throwIfAborted();
@@ -649,7 +652,46 @@ export class InteractionGate {
       throw new AuthorizationRefreshRequired();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
-    if (scope.readAdmission?.read) {
+    // Before any initial approval/review, wait only for earlier mutations
+    // which can create this exact missing ancestor. Observe the normal fresh
+    // policy after completion; no old approval is rebound.
+    if (!execution.interactionBinding && creation) {
+      const seen = new Set<string>();
+      while (creation) {
+        const pending = nativeCreationProbes(
+          decision,
+          request.definitionId,
+          request.definitionVersion,
+        ).flatMap((probe) => {
+          if (seen.has(probe)) return [];
+          const dependency = creation!(probe, scope.signal);
+          if (!dependency) return [];
+          seen.add(probe);
+          return [dependency];
+        });
+        if (!pending.length) break;
+        await Promise.all(pending);
+        await scope.checkpoint?.();
+        await scope.checkFreshness?.();
+        creation = scope.readAdmission?.observeCreation?.();
+        decision = await this.currentDecision(request);
+        scope.signal.throwIfAborted();
+      }
+    }
+    const manualAhead =
+      !!scope.readAdmission?.review &&
+      !execution.interactionBinding &&
+      !scope.fileEditBatch &&
+      independentManualApproval(decision);
+    if (
+      scope.readAdmission?.review &&
+      (decision.actionRisk || manualAhead) &&
+      !execution.interactionBinding
+    ) {
+      // Independent file evidence may be reviewed now. The dispatch gate still
+      // requires the original ordered admission and a fresh exact authorization.
+      await scope.readAdmission.review.wait(scope.signal);
+    } else if (scope.readAdmission?.read) {
       if (
         !execution.interactionBinding &&
         independentRead(decision, request.definitionId, request.definitionVersion)
@@ -666,6 +708,9 @@ export class InteractionGate {
           return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
       }
       scope.signal.throwIfAborted();
+    } else if (scope.readAdmission?.review) {
+      await scope.readAdmission.wait();
+      return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
     }
     const deferFreshness =
       scope.onDirectRead &&
@@ -682,6 +727,12 @@ export class InteractionGate {
         : null);
     scope.signal.throwIfAborted();
     if (confirmation && deferFreshness) await scope.checkFreshness?.();
+    if (confirmation && manualAhead) {
+      // A confirmation has its own causal contract, not this ordinary
+      // independent file approval. Fall back to its original ordered gate.
+      await scope.readAdmission!.wait(scope.signal);
+      return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
+    }
     if (confirmation)
       return this.confirmExecution(
         { ...scope, executionConfirmation: confirmation },

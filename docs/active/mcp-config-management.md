@@ -39,7 +39,7 @@ Native 用户级自定义表单现通过独立 HostMutation Add 保存结构化 
 
 ## 项目来源决定与历史读取
 
-安全 Source 目录独立于32项管理目录的 selection/admitted 条件。当前有效项目 source binding 与 transport 才允许 Review；普通 `builtin.mcp.sources/mcp.source.approve@1` 许可后仍要求准确原 Source Question 的显式 approved/rejected/cancel。确认页不预答，空 Enter 零 Answer。取消决定保存原八字段证明而不 begin mutation；批准/拒绝必须由真实 applied HostMutation 和原 Question/结果共同证明，不能从 Command.applied 或单独 mutation 推断 saved。
+安全 Source 目录独立于32项管理目录的 selection/admitted 条件。当前有效项目 source binding 与 transport 才允许 Review；默认 Auto 对无 Run 的 `builtin.mcp.sources/mcp.source.approve@1` 保留注册、工作区信任与写入边界，省去通用写入确认。自定义审批策略保持独立。保存前仍要求准确原 Source Question 的显式 approved/rejected/cancel。确认页不预答，空 Enter 零 Answer。取消决定保存原八字段证明而不 begin mutation；批准/拒绝必须由真实 applied HostMutation 和原 Question/结果共同证明，不能从 Command.applied 或单独 mutation 推断 saved。
 
 Process host 只解析一次真实 subject，并同时交给配置 factory 和 `startService`；自定义 configure 收到冻结的第二参数。这个 observer 不来自 startup JSON、Query 或 JSONC。有限 GET-only `mcp.source.result@1` 只读原 Store/S/Command/Execution/Interaction/HostMutation，从原 readSet 和 Session.workspaceId 重建持久 scope，不读当前 Source、凭据、transport 或物理 Workspace。缺 observer、主体不符、部分发布、未知 finish 和任何不完整证明保持 unknown，不能释放新申请冲突；普通许可明确零 adapter 的失败/持久取消与 Source Question cancel 分别核证，不能互相补造证明。完整闭合 Query 和证明合同归[Service owner](../../apps/service/README.md#项目来源决定的有限历史事实)。
 

@@ -80,18 +80,18 @@ int main(int argc, const char **argv) {
       );
       const probe = join(root, 'probe');
       execFileSync('/usr/bin/xcrun', [...objc, '-I', src, harness, '-o', probe]);
-      for (const input of ['', 'CANCEL\\n', 'INSTALL\\n']) {
+      for (const input of ['', 'CANCEL\n', 'INSTALL\n']) {
         const child = spawnSync(probe, [app], { input, encoding: 'utf8', timeout: 10000 });
-        expect(child.status, child.stderr).toBe(input === 'INSTALL\\n' ? 0 : 6);
+        expect(child.status, child.stderr).toBe(input === 'INSTALL\n' ? 0 : 6);
         expect(child.stdout).toBe(
-          'KITE_UPDATE_PREPARED\\n' + (input === 'INSTALL\\n' ? 'KITE_UPDATE_ACCEPTED\\n' : ''),
+          'KITE_UPDATE_PREPARED\n' + (input === 'INSTALL\n' ? 'KITE_UPDATE_ACCEPTED\n' : ''),
         );
       }
       const { createHash } = await import('node:crypto');
       const digest = createHash('sha256').update(readFileSync(zip)).digest('hex');
       const child = spawnSync(helper, [String(process.pid), '0.4.0', zip, digest], {
         encoding: 'utf8',
-        input: 'INSTALL\\n',
+        input: 'INSTALL\n',
         timeout: 15000,
       });
       expect(child.status, child.stderr).toBe(1);

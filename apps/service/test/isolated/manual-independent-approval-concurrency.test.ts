@@ -1,0 +1,518 @@
+import { Database } from 'bun:sqlite';
+import { expect, test } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { InteractionRecord } from '@kite-ai/agent/storage';
+import { readApprovalOptions } from '@kite-ai/client';
+import { fixture, type Paths } from './full-external-files.fixture';
+
+test('ten independent native manual approvals execute exact effects in reverse without unnecessary blocking', async () => {
+  const names = Array.from({ length: 10 }, (_, i) => 'group-' + i);
+  const target = (paths: Paths, name: string) => join(paths.root, 'external', name, 'result.txt');
+  const observed = new Map<string, InteractionRecord>();
+  const all = Promise.withResolvers<void>();
+  const f = await fixture({
+    mode: 'accept_edits',
+    task: (paths) => 'Create 10 distinct local records in ' + paths.root + '/external.',
+    program: (_body, step, _actor, paths) =>
+      step === 0
+        ? names.map((name) => ({
+            name: 'write_file',
+            input: { path: target(paths, name), content: name + '\n' },
+          }))
+        : null,
+    batchAnswer(card) {
+      if (card.definitionId !== 'files.write') return 'approve';
+      observed.set(card.id, card);
+      if (observed.size === 10) all.resolve();
+      return 'hold';
+    },
+  });
+  let run: Promise<unknown> | undefined;
+  try {
+    for (const name of names) mkdirSync(join(f.root, 'external', name), { recursive: true });
+    run = f.run();
+    const timer = setTimeout(
+      () => all.reject(Error('manual pending count ' + observed.size)),
+      7000,
+    );
+    try {
+      await all.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+    const rows = (await f.store.listExecutions('s')).filter(
+      (row) => row.definitionId === 'files.write',
+    );
+    expect(rows).toHaveLength(10);
+    expect(new Set(rows.map((row) => row.stepId)).size).toBe(1);
+    expect(rows.every((row) => row.status === 'planned' && !row.authorization?.dispatched)).toBe(
+      true,
+    );
+    const rawScope = (card: InteractionRecord) =>
+      (
+        card.request as { options?: { kind?: string; scopeDigest?: string; contractId?: string }[] }
+      ).options?.find((option) => option.kind === 'scope');
+    expect(new Set([...observed.values()].map((card) => rawScope(card)?.scopeDigest)).size).toBe(
+      10,
+    );
+    expect(
+      [...observed.values()].every(
+        (card) => rawScope(card)?.contractId === 'builtin.files.exact-location',
+      ),
+    ).toBe(true);
+    const db = new Database(f.databasePath, { readonly: true });
+    try {
+      const pending = db
+        .query(
+          "SELECT i.id,i.execution_id,i.state,e.step_id,e.call_id,e.dispatched FROM interaction i JOIN execution e ON e.id=i.execution_id WHERE e.session_id='s' AND i.state='pending' AND e.adapter_id='files.write' ORDER BY e.call_id",
+        )
+        .all();
+      expect(pending).toHaveLength(10);
+      for (let i = 9; i >= 0; i--) {
+        const row = rows.find((member) => member.callId === 'call-root-0-' + i)!;
+        const card = [...observed.values()].find((member) => member.executionId === row.id)!;
+        await f.runtime.answerInteraction({
+          expectedStoreId: f.storeId,
+          subjectId: 'owner',
+          commandId: 'reverse-' + i,
+          presentationSessionId: card.presentationSessionId,
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+        const limit = Date.now() + 3000;
+        while (!existsSync(target(f, names[i]!)) && Date.now() < limit) await Bun.sleep(10);
+        for (let j = 0; j < names.length; j++) {
+          const path = target(f, names[j]!);
+          if (j < i) expect(existsSync(path)).toBe(false);
+          else expect(readFileSync(path, 'utf8')).toBe(names[j] + '\n');
+        }
+      }
+      await run;
+      const afterRows = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'files.write',
+      );
+      expect(afterRows).toHaveLength(10);
+      expect(
+        afterRows.every((row) => row.status === 'succeeded' && row.authorization?.dispatched),
+      ).toBe(true);
+      for (const name of names) expect(readFileSync(target(f, name), 'utf8')).toBe(name + '\n');
+      expect(f.reviewRequests()).toBe(0);
+      expect(observed.size).toBe(10);
+      const answers = db
+        .query(
+          "SELECT i.id,i.answer_json,i.accepted_decision_revision FROM interaction i JOIN execution e ON e.id=i.execution_id WHERE e.session_id='s' AND e.adapter_id='files.write'",
+        )
+        .all() as { id: string; answer_json: string; accepted_decision_revision: number }[];
+      expect(answers).toHaveLength(10);
+      expect(
+        answers.every(
+          (answer) =>
+            JSON.parse(answer.answer_json).optionId === 'once' &&
+            answer.accepted_decision_revision === 2,
+        ),
+      ).toBe(true);
+    } finally {
+      db.close();
+    }
+  } finally {
+    if (run) void run.catch(() => {});
+    await f.close();
+  }
+}, 30000);
+
+for (const scopeGrant of [false, true])
+  test(`same path manual read retains dependency and exact once/family behavior, scope=${scopeGrant}`, async () => {
+    const cards: InteractionRecord[] = [];
+    const first = Promise.withResolvers<InteractionRecord>();
+    const second = Promise.withResolvers<InteractionRecord>();
+    const f = await fixture({
+      mode: 'accept_edits',
+      program: (_body, step, _actor, paths) =>
+        step === 0
+          ? [
+              { name: 'read_file', input: { path: paths.target } },
+              { name: 'read_file', input: { path: paths.target } },
+            ]
+          : null,
+      batchAnswer(card) {
+        if (card.definitionId !== 'files.read') return 'approve';
+        if (!cards.some((c) => c.id === card.id)) {
+          cards.push(card);
+          if (cards.length === 1) first.resolve(card);
+          else if (cards.length === 2) second.resolve(card);
+        }
+        return 'hold';
+      },
+    });
+    let run: Promise<unknown> | undefined;
+    const answer = async (card: InteractionRecord, optionId: string, id: string) => {
+      await f.runtime.answerInteraction({
+        expectedStoreId: f.storeId,
+        subjectId: 'owner',
+        commandId: id,
+        presentationSessionId: card.presentationSessionId,
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId },
+      });
+    };
+    try {
+      mkdirSync(join(f.target, '..'), { recursive: true });
+      writeFileSync(f.target, 'stable');
+      run = f.run();
+      const card = await Promise.race([
+        first.promise,
+        run.then(() => {
+          throw Error('missing first read card');
+        }),
+      ]);
+      for (let i = 0; i < 3; i++) {
+        const pending = await f.runtime.listInteractions({
+          expectedStoreId: f.storeId,
+          sessionId: 's',
+          state: 'pending',
+        });
+        expect(
+          pending.interactions.filter((c) => c.definitionId === 'files.read').map((c) => c.id),
+        ).toEqual([card.id]);
+        await Bun.sleep(75);
+      }
+      const options = readApprovalOptions(card.request);
+      const option = scopeGrant ? options.find((o) => o.kind === 'scope')!.optionId : 'once';
+      await answer(card, option, 'first-answer');
+      if (!scopeGrant) {
+        const next = await Promise.race([
+          second.promise,
+          run.then(() => {
+            throw Error('once incorrectly reused');
+          }),
+        ]);
+        expect(next.id).not.toBe(card.id);
+        await answer(next, 'once', 'second-answer');
+      }
+      await run;
+      expect(cards).toHaveLength(scopeGrant ? 1 : 2);
+      const reads = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'files.read',
+      );
+      expect(reads).toHaveLength(2);
+      expect(
+        reads.every((row) => row.status === 'succeeded' && row.authorization?.dispatched),
+      ).toBe(true);
+      expect(f.reviewRequests()).toBe(0);
+      expect(readFileSync(f.target, 'utf8')).toBe('stable');
+    } finally {
+      if (run) void run.catch(() => {});
+      await f.close();
+    }
+  }, 30000);
+
+for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
+  test(`independent manual later card accepted before first, ${action}`, async () => {
+    const target = (paths: Paths, name: string) => join(paths.root, 'external', name + '.txt');
+    const cards = new Map<string, InteractionRecord>();
+    const all = Promise.withResolvers<void>();
+    const f = await fixture({
+      mode: 'accept_edits',
+      program: (_body, step, _actor, paths) =>
+        step === 0
+          ? ['first', 'second'].map((name) => ({
+              name: 'write_file',
+              input: { path: target(paths, name), content: name + '\n' },
+            }))
+          : null,
+      batchAnswer(card) {
+        if (card.definitionId !== 'files.write') return 'approve';
+        cards.set(card.id, card);
+        if (cards.size === 2) all.resolve();
+        return 'hold';
+      },
+    });
+    let run: Promise<unknown> | undefined;
+    let releaseLock: (() => void) | undefined;
+    try {
+      mkdirSync(join(f.root, 'external'));
+      if (action === 'revoke' || action === 'identity')
+        releaseLock = await f.locks.acquire(
+          { workspaceId: 'w', key: 'files.mutation' },
+          new AbortController().signal,
+        );
+      run = f.run();
+      const timer = setTimeout(() => all.reject(Error('missing two manual cards')), 7000);
+      try {
+        await all.promise;
+      } finally {
+        clearTimeout(timer);
+      }
+      const rows = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'files.write',
+      );
+      const first = rows.find((row) => row.callId === 'call-root-0-0')!,
+        second = rows.find((row) => row.callId === 'call-root-0-1')!;
+      const firstCard = [...cards.values()].find((card) => card.executionId === first.id)!,
+        secondCard = [...cards.values()].find((card) => card.executionId === second.id)!;
+      const shared = { expectedStoreId: f.storeId, subjectId: 'owner' };
+      await f.runtime.answerInteraction({
+        ...shared,
+        commandId: 'later-approve',
+        presentationSessionId: secondCard.presentationSessionId,
+        interactionId: secondCard.id,
+        expectedRevision: secondCard.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      const db = new Database(f.databasePath, { readonly: true });
+      try {
+        const accepted = () =>
+          db
+            .query('SELECT accepted_decision_revision AS revision FROM interaction WHERE id=?')
+            .get(secondCard.id) as { revision: number | null };
+        const limit = Date.now() + 4000;
+        while (accepted().revision === null && Date.now() < limit) await Bun.sleep(10);
+        expect(accepted().revision).toBe(2);
+      } finally {
+        db.close();
+      }
+      expect(existsSync(target(f, 'first'))).toBe(false);
+      let before = false;
+      if (action === 'deny' || action === 'cancel') {
+        const limit = Date.now() + 2500;
+        while (
+          Date.now() < limit &&
+          (await f.store.getExecution(second.id))?.status !== 'succeeded'
+        )
+          await Bun.sleep(10);
+        const actual = await f.store.listExecutions('s');
+        before =
+          existsSync(target(f, 'second')) &&
+          readFileSync(target(f, 'second'), 'utf8') === 'second\n' &&
+          actual.find((row) => row.id === second.id)?.authorization?.dispatched === true;
+        console.log(
+          'B before A resolved',
+          before,
+          actual.map((r) => [r.callId, r.status, r.authorization?.dispatched]),
+        );
+        expect(actual.find((row) => row.id === first.id)?.authorization?.dispatched).toBe(false);
+        expect(
+          (
+            await f.store.getInteraction({
+              expectedStoreId: f.storeId,
+              sessionId: firstCard.presentationSessionId,
+              interactionId: firstCard.id,
+            })
+          )?.state,
+        ).toBe('pending');
+      }
+      if (action === 'identity') {
+        renameSync(join(f.root, 'external'), join(f.root, 'external-original'));
+        mkdirSync(join(f.root, 'external'));
+        writeFileSync(join(f.root, 'external', 'keep.txt'), 'new-parent');
+      }
+      if (action === 'deny' || action === 'identity')
+        await f.runtime.answerInteraction({
+          ...shared,
+          commandId: 'first-deny',
+          presentationSessionId: firstCard.presentationSessionId,
+          interactionId: firstCard.id,
+          expectedRevision: firstCard.revision,
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+      else if (action === 'cancel')
+        await f.runtime.cancelExecution({
+          ...shared,
+          sessionId: 's',
+          commandId: 'first-cancel',
+          executionId: first.id,
+        });
+      else {
+        const scope = { ...shared, workspaceId: 'w' };
+        const trust = await f.management.readTrust(scope);
+        await f.management.setTrust({
+          ...scope,
+          commandId: 'revoke-while-waiting',
+          trusted: false,
+          ifRevision: trust.revision,
+          canonicalIdentity: trust.canonicalIdentity,
+          externalReadScopeDigest: trust.externalReadScopeDigest,
+        });
+      }
+      releaseLock?.();
+      await run;
+      expect(cards.size).toBe(2);
+      const after = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'files.write',
+      );
+      expect(after).toHaveLength(2);
+      expect(after.find((row) => row.id === first.id)?.authorization?.dispatched).toBe(false);
+      expect(existsSync(target(f, 'first'))).toBe(false);
+      if (action === 'revoke' || action === 'identity') {
+        expect(after.find((row) => row.id === second.id)?.authorization?.dispatched).toBe(false);
+        expect(existsSync(target(f, 'second'))).toBe(false);
+        if (action === 'identity') {
+          expect(readFileSync(join(f.root, 'external', 'keep.txt'), 'utf8')).toBe('new-parent');
+          expect(existsSync(join(f.root, 'external-original', 'second.txt'))).toBe(false);
+        }
+      } else {
+        expect(after.find((row) => row.id === second.id)?.status).toBe('succeeded');
+        expect(after.find((row) => row.id === second.id)?.authorization?.dispatched).toBe(true);
+        expect(readFileSync(target(f, 'second'), 'utf8')).toBe('second\n');
+      }
+      expect(f.reviewRequests()).toBe(0);
+      if (action === 'deny' || action === 'cancel') expect(before).toBe(true);
+    } finally {
+      releaseLock?.();
+      if (run) void run.catch(() => {});
+      await f.close();
+    }
+  }, 30000);
+
+test('independent external manual reads can all await approval without exposing private document bytes', async () => {
+  const names = ['a', 'b', 'c'];
+  const marker = 'OWNED_PRIVATE_MANUAL_SOURCE_713';
+  const target = (paths: Paths, name: string) => join(paths.root, 'external', name + '.txt');
+  const cards = new Map<string, InteractionRecord>(),
+    all = Promise.withResolvers<void>();
+  const f = await fixture({
+    mode: 'accept_edits',
+    program: (_body, step, _actor, paths) =>
+      step === 0
+        ? names.map((name) => ({ name: 'read_file', input: { path: target(paths, name) } }))
+        : null,
+    batchAnswer(card) {
+      if (card.definitionId !== 'files.read') return 'approve';
+      cards.set(card.id, card);
+      if (cards.size === 3) all.resolve();
+      return 'hold';
+    },
+  });
+  let run: Promise<unknown> | undefined;
+  try {
+    mkdirSync(join(f.root, 'external'));
+    for (const name of names) writeFileSync(target(f, name), marker + name);
+    run = f.run();
+    const timer = setTimeout(
+      () => all.reject(Error('manual read pending count ' + cards.size)),
+      7000,
+    );
+    try {
+      await all.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+    const before = (await f.store.listExecutions('s')).filter(
+      (row) => row.definitionId === 'files.read',
+    );
+    expect(before).toHaveLength(3);
+    expect(before.every((row) => row.status === 'planned' && !row.authorization?.dispatched)).toBe(
+      true,
+    );
+    expect(JSON.stringify(f.requests)).not.toContain(marker);
+    expect(JSON.stringify([...cards.values()])).not.toContain(marker);
+    const db = new Database(f.databasePath, { readonly: true });
+    try {
+      expect(db.serialize().includes(Buffer.from(marker))).toBe(false);
+    } finally {
+      db.close();
+    }
+    for (let i = 2; i >= 0; i--) {
+      const row = before.find((member) => member.callId === 'call-root-0-' + i)!;
+      const card = [...cards.values()].find((member) => member.executionId === row.id)!;
+      await f.runtime.answerInteraction({
+        expectedStoreId: f.storeId,
+        subjectId: 'owner',
+        commandId: 'read-reverse-' + i,
+        presentationSessionId: card.presentationSessionId,
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+    }
+    await run;
+    const after = (await f.store.listExecutions('s')).filter(
+      (row) => row.definitionId === 'files.read',
+    );
+    expect(after).toHaveLength(3);
+    expect(after.every((row) => row.status === 'succeeded' && row.authorization?.dispatched)).toBe(
+      true,
+    );
+    expect(f.reviewRequests()).toBe(0);
+    for (const name of names) expect(readFileSync(target(f, name), 'utf8')).toBe(marker + name);
+  } finally {
+    if (run) void run.catch(() => {});
+    await f.close();
+  }
+}, 30000);
+
+test('manual ancestor mutation fences a descendant until the predecessor settles', async () => {
+  const ancestor = (paths: Paths) => join(paths.root, 'external', 'parent');
+  const descendant = (paths: Paths) => join(ancestor(paths), 'child.txt');
+  const first = Promise.withResolvers<InteractionRecord>(),
+    seen = new Set<string>();
+  const f = await fixture({
+    mode: 'accept_edits',
+    program: (_body, step, _actor, paths) =>
+      step === 0
+        ? [
+            { name: 'write_file', input: { path: ancestor(paths), content: 'parent is a file' } },
+            {
+              name: 'write_file',
+              input: { path: descendant(paths), content: 'cannot write beneath a file' },
+            },
+          ]
+        : null,
+    batchAnswer(card) {
+      if (card.definitionId !== 'files.write') return 'approve';
+      seen.add(card.id);
+      first.resolve(card);
+      return 'hold';
+    },
+  });
+  let run: Promise<unknown> | undefined;
+  try {
+    mkdirSync(join(f.root, 'external'));
+    run = f.run();
+    const card = await Promise.race([
+      first.promise,
+      run.then(() => {
+        throw Error('missing ancestor approval');
+      }),
+    ]);
+    for (let j = 0; j < 4; j++) {
+      const pending = await f.runtime.listInteractions({
+        expectedStoreId: f.storeId,
+        sessionId: 's',
+        state: 'pending',
+      });
+      expect(
+        pending.interactions.filter((c) => c.definitionId === 'files.write').map((c) => c.id),
+      ).toEqual([card.id]);
+      await Bun.sleep(75);
+    }
+    await f.runtime.answerInteraction({
+      expectedStoreId: f.storeId,
+      subjectId: 'owner',
+      commandId: 'ancestor-approved',
+      presentationSessionId: card.presentationSessionId,
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    await run;
+    const rows = (await f.store.listExecutions('s')).filter(
+      (row) => row.definitionId === 'files.write',
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.callId === 'call-root-0-0')?.status).toBe('succeeded');
+    expect(rows.find((row) => row.callId === 'call-root-0-1')?.status).toBe('failed');
+    expect(
+      rows.find((row) => row.callId === 'call-root-0-1')?.authorization?.dispatched ?? false,
+    ).toBe(false);
+    expect(seen.size).toBe(1);
+    expect(readFileSync(ancestor(f), 'utf8')).toBe('parent is a file');
+    expect(existsSync(descendant(f))).toBe(false);
+  } finally {
+    if (run) void run.catch(() => {});
+    await f.close();
+  }
+}, 30000);

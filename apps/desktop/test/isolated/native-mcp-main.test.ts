@@ -1,22 +1,26 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { acquireProfileAccess } from '@kite-ai/agent/profile-access';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { type AgentClient, createClient, type Interaction, type Json } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createAgentPluginStore } from '@kite-ai/service/agent-plugins';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
+import { initializeDesktopBuildEnvironment } from '../../../../scripts/development/windows-desktop-environment';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement } from '../../../service/src/permission-management';
 import { lookupNativeMcpResult } from '../../electron/mcp-results';
 import { NativeMcpSettings } from '../../electron/mcp-settings';
 import { verifyNativeMcpSourceAnswer } from '../../electron/mcp-source-answer';
+import { buildWindowsAccess } from '../../scripts/build-windows-access';
 import type { NativeMcpOperation, NativeMcpSubmission } from '../../src/native-bridge';
 import { memoryPrivateData } from '../private-data.fixture';
 
@@ -259,7 +263,7 @@ async function fixture(withPlugin = false) {
     buildId: 'native-mcp-owned',
     configurationManagement: host.configurationManagement!(runtime),
   });
-  const client = createClient({
+  const connection = {
     endpoint: service.endpoint,
     token: service.bootstrap.token,
     bootstrap: service.bootstrap,
@@ -274,7 +278,8 @@ async function fixture(withPlugin = false) {
         'configuration_management',
       ],
     },
-  });
+  } satisfies Parameters<typeof createClient>[0];
+  const client = createClient(connection);
   try {
     await client.connect();
   } catch (error) {
@@ -327,6 +332,7 @@ async function fixture(withPlugin = false) {
     store,
     runtime,
     client,
+    connection,
     tracked,
     manager,
     data,
@@ -1150,3 +1156,215 @@ test('new managed MCP actions preserve a cross-Session unresolved card even with
     await f.close();
   }
 }, 30000);
+test('workspace directory reconciles only original source reviews before offering another review', async () => {
+  const f = await fixture();
+  try {
+    const config = JSON.parse(readFileSync(f.project, 'utf8'));
+    config.mcpServers.second = {
+      ...config.mcpServers.project,
+      url: new URL('/second', f.remote.url).href,
+    };
+    writeFileSync(f.project, JSON.stringify(config));
+    const scope = {
+      generation: 1,
+      expectedStoreId: f.scope.storeId,
+      sessionId: 's',
+      workspaceId: 'w',
+    };
+    let main = f.manager;
+    const read = () => main.workspaceDirectory({ method: 'settings.workspaceMcp.read', ...scope });
+    const review = (reviewId: string) =>
+      main.workspaceReview({ method: 'settings.workspaceMcp.review', ...scope, reviewId });
+    const decide = async (name: string, decision: 'approved' | 'rejected' | 'cancel') => {
+      const deadline = Date.now() + 5000;
+      const commandId = main.submissions.at(-1)!.commandId;
+      for (;;) {
+        const page = await f.client.listInteractions('s', {
+          storeId: f.scope.storeId,
+          state: 'pending',
+        });
+        if (page.interactions.length) {
+          expect(page.interactions).toHaveLength(1);
+          const card = page.interactions[0]!;
+          expect(card.request).toMatchObject({
+            kind: 'mcp_source_approval',
+            server: { name, source: { kind: 'workspace' } },
+          });
+          const identity = { expectedStoreId: f.scope.storeId, commandId: crypto.randomUUID() };
+          if (decision === 'cancel')
+            await f.client.cancelCommand('s', {
+              ...identity,
+              kind: 'command.cancel',
+              targetCommandId: commandId,
+            });
+          else
+            await f.client.answerInteraction('s', card.id, {
+              ...identity,
+              expectedRevision: card.revision,
+              answer: { kind: 'question', answers: { decision } },
+            });
+          break;
+        }
+        if (Date.now() >= deadline) throw Error('missing_source_question');
+        await Bun.sleep(10);
+      }
+      // Observe Core only. There is no renderer-side call to Main.lookup after answering.
+      for (;;) {
+        const { receipt } = await f.client.getCommand(commandId);
+        if (
+          (receipt as { status?: string })?.status ===
+          (decision === 'cancel' ? 'cancelled' : 'succeeded')
+        )
+          break;
+        if (Date.now() >= deadline) throw Error('source_not_settled');
+        await Bun.sleep(10);
+      }
+    };
+    const first = (await read()).sources[0]!.reviewId!;
+    const submission = review(first);
+    await expect(review(first)).rejects.toThrow('mcp_workspace_directory_changed');
+    await submission;
+    expect(f.posts).toBe(1);
+    await decide('project', 'approved');
+    expect(f.data.mcps()[0]?.phase).toBe('pending');
+    await verifyColdPrivateReview(f);
+    // A foreign receipt must not unlock B, even though A is already configured.
+    const original = main;
+    const conflicting = new Proxy(f.tracked, {
+      get(target, key) {
+        if (key === 'getCommand')
+          return async (...args: Parameters<AgentClient['getCommand']>) => ({
+            ...(await target.getCommand(...args)),
+            requestDigest: '0'.repeat(64),
+          });
+        return Reflect.get(target, key);
+      },
+    });
+    main = new NativeMcpSettings(
+      conflicting,
+      () => f.scope,
+      () => {},
+      f.data,
+    );
+    const uncertain = await read();
+    expect(uncertain.reviewStatus).toBe('unknown');
+    expect(uncertain.sources[1]!.reviewId).toBeUndefined();
+    expect(f.data.mcps()[0]?.phase).toBe('outcome_unknown');
+    expect(f.posts).toBe(1);
+    main.release();
+    main = original;
+    const next = await read();
+    expect(next.sources[0]).toEqual({ name: 'project', state: 'configured' });
+    expect(f.data.mcps()[0]?.phase).toBe('completed');
+    f.loseReply();
+    await expect(review(next.sources[1]!.reviewId!)).rejects.toThrow();
+    expect(f.posts).toBe(2);
+    expect(f.data.mcps()[1]?.phase).toBe('outcome_unknown');
+    main.release();
+    main = new NativeMcpSettings(
+      f.tracked,
+      () => f.scope,
+      () => {},
+      f.data,
+    );
+    await f.client.createSession({
+      expectedStoreId: f.scope.storeId,
+      workspaceId: 'w',
+      sessionId: 'other',
+      commandId: 'create-other',
+      title: 'Other',
+    });
+    f.scope.sessionId = 'other';
+    scope.sessionId = 'other';
+    const elsewhere = await read();
+    expect(elsewhere.reviewStatus).toBe('other_session');
+    expect(elsewhere.sources[1]!.reviewId).toBeUndefined();
+    f.scope.sessionId = 's';
+    scope.sessionId = 's';
+    const waiting = await read();
+    expect(waiting.reviewStatus).toBe('pending');
+    expect(waiting.sources[1]!.reviewId).toBeUndefined();
+    expect(f.posts).toBe(2);
+    await decide('second', 'rejected');
+    const retry = await read();
+    expect(retry.reviewStatus).toBeUndefined();
+    expect(f.data.mcps()[1]?.phase).toBe('completed');
+    await review(retry.sources[1]!.reviewId!);
+    await decide('second', 'cancel');
+    main.release();
+    main = new NativeMcpSettings(
+      f.tracked,
+      () => f.scope,
+      () => {},
+      f.data,
+    );
+    const again = await read();
+    expect(f.data.mcps()[2]?.phase).toBe('cancelled');
+    expect(f.posts).toBe(3);
+    await review(again.sources[1]!.reviewId!);
+    await decide('second', 'approved');
+    expect((await read()).sources.map(({ state }) => state)).toEqual(['configured', 'configured']);
+    expect(f.data.mcps().map(({ phase }) => phase)).toEqual([
+      'completed',
+      'completed',
+      'cancelled',
+      'completed',
+    ]);
+    expect(f.posts).toBe(4);
+    expect(f.wire).toEqual([]);
+    expect(f.credentialReads).toBe(0);
+    main.release();
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+async function verifyColdPrivateReview(f: Awaited<ReturnType<typeof fixture>>) {
+  const profile = { dataRoot: f.profile.dataRoot, profile: f.profile.profile };
+  acquireProfileAccess(profile).lock.release();
+  let windowsAsset: { path: string; sha256: string } | undefined;
+  if (process.platform === 'win32') {
+    initializeDesktopBuildEnvironment();
+    const asset = await buildWindowsAccess(f.root);
+    windowsAsset = { path: join(f.root, asset.relativePath), sha256: asset.sha256 };
+  }
+  for (const [entry, target, naming] of [
+    ['../../electron/profile-access-helper.ts', 'bun', 'access.mjs'],
+    ['../native-workspace-mcp-private.fixture.ts', 'node', 'private.mjs'],
+  ] as const) {
+    const result = await Bun.build({
+      entrypoints: [resolve(import.meta.dir, entry)],
+      target,
+      format: 'esm',
+      packages: 'bundle',
+      outdir: f.root,
+      naming,
+    });
+    if (!result.success) throw new AggregateError(result.logs);
+  }
+  const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const bunExecutable = realpathSync(process.execPath),
+    helperPath = join(f.root, 'access.mjs');
+  const access = {
+    profile,
+    bunExecutable,
+    bunSha256: hash(bunExecutable),
+    helperPath,
+    helperSha256: hash(helperPath),
+    windowsAsset,
+  };
+  const child = Bun.spawn([realpathSync(Bun.which('node')!), join(f.root, 'private.mjs')], {
+    stdin: Buffer.from(
+      JSON.stringify({ access, connection: f.connection, scope: f.scope, row: f.data.mcps()[0] }),
+    ),
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  const error = new Response(child.stderr).text();
+  const timeout = setTimeout(() => child.kill(), 15000);
+  try {
+    expect(await child.exited, await error).toBe(0);
+  } finally {
+    clearTimeout(timeout);
+  }
+}

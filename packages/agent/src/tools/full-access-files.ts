@@ -285,6 +285,7 @@ export function withFullAccessFiles(options: {
       scope: string;
       missing: boolean;
       binding: string;
+      fileReadTarget?: CapabilityDescription['fileReadTarget'];
     }
   >();
   const requestKey = (request: AuthorizationRequest) =>
@@ -335,6 +336,7 @@ export function withFullAccessFiles(options: {
     return {
       ...current,
       revision: prepared.revision,
+      ...(prepared.fileReadTarget ? { fileReadTarget: prepared.fileReadTarget } : {}),
       // A completed missing read exposes no bytes. Native policy still applies its
       // own hard gates; independent parent/child checkers are not rewritten.
       ...(prepared.missing ? { effects: ['read'] as const, safeRead: true } : {}),
@@ -379,7 +381,17 @@ export function withFullAccessFiles(options: {
       scope !== (await readScopeIdentity(request))
     )
       throw new AgentError('file_preparation_changed');
+    const baseline = snapshot.value?.baseline;
     const metadata = {
+      ...(baseline && {
+        fileReadTarget: {
+          path: snapshot.path,
+          hash: baseline.hash,
+          size: baseline.size,
+          device: baseline.device,
+          inode: baseline.inode,
+        },
+      }),
       key: requestKey(request),
       baseRevision: initial.revision,
       revision: `${initial.revision}:prepared:${randomUUID()}`,
@@ -556,6 +568,19 @@ export function withFullAccessFiles(options: {
               mutationEvidence: {
                 bytes: selected.binding.file?.bytes ?? null,
                 stamp: selected.stamp,
+                ...(selected.binding.parent
+                  ? selected.anchor === dirname(selected.path)
+                    ? { nativeImmediateParent: true as const }
+                    : {
+                        nativeCreationProbe: {
+                          path: selected.binding.probe,
+                          parent: {
+                            device: selected.binding.parent.device,
+                            inode: selected.binding.parent.inode,
+                          },
+                        },
+                      }
+                  : {}),
                 ...(selected.binding.file
                   ? {
                       file: {
@@ -745,7 +770,19 @@ export function withFullAccessFiles(options: {
                       ...result,
                       content: `${result.content}\nNative file close also failed: ${error instanceof Error ? error.message : codeOf(error)}`,
                     };
-                  return failure(error, context, !read && result.outcome === 'succeeded');
+                  const closed = failure(error, context, !read && result.outcome === 'succeeded');
+                  if (
+                    (result.details as Record<string, Json> | undefined)?.fileOutputError ===
+                    'snapshot_publication_failed'
+                  )
+                    return {
+                      ...closed,
+                      details: {
+                        ...(closed.details as Record<string, Json>),
+                        fileOutputError: 'snapshot_publication_failed',
+                      },
+                    };
+                  return closed;
                 }
                 return result;
               },

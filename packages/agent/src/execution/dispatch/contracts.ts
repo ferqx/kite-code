@@ -48,13 +48,21 @@ export interface ModelResponse {
 export interface ToolExecutionResult {
   result: ToolResult;
   dispatched?: boolean;
+  /** Proven, exact user cancellation of this undispatched execution. Host-only. */
+  exactUndispatchedRetirement?: true;
 }
 /** Local stop takes effect immediately. Only the Store receipt identifies a durable user stop. */
 export class PendingUserCancellation extends AgentError {
   readonly persisted: Promise<void>;
-  constructor(code: 'cancel_requested' | 'execution_cancel_requested', persisted: Promise<void>) {
+  readonly exact?: { executionId: string; commandId: string; subjectId: string };
+  constructor(
+    code: 'cancel_requested' | 'execution_cancel_requested',
+    persisted: Promise<void>,
+    exact?: { executionId: string; commandId: string; subjectId: string },
+  ) {
     super(code);
     this.persisted = persisted;
+    this.exact = exact;
   }
 }
 /** A paired Desktop quit preserves the verified, undispatched frontier of a Web approval. */
@@ -172,6 +180,7 @@ export interface ExecutionScope {
   /** Core-owned interpretation of one durable human input, never a business grant. */
   toolAdmission?: ToolDispatchAdmission;
   fileMutationBatch?: import('../../runtime/file-mutation-batch').FileMutationBatch;
+  fileDependencyCancelled?: true;
   fileEditBatch?: FileEditBatchPlan;
   releaseFileEditBatch?: (executions: ReadonlyMap<string, ExecutionRecord>) => void;
   checkIndependentFileEditFreshness?: () => Promise<void>;

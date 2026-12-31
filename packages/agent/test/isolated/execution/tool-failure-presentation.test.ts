@@ -9,7 +9,10 @@ import type { ToolResult } from '../../../src/extensions';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError } from '../../../src/storage/types';
-import { toolFailurePresentation } from '../../../src/tool-failure-presentation';
+import {
+  actionReviewRefusal,
+  toolFailurePresentation,
+} from '../../../src/tool-failure-presentation';
 
 test('terse review rejections retain the refusal and get an operation-specific safe alternative', () => {
   for (const [reviewOperation, advice] of [
@@ -477,3 +480,13 @@ for (const outcome of ['throw-after-write', 'foreign-failed-result'] as const)
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+test('confirmed inline reviews urge another authorized approach while unknown effects remain blocked', () => {
+  const feedback = actionReviewRefusal('action_review_unsettled', true);
+  expect(feedback).toContain('unknown outcome');
+  expect(feedback).toContain('not executed');
+  expect(feedback).toContain('Actively pursue a different authorized approach');
+  expect(feedback).toContain('avoids the denied effect and any unresolved previous effect');
+  expect(feedback).toContain('Do not retry');
+  expect(feedback).toContain('concrete blocker');
+});

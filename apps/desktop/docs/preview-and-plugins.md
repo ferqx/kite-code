@@ -274,6 +274,8 @@ Windows 隔离 Electron 窗口使用 Hyperframes 固定提交的真实 GitHub �
 
 主插件页 MCP 标签只在关联当前 Store、会话和工作区时显示尚未允许的工作区自定义来源。界面发送一次性不透明句柄，Main 从同一目录读集验证原来源，再走既有来源审查命令；不向 Renderer 暴露配置正文或认证材料，不开放通用设置写入。会话内来源确认和后续连接／工具审批独立，拒绝不启动服务，页面切换不重放请求。[Main／Service 回归](../test/isolated/native-mcp-main.test.ts) · [插件页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
+来源卡的答复直接写入 Service。[Main](../electron/mcp-settings.ts)重新读取工作区目录时，按私有日志中原 Store、主体、会话和命令核对来源审查结果。未确认的操作仍占用原写入范围。[插件页](../src/native-workspace-mcp-sources.tsx)提供返回会话和重新读取入口。冷启动时本地终态只用于定位原操作，发起新审查前仍核实原回执、当前选择和目录观察。
+
 [包内 MCP 控件](../src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 核对已安装插件的来源，详情以「连接 MCP」发起连接及显示回执。已有明确来源拒绝时，同一入口可在原会话重新询问。插件提供的远程 MCP 允许登录时，点击「登录 MCP」或连接返回需要登录、重新认证后显示[登录确认框](../src/native-mcp-login-dialog.tsx)。应用账号的直接登录仍沿原流程处理。确认框内服务名称完整换行，内容可独立滚动，操作区保留在下方，失败提示位于按钮上方。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](../test/isolated/native-agent-plugins.test.ts) · [设置 DOM](../test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../../docs/handbook/clients/desktop/README.md#插件)。
 
 冷重开只加载本机原操作索引。用户明确发起一个仍获当前作用域授权的受管 MCP 操作时，[Main](../electron/mcp-settings.ts)可读回同一 Store 及主体的历史回执，包括其他会话中本机索引标记为已结算的原操作。每项均以原命令、执行和结果证明重新核对。真正待决的操作、错身份以及无法确认的读回仍阻止新提交。旧操作不重发，新操作沿当前会话和原审批流程。[冷读回归](../test/isolated/native-mcp-main.test.ts)

@@ -8,7 +8,9 @@ import { UnifiedExecution } from '../../../src/execution/dispatch/core';
 import {
   canCommitShellRead,
   createToolDispatchBatch,
+  independentExternalMutation,
   independentRead,
+  nativeCreationProbes,
 } from '../../../src/execution/tool-dispatch-admission';
 import type { ToolDefinition } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
@@ -631,6 +633,110 @@ test('read overlap requires exact unanimous read-only policy and no review', () 
   expect(independentRead({ ...decision, snapshot }, 'files.read', '5')).toBe(false);
 });
 
+test('early effects require unanimous exact native external mutation proof, not a path or a review alone', () => {
+  const capability = {
+    kind: 'tool',
+    definitionId: 'files.write',
+    definitionVersion: '3',
+    hardAllowed: true,
+    nativeImmediateParent: true,
+    effects: ['external'],
+    revision: 'full-file:1:' + 'a'.repeat(64),
+  };
+  const data = { mode: 'accept_edits', workspaceTrust: true, capability };
+  const leaf = { namespace: 'builtin.permissions', version: '1', data };
+  const decision = { allowed: true, revision: '1', snapshot: leaf };
+  expect(independentExternalMutation(decision, 'files.write', '3')).toBe(true);
+  expect(independentExternalMutation(decision, 'files.write', '999')).toBe(false);
+  expect(independentExternalMutation(decision, 'shell.execute', '1')).toBe(false);
+  expect(independentExternalMutation({ ...decision, allowed: false }, 'files.write', '3')).toBe(
+    false,
+  );
+  for (const changed of [
+    { ...data, workspaceTrust: false },
+    { ...data, capability: { ...capability, revision: 'workspace' } },
+    { ...data, capability: { ...capability, effects: ['workspace_write'] } },
+    { ...data, capability: { ...capability, hardAllowed: false } },
+    { ...data, capability: { ...capability, nativeImmediateParent: false } },
+  ])
+    expect(
+      independentExternalMutation(
+        { ...decision, snapshot: { ...leaf, data: changed } },
+        'files.write',
+        '3',
+      ),
+    ).toBe(false);
+  const snapshot = {
+    namespace: 'agent.permission-intersection',
+    version: '1',
+    data: {
+      policies: ['parent', 'child'].map((scope) => ({
+        scope,
+        allowed: true,
+        revision: '1',
+        snapshot: leaf,
+      })),
+    },
+  };
+  expect(independentExternalMutation({ ...decision, snapshot }, 'files.write', '3')).toBe(true);
+  snapshot.data.policies[1]!.snapshot = { ...leaf, data: { ...data, workspaceTrust: false } };
+  expect(independentExternalMutation({ ...decision, snapshot }, 'files.write', '3')).toBe(false);
+});
+
+test('missing creation probe is a trusted native leaf observation, not early dispatch permission', () => {
+  const capability = {
+    kind: 'tool',
+    definitionId: 'files.write',
+    definitionVersion: '3',
+    hardAllowed: true,
+    effects: ['external'],
+    revision: 'full-file:1:' + 'a'.repeat(64),
+    nativeCreationProbe: { path: '/local/missing', parent: { device: '1', inode: '2' } },
+  };
+  const data = { mode: 'accept_edits', workspaceTrust: true, capability };
+  const leaf = { namespace: 'builtin.permissions', version: '1', data };
+  const decision = { allowed: false, revision: '1', snapshot: leaf, approval: { request: null } };
+  expect(nativeCreationProbes(decision, 'files.write', '3')).toEqual(['/local/missing']);
+  expect(nativeCreationProbes(decision, 'files.write', '999')).toEqual([]);
+  expect(independentExternalMutation({ ...decision, allowed: true }, 'files.write', '3')).toBe(
+    false,
+  );
+  const snapshot = {
+    namespace: 'agent.permission-intersection',
+    version: '1',
+    data: {
+      policies: ['parent', 'child'].map((scope) => ({
+        scope,
+        allowed: true,
+        revision: '1',
+        snapshot: leaf,
+      })),
+    },
+  };
+  expect(nativeCreationProbes({ ...decision, snapshot }, 'files.write', '3')).toEqual([
+    '/local/missing',
+  ]);
+  snapshot.data.policies[1]!.snapshot = {
+    ...leaf,
+    data: {
+      ...data,
+      capability: {
+        ...capability,
+        nativeCreationProbe: {
+          ...capability.nativeCreationProbe,
+          parent: { device: '1', inode: '3' },
+        },
+      },
+    },
+  };
+  expect(nativeCreationProbes({ ...decision, snapshot }, 'files.write', '3')).toEqual([
+    '/local/missing',
+  ]);
+  expect(
+    independentExternalMutation({ ...decision, allowed: true, snapshot }, 'files.write', '3'),
+  ).toBe(false);
+});
+
 function directShellDecision(): import('../../../src/execution/interactions').AcceptedAuthorization {
   return {
     allowed: true,
@@ -759,4 +865,131 @@ test('a direct Shell Tool and Job each authorize once and independently commit t
     expect(committed).toEqual(['tool', 'job']);
     expect(calls).toEqual(immediate ? ['tool', 'job'] : ['tool', 'tool', 'job', 'job']);
   }
+});
+
+test('review readiness is independent of ordered dispatch but fenced by prerequisite calls', async () => {
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['prior', 'a', 'b', 'follow'],
+    controller.signal,
+    () => controller.abort(),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+    ]),
+  );
+  const prior = batch.forCall('prior')!,
+    a = batch.forCall('a')!,
+    b = batch.forCall('b')!,
+    follow = batch.forCall('follow')!;
+  const reviews: string[] = [];
+  const ready = Promise.all([
+    a.review!.wait().then(() => reviews.push('a')),
+    b.review!.wait().then(() => reviews.push('b')),
+  ]);
+  await Promise.resolve();
+  expect(reviews).toEqual([]);
+  const reviewAttempt = new AbortController();
+  const queuedReview = b.review!.wait(reviewAttempt.signal);
+  reviewAttempt.abort(Error('cancel exact review wait'));
+  await expect(queuedReview).rejects.toThrow('cancel exact review wait');
+  prior.dispatched();
+  await ready;
+  expect(reviews.sort()).toEqual(['a', 'b']);
+  expect(follow.review).toBeUndefined();
+  const attempt = new AbortController();
+  const waiting = b.wait(attempt.signal);
+  attempt.abort(Error('policy change'));
+  await expect(waiting).rejects.toThrow('policy change');
+  await a.wait();
+  a.dispatched();
+  await b.wait();
+  b.dispatched();
+  await follow.wait();
+  batch.finish();
+});
+
+test('only a proven undispatched exact retirement releases independent siblings, never a later unknown fence', async () => {
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['a', 'b', 'fence', 'later-file'],
+    controller.signal,
+    (reason) => controller.abort(reason),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+      ['later-file', undefined],
+    ]),
+  );
+  const a = batch.forCall('a')!,
+    b = batch.forCall('b')!,
+    fence = batch.forCall('fence')!,
+    later = batch.forCall('later-file')!;
+  a.settled(
+    { outcome: 'cancelled', content: 'execution_cancel_requested' },
+    undefined,
+    false,
+    true,
+  );
+  await b.wait();
+  expect(controller.signal.aborted).toBe(false);
+  b.dispatched();
+  await expect(fence.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
+  fence.settled({ outcome: 'failed', content: 'tool_dependency_cancelled' }, undefined, false);
+  await expect(later.review!.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
+  batch.finish();
+});
+test('unproved, dispatched, unknown and non-file cancellations cannot use exact retirement', () => {
+  for (const [result, dispatched, proof, file] of [
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, false, undefined, true],
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, true, true, true],
+    [{ outcome: 'outcome_unknown', content: 'execution_cancel_requested' }, false, true, true],
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, false, true, false],
+  ] as const) {
+    const controller = new AbortController();
+    const batch = createToolDispatchBatch(
+      ['a', 'b'],
+      controller.signal,
+      (reason) => controller.abort(reason),
+      file
+        ? new Map([
+            ['a', undefined],
+            ['b', undefined],
+          ])
+        : undefined,
+    );
+    batch.forCall('a')!.settled(result, undefined, dispatched, proof);
+    expect(controller.signal.aborted).toBe(true);
+    batch.finish();
+  }
+});
+
+test('unknown outcome stops an initial creation-probe approval wait, without replay', async () => {
+  const controller = new AbortController();
+  const created = Promise.withResolvers<void>();
+  const ids = ['a', 'b'] as const;
+  const batch = createToolDispatchBatch(
+    ids,
+    controller.signal,
+    (reason) => controller.abort(reason),
+    new Map(ids.map((id) => [id, undefined])),
+    undefined,
+    (id) => (probe) => (id === 'b' && probe === '/local/new' ? created.promise : undefined),
+  );
+  const later = batch.forCall('b')!.observeCreation!()!('/local/new')!;
+  expect(later).toBeDefined();
+  let admitted = false;
+  const outcome = later.then(
+    () => {
+      admitted = true;
+      return 'unexpected';
+    },
+    () => 'cancelled',
+  );
+  batch.forCall('a')!.settled({ outcome: 'outcome_unknown', content: 'unknown' });
+  expect(await outcome).toBe('cancelled');
+  created.resolve();
+  await Promise.resolve();
+  expect(admitted).toBe(false);
+  batch.finish();
 });

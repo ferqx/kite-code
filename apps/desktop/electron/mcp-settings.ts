@@ -290,8 +290,30 @@ export class NativeMcpSettings {
       return structuredClone(facts);
     });
   }
-  /** Projects only the selected session's custom workspace directory. No shared
-   * settings observation, connection, or journal is opened by this read. */
+  /** The approval card answers Core directly. Re-entering the directory is where
+   * Main can reconcile the original journal entry, including after a restart.
+   * The store lock spans sessions. Query each original in its own session and
+   * never infer a decision from the current directory or a local phase hint. */
+  private async workspaceReviewStatus(scope: Scope, read: number, signal: AbortSignal) {
+    for (const { row, state } of this.blockers(scope.storeId)) {
+      if (
+        row.request.actionId !== 'mcp.source.approve' ||
+        state.association !== 'current' ||
+        // Cold terminal hints are verified on explicit submission, not on every page load.
+        (terminal(row.phase) && state.phase !== 'pending')
+      )
+        continue;
+      if (this.flights.has(row.request.commandId)) return 'unknown';
+      const result = await this.lookup(row.request.commandId);
+      signal.throwIfAborted();
+      if (read !== this.workspaceRead) throw new ClientError('mcp_workspace_directory_changed');
+      if (terminal(result.phase) && result.association === 'current') continue;
+      if (result.phase !== 'pending') return 'unknown';
+      return row.sessionId === scope.sessionId ? 'pending' : 'other_session';
+    }
+    return undefined;
+  }
+
   async workspaceDirectory(
     request: NativeWorkspaceMcpRequest,
   ): Promise<NativeWorkspaceMcpDirectory> {
@@ -307,6 +329,7 @@ export class NativeMcpSettings {
         view.session.deletedAt !== null
       )
         throw new ClientError('mcp_scope_unavailable');
+      const reviewStatus = await this.workspaceReviewStatus(scope, read, signal);
       const sources: NativeWorkspaceMcpDirectory['sources'][number][] = [];
       const targets = new Map<string, McpSourceItem>();
       let afterId: string | null = null,
@@ -350,7 +373,9 @@ export class NativeMcpSettings {
             (item.reason === 'mcp_project_approval_pending' ||
               item.reason === 'mcp_project_approval_rejected');
           const reviewId =
-            reviewable && this.data && !this.unavailable ? crypto.randomUUID() : undefined;
+            reviewable && !reviewStatus && this.data && !this.unavailable
+              ? crypto.randomUUID()
+              : undefined;
           if (reviewId) targets.set(reviewId, item);
           sources.push({
             name: item.name,
@@ -372,6 +397,7 @@ export class NativeMcpSettings {
           this.workspaceReviews = { scope, workspaceId: request.workspaceId, page, targets };
           return {
             kind: 'settings.workspaceMcp.directory',
+            ...(reviewStatus ? { reviewStatus } : {}),
             directoryScope: {
               generation: request.generation,
               expectedStoreId: request.expectedStoreId,
@@ -399,6 +425,7 @@ export class NativeMcpSettings {
     request: NativeWorkspaceMcpReviewRequest,
   ): Promise<NativeWorkspaceMcpReview> {
     const scope = this.workspaceScope(request);
+    const subjectId = this.client.serverInfo?.subjectId;
     const pendingReview = this.workspaceReviews;
     const target = pendingReview?.targets.get(request.reviewId);
     if (
@@ -421,7 +448,18 @@ export class NativeMcpSettings {
       throw new ClientError('mcp_workspace_directory_changed');
     // Paging in workspaceDirectory already checked that the whole directory used the same read set.
     observation.sources.set(target.id, target);
-    const result = await this.submit(facts.observationId, { kind: 'approve', serverId: target.id });
+    const checkAuthority = () => {
+      if (
+        !equal(this.workspaceScope(request), scope) ||
+        this.client.serverInfo?.subjectId !== subjectId
+      )
+        throw new ClientError('mcp_scope_unavailable');
+    };
+    const result = await this.submit(
+      facts.observationId,
+      { kind: 'approve', serverId: target.id },
+      checkAuthority,
+    );
     if (!this.same(scope) || (result.phase !== 'pending' && result.phase !== 'completed'))
       throw new ClientError(result.error ?? 'mcp_workspace_directory_changed');
     return { kind: 'settings.workspaceMcp.reviewRequested' };

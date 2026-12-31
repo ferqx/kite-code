@@ -67,7 +67,10 @@ export default {
   'workspaceMcpSources': 'Workspace MCP',
   'workspaceMcpReviewSource': 'Review source',
   'workspaceMcpReviewSourceNamed': 'Review the source of {0}',
-  'workspaceMcpReviewRequestFailed': 'Couldn’t request review for {0}. Reopen MCP and try again.',
+  'workspaceMcpReviewRequestFailed':
+    'The source review request for {0} is unconfirmed. Reload MCP.',
+  'workspaceMcpReviewInOtherChat':
+    'A source review is pending in another chat. Resolve it there, then reload MCP.',
   'approvalSourcePersonal': 'Personal configuration',
   'approvalSourceWorkspace': 'Workspace configuration',
   'approvalSourceBuiltIn': 'Built-in connection',

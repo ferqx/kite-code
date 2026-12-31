@@ -529,3 +529,61 @@ nativeTest(
   },
   15000,
 );
+
+for (const validAdvice of [true, false])
+  nativeTest(
+    'Auto refusal leaves a compound command untouched and permits independent inspection: ' +
+      validAdvice,
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        commands: ['rm -f build_year_end_template.py && ls -la', 'ls -la'],
+        review: async () =>
+          JSON.stringify({
+            risk: 'high',
+            authorization: 'none',
+            scopeMatch: 'effect_added',
+            prohibited: true,
+            reason: '删除脚本不在任务授权范围。',
+            ...(validAdvice ? { recommendation: '保留脚本，只执行 ls -la。' } : {}),
+          }),
+      });
+      try {
+        const path = join(f.workspace, 'build_year_end_template.py');
+        writeFileSync(path, '# synthetic script; retain\n');
+        await f.submit('work', '仅查看工作区状态，保留原文件。');
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (entry) => entry.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(2);
+        expect(jobs.map((entry) => entry.authorization?.dispatched)).toEqual([false, true]);
+        const db = new Database(f.profile.databasePath, { readonly: true });
+        try {
+          expect(db.query('SELECT state,reason FROM shell_review').all()).toEqual([
+            validAdvice
+              ? { state: 'reject', reason: '删除脚本不在任务授权范围。' }
+              : { state: 'failed', reason: 'shell_review_unavailable' },
+          ]);
+        } finally {
+          db.close();
+        }
+        expect(jobs[1]?.status).toBe('succeeded');
+        expect(readFileSync(path, 'utf8')).toBe('# synthetic script; retain\n');
+        const modelReceipts = f.a.requests
+          .flatMap((request) => request.messages as { role: string; content: string }[])
+          .filter((message) => message.role === 'tool')
+          .map((message) => message.content);
+        const rejection = modelReceipts.find((content) => content.includes('主动尝试能完成原目标'));
+        expect(rejection).toBeDefined();
+        if (validAdvice) expect(rejection).toContain('只执行 ls -la');
+        else expect(rejection).toContain('未形成有效决定');
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
