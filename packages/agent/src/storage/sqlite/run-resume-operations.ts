@@ -640,15 +640,42 @@ function readExecutionPageInTransaction(
           anchor.resume_rowid!,
         )
       : db.rows(
-          "SELECT id,rowid AS resume_rowid FROM execution WHERE run_id=? AND session_id=? AND kind='tool' AND step_id=? AND rowid>? ORDER BY rowid LIMIT 201",
+          `SELECT id,rowid AS resume_rowid,state,dispatched,cancel_requested FROM execution
+           WHERE run_id=? AND session_id=? AND kind='tool' AND step_id=? AND rowid>? ORDER BY rowid LIMIT 201`,
           input.runId,
           input.sessionId,
           anchor.step_id!,
           BigInt(cursor),
         );
-  const items = page
-    .slice(0, 200)
-    .map((row) => ({ executionId: String(row.id), cursor: String(row.resume_rowid) }));
+  const selected = page.slice(0, 200);
+  const cancelled = selected
+    .filter((row) => row.state === 'cancelled' && row.cancel_requested && row.dispatched === 0n)
+    .map((row) => String(row.id));
+  // One scoped lookup per affected page. A later run/session stop, a caption or
+  // a claimed Tool result cannot supply an execution.cancel Command.
+  const stops = new Map<string, string>();
+  if (cancelled.length)
+    for (const row of db.rows(
+      `SELECT MIN(id) AS id,json_extract(request_json,'$.executionId') AS target FROM command
+       WHERE session_id=? AND origin_store_id=? AND subject_id=? AND kind='execution.cancel'
+         AND status='applied' AND json_extract(receipt_json,'$.affectedCount')=1
+         AND json_extract(request_json,'$.executionId') IN (SELECT value FROM json_each(?))
+       GROUP BY target`,
+      input.sessionId,
+      input.expectedStoreId,
+      input.subjectId,
+      JSON.stringify(cancelled),
+    ))
+      stops.set(String(row.target), String(row.id));
+  const items = selected.map((row) => {
+    const executionId = String(row.id);
+    const cancellationCommandId = stops.get(executionId);
+    return {
+      executionId,
+      cursor: String(row.resume_rowid),
+      ...(cancellationCommandId ? { cancellationCommandId } : {}),
+    };
+  });
   const result = { items, nextCursor: page.length > 200 ? items.at(-1)!.cursor : null };
   return result;
 }
@@ -983,6 +1010,28 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
         );
         if (!changed) throw new AgentError('run_resume_checkpoint_changed');
       }
+    // An acknowledged parent message may still owe a wake after owner loss.
+    // Transfer only the last model's unreceived, bound sends. The send itself
+    // remains terminal and cannot be dispatched again.
+    for (const model of frontier) {
+      if (model.kind !== 'model' || model.state !== 'succeeded') continue;
+      db.run(
+        `UPDATE execution SET owner_generation=? WHERE run_id=? AND session_id=?
+        AND origin_store_id=? AND kind='tool' AND adapter_id='task.message' AND definition_version='1'
+        AND state='succeeded' AND dispatched=1 AND cancel_requested=0
+        AND json_extract(decision_source_json,'$.modelExecutionId')=?
+        AND EXISTS(SELECT 1 FROM command m WHERE m.kind='agent.message'
+          AND m.agent_source_execution_id=execution.id AND m.origin_store_id=execution.origin_store_id
+          AND m.status='applied' AND m.extension_id='builtin.task' AND m.mail_confirmed=1
+          AND m.mail_target_run_id IS NOT NULL AND m.mail_received_message_id IS NULL
+          AND json_extract(m.request_json,'$.stableTarget')=m.mail_target_session_id)`,
+        BigInt(lease.generation),
+        model.run_id!,
+        model.session_id!,
+        input.expectedStoreId,
+        model.id!,
+      );
+    }
     for (const child of children) {
       if (!['planned', 'dispatching', 'running'].includes(child.carrier.status)) continue;
       db.run(

@@ -16,6 +16,7 @@ import {
 import { type GrantOffer, parseGrantOffer, sameCapability } from '../permission-grants';
 import { readSourceRequestJournal } from '../source-request-journal';
 import type { AcceptCommandInput, Store } from '../storage/port';
+import { exactToolCancellation } from '../storage/tool-cancellation';
 import {
   AgentError,
   type ExecutionRecord,
@@ -678,6 +679,7 @@ export async function prepareRunCheckpoint(
   )
     throw new AgentError('resume_checkpoint_unavailable');
   const candidates = new Map<string, ExecutionRecord[]>();
+  const cancellations = new Map<string, string>();
   let afterRowid = '0';
   for (;;) {
     signal.throwIfAborted();
@@ -705,17 +707,15 @@ export async function prepareRunCheckpoint(
       const existing = candidates.get(execution.callId) ?? [];
       existing.push(execution);
       candidates.set(execution.callId, existing);
+      if (item.cancellationCommandId && execution.id === item.executionId)
+        cancellations.set(execution.id, item.cancellationCommandId);
     }
     if (page.nextCursor === null) break;
     if (!page.items.length || page.nextCursor !== afterRowid)
       throw new AgentError('resume_checkpoint_unavailable');
   }
   const tools = new Map<string, ExecutionRecord>();
-  const settled: {
-    callId: string;
-    result: import('../extensions').ToolResult;
-    dispatched?: boolean;
-  }[] = [];
+  const settled: (import('../execution').ToolExecutionResult & { callId: string })[] = [];
   const callIds = new Set<string>();
   for (const call of output.toolCalls) {
     if (callIds.has(call.id)) throw new AgentError('resume_checkpoint_unavailable');
@@ -741,13 +741,27 @@ export async function prepareRunCheckpoint(
         (existing.decisionSource as Record<string, Json>).toolRecoveryVersion)
     ) {
       tools.set(call.id, existing);
-    } else if (['succeeded', 'failed', 'cancelled'].includes(existing.status))
+    } else if (['succeeded', 'failed', 'cancelled'].includes(existing.status)) {
+      if (existing.status === 'succeeded' && existing.definitionId === 'task.message') {
+        result.confirmedMail ??= [];
+        result.confirmedMail.push(existing);
+      }
+      const commandId = cancellations.get(existing.id);
+      const command = commandId ? await this.options.store.getCommand(commandId) : null;
+      const exact =
+        command &&
+        command.id === commandId &&
+        existing.originCommandId === state.run.originCommandId &&
+        existing.rootWorkCommandId === last.rootWorkCommandId &&
+        existing.rootWorkSeq === last.rootWorkSeq &&
+        exactToolCancellation(existing, command, subjectId);
       settled.push({
         callId: call.id,
         result: existing.result as unknown as import('../extensions').ToolResult,
         dispatched: existing.authorization?.dispatched,
+        ...(exact ? { exactUndispatchedRetirement: true } : {}),
       });
-    else throw new AgentError('resume_checkpoint_unavailable');
+    } else throw new AgentError('resume_checkpoint_unavailable');
   }
   result.plannedTools = tools;
   result.loop = {

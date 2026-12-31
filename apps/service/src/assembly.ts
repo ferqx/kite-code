@@ -406,6 +406,7 @@ export async function createWorkspaceAssembly(options: {
       const added = new Set(extra.map(({ id }) => id));
       const current = extra.length ? await listSkills(extra) : await skillSource.list();
       const unavailable = new Set<string>();
+      const replaced = new Set<string>();
       for (const row of current.states) {
         if (
           (targetId === undefined || row.id === targetId) &&
@@ -423,18 +424,21 @@ export async function createWorkspaceAssembly(options: {
       for (const original of selectedBindings) {
         if (targetId !== undefined && original.id !== targetId) continue;
         const entry = byId.get(original.id);
-        if (
-          !entry ||
-          entry.id !== original.sourceId ||
-          (original.installed &&
-            (!skillSource.installedBinding(entry) || entry.version !== original.version))
-        ) {
-          if (targetId === undefined && optionalCatalogueIds.has(original.id)) {
-            unavailable.add(original.id);
-            continue;
-          }
-          throw new AgentError('skill_version_changed');
+        const sameSource =
+          entry?.id === original.sourceId &&
+          (!original.installed || !!skillSource.installedBinding(entry));
+        if (sameSource && entry.version === original.version) continue;
+        // Keep the original identity for verified receipts. A replacement can
+        // neither enter search results nor supply new bytes in this Run.
+        if (sameSource && !original.installed && !skillSource.isBuiltin(entry)) {
+          replaced.add(original.id);
+          continue;
         }
+        if (targetId === undefined && optionalCatalogueIds.has(original.id)) {
+          unavailable.add(original.id);
+          continue;
+        }
+        throw new AgentError('skill_version_changed');
       }
       return current.entries
         .filter(
@@ -447,6 +451,7 @@ export async function createWorkspaceAssembly(options: {
           id: configuredId(entry) ?? entry.id,
           sourceId: entry.id,
           builtin: skillSource.isBuiltin(entry),
+          replaced: replaced.has(configuredId(entry)),
         }));
     }
     async function find(id: string, entries?: Awaited<ReturnType<typeof catalogue>>) {
@@ -458,7 +463,7 @@ export async function createWorkspaceAssembly(options: {
         throw new AgentError(unavailable?.reason ?? 'skill_not_discovered');
       }
       const pinned = configured.find((skill) => skill.id === id)?.digest;
-      if (pinned !== undefined && entry.version !== pinned)
+      if (entry.replaced || (pinned !== undefined && entry.version !== pinned))
         throw new AgentError('skill_version_changed');
       return entry;
     }
@@ -556,7 +561,7 @@ export async function createWorkspaceAssembly(options: {
       skillSearch(
         async () =>
           (await catalogue(undefined, additions()))
-            .filter((entry) => !entry.builtin)
+            .filter((entry) => !entry.builtin && !entry.replaced)
             .map((entry) => {
               const source = { id: entry.sourceId, location: entry.location };
               const directory = workspaceSkillDirectory(source);
@@ -763,7 +768,12 @@ export async function createWorkspaceAssembly(options: {
           continue;
         }
         if (!refusals.has(read.skillId))
-          refusals.set(read.skillId, await options.skillRefusal?.(read.skillId));
+          refusals.set(
+            read.skillId,
+            entry.replaced
+              ? { outcome: 'failed', content: 'skill_version_changed' }
+              : await options.skillRefusal?.(read.skillId),
+          );
         if (refusals.get(read.skillId)) {
           // No filesystem refresh. The Core only supplies verified, uncompressed tool text.
           const sourceId = skillKnowledgeSourceId(read.skillId);

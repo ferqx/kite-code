@@ -1329,7 +1329,8 @@ export interface RunResumeExecutionPageInput {
   afterRowid?: string;
 }
 export interface RunResumeExecutionPage {
-  items: { executionId: string; cursor: string }[];
+  /** A private lookup hint. The caller still verifies the Command and Tool receipts. */
+  items: { executionId: string; cursor: string; cancellationCommandId?: string }[];
   nextCursor: string | null;
 }
 export interface RunResumeState {

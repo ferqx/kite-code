@@ -34,6 +34,7 @@ import * as authorizationOps from './authorization';
 import * as capabilitiesOps from './capabilities';
 import * as childAgentsOps from './child-agents';
 import * as commandsOps from './commands';
+import { deliverConfirmedMail } from './confirmed-mail';
 import * as contextEstimatesOps from './context-estimates';
 import {
   ConfigurationPreparationCleanupError,
@@ -366,6 +367,7 @@ export class AgentRuntime {
       ),
       toolContext: (scope, definition, executionId, source) =>
         this.extensionHost.toolContext(scope, definition, executionId, source),
+      onConfirmedMail: (scope, sender) => deliverConfirmedMail(this, scope, sender),
       onLiveExecution: (id, scope, controller) => this.trackExecution(id, scope, controller),
       onModelStart: (scope, execution) => {
         const extensions = scope.bindings?.extensions ?? this.extensions;

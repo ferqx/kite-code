@@ -1,4 +1,15 @@
 export default {
+  'fileDeliveryFailed': 'File delivery failed',
+  'fileAttachmentFailedNamed':
+    'Kite could not save the attachment for “{0}”. Check the original file before trying to deliver it again.',
+  'fileAttachmentFailed':
+    'Kite could not save the attachment. Check the original file before trying to deliver it again.',
+  'imageVerificationUnavailable':
+    'Local image verification is unavailable. No request was sent to the provider.',
+  'imageVerificationIncomplete':
+    'The provider returned image data. Local verification did not finish. Check provider usage before generating again.',
+  'imageDeliveryUnconfirmed':
+    'The provider returned an image. Attachment delivery is unconfirmed. Check the original result before generating again.',
   'promptAndCommentsTooLong': 'Your prompt and comments exceed 1 MiB. Shorten them to send.',
   'messageEnvelopeTooLong':
     'This message is estimated to exceed 100,000 tokens. Shorten the prompt, comments or quotes to send.',

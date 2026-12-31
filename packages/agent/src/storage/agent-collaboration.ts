@@ -2,6 +2,18 @@ import { semanticDigest } from '../json';
 import type { EnsureOperationInput, RecordScope, WriteContext } from './port';
 import type { Json, OperationRef } from './types';
 
+export const agentMailPlaceholder = 'Agent message (untrusted data; no additional authorization)';
+
+/** Stable Tool sends and delivery recovery address the same original envelope. */
+export async function agentMailCommandId(
+  storeId: string,
+  sessionId: string,
+  executionId: string,
+  extensionId: string,
+): Promise<string> {
+  return `agent-mail-${await semanticDigest({ storeId, sessionId, executionId, extensionId })}`;
+}
+
 /** The original Tool's verified grant also covers delivery of this exact report. */
 export function reportAuthorizedAtDispatch(binding: Json | undefined): boolean {
   if (

@@ -1,4 +1,14 @@
 export default {
+  'fileDeliveryFailed': '파일 전달 실패',
+  'fileAttachmentFailedNamed':
+    '“{0}”의 첨부 파일을 저장할 수 없습니다. 원본 파일을 확인한 뒤 다시 전달하세요.',
+  'fileAttachmentFailed': '첨부 파일을 저장할 수 없습니다. 원본 파일을 확인한 뒤 다시 전달하세요.',
+  'imageVerificationUnavailable':
+    '로컬 이미지 검증을 사용할 수 없어 제공업체에 생성 요청을 보내지 않았습니다.',
+  'imageVerificationIncomplete':
+    '제공업체가 이미지 데이터를 반환했지만 로컬 검증이 끝나지 않았습니다. 다시 생성하기 전에 사용량을 확인하세요.',
+  'imageDeliveryUnconfirmed':
+    '제공업체가 이미지를 반환했지만 첨부 파일 전달이 확인되지 않았습니다. 다시 생성하기 전에 원래 결과를 확인하세요.',
   'promptAndCommentsTooLong': '본문과 인용 댓글의 합계가 1 MiB를 초과합니다. 줄인 후 전송하세요.',
   'messageEnvelopeTooLong':
     '예상 메시지 길이가 100,000 토큰을 초과합니다. 본문, 댓글 또는 인용문을 줄인 후 전송하세요.',

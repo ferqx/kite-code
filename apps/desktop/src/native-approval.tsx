@@ -375,6 +375,7 @@ export function NativeApproval({
   onAnswer,
   onCancelOperation,
   cancellationPhase,
+  cancellationRejected,
   completeContent,
   submission,
   presentationPhase,
@@ -389,8 +390,9 @@ export function NativeApproval({
   interaction: Interaction;
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
-  onCancelOperation?: () => Promise<'stopping' | 'unknown' | undefined>;
+  onCancelOperation?: (commandId: string) => Promise<'stopping' | 'unknown' | undefined>;
   cancellationPhase?: 'stopping' | 'unknown';
+  cancellationRejected?: (commandId: string) => boolean;
   completeContent?: string;
   submission?: InteractionSubmission;
   presentationPhase?: 'submitting' | 'unknown' | 'failed';
@@ -398,15 +400,28 @@ export function NativeApproval({
 }) {
   const uiText = useTranslation('activity');
   const cancelling = useRef(false);
-  const [localCancellation, setLocalCancellation] = useState<'stopping' | 'unknown'>();
-  const stopPhase = cancellationPhase ?? localCancellation;
+  const [localCancellation, setLocalCancellation] = useState<{
+    commandId: string;
+    phase: 'submitting' | 'stopping' | 'unknown';
+  }>();
+  // A refresh can project a live submission as unknown. After the reply, a
+  // verified rejection of that exact command releases its local lock.
+  const stopPhase =
+    localCancellation?.phase === 'submitting'
+      ? 'stopping'
+      : (cancellationPhase ??
+        (localCancellation && !cancellationRejected?.(localCancellation.commandId)
+          ? localCancellation.phase
+          : undefined));
   const cancelOperation = onCancelOperation
     ? async () => {
         if (cancelling.current || stopPhase || disabled || presentationPhase) return;
+        const commandId = crypto.randomUUID();
         cancelling.current = true;
-        setLocalCancellation('stopping');
+        setLocalCancellation({ commandId, phase: 'submitting' });
         try {
-          setLocalCancellation(await onCancelOperation());
+          const phase = await onCancelOperation(commandId);
+          setLocalCancellation(phase ? { commandId, phase } : undefined);
         } finally {
           cancelling.current = false;
         }

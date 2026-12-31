@@ -579,6 +579,10 @@ TUI 模型设置同样通过专门公共 API，固定 user scope 和原读取集
 
 原检查点与初始化三态的理由仍见[原决定](../../.agents/notes/implemented/architecture/2026-10-02-durable-run-resume-checkpoints.md)，执行尝试、组监督及验证快照的扩展取舍见[当前决定](../../.agents/notes/implemented/architecture/2026-10-16-durable-continuations-and-group-recovery.md)；两者均不授予任意外部闭包重放资格。
 
+[单项取消](../../packages/agent/src/permissions/README.md)在热态与恢复后均核验原命令、原执行和未派发证据。独立文件与已核实的观察调用按原依赖继续。桌面通过[原审批身份和私有提交记录](../../apps/desktop/docs/session-controls.md)区分发送前失败、已发未确认和停止终态。MCP 来源审查在允许提交前先查回同库的未决管理操作。已确认的普通父子消息在原子轮正常结束后才到达时，按[原邮箱与稳定后继](../../packages/agent/src/extensions/task/README.md#后台工作消息和引导)交接一次。
+
+[知识目录](../../packages/agent/src/skills/README.md)以当前任务的首次绑定为准。审核技术失败保留未执行和无决定的事实。生图请求前验证本地处理能力，最终回复文件暂存失败只按原授权和相同版本补交。原操作及其快照、[交付结果](../../packages/agent/src/business/output-collection.README.md)分别记录。
+
 [同文件合并编辑](../../packages/agent/src/storage/sqlite/recovery/README.md#同文件合并编辑)按原调用结算。状态核实保留共同审批的拒绝决定和一次派发覆盖的所有未知结果。显式中断或普通新输入结束恢复资格时，原对话逐项保存可证实的回执。未完整提交的步骤只向后续模型提供真实结果摘要，标明每项编辑与同一物理写入的关系。摘要不提供授权或重放资格。
 
 原根执行组的显式 `session.recover(decision:"interrupt")` 也只接受原 Store/Session、申请 ID 与认证主体。Service 读取当前或同 ID 原持久请求的内部 generation，Core 的原 OS 锁及 Store fencing 保持唯一权威；HTTP/SDK 不接收或返回 owner lease/generation。公开 Command 查询投影与写回执一致，只保留准确原 ID 集、partial 和 Decimal64 水位。可能产生效果的调用保持 unknown，不因 applied 回执获得重放或普通 owner 资格；GET 只读。真实 Tool/Model 强杀、原 ledger、同 ID 与物理丢回执证据归[Service](../../apps/service/README.md#显式遗留执行组中断)与[Client](../../packages/client/README.md)。

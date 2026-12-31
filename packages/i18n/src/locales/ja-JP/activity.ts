@@ -1,4 +1,15 @@
 export default {
+  'fileDeliveryFailed': 'ファイルの受け渡しに失敗しました',
+  'fileAttachmentFailedNamed':
+    '「{0}」の添付ファイルを保存できませんでした。元のファイルを確認してから再度お試しください。',
+  'fileAttachmentFailed':
+    '添付ファイルを保存できませんでした。元のファイルを確認してから再度お試しください。',
+  'imageVerificationUnavailable':
+    'ローカルで画像を検証できないため、プロバイダーに生成リクエストを送信していません。',
+  'imageVerificationIncomplete':
+    'プロバイダーから画像データを受信しましたが、ローカルでの検証は未完了です。再生成の前に使用量を確認してください。',
+  'imageDeliveryUnconfirmed':
+    'プロバイダーから画像を受信しましたが、添付ファイルの配信を確認できませんでした。再生成の前に元の結果を確認してください。',
   'promptAndCommentsTooLong':
     '本文と引用コメントの合計が 1 MiB を超えています。短くしてから送信してください。',
   'messageEnvelopeTooLong':

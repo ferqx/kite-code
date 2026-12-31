@@ -707,7 +707,7 @@ W09 二进制内容使用 `GET /v1/sessions/{id}/artifacts/{refId}?storeId=&scop
 
 默认 Run 的完整来源请求接入 `captureBatch`：项目来源按全部原定义/输入核实际目标，Skill catalogue及已加载正文仅在该检查点复用；下一检查点重新捕获。所选 MCP 来源继续对每个原请求执行现有 scope/read-set 核验，Workflow fork fence仍在捕获前检查。总唯一 source和冲突摘要门禁保持，不能按 Tool 名丢弃不同文件输入。[默认长任务](test/isolated/long-run-sources.test.ts)经正式 paired 装配、公开 Client和 compatible SDK 完成同 Run 的 257 次不同 Files读取，完整原指令进入 18 次实际请求，两次冷历史读取零重放；[公开长历史接续](test/isolated/long-run-resume.test.ts)另核 4096 次原效果后恢复同一 Run。两项证据不替代 installed客户端、真实 Provider或平台资格。
 
-宿主只为 `skills.load` 登记知识读取回执。派发核当前能力、用户输入与授权，读取阶段核所选 Skill 的规范身份、固定摘要及声明路径。独立读取在其他来源变化后继续执行，未固定版本的项目 Skill 可取得原位置的新正文。随后组装的 Model 读取新上下文与已完成回执。[混合批次回归](test/isolated/skill-context-compression.test.ts)核对成功读取、未知技能拒绝与独立文件操作。
+宿主只为 `skills.load` 登记知识读取回执。派发核当前能力、用户输入与授权，读取阶段核所选 Skill 的规范身份、固定摘要及声明路径。本轮已绑定的项目 Skill 即使未配置固定版本，也要与首次核实的版本一致。原位置被替换后，加载该项返回 `skill_version_changed`。已核实的历史回执继续按原来源使用，独立读取不受影响。[混合批次回归](test/isolated/skill-context-compression.test.ts)核对成功读取、未知技能拒绝与独立文件操作。
 
 [Workspace 装配](src/assembly.ts)在向项目来源选择 Files 目标时先核路径是否位于原根目录；越界目标只保留根说明捕获，由原 Files 边界返回普通拒绝结果，让同一 Run 的模型继续解释。该筛选不授予外部文件权限，也不吞掉必需根说明或内部目录的读取失败。[回归](test/isolated/assembly-file-denial.test.ts)核实际拒绝、下一 Model、无外部正文／说明、跨盘路径和坏根说明仍失败关闭。
 
@@ -1226,7 +1226,7 @@ Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_s
 
 [用户技能发现](src/installed-user-skills.ts)扫描用户配置文件所在目录的 `skills`，条目 ID 为 `user-skill.<slug>`，来源为 `user/.kite-code`。默认宿主显式提供 `~/.agents`，同时扫描其 `skills` 子目录，条目 ID 为 `agents-skill.<slug>`，来源为 `user/.agents`。使用自定义配置文件的宿主仅在显式提供 `agentsRoot` 时扫描该来源。两个来源独立启停，子任务和恢复按原 ID 与摘要绑定。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
 
-默认 Run 自动发现的个人或项目技能在运行中失效时，搜索和被动上下文采集跳过该项。项目技能按发现 ID 排除配置已有的 ID，显式停用和版本约束仍生效。按已绑定 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。
+默认 Run 自动发现的个人或项目技能在运行中失效时，搜索和被动上下文采集跳过该项。项目技能按发现 ID 排除配置已有的 ID，显式停用和版本约束仍生效。按已绑定 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。项目技能的替换版本在当前 Run 不参与搜索，明确选择也不自动换版。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。
 
 新 Run 在原 Skill 选择前解析本机已发布条目，保存选中条目的配置 ID、路径和正文 digest。运行中读取、子任务与恢复按原绑定核对，缺失当前绑定的旧记录拒绝恢复。安装和目录读取不生成业务 Command。模型读取和配套资源继续经过原任务权限与内容身份检查。桌面的网络和发布处理见 [Desktop owner](../desktop/docs/planning-and-settings.md#用户技能添加与卸载)。
 

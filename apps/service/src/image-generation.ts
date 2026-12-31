@@ -115,7 +115,7 @@ export function imageGenerationBinding(
     | { provider: 'openai'; apiKey?: string }
   ),
 ): ImageGenerationPort {
-  return async ({ prompt, runId, signal }) => {
+  return async ({ prompt, runId, signal, canValidate }) => {
     signal.throwIfAborted();
     let endpoint: string;
     let headers: Headers;
@@ -148,6 +148,8 @@ export function imageGenerationBinding(
       // Conversation model visibility is independent of the image tool's own enablement.
       model = latestOpenAIImageModel(names);
     }
+    if (canValidate && !canValidate())
+      return { outcome: 'failed', code: 'image_process_exit_unconfirmed' };
     try {
       const response = await options.transport(endpoint, {
         method: 'POST',

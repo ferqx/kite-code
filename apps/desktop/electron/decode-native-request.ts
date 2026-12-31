@@ -1780,6 +1780,20 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       ].includes(String(intent.kind))
     )
       throw Error('invalid_native_request');
+    if (method === 'caller.prepare' && input.approval !== undefined) {
+      const approval = record(input.approval);
+      exact(approval, ['interactionId', 'revision']);
+      if (
+        intent.kind !== 'execution.cancel' ||
+        input.draft !== undefined ||
+        typeof approval.interactionId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(approval.interactionId) ||
+        typeof approval.revision !== 'string' ||
+        !/^(0|[1-9][0-9]{0,18})$/.test(approval.revision) ||
+        BigInt(approval.revision) > 9223372036854775807n
+      )
+        throw Error('invalid_native_request');
+    }
     try {
       // Staged bytes are resolved by Main before the real command is journaled.
       // Validate the remaining closed intent here; attachment-only steer/follow-up

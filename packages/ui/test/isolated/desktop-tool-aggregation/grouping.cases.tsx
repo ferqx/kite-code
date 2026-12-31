@@ -33,6 +33,18 @@ export function registerGroupingTests() {
     };
     const notice = (row: Message) => imageGenerationIssue(row)?.description;
     expect(notice(failed)).toContain('生图权限');
+    expect(notice({ ...failed, text: 'image_generation_processor_unavailable' })).toContain(
+      '未向提供商发送',
+    );
+    expect(notice({ ...failed, text: 'image_process_exit_unconfirmed' })).not.toContain(
+      '未向提供商发送',
+    );
+    expect(
+      notice({ ...failed, status: 'unknown', text: 'image_generation_delivery_unconfirmed' }),
+    ).toContain('附件交付尚未确认');
+    expect(
+      notice({ ...failed, status: 'unknown', text: 'image_generation_cleanup_unconfirmed' }),
+    ).toContain('本地校验未完成');
     expect(toolDetailText(failed)).toContain('image_generation_http_403');
     expect(notice({ ...failed, text: 'image_generation_http_404' })).not.toContain('gpt-image-2');
     expect(notice({ ...failed, text: 'image_generation_model_disabled' })).toContain(

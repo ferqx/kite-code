@@ -1,6 +1,7 @@
 import { dlopen, ptr } from 'bun:ffi';
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
   linkSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import type { AgentRuntime } from '../../../../packages/agent/src/runtime/core';
 import { fileLinks } from '../../../../packages/agent/src/runtime/final-files';
 import type { Json } from '../../../../packages/agent/src/storage/types';
 import { changedInWindow } from '../../../../packages/agent/src/tools/files-io';
+import { fixture as editFixture } from './full-external-files.fixture';
 import { fixture, nativeFileTest, nativeTest } from './shell-configuration.fixture';
 
 test('native file times include both edge milliseconds and exclude newer versions', () => {
@@ -534,6 +536,79 @@ test('discarded links do not consume the delivery count', () => {
     ...fileLinks(`${ignored}\n\n~~[old](old.csv)~~\n\n> [x](quote.csv)\n\n[report](report.csv)`),
   ]).toEqual(['report.csv']);
 });
+for (const persistent of [false, true])
+  test(`same-file edits retry only attachment staging (persistent failure: ${persistent})`, async () => {
+    const path = 'report.txt';
+    const f = await editFixture({
+      mode: 'accept_edits',
+      editOnly: true,
+      failBatchSnapshot: persistent,
+      assistantText: () => '[report](report.txt)',
+      program: (_body, step) =>
+        step === 0
+          ? { name: 'read_file', input: { path } }
+          : step === 1
+            ? [
+                {
+                  name: 'edit_file',
+                  input: { path, old_string: 'alpha 1', new_string: 'alpha 11' },
+                },
+                { name: 'edit_file', input: { path, old_string: 'beta 2', new_string: 'beta 22' } },
+              ]
+            : null,
+    });
+    try {
+      const target = join(f.workspace, path);
+      writeFileSync(target, 'alpha 1\nbeta 2\n');
+      const artifacts = (f.runtime as AgentRuntime).options.artifacts!;
+      const stage = artifacts.stageFinalFile!.bind(artifacts);
+      const ids: string[] = [];
+      artifacts.stageFinalFile = async (input) => {
+        ids.push(input.refId);
+        if (persistent) throw Error('private staging error');
+        const ref = await stage(input);
+        if (ids.length === 1) throw Error('lost response after staging bytes');
+        return ref;
+      };
+      await f.run();
+      const edits = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'files.edit',
+      );
+      expect(edits.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
+      expect(edits.filter((e) => e.authorization?.dispatched)).toHaveLength(1);
+      expect(f.requests).toHaveLength(3);
+      const updated = 'alpha 11\nbeta 22\n';
+      expect(readFileSync(target, 'utf8')).toBe(updated);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).toBe(ids[0]);
+      const run = await f.store.getRun(edits[0]!.runId!);
+      const output = await f.runtime.queryOutputFiles({
+        expectedStoreId: f.storeId,
+        sessionId: 's',
+        subjectId: 'owner',
+        includeContentHash: true,
+      });
+      if (persistent) {
+        expect(run?.status).toBe('failed');
+        expect(run?.reason).toBe('final_file_delivery_failed:report.txt');
+        expect(output.items).toEqual([]);
+        expect(
+          f.requests[2]!.messages.filter(
+            (m) => m.role === 'tool' && m.content.includes('snapshot_publication_failed'),
+          ),
+        ).toHaveLength(1);
+      } else {
+        expect(run?.status).toBe('completed');
+        expect(output.items).toHaveLength(1);
+        expect(output.items[0]?.contentHash).toBe(
+          createHash('sha256').update(updated).digest('hex'),
+        );
+      }
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+
 for (const action of ['cancel', 'steer', 'fail']) {
   nativeFileTest(
     `no session artifact after ${action} between final files`,
@@ -550,7 +625,7 @@ for (const action of ['cancel', 'steer', 'fail']) {
         let count = 0;
         f.artifacts.stageFinalFile = async (input) => {
           if (!input.refId.startsWith('reply-')) return publish(input);
-          if (++count === 2 && action === 'fail') throw Error('second file failed');
+          if (++count >= 2 && action === 'fail') throw Error('second file failed');
           const ref = await publish(input);
           if (count === 1) {
             if (action === 'cancel')
@@ -580,7 +655,11 @@ for (const action of ['cancel', 'steer', 'fail']) {
         };
         await f.submit();
         await f.done();
-        expect(count).toBe(action === 'cancel' ? 1 : 2);
+        expect(count).toBe(action === 'cancel' ? 1 : action === 'fail' ? 3 : 2);
+        if (action === 'fail')
+          expect(db.query('SELECT reason FROM run').get()).toEqual({
+            reason: 'final_file_delivery_failed:b.csv',
+          });
         const row = db.query('SELECT status FROM run').get();
         expect(row).toEqual({
           status: action === 'cancel' ? 'cancelled' : action === 'fail' ? 'failed' : 'completed',

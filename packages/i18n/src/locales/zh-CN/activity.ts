@@ -1,4 +1,10 @@
 export default {
+  'fileDeliveryFailed': '文件交付失败',
+  'fileAttachmentFailedNamed': '未能保存“{0}”的附件。请先核对原文件，再尝试交付。',
+  'fileAttachmentFailed': '未能保存附件。请先核对原文件，再尝试交付。',
+  'imageVerificationUnavailable': '本地图片校验不可用，未向提供商发送生图请求。',
+  'imageVerificationIncomplete': '提供商已返回图片数据，本地校验未完成。再次生成前请先核对用量。',
+  'imageDeliveryUnconfirmed': '提供商已返回图片，附件交付尚未确认。再次生成前请先核对原结果。',
   'promptAndCommentsTooLong': '正文和引用评论合计超过 1 MiB，请缩短后发送。',
   'messageEnvelopeTooLong': '本条消息预计超过 100,000 token，请缩短正文、评论或引用后再发送。',
   'messageEstimateFailed': '无法估算消息长度，请重试。',

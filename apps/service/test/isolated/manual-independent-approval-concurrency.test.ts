@@ -4,7 +4,152 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import type { InteractionRecord } from '@kite-ai/agent/storage';
 import { readApprovalOptions } from '@kite-ai/client';
+import { routeId } from '../../src/user-configuration';
 import { fixture, type Paths } from './full-external-files.fixture';
+
+for (const stopFirst of [false, true])
+  test(`five project sessions retain two exact pending approvals each across reverse decisions, stop first=${stopFirst}`, async () => {
+    const sessions = ['s', 'second', 'third', 'fourth', 'fifth'];
+    const target = (paths: Paths, id: string) => join(paths.root, 'external', `${id}.txt`);
+    const f = await fixture({
+      mode: 'accept_edits',
+      program({ messages }, _step, _actor, paths) {
+        if (messages.some((message) => message.role === 'tool')) return null;
+        const session = sessions.find((id) =>
+          messages.some((m) => m.content === `Write pair ${id}`),
+        );
+        if (!session) throw Error('missing project session');
+        return [0, 1].map((index) => {
+          const id = `${session}-${index}`;
+          return { name: 'write_file', input: { path: target(paths, id), content: id } };
+        });
+      },
+    });
+    const owner = { expectedStoreId: f.storeId, subjectId: 'owner' };
+    const pending = async (sessionId: string) =>
+      (
+        await f.runtime.listInteractions({
+          expectedStoreId: f.storeId,
+          sessionId,
+          state: 'pending',
+        })
+      ).interactions;
+    try {
+      mkdirSync(join(f.root, 'external'));
+      for (const sessionId of sessions) {
+        if (sessionId !== 's') {
+          await f.runtime.createSession({
+            ...owner,
+            commandId: `create-${sessionId}`,
+            sessionId,
+            workspaceId: 'w',
+            title: sessionId,
+          });
+          const mode = await f.management.readMode({ ...owner, sessionId });
+          await f.management.setMode({
+            ...owner,
+            commandId: `mode-${sessionId}`,
+            sessionId,
+            mode: 'accept_edits',
+            makeDefault: false,
+            ifRevision: mode.revision,
+            ifDefaultRevision: mode.defaultRevision,
+          });
+        }
+        await f.runtime.submitCommand({
+          ...owner,
+          sessionId,
+          commandId: `start-${sessionId}`,
+          request: {
+            kind: 'run.start',
+            modelId: routeId('local', 'fixed'),
+            content: `Write pair ${sessionId}`,
+          },
+        });
+      }
+      const cards = new Map<string, InteractionRecord>();
+      const deadline = Date.now() + 12000;
+      for (const session of sessions) {
+        let pair = await pending(session);
+        while (pair.length < 2 && Date.now() < deadline) {
+          await Bun.sleep(15);
+          pair = await pending(session);
+        }
+        expect(pair).toHaveLength(2);
+        const executions = await f.store.listExecutions(session);
+        for (const index of [0, 1]) {
+          const row = executions.find(
+            (e) => e.definitionId === 'files.write' && e.callId.endsWith(`-${index}`),
+          )!;
+          const card = pair.find((item) => item.executionId === row.id)!;
+          expect(card).toMatchObject({
+            sessionId: session,
+            presentationSessionId: session,
+            state: 'pending',
+          });
+          expect(row.authorization?.dispatched).toBe(false);
+          cards.set(`${session}-${index}`, card);
+        }
+      }
+      expect(new Set([...cards.values()].map((card) => card.id)).size).toBe(10);
+      const stopped = stopFirst ? cards.get('s-0') : undefined;
+      if (stopped) {
+        const stop = await f.runtime.cancelExecution({
+          ...owner,
+          commandId: 'stop-first',
+          sessionId: stopped.sessionId,
+          executionId: stopped.executionId!,
+        });
+        expect(stop.receipt).toMatchObject({ executionId: stopped.executionId, affectedCount: 1 });
+      }
+      const approved = new Set<string>();
+      for (const [id, card] of [...cards].reverse()) {
+        if (card.id === stopped?.id) continue;
+        const fresh = (await pending(card.presentationSessionId)).find(
+          (item) => item.id === card.id,
+        );
+        expect(fresh).toMatchObject({ executionId: card.executionId, revision: card.revision });
+        await f.runtime.answerInteraction({
+          ...owner,
+          commandId: `reverse-${id}`,
+          presentationSessionId: card.presentationSessionId,
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+        approved.add(id);
+        const limit = Date.now() + 3000;
+        while (!existsSync(target(f, id)) && Date.now() < limit) await Bun.sleep(10);
+        for (const name of cards.keys()) {
+          if (approved.has(name)) expect(readFileSync(target(f, name), 'utf8')).toBe(name);
+          else expect(existsSync(target(f, name))).toBe(false);
+        }
+      }
+      for (const session of sessions) {
+        const command = await f.runtime.waitForCommand(`start-${session}`, { timeoutMs: 7000 });
+        expect((await f.store.getRun((command.receipt as { runId: string }).runId))?.status).toBe(
+          'completed',
+        );
+        expect(await pending(session)).toEqual([]);
+        const writes = (await f.store.listExecutions(session)).filter(
+          (e) => e.definitionId === 'files.write',
+        );
+        expect(writes).toHaveLength(2);
+        for (const row of writes) {
+          if (row.id === stopped?.executionId) {
+            expect(row.status).toBe('cancelled');
+            expect(row.authorization?.dispatched).toBe(false);
+            expect(existsSync(target(f, 's-0'))).toBe(false);
+            continue;
+          }
+          expect(row.status).toBe('succeeded');
+          expect(row.authorization?.human).toMatchObject({ accepted: true, decision: 'approve' });
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  }, 30000);
 
 test('ten independent native manual approvals execute exact effects in reverse without unnecessary blocking', async () => {
   const names = Array.from({ length: 10 }, (_, i) => 'group-' + i);

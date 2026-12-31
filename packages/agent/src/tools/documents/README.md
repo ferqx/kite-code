@@ -20,7 +20,7 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 ## PDF 读取、渲染与交付
 
-分页读取和渲染由 [PDF Worker](pdf-worker.ts) 使用固定的 PDF.js、Canvas 和本地资产完成。Shell 可使用执行环境内的普通命令，PDF 文件沿用通用交付规则。
+桌面预览通过 [PDF Worker](pdf-worker.ts) 使用固定的 PDF.js、Canvas 和本地资产分页读取和渲染。[预览接口](../../../../../apps/service/src/output-previews.ts)返回页图字节和文字层，不向模型提供路径或 Shell 命令。默认构建只有预览 Worker 和 PDF 技能，缺少旧版手册所述的随包 Shell 助手。受管 Shell 可使用环境内的 PDF 依赖，把页图写入普通授权工作区后交给 `view_images`。协调目录和已停用的临时目录别名均不可用作交接路径。PDF 文件沿用通用交付规则。
 
 ## 固定资产与执行边界
 

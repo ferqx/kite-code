@@ -1,4 +1,10 @@
 export default {
+  'fileDeliveryFailed': '檔案交付失敗',
+  'fileAttachmentFailedNamed': '無法儲存「{0}」的附件。請先核對原始檔案，再嘗試交付。',
+  'fileAttachmentFailed': '無法儲存附件。請先核對原始檔案，再嘗試交付。',
+  'imageVerificationUnavailable': '本機圖片驗證無法使用，尚未向供應商傳送圖片生成要求。',
+  'imageVerificationIncomplete': '供應商已傳回圖片資料，本機驗證尚未完成。再次生成前請先核對用量。',
+  'imageDeliveryUnconfirmed': '供應商已傳回圖片，附件交付尚未確認。再次生成前請先核對原始結果。',
   'promptAndCommentsTooLong': '正文和引用評論合計超過 1 MiB，請縮短後傳送。',
   'messageEnvelopeTooLong': '這則訊息預估超過 100,000 token，請縮短正文、評論或引用後再傳送。',
   'messageEstimateFailed': '無法估算訊息長度，請重試。',

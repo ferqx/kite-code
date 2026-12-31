@@ -219,10 +219,14 @@ export function RunningTurnStatus({
   const timerActive = useContext(ConversationTimerContext) ?? active;
   const [now, setNow] = useState(Date.now);
   const [expired, setExpired] = useState(false);
+  const displayedAt = Math.max(startedAtMs ?? now, Math.min(now, timerUntilMs ?? Infinity));
+  const elapsed = turnElapsedMilliseconds(startedAtMs, displayedAt);
+  const hasClock = elapsed !== undefined;
   useEffect(() => {
     if (pendingLabel) {
       // The final text can precede its Run receipt by one store update.
-      // Freeze the existing clock, without announcing or extending live activity.
+      // Only a clock reading can be frozen. A bare running label would imply live activity.
+      if (!hasClock) return;
       const timeout = setTimeout(() => setExpired(true), 120);
       return () => clearTimeout(timeout);
     }
@@ -240,11 +244,9 @@ export function RunningTurnStatus({
     };
     tick(true);
     return () => clearTimeout(timeout);
-  }, [timerActive, startedAtMs, timerUntilMs, pendingLabel]);
-  if (pendingLabel && expired)
+  }, [timerActive, startedAtMs, timerUntilMs, pendingLabel, hasClock]);
+  if (pendingLabel && (expired || !hasClock))
     return <span className="agent-turn-status-label">{pendingLabel}</span>;
-  const displayedAt = Math.max(startedAtMs ?? now, Math.min(now, timerUntilMs ?? Infinity));
-  const elapsed = turnElapsedMilliseconds(startedAtMs, displayedAt);
   return (
     <span
       className={

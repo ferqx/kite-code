@@ -277,12 +277,26 @@ export function createLoopContext(
             fileOrder?.readiness,
             reads,
             fileOrder?.observeCreation,
+            fileOrder?.observations,
           )
         : undefined;
+      const restoredRetirements =
+        recoveredResponse?.response.toolCalls === calls
+          ? new Set(
+              recoveredResponse.settledCalls
+                .filter((call) => call.exactUndispatchedRetirement)
+                .map((call) => call.callId),
+            )
+          : undefined;
       liveRun.toolAdmission = current;
       return {
         complete: fileOrder?.complete,
-        settled: (callId, result, dispatched) => current?.settled(callId, result, dispatched),
+        settled: (callId, result, dispatched) => {
+          const exact =
+            restoredRetirements?.has(callId) && current?.forCall(callId)?.allowsExactRetirement;
+          if (exact) fileOrder?.retire(callId);
+          current?.settled(callId, result, dispatched, exact || undefined);
+        },
         finish() {
           current?.finish();
           fileOrder = undefined;

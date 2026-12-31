@@ -18,11 +18,17 @@ Status: implemented
 
 新的 `agent_completion` 沿原唯一 `job.report`／`job.report.continue` Command 封存内部邮箱版本和目标列，成为同一邮箱中的结果项。沿用原结果 ID、父会话准入回执和 Run origin，不建立第二条 accepted 记录。新结果从邮箱消费，旧未标记报告与非 Agent Job 保留原协议。结果仍以唯一 result Source 发布，物理 Message 与 Source 的接收身份明确区分。
 
-活动父轮在安全检查点接入本轮；父轮结束后由已有调度资格、原配置与当前权限决定是否续跑。原子事务决定接收 Run、发布 Source 和回执，多结果可以共用一轮。普通 QueueOnly 邮件不自行启动空闲接收者。用户引导保留未派发决定失效语义，Agent 数据不取得这项权力或工具批准。
+活动父轮在安全检查点接入本轮；父轮结束后由已有调度资格、原配置与当前权限决定是否续跑。原子事务决定接收 Run、发布 Source 和回执，多结果可以共用一轮。入队时已经空闲的接收者仍不因普通邮件自行启动。父级发给正在工作子轮的邮件，若在目标正常完成后才确认，按用户选择唤醒同一子会话。原尝试失败或目标被停止时不唤醒。用户引导保留未派发决定失效语义，Agent 数据不取得这项权力或工具批准。
 
 普通邮件的公开展示由 Runtime 只读验证原接收回执和原 Artifact，返回 system 消息、完整正文及 `agentMessage` 来源元数据。Native 复用原 MessageItem，在实际接收 Run 的同一处理过程中显示；不写第二份实体正文，不改变模型上下文或最终结果的 idle 气泡资格。
 
+[接收方交接](../../../../packages/agent/src/extensions/task/README.md#后台工作消息和引导)沿用原邮箱、同一稳定身份与续作准备。每封信保留原目标轮和实际接收轮，原命令重试沿用既有回执。发送回执和下一轮收件之间允许进程退出，恢复时复核原确认记录。自动接收普通信不会把信件变成新的用户授权。
+
+[Codex 的协作工具](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/multi_agents_spec.rs)区分普通通信和主动续作，活动任务在消息边界或工具完成后接收新工作。[Claude Code 的团队邮箱](https://code.claude.com/docs/en/agent-teams#how-agent-teams-work)以写入接收方邮箱成功为发送依据，自动向接收者投递。Kite 沿用这种分工，并按本产品的要求补上一个时序窗口。收件方从忙碌转为空闲时，已绑定原工作的消息仍有机会被处理，发送时就空闲的收件方则不必承担额外模型调用。
+
 ## Alternatives considered
+
+- 仅把迟到信留给下一次手动续作，可能一直没有接收者。对所有空闲协作者自动派单，又会改变单纯转告的行为。只为原目标已正常完成的在途消息安排后继接收，用户停止和独立授权仍按原边界核实。
 
 - 为三类输入建立统一目标策略和新的总队列，会重复现有用户队列与邮箱的职责。原接口继续负责各自的校验。
 - 为结果另建 `agent.message`，再创建父会话准入记录，会增加两份身份、状态与恢复证明。直接把原结果 Command 作为 typed 邮箱项可以复用现有精确来源与 Run origin。

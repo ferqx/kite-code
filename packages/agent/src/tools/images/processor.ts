@@ -101,7 +101,7 @@ const waiters = new Set<{
 }>();
 function drainWaiters() {
   for (const waiter of waiters) {
-    if (retained.size >= imageSlots || (!waiter.view && retained.size > 0)) {
+    if (retained.size >= imageSlots || (!waiter.view && !canValidateGeneratedImage())) {
       waiter.reject(new ImageProcessCleanupError(undefined));
       continue;
     }
@@ -111,6 +111,14 @@ function drainWaiters() {
     exclusive = !waiter.view;
     waiter.admit();
   }
+}
+export function canValidateGeneratedImage() {
+  return retained.size === 0;
+}
+function release() {
+  // An unconfirmed owner remains charged separately in retained.
+  if (--active === 0) exclusive = false;
+  drainWaiters();
 }
 async function acquire(signal: AbortSignal, view: boolean) {
   signal.throwIfAborted();
@@ -161,6 +169,31 @@ async function collect(
 /** Fixed child/stdio supervision; options are trusted construction, never Tool/config/IPC input. */
 type ProcessorOptions = { assets?: () => ImageAssets; timeoutMs?: number };
 
+async function verifiedAssets(asset: ImageAssets) {
+  const expected = (await readFile(asset.checksum, 'utf8')).trim();
+  if (
+    !/^[a-f0-9]{64}$/.test(expected) ||
+    createHash('sha256')
+      .update(await readFile(asset.child))
+      .digest('hex') !== expected
+  )
+    throw new AgentError('image_assets_invalid');
+  return asset;
+}
+
+/** Wait for prior child cleanup and verify local readiness before a billable
+ * request. Do not hold the decoder pool during a potentially long provider call. */
+export async function prepareImageGeneration(signal: AbortSignal) {
+  await acquire(signal, false);
+  try {
+    signal.throwIfAborted();
+    await verifiedAssets(imageAssets());
+    signal.throwIfAborted();
+  } finally {
+    release();
+  }
+}
+
 function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {}) {
   return async <T extends { bytes: Uint8Array }>(
     read: (signal: AbortSignal) => Promise<T>,
@@ -173,15 +206,7 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
       const timeout = options.timeoutMs ?? imageTimeoutMs;
       if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > imageTimeoutMs)
         throw new AgentError('image_timeout_invalid');
-      const asset = (options.assets ?? imageAssets)();
-      const expected = (await readFile(asset.checksum, 'utf8')).trim();
-      if (
-        !/^[a-f0-9]{64}$/.test(expected) ||
-        createHash('sha256')
-          .update(await readFile(asset.child))
-          .digest('hex') !== expected
-      )
-        throw new AgentError('image_assets_invalid');
+      const asset = await verifiedAssets((options.assets ?? imageAssets)());
       const controller = new AbortController();
       const timer = setTimeout(
         () => controller.abort(new AgentError('image_processing_timeout')),
@@ -203,9 +228,7 @@ function makeImageProcessor(keepFormat: boolean, options: ProcessorOptions = {})
         signal.removeEventListener('abort', abort);
       }
     } finally {
-      // An unconfirmed owner remains charged separately in retained.
-      if (--active === 0) exclusive = false;
-      drainWaiters();
+      release();
     }
   };
 }

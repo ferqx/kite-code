@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import { createImageGenerationExtension } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { AgentClient } from '@kite-ai/client';
@@ -575,6 +576,61 @@ test('cancellation while checking the catalog stops before the billable POST', a
   expect(urls).toEqual(['https://example.invalid/v1/models']);
 });
 
+test('lost local validation capacity during discovery blocks the billable image POST', async () => {
+  const urls: string[] = [];
+  const generate = imageGenerationBinding({
+    provider: 'openai',
+    baseURL: 'https://example.invalid/v1',
+    apiKey: 'fixture-only',
+    transport: Object.assign(
+      async (url: Parameters<typeof fetch>[0]) => {
+        urls.push(String(url));
+        return Response.json({ data: [] });
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  });
+  expect(
+    await generate({
+      prompt,
+      runId: 'r',
+      signal: new AbortController().signal,
+      canValidate: () => urls.length === 0,
+    }),
+  ).toEqual({
+    outcome: 'failed',
+    code: 'image_process_exit_unconfirmed',
+  });
+  expect(urls).toEqual(['https://example.invalid/v1/models']);
+});
+
+test('a delivery failure preserves a successful provider response without another request', async () => {
+  let requests = 0,
+    publications = 0;
+  const generator = createImageGenerationExtension(async () => {
+    requests++;
+    return { outcome: 'succeeded', bytes: Buffer.from(png, 'base64'), requestedModel: 'fixture' };
+  }).tools![0]!;
+  const result = await generator.execute({ prompt }, {
+    runId: 'run',
+    executionId: 'paint',
+    signal: new AbortController().signal,
+    artifacts: {
+      async publish() {
+        publications++;
+        throw Error('private failure');
+      },
+    },
+  } as unknown as Parameters<typeof generator.execute>[1]);
+  expect(result).toMatchObject({
+    outcome: 'outcome_unknown',
+    content: 'image_generation_delivery_unconfirmed',
+    details: { providerSucceeded: true, providerRequested: true, stage: 'publication' },
+  });
+  expect(JSON.stringify(result)).not.toContain('private failure');
+  expect([requests, publications]).toEqual([1, 1]);
+});
+
 test('a stalled catalog expires independently and only the current default goes to the image endpoint', async () => {
   const calls: string[] = [];
   const generate = imageGenerationBinding({
@@ -770,6 +826,12 @@ for (const [code, image] of [
       expect(
         view.executions.find((e) => e.definitionId === 'image.generate')?.result,
       ).toMatchObject({ outcome: 'failed', content: code });
+      if (code === 'image_generation_invalid_image')
+        expect(
+          view.executions.find((e) => e.definitionId === 'image.generate')?.result,
+        ).toMatchObject({
+          details: { providerSucceeded: true, stage: 'validation' },
+        });
       expect(f.requests.map((r) => r.path)).toEqual([
         '/v1/responses',
         '/v1/models',

@@ -6,7 +6,6 @@ export const imageInputPixels = 32_000_000;
 export const imageInputDimension = 16384;
 export const imageOutputDimension = 2048;
 export const imageTimeoutMs = 30_000;
-export const imageBatchCount = 10;
 export const imageBatchBytes = 16 * 1024 * 1024;
 
 export { isLocalImageMediaType, type LocalImageMediaType } from '../../input-images';

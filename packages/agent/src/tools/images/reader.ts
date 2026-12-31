@@ -12,10 +12,10 @@ import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import { filePathHazards, protectedReadPath } from '../../permissions/file-path-hazards';
 import type { InputFileImport } from '../../storage/input-file-imports';
 import { AgentError, type Json } from '../../storage/types';
+import { imagePaths } from '../../tool-image-paths';
 import { externalReadTarget } from '../external-file-reads';
 import { createWorkspaceFiles } from '../files';
 import { imageInputBytes } from './format';
-import { imagePaths } from './input';
 import { createViewImagesTool, type ImageSource } from './tool';
 
 type Request = Pick<AuthorizationRequest, 'sessionId' | 'runId' | 'executionId' | 'signal'>;

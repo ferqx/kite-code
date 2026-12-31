@@ -168,13 +168,20 @@ test('ordered Skill reads after reconnect survive source changes without invalid
         .map((e) => [e.callId, e]),
     );
     expect(tools.size).toBe(5);
-    for (const id of ['note', 'ordinary', 'manual'])
+    for (const id of ['note', 'ordinary'])
       expect(tools.get(id)).toMatchObject({
         status: 'succeeded',
         stepId: modelAttempt!.stepId,
         decisionSource: { modelExecutionId: modelAttempt!.id },
         authorization: { dispatched: true },
       });
+    expect(tools.get('manual')).toMatchObject({
+      status: 'failed',
+      stepId: modelAttempt!.stepId,
+      decisionSource: { modelExecutionId: modelAttempt!.id },
+      authorization: { dispatched: true },
+      result: { details: { code: 'skill_version_changed' } },
+    });
     expect(tools.get('undeclared')).toMatchObject({
       status: 'failed',
       authorization: { dispatched: true },
@@ -192,14 +199,13 @@ test('ordered Skill reads after reconnect survive source changes without invalid
     expect(
       requests[2]!.messages.filter(({ sourceIds }) => sourceIds?.includes('skill.body:guide')),
     ).toHaveLength(1);
-    expect(toolOutput('manual')).toContain('instructions for Skill manual are included above');
-    expect(
-      requests[2]!.messages.filter(({ content }) => content.includes('Current manual.')),
-    ).toHaveLength(1);
+    expect(toolOutput('manual')).toContain('changed');
+    expect(JSON.stringify(requests[2]!.messages)).not.toContain('Current manual.');
+    expect(JSON.stringify(requests[2]!.messages)).not.toContain('Original manual.');
     expect(JSON.stringify(requests[2]!.messages)).toContain('Original project rule.');
     expect(receiptReads).toEqual([
       { afterSeq: undefined, upperSeq: expect.any(String), count: 0 },
-      { afterSeq: receiptReads[0]?.upperSeq, upperSeq: expect.any(String), count: 2 },
+      { afterSeq: receiptReads[0]?.upperSeq, upperSeq: expect.any(String), count: 1 },
     ]);
   } finally {
     noteAtCommit.resolve();

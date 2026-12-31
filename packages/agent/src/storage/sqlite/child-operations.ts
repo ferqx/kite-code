@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from '../../json';
+import { agentMailPlaceholder } from '../agent-collaboration';
 import type { EnsureAgentFollowUpInput, EnsureOperationInput, Store } from '../port';
 import {
   AgentError,
@@ -8,6 +9,7 @@ import {
   type OperationRef,
   type RequirementRef,
 } from '../types';
+import { lateChildMail } from './agent-mail-operations';
 import { childIconSlot } from './child-display';
 import {
   type FirstActivationProof,
@@ -360,8 +362,28 @@ export function ensureAgent(
     if (originStoreId !== input.expectedStoreId) throw new AgentError('operation_unverifiable');
     assertConfigurationReads(db, configuration, parent, input.expectedStoreId);
     db.ancestors(input.owner, input.parentExecutionId);
-    if (!['dispatching', 'running'].includes(String(parent.state)))
-      throw new AgentError('invalid_operation_parent');
+    if (!['dispatching', 'running'].includes(String(parent.state))) {
+      // A terminal sender can create only the turn for its own undelivered
+      // envelope, during the atomic admission of a stable child follow-up.
+      if (
+        !insideTransaction ||
+        parent.state !== 'succeeded' ||
+        input.extensionId !== 'builtin.task' ||
+        !continuation ||
+        !('afterRunId' in continuation) ||
+        !reusedChild ||
+        !previousCarrier ||
+        canonicalJson(input.request.input) !== canonicalJson({ content: agentMailPlaceholder })
+      )
+        throw new AgentError('invalid_operation_parent');
+      lateChildMail(
+        db,
+        input.parentExecutionId,
+        String(reusedChild.id),
+        String(previousCarrier.id),
+        continuation.contextSelectionId,
+      );
+    }
     const commandId = randomUUID(),
       executionId = randomUUID(),
       childSessionId = reusedChild ? String(reusedChild.id) : randomUUID(),

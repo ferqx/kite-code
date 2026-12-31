@@ -57,7 +57,12 @@ for (const decision of ['deny', 'invalid'] as const) {
       if (decision === 'deny') {
         expect(writes[0]?.authorization?.check?.reason).toContain('Review canary');
         expect(writes[1]?.authorization?.check?.reason).toBe('action_review_repeated');
-      } else expect(writes[0]?.authorization?.check?.status).toBe('failed');
+      } else
+        expect(writes[0]?.authorization?.check).toMatchObject({
+          executionId: writes[0]!.id,
+          status: 'failed',
+          decision: 'unavailable',
+        });
       for (const [index, write] of writes.slice(0, -1).entries()) {
         const tools = f.requests[index + 1]!.messages.filter((m) => m.role === 'tool');
         const message = tools.at(-1)!;
@@ -70,7 +75,12 @@ for (const decision of ['deny', 'invalid'] as const) {
           expect(message.content).toContain('Other requested files are assessed separately');
           expect(message.content.includes('already rejected')).toBe(index === 1);
           expect(message.content).toContain('Do not retry');
-        } else expect(message.content).not.toContain('Automatic approval rejected');
+        } else {
+          expect(message.content).toContain('No approval or rejection decision was obtained');
+          expect(message.content).not.toMatch(
+            /permissions do not allow|rejected|bypass a refusal/i,
+          );
+        }
         expect(message.content).not.toContain('canary');
         expect(message.content).not.toContain('synthetic-private-body');
         expect(message.content).not.toContain(write.id);

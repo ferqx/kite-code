@@ -423,7 +423,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
     'officeDocument',
     'attachmentRevision',
   ],
-  'caller.prepare': ['sessionId', 'intent', 'draft'],
+  'caller.prepare': ['sessionId', 'intent', 'draft', 'approval'],
   'caller.submit': ['commandId'],
   'caller.lookup': ['commandId'],
   'caller.clear': ['commandId'],

@@ -1,5 +1,6 @@
-import { AgentError } from '../../storage/types';
-import { imageBatchCount } from './format';
+import { AgentError } from './storage/types';
+
+export const imageBatchCount = 10;
 
 /** Shared by admission and execution; reject the whole request before any source IO. */
 export function imagePaths(input: unknown): string[] {

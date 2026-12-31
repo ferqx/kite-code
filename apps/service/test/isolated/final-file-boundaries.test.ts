@@ -629,6 +629,76 @@ nativeFileTest(
   15000,
 );
 
+test('a staging retry rechecks the same authorized file and never discloses an unsafe name', async () => {
+  const run = { id: 'r', sessionId: 's', originStoreId: 'store', createdAt: Date.now() };
+  const message = {
+    id: 'm',
+    runId: run.id,
+    role: 'assistant',
+    status: 'complete',
+    sourceIds: ['model'],
+    content: '[report](reports/summary.csv)',
+  };
+  const guard = { workspaceId: 'w', epoch: '1', trust: '1', revision: '1', defaultRevision: '1' };
+  const original = {
+    path: 'reports/summary.csv',
+    absolute: '/private/reports/summary.csv',
+    linkPath: 'reports/summary.csv',
+    objectKey: 'first',
+    bytes: new Uint8Array([1, 2]),
+    guard,
+  };
+  async function check(path: string, replacement?: Partial<typeof original>, cancel = false) {
+    const controller = new AbortController();
+    let attempts = 0;
+    const runtime = {
+      options: {
+        store: { listMessages: async () => [message] },
+        artifacts: {
+          async stageFinalFile() {
+            attempts++;
+            if (cancel) controller.abort(Error('stopped'));
+            throw Error('private backend path');
+          },
+        },
+      },
+    } as unknown as Parameters<typeof finalFiles>[0];
+    const reads: { fromMs: number; throughMs: number; maxBytes: number }[] = [];
+    const failure = await finalFiles(
+      runtime,
+      run as Parameters<typeof finalFiles>[1],
+      'user',
+      async (_path, _signal, _seen, _aliases, window, maxBytes) => {
+        reads.push({ ...window, maxBytes });
+        return { ...original, path, ...(reads.length === 2 && replacement) };
+      },
+      controller.signal,
+    ).catch((error: Error) => error);
+    expect(attempts).toBe(replacement || cancel ? 1 : 2);
+    if (cancel) {
+      expect(reads).toHaveLength(1);
+      expect(failure).toBe(controller.signal.reason);
+    } else {
+      expect(reads).toHaveLength(2);
+      expect(reads[1]).toEqual({ ...reads[0]!, maxBytes: original.bytes.byteLength });
+      expect(failure).toMatchObject({
+        code: replacement ? 'final_file_delivery_failed:summary.csv' : 'final_file_delivery_failed',
+      });
+    }
+  }
+  for (const change of [
+    { bytes: new Uint8Array([2, 1]) },
+    { objectKey: 'other' },
+    { absolute: '/other/summary.csv' },
+    { linkPath: 'other/summary.csv' },
+    { guard: { ...guard, revision: '2' } },
+  ])
+    await check(original.path, change);
+  await check(original.path, undefined, true);
+  for (const name of ['x\nname.csv', 'x\u202ename.csv', 'x\\name.csv', 'x'.repeat(161)])
+    await check(name);
+});
+
 test('a file over the remaining byte budget does not exclude later small or empty files', async () => {
   // Reuse a single zero-filled buffer to exercise the actual batch limit without storing 1 GiB.
   const block = new Uint8Array(outputCollectionLimits.fileBytes);

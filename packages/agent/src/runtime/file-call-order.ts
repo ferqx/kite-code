@@ -2,6 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ScopedBindings } from '../execution';
 import type { ToolCall } from '../storage/types';
+import { imagePaths } from '../tool-image-paths';
 import { FileMutationBatch } from './file-mutation-batch';
 
 export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindings) {
@@ -52,26 +53,53 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
   const waits = new Map<string, Promise<boolean>>();
   const exactRetirements = new Set<string>();
   const releases = new Map<string, () => void>();
+  // These observations stay in model order, outside the early file-review queue.
+  const observations = new Set<string>();
   const mutations = new Set<string>();
   const batch = new FileMutationBatch();
   for (const call of calls) {
-    if (call.model?.error || !['files.read', 'files.edit', 'files.write'].includes(call.name))
-      continue;
+    if (call.model?.error) continue;
     const definition = bindings.tools.get(call.name);
+    if (call.name === 'task.list') {
+      if (
+        definition?.version === '1' &&
+        bindings.extensions.some(
+          (extension) =>
+            extension.id === 'builtin.task' &&
+            extension.version === '1' &&
+            extension.tools?.some((tool) => tool.id === call.name && tool.version === '1'),
+        )
+      )
+        observations.add(call.id);
+      continue;
+    }
+    const images = call.name === 'files.view_images';
     if (
       !definition ||
+      (images
+        ? files.version !== '1' || definition.version !== '1'
+        : !['files.read', 'files.edit', 'files.write'].includes(call.name)) ||
       !files.tools?.some((tool) => tool.id === call.name && tool.version === definition.version)
     )
       continue;
-    let key: string;
-    let normalized: string;
+    let targets: { key: string; normalized: string; parents: string[] }[];
     let creator = false;
     try {
       const input = JSON.parse(call.arguments);
-      const path = input?.path;
-      if (typeof path !== 'string' || !path) continue;
-      key = queueKey?.(root, path) ?? (root ? resolve(root, path) : path);
-      normalized = normalize(path);
+      if (!images && (typeof input?.path !== 'string' || !input.path)) continue;
+      const paths: string[] = images ? imagePaths(input) : [input.path];
+      targets = paths.map((path) => {
+        const key = queueKey?.(root, path) ?? (root ? resolve(root, path) : path);
+        const normalized = normalize(path);
+        const parents: string[] = [];
+        for (
+          let current = normalized, parent = dirname(current);
+          parent !== current;
+          current = parent, parent = dirname(current)
+        )
+          parents.push(parent);
+        return { key, normalized, parents };
+      });
       // Only native create writes without a retained baseline can create
       // missing parent directories. Edits and explicit overwrites cannot.
       creator =
@@ -82,18 +110,12 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
     } catch {
       continue;
     }
-    const mutating = call.name !== 'files.read';
+    if (images) observations.add(call.id);
+    const mutating = !images && call.name !== 'files.read';
     const relevant = mutating ? 'all' : 'mutations';
-    const parents: string[] = [];
-    for (
-      let current = normalized, parent = dirname(current);
-      parent !== current;
-      current = parent, parent = dirname(current)
-    )
-      parents.push(parent);
     if (mutating) {
       const priorProbes = new Map<string, CreationPredecessor>();
-      for (const parent of parents) {
+      for (const parent of targets[0]!.parents) {
         const pending = descendants.get(parent)?.creators;
         if (pending) priorProbes.set(parent, predecessor(pending));
       }
@@ -103,29 +125,34 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
     const add = (pending?: Promise<boolean>) => {
       if (pending) related.add(pending);
     };
-    add(tails.get(key));
-    const exactPath = pathTails.get(normalized);
-    add(exactPath?.all);
-    // Pure reads of ancestor/descendant paths need no effect dependency.
-    for (const parent of parents) add(pathTails.get(parent)?.[relevant]);
-    add(descendants.get(normalized)?.[relevant]);
+    // Resolve every image target against the same prior frontier. Two aliases
+    // in one observation must never make that observation wait on itself.
+    for (const { key, normalized, parents } of targets) {
+      add(tails.get(key));
+      add(pathTails.get(normalized)?.all);
+      // Pure reads of ancestor/descendant paths need no effect dependency.
+      for (const parent of parents) add(pathTails.get(parent)?.[relevant]);
+      add(descendants.get(normalized)?.[relevant]);
+    }
     const previous = related.size
       ? Promise.all([...related]).then((values) => values.some(Boolean))
       : undefined;
     if (previous) waits.set(call.id, previous);
     const done = Promise.withResolvers<boolean>();
-    tails.set(key, done.promise);
-    pathTails.set(normalized, {
-      all: done.promise,
-      mutations: mutating ? done.promise : exactPath?.mutations,
-    });
-    for (const parent of parents) {
-      const prior = descendants.get(parent);
-      descendants.set(parent, {
-        all: combine(prior?.all, done.promise),
-        mutations: mutating ? combine(prior?.mutations, done.promise) : prior?.mutations,
-        creators: creator ? combine(prior?.creators, done.promise) : prior?.creators,
+    for (const { key, normalized, parents } of targets) {
+      tails.set(key, done.promise);
+      pathTails.set(normalized, {
+        all: done.promise,
+        mutations: mutating ? done.promise : pathTails.get(normalized)?.mutations,
       });
+      for (const parent of parents) {
+        const prior = descendants.get(parent);
+        descendants.set(parent, {
+          all: combine(prior?.all, done.promise),
+          mutations: mutating ? combine(prior?.mutations, done.promise) : prior?.mutations,
+          creators: creator ? combine(prior?.creators, done.promise) : prior?.creators,
+        });
+      }
     }
     // A restored or coalesced call can settle early. Never let its successor overtake the predecessor.
     releases.set(call.id, () =>
@@ -138,7 +165,12 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
     if (mutating) mutations.add(call.id);
   }
   return {
-    readiness: new Map([...releases.keys()].map((id) => [id, waits.get(id)?.then(() => {})])),
+    observations,
+    readiness: new Map(
+      [...releases.keys()]
+        .filter((id) => !observations.has(id))
+        .map((id) => [id, waits.get(id)?.then(() => {})]),
+    ),
     observeCreation(id: string) {
       const prior = creation.get(id);
       if (!prior) return;

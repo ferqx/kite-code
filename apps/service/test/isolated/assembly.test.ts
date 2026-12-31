@@ -404,11 +404,12 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
       '---\nname: Guide\ndescription: Safe summary\n---\nnew-body-marker\n',
     );
     const current = await assembly.sources.capture(request);
-    expect(await lookup('safe summary')).toEqual(original);
+    // An unchanged description cannot keep a replaced document in this Run's results.
+    expect(await lookup('safe summary')).toEqual([]);
     expect(JSON.stringify(current)).not.toContain('new-body-marker');
     writeFileSync(join(skill, 'SKILL.md'), '---\nname: Guide\ndescription: New summary\n---\n');
     expect(await lookup('safe summary')).toEqual([]);
-    expect(await lookup('new summary')).toMatchObject([{ skill_id: 'guide' }]);
+    expect(await lookup('new summary')).toEqual([]);
   } finally {
     await assembly?.dispose();
     f.close();

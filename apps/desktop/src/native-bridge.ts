@@ -1611,6 +1611,8 @@ export type NativeRequest =
       generation: number;
       sessionId: string;
       intent: CallerCommandRequest;
+      /** Only the pending card the user clicked may authorize an approval stop. */
+      approval?: { interactionId: string; revision: string };
       draft?: NativeCallerIntent['draft'];
     }
   | {

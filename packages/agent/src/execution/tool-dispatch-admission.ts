@@ -13,6 +13,8 @@ export class ToolDispatchCancelledError extends Error {
 /** The default policy orders admission, never Tool completion or resource ownership. */
 export interface ToolDispatchAdmission {
   wait(signal?: AbortSignal): Promise<void>;
+  /** The host knows this call's dependencies. This never advances approval or dispatch. */
+  readonly allowsExactRetirement?: true;
   /** Independent file reviews may enter after their segment fence, before ordered dispatch. */
   review?: { wait(signal?: AbortSignal): Promise<void> };
   /** Wait on earlier mutations of a host-observed missing creation slot, if any. */
@@ -225,6 +227,7 @@ export function createToolDispatchBatch(
   files?: ReadonlyMap<string, Promise<void> | undefined>,
   reads?: ReadonlySet<string>,
   observeCreation?: (id: string) => ((probe: string) => Promise<void> | undefined) | undefined,
+  observations?: ReadonlySet<string>,
 ) {
   const releases: (() => void)[] = [];
   let previous = Promise.resolve();
@@ -232,15 +235,16 @@ export function createToolDispatchBatch(
   let segment: { tail: Promise<void> } | undefined;
   let reviewFence: Promise<void> | undefined;
   let group = 0;
-  let priorFile = false;
   let retiredGroup: number | undefined;
   let readTail: Promise<void> | undefined;
   let revision = 0;
   for (const id of callIds) {
     const before = previous;
     const file = files?.has(id) === true;
-    if (!file || !priorFile) group++;
-    priorFile = file;
+    // A registered observation remains an ordered dispatch fence. Only calls
+    // with unknown dependencies propagate a prior cancellation to every later group.
+    const isolated = file || observations?.has(id) === true;
+    if (!isolated) group++;
     const currentGroup = group;
     reviewFence = file ? (reviewFence ?? before) : undefined;
     const reviewReady = reviewFence
@@ -303,6 +307,7 @@ export function createToolDispatchBatch(
     };
     admissions.set(id, {
       wait: (attempt) => wait(predecessor, attempt),
+      ...(isolated ? { allowsExactRetirement: true as const } : {}),
       ...(reviewReady ? { review: { wait: (attempt) => wait(reviewReady, attempt) } } : {}),
       ...(file && observeCreation
         ? {
@@ -335,7 +340,7 @@ export function createToolDispatchBatch(
         if (released) return;
         const exactRetired =
           exactUndispatchedRetirement === true &&
-          file &&
+          isolated &&
           dispatched === false &&
           result?.outcome === 'cancelled';
         if (exactRetired && !error && !signal.aborted)
@@ -363,9 +368,10 @@ export function createToolDispatchBatch(
   }
   return {
     forCall: (id: string) => admissions.get(id),
-    settled: (id: string, result: ToolResult, dispatched?: boolean) => {
+    settled: (id: string, result: ToolResult, dispatched?: boolean, exact?: true) => {
       if (dispatched === true) admissions.get(id)?.dispatched();
-      else if (dispatched === false) admissions.get(id)?.settled(result, undefined, dispatched);
+      else if (dispatched === false)
+        admissions.get(id)?.settled(result, undefined, dispatched, exact);
       else cancel(new AgentError('tool_dispatch_not_admitted'));
     },
     finish() {

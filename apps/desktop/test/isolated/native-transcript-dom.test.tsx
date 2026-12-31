@@ -1130,7 +1130,7 @@ test('archive space failure settles the original turn and keeps its saved reply 
       content: 'Saved progress',
     },
   ];
-  const render = (failed: boolean) => {
+  const render = (failed: boolean, reason = 'model_body_storage_full') => {
     const transcript = desktopTranscript({
       messages,
       runs: [
@@ -1143,7 +1143,7 @@ test('archive space failure settles the original turn and keeps its saved reply 
           isActive: !failed,
           createdAt: 1,
           finishedAt: failed ? 2 : null,
-          reason: failed ? 'model_body_storage_full' : null,
+          reason: failed ? reason : null,
         },
       ],
       tools: [],
@@ -1176,6 +1176,14 @@ test('archive space failure settles the original turn and keeps its saved reply 
     expect(f.host.textContent).toContain('Kite 数据磁盘空间不足');
     expect(f.host.textContent).toContain('释放该磁盘的空间');
     expect(f.host.textContent?.match(/Kite 数据磁盘空间不足/g)).toHaveLength(1);
+    await render(true, 'final_file_delivery_failed:report.txt');
+    expect(f.host.textContent).toContain('未能保存“report.txt”的附件');
+    expect(f.host.textContent).toContain('请先核对原文件');
+    expect(f.host.textContent).toContain('Saved progress');
+    expect(f.host.querySelector('[data-message-id="user"]')).toBe(user);
+    await render(true, 'final_file_delivery_failed:private/path/report.txt');
+    expect(f.host.textContent).toContain('未能保存附件');
+    expect(f.host.textContent).not.toContain('private/path');
   } finally {
     await f.close();
   }

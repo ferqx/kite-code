@@ -16,6 +16,8 @@ import type { ToolDefinition } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { openSqliteStore } from '../../../src/sqlite';
+import { exactToolCancellation } from '../../../src/storage/tool-cancellation';
+import type { CommandRecord, Json } from '../../../src/storage/types';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -508,6 +510,91 @@ for (const threaded of [false, true])
       }
     });
 
+for (const threaded of [false, true])
+  test(`durable exact cancellation only releases independent targets, threaded: ${threaded}`, async () => {
+    const effects: string[] = [];
+    const tools = ['files.write', 'files.read', 'files.edit'].map(
+      (name, index): ToolDefinition => ({
+        ...definition(name, async () => {
+          effects.push(name);
+          return { outcome: 'succeeded', content: name };
+        }),
+        version: ['3', '5', '2'][index]!,
+        inputSchema: {
+          type: 'object',
+          properties: { path: { type: 'string' } },
+          required: ['path'],
+        },
+      }),
+    );
+    const f = await fixture(tools, true, false, ['a.txt', 'a.txt', 'b.txt'], threaded);
+    try {
+      const scope = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+      const card = await eventually(
+        async () =>
+          (await f.runtime.listInteractions({ ...scope, state: 'pending' })).interactions[0],
+      );
+      const command = await f.runtime.cancelExecution({
+        ...scope,
+        commandId: 'exact',
+        executionId: card.executionId,
+      });
+      await f.runtime.waitForCommand('work', { timeoutMs: 3000 });
+      expect(effects).toEqual(['files.edit']);
+      const original = (await f.store.getExecution(card.executionId))!;
+      expect(exactToolCancellation(original, command, 'owner')).toBe(true);
+      expect(exactToolCancellation(original, null, 'owner')).toBe(false);
+      expect(exactToolCancellation(original, command, 'other')).toBe(false);
+      const invalidCommands: CommandRecord[] = [
+        { ...command, originStoreId: 'elsewhere' },
+        { ...command, sessionId: 'other' },
+        { ...command, requestDigest: 'invalid' },
+        { ...command, request: { kind: 'execution.cancel', executionId: 'other' } },
+        { ...command, receipt: { ...(command.receipt as object), affectedCount: 2 } },
+        { ...command, receipt: { ...(command.receipt as object), executionId: 'other' } },
+      ];
+      for (const changed of invalidCommands)
+        expect(exactToolCancellation(original, changed, 'owner')).toBe(false);
+      expect(
+        exactToolCancellation({ ...original, cancelRequestedAt: null }, command, 'owner'),
+      ).toBe(false);
+      expect(
+        exactToolCancellation(
+          { ...original, authorization: { dispatched: true } },
+          command,
+          'owner',
+        ),
+      ).toBe(false);
+      const code = 'execution_cancel_requested';
+      const invalidAttempts: Json[] = [
+        { code, adapterAttempted: true, dispatchCommitted: false },
+        { code, adapterAttempted: false, dispatchCommitted: true },
+        { code },
+      ];
+      for (const details of invalidAttempts)
+        expect(
+          exactToolCancellation(
+            {
+              ...original,
+              result: { outcome: 'cancelled', content: code, details },
+            },
+            command,
+            'owner',
+          ),
+        ).toBe(false);
+      const dependent = (await f.store.listExecutions('s')).find(
+        (tool) => tool.callId === 'call-1',
+      );
+      expect(dependent).toMatchObject({
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: { details: { code: 'tool_dependency_cancelled' } },
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
 test('a ready second file advances without crossing an approval or the next tool boundary', async () => {
   const a = Promise.withResolvers<void>();
   const b = Promise.withResolvers<void>();
@@ -938,6 +1025,53 @@ test('only a proven undispatched exact retirement releases independent siblings,
   fence.settled({ outcome: 'failed', content: 'tool_dependency_cancelled' }, undefined, false);
   await expect(later.review!.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
   batch.finish();
+});
+test('a restored exact cancellation preserves ordered observation and the next unknown fence', async () => {
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['a', 'list', 'b', 'opaque', 'after'],
+    controller.signal,
+    (reason) => controller.abort(reason),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+      ['after', undefined],
+    ]),
+    undefined,
+    undefined,
+    new Set(['list']),
+  );
+  try {
+    const list = batch.forCall('list')!;
+    expect(list.review).toBeUndefined();
+    let ready = false;
+    const review = batch
+      .forCall('b')!
+      .review!.wait()
+      .then(() => {
+        ready = true;
+      });
+    batch.settled(
+      'a',
+      { outcome: 'cancelled', content: 'execution_cancel_requested' },
+      false,
+      true,
+    );
+    await list.wait();
+    expect(ready).toBe(false);
+    list.dispatched();
+    await review;
+    expect(controller.signal.aborted).toBe(false);
+    batch.forCall('b')!.dispatched();
+    const opaque = batch.forCall('opaque')!;
+    await expect(opaque.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
+    opaque.settled({ outcome: 'failed', content: 'tool_dependency_cancelled' }, undefined, false);
+    await expect(batch.forCall('after')!.review!.wait()).rejects.toMatchObject({
+      code: 'tool_dependency_cancelled',
+    });
+  } finally {
+    batch.finish();
+  }
 });
 test('unproved, dispatched, unknown and non-file cancellations cannot use exact retirement', () => {
   for (const [result, dispatched, proof, file] of [

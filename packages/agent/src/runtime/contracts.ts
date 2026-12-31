@@ -390,6 +390,7 @@ export type RunExecutionCheckpoint = {
   toolFailureStreak?: ToolFailureStreak;
   plannedModel?: ExecutionRecord;
   plannedTools: ReadonlyMap<string, ExecutionRecord>;
+  confirmedMail?: ExecutionRecord[];
   modelRequest?: ModelRequest;
   modelSource?: Record<string, Json>;
   allowProjectSkillContentChange?: true;

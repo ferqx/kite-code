@@ -216,6 +216,37 @@ posix(
       });
       expect(reads).toBe(1);
       expect(starts).toBe(1);
+      const { createImageGenerationExtension } = await import(
+        '../../../src/tools/images/generation'
+      );
+      let requests = 0;
+      let publications = 0;
+      const generator = createImageGenerationExtension(async () => {
+        requests++;
+        return { outcome: 'succeeded', bytes: png, requestedModel: 'fixture' };
+      }).tools![0]!;
+      const generated = await generator.execute({ prompt: 'test' }, {
+        signal: signal(),
+        runId: 'run',
+        executionId: 'generate',
+        artifacts: {
+          async publish() {
+            publications++;
+          },
+        },
+      } as unknown as import('../../../src/extensions').ToolContext);
+      expect(requests).toBe(0);
+      expect(publications).toBe(0);
+      expect(generated).toMatchObject({
+        outcome: 'failed',
+        content: 'image_generation_processor_unavailable',
+        details: {
+          code: 'image_process_exit_unconfirmed',
+          stage: 'preflight',
+          providerRequested: false,
+        },
+      });
+      expect(starts).toBe(1);
       const { hostResourceBudget } = await import('../../../src/execution/resources');
       if (hostResourceBudget().process > 1) {
         const { createViewImagesTool } = await import('../../../src/tools/images/tool');

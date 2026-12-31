@@ -4,10 +4,10 @@ import {
   type BackgroundExecutionItem,
   ClientError,
   type Command,
-  type Execution,
-  type Interaction,
   canonicalCallerCommandRequest,
   canonicalModelBody,
+  type Execution,
+  type Interaction,
   readOrdinaryCommandApplication,
   type SessionView,
   validateRequest,
@@ -265,7 +265,7 @@ export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
   };
 }
 /** A pending approval identifies its exact undispatched tool, or existing cancellable Job. */
-function pendingApprovalExecution(execution: Execution, card?: Interaction) {
+function pendingApprovalExecution(execution: Execution, card: Interaction) {
   const human = execution.authorization?.human;
   return (
     ((execution.kind === 'tool' &&
@@ -276,17 +276,16 @@ function pendingApprovalExecution(execution: Execution, card?: Interaction) {
     execution.cancelRequestedAt === null &&
     human?.state === 'pending' &&
     !human.accepted &&
-    (!card ||
-      (card.kind === 'approval' &&
-        card.state === 'pending' &&
-        card.executionId === execution.id &&
-        card.sessionId === execution.sessionId &&
-        card.originStoreId === execution.originStoreId &&
-        card.runId === execution.runId &&
-        card.definitionId === execution.definitionId &&
-        card.definitionVersion === execution.definitionVersion &&
-        card.id === human.interactionId &&
-        card.revision === human.revision))
+    card.kind === 'approval' &&
+    card.state === 'pending' &&
+    card.executionId === execution.id &&
+    card.sessionId === execution.sessionId &&
+    card.originStoreId === execution.originStoreId &&
+    card.runId === execution.runId &&
+    card.definitionId === execution.definitionId &&
+    card.definitionVersion === execution.definitionVersion &&
+    card.id === human.interactionId &&
+    card.revision === human.revision
   );
 }
 
@@ -297,6 +296,7 @@ export class NativeCallerJournal {
     {
       intent: NativeCallerIntent;
       verify?: () => void;
+      approval?: { card: Interaction; verify: () => void };
       observedView?: Pick<SessionView, 'storeId' | 'session'>;
     }
   >();
@@ -421,7 +421,7 @@ export class NativeCallerJournal {
       undefined,
       {
         backgroundRoot: card.presentationSessionId,
-        approval: fresh,
+        approval: { card: structuredClone(fresh), verify },
         beforePersist: verify,
       },
     );
@@ -442,7 +442,7 @@ export class NativeCallerJournal {
       editSignal,
     }: {
       backgroundRoot?: string;
-      approval?: Interaction;
+      approval?: { card: Interaction; verify: () => void };
       submission?: BrowserDraftDocument;
       referenceSpan?: readonly [number, number];
       beforePersist?: () => Promise<void> | void;
@@ -517,7 +517,9 @@ export class NativeCallerJournal {
         execution.id !== request.executionId ||
         execution.sessionId !== sessionId ||
         execution.originStoreId !== scope.storeId ||
-        !(approval ? pendingApprovalExecution(execution, approval) : execution.kind === 'job') ||
+        !(approval
+          ? pendingApprovalExecution(execution, approval.card)
+          : execution.kind === 'job') ||
         !['planned', 'dispatching', 'running'].includes(execution.status)
       )
         throw Error('caller_scope_unavailable');
@@ -578,6 +580,21 @@ export class NativeCallerJournal {
     }
     const pending = beforePersist?.();
     if (pending) await pending;
+    // Two windows may still be presenting the same pending card. A different
+    // command ID must not bypass the first unconfirmed stop for this execution.
+    if (
+      approval &&
+      this.records().some(
+        ({ intent, phase }) =>
+          phase !== 'rejected' &&
+          intent.subjectId === subjectId &&
+          intent.scope.storeId === scope.storeId &&
+          intent.scope.sessionId === sessionId &&
+          intent.request.kind === 'execution.cancel' &&
+          intent.request.executionId === approval.card.executionId,
+      )
+    )
+      throw new ClientError('caller_submission_pending');
     const row = validateCallerRecord({
       intent: {
         scope,
@@ -597,6 +614,7 @@ export class NativeCallerJournal {
       this.first.set(request.commandId, {
         intent: structuredClone(saved.value.intent),
         verify: beforeDispatch,
+        approval,
         observedView,
       });
     return saved.value;
@@ -797,7 +815,7 @@ export class NativeCallerJournal {
     const r = row.intent.request;
     const pendingRequest = (async () => {
       let responseReceived = false;
-      let rejectedBeforeDispatch = false;
+      let attempted = false;
       try {
         if (r.kind === 'execution.cancel') {
           const execution = await this.client.getExecution(r.executionId);
@@ -805,16 +823,20 @@ export class NativeCallerJournal {
             execution.id !== r.executionId ||
             execution.originStoreId !== row.intent.scope.storeId ||
             execution.sessionId !== row.intent.scope.sessionId ||
-            !(execution.kind === 'job' || pendingApprovalExecution(execution)) ||
+            this.client.serverInfo?.storeId !== row.intent.scope.storeId ||
+            this.client.serverInfo.subjectId !== row.intent.subjectId ||
+            !(first.approval
+              ? pendingApprovalExecution(execution, first.approval.card)
+              : execution.kind === 'job') ||
             !['planned', 'dispatching', 'running'].includes(execution.status)
           )
             throw Error('caller_scope_unavailable');
+          first.approval?.verify();
         }
-        if (first.verify) {
-          rejectedBeforeDispatch = true;
-          first.verify();
-          rejectedBeforeDispatch = false;
-        }
+        first.verify?.();
+        // A failed read or stale approval above cannot have submitted this
+        // request. Once the client call starts, only the original receipt counts.
+        attempted = true;
         const command =
           r.kind === 'extension.invoke'
             ? await this.client.invokeExtension(row.intent.scope.sessionId, r)
@@ -863,7 +885,7 @@ export class NativeCallerJournal {
           ].includes(error.code);
         const saved = this.data.finishCaller(
           commandId,
-          rejectedBeforeDispatch || stoppedTarget || rejectedEdit ? 'rejected' : 'unknown',
+          !attempted || stoppedTarget || rejectedEdit ? 'rejected' : 'unknown',
         );
         if (stoppedTarget && saved.phase === 'rejected' && !this.inputWithdrawals.has(commandId))
           this.inputWithdrawals.set(commandId, false);

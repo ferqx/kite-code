@@ -17,7 +17,13 @@ async function windowsAccess(root: string) {
   return JSON.stringify({ path: join(root, asset.relativePath), sha256: asset.sha256 });
 }
 
-for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.cancel'] as const)
+for (const kind of [
+  'run.start',
+  'input.steer',
+  'input.follow_up',
+  'command.cancel',
+  'execution.cancel',
+] as const)
   test(`actual Node Native ${kind} durable POST loss and SIGKILL; cold physical first GET loss never repeats original request`, async () => {
     const module = await import(
       resolve(import.meta.dir, '../../../cli/test/fixtures/recovery-profile.ts')
@@ -31,7 +37,7 @@ for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.canc
     try {
       const access = await windowsAccess(f.root);
       warm = await f.launch();
-      if (kind === 'input.steer') {
+      if (kind === 'input.steer' || kind === 'execution.cancel') {
         await warm.client.resumeRun('s', {
           kind: 'run.resume',
           expectedStoreId: f.storeId,
@@ -48,47 +54,49 @@ for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.canc
       const contextSelectionId = view.session.contextSelectionId;
       if (typeof contextSelectionId !== 'string') throw Error('fixture_context_unavailable');
       let input: CallerCommandRequest =
-        kind === 'command.cancel'
-          ? { ...common, kind, targetCommandId: 'work' }
-          : kind === 'input.steer'
-            ? {
-                ...common,
-                kind,
-                content: '原🙂é\r\n全文',
-                targetRunId: f.run.id,
-                contextSelectionId: contextSelectionId,
-              }
-            : kind === 'input.follow_up'
+        kind === 'execution.cancel'
+          ? { ...common, kind, executionId: f.card.executionId }
+          : kind === 'command.cancel'
+            ? { ...common, kind, targetCommandId: 'work' }
+            : kind === 'input.steer'
               ? {
                   ...common,
                   kind,
                   content: '原🙂é\r\n全文',
-                  afterRunId: f.run.id,
+                  targetRunId: f.run.id,
                   contextSelectionId: contextSelectionId,
-                  extensionInputs: [
-                    {
-                      extensionId: 'builtin.planning',
-                      definitionVersion: '1',
-                      input: { mode: 'plan' },
-                    },
-                  ],
                 }
-              : {
-                  ...common,
-                  kind,
-                  content: '原🙂é\r\n全文',
-                  extensionInputs: [
-                    {
-                      extensionId: 'builtin.skill-workflow',
-                      definitionVersion: '1',
-                      input: {
-                        activations: [
-                          { skillId: 'skill:unconfigured', input: { full: '中文\r\n' } },
-                        ],
+              : kind === 'input.follow_up'
+                ? {
+                    ...common,
+                    kind,
+                    content: '原🙂é\r\n全文',
+                    afterRunId: f.run.id,
+                    contextSelectionId: contextSelectionId,
+                    extensionInputs: [
+                      {
+                        extensionId: 'builtin.planning',
+                        definitionVersion: '1',
+                        input: { mode: 'plan' },
                       },
-                    },
-                  ],
-                };
+                    ],
+                  }
+                : {
+                    ...common,
+                    kind,
+                    content: '原🙂é\r\n全文',
+                    extensionInputs: [
+                      {
+                        extensionId: 'builtin.skill-workflow',
+                        definitionVersion: '1',
+                        input: {
+                          activations: [
+                            { skillId: 'skill:unconfigured', input: { full: '中文\r\n' } },
+                          ],
+                        },
+                      },
+                    ],
+                  };
       const attachmentBytes = Buffer.from('Native 冷恢复附件原件\r\nACK_LOST_ATTACHMENT');
       if (input.kind === 'run.start') {
         const file = await warm.client.uploadInputFile(
@@ -230,7 +238,26 @@ for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.canc
         ]);
         input = originalInput;
       }
-      const original = await launch('post');
+      if (input.kind === 'execution.cancel') {
+        const originalInput = input;
+        input = { ...input, commandId: 'native-unsent-stop' };
+        const preflight = await launch('approval-read-loss');
+        expect(preflight.code).toBe(0);
+        expect(JSON.parse(preflight.out)).toMatchObject({
+          phase: 'rejected',
+          lookupError: 'approval preflight lost',
+        });
+        const reopened = await launch('normal');
+        expect(reopened.code).toBe(0);
+        expect(JSON.parse(reopened.out).phase).toBe('rejected');
+        expect(f.rows("SELECT count(*) AS n FROM command WHERE id='native-unsent-stop'")).toEqual([
+          { n: 0 },
+        ]);
+        expect((await warm.client.getExecution(input.executionId)).status).toBe('planned');
+        input = originalInput;
+      }
+      const post = kind === 'execution.cancel' ? 'approval-post' : 'post';
+      const original = await launch(post);
       expect(original.code).not.toBe(0);
       expect(f.rows("SELECT count(*) AS n FROM command WHERE id='native-original'")).toEqual([
         { n: 1 },
@@ -250,6 +277,14 @@ for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.canc
       expect(recovered.code).toBe(0);
       const row = JSON.parse(recovered.out);
       expect(['applied', 'accepted', 'rejected']).toContain(row.phase);
+      if (input.kind === 'execution.cancel') {
+        expect(row.phase).toBe('applied');
+        expect(row.target).toEqual({ kind: 'execution', id: input.executionId });
+        const executionId = input.executionId;
+        await module.untilRecovery(
+          async () => (await warm!.client.getExecution(executionId)).status === 'cancelled',
+        );
+      }
       expect(row.scope).toEqual({ storeId: f.storeId, sessionId: 's', workspaceId: 'w' });
       expect(row.subjectId).toBe('local-user');
       expect(row.requestDigest).toBe(
@@ -261,7 +296,7 @@ for (const kind of ['run.start', 'input.steer', 'input.follow_up', 'command.canc
         .map((l) => JSON.parse(l));
       expect(requests.filter((r) => r.method === 'POST')).toHaveLength(1);
       expect(requests.filter((r) => r.method === 'POST')[0].body).toEqual(input);
-      expect(requests.filter((r) => r.mode !== 'post' && r.method === 'POST')).toHaveLength(0);
+      expect(requests.filter((r) => r.mode !== post && r.method === 'POST')).toHaveLength(0);
       expect(requests.filter((r) => r.path === '/v1/commands/native-original')).toHaveLength(
         kind === 'run.start' ? 5 : 2,
       );

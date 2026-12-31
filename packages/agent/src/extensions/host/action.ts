@@ -6,6 +6,7 @@ import {
   type AgentCommandReceipt,
   type AgentMailboxEvent,
   agentControlCommandId,
+  agentMailCommandId,
 } from '../../storage/agent-collaboration';
 import type { Store } from '../../storage/port';
 import {
@@ -1055,12 +1056,12 @@ export function actionContext(
           Buffer.byteLength(content) > 1048576
         )
           throw new AgentError('invalid_agent_message');
-        const commandId = `agent-mail-${await semanticDigest({
-          storeId: scope.command.originStoreId,
-          sessionId: scope.command.sessionId,
+        const commandId = await agentMailCommandId(
+          scope.command.originStoreId,
+          scope.command.sessionId,
           executionId,
-          extensionId: extension.id,
-        })}`;
+          extension.id,
+        );
         const prior = await this.options.store.getCommand(commandId);
         if (prior) {
           const body = prior.request as Record<string, Json>;
@@ -1326,7 +1327,12 @@ export function actionContext(
       applyAgentCommand: async (input) => {
         this.options.assertAcceptingWork?.();
         scope.signal.throwIfAborted();
-        const immediate = input.kind === 'follow_up' && isAgentFollowUpTaskTool(binding);
+        const immediate =
+          input.kind === 'follow_up' &&
+          (isAgentFollowUpTaskTool(binding) ||
+            (binding.extensionId === 'builtin.task' &&
+              binding.id === 'task.message' &&
+              binding.version === '1'));
         const confirmReceipt = async (
           receipt: AgentCommandReceipt,
         ): Promise<AgentCommandReceipt> => {

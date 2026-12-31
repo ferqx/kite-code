@@ -18,6 +18,7 @@ import {
 import { findWorktreePreparation, worktreePreparationEnded } from '../native-worktree-preparation';
 import { promptTextForSend } from '../prompt-text';
 import type { NativeWorkspaceChangeSide } from '../workspace-changes-bridge';
+import { matchesApprovalCancellation } from './native-approval-cancellation';
 import { sessionShellEnvironment } from './session-execution-environment';
 import { imageScope, summaryWorkspacePath } from './shared';
 import type { useDesktopState } from './use-desktop-state';
@@ -222,9 +223,16 @@ export function useConversationSummary(
           lookup('lookupInput', row.intent.commandId);
       for (const row of state?.callerSubmissions ?? [])
         if (
-          row.scope.sessionId === sessionId &&
           row.scope.storeId === receiptStoreId &&
+          (row.scope.sessionId === sessionId ||
+            (row.request.kind === 'execution.cancel' &&
+              selection?.interactions.some(
+                (card) =>
+                  card.presentationSessionId === sessionId &&
+                  matchesApprovalCancellation(row, card),
+              ))) &&
           (row.phase === 'unknown' ||
+            (row.phase === 'accepted' && row.request.kind === 'execution.cancel') ||
             (row.phase === 'rejected' &&
               row.withdrawn === undefined &&
               ['input.follow_up', 'input.steer'].includes(row.request.kind)) ||

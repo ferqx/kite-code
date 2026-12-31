@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { desktopUpdate } from '../electron/desktop-update';
-import { updateReadiness } from '../electron/desktop-update-readiness';
+import { desktopUpdate } from '../../electron/desktop-update';
+import { updateReadiness } from '../../electron/desktop-update-readiness';
 
 test('startup receipt requires both a window and a connected service exactly once', () => {
   const token = 'a'.repeat(32);
@@ -51,7 +51,7 @@ test('a killed downloader leaves the old package intact and cannot implicitly re
     const path = join(directory, name);
     await writeFile(path, 'previous');
     const code = `
-      import {desktopUpdate} from ${JSON.stringify(join(import.meta.dir, '../electron/desktop-update.ts'))};
+      import {desktopUpdate} from ${JSON.stringify(join(import.meta.dir, '../../electron/desktop-update.ts'))};
       const update=desktopUpdate({
         current:'1.0.0',directory:${JSON.stringify(directory)},name:${JSON.stringify(name)},
         confirm:async()=>true, changed(){},quit(){process.exit(11)},

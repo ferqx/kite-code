@@ -13,6 +13,7 @@ import { modelToolArgumentError } from '../../model-tools';
 import { grantDigest } from '../../permission-grants';
 import { searchArgumentError } from '../../runtime/tool-discovery';
 import { type FileEditBatchSeal, fileEditBatchSeal } from '../../storage/file-edit-batch';
+import { exactToolCancellation } from '../../storage/tool-cancellation';
 import { AgentError, type ExecutionRecord, type Json, type ToolCall } from '../../storage/types';
 import {
   isObservationOnlyExecutor,
@@ -986,6 +987,8 @@ export async function performTool(
         : {}),
     });
     const persisted = finished.result as unknown as ToolResult | null;
+    if (definition.id === 'task.message' && finished.status === 'succeeded' && 'run' in scope)
+      await this.options.onConfirmedMail?.(scope, finished);
     const stop = scope.signal.reason;
     let exactUndispatchedRetirement = false;
     if (
@@ -993,7 +996,7 @@ export async function performTool(
       !dispatched &&
       !attempted &&
       'run' in scope &&
-      scope.toolAdmission?.review &&
+      scope.toolAdmission?.allowsExactRetirement &&
       !scope.fileEditBatch &&
       stop instanceof PendingUserCancellation &&
       stop.code === 'execution_cancel_requested' &&
@@ -1002,31 +1005,15 @@ export async function performTool(
       finished.sessionId === work.sessionId &&
       finished.originStoreId === work.originStoreId &&
       finished.runId === work.runId &&
-      finished.ownerGeneration === scope.owner.generation &&
-      finished.status === 'cancelled' &&
-      finished.cancelRequestedAt !== null &&
-      finished.authorization?.dispatched === false &&
-      persisted?.outcome === 'cancelled' &&
-      persisted.content === 'execution_cancel_requested'
+      finished.ownerGeneration === scope.owner.generation
     ) {
       // The local abort can be raised before persistence, and its error can be
       // propagated to siblings. Only the original applied exact command and
       // its own durable zero-dispatch receipt may retire this admission.
       const command = await this.options.store.getCommand(stop.exact.commandId).catch(() => null);
-      const request = command?.request as Record<string, Json> | undefined;
-      const receipt = command?.receipt as Record<string, Json> | undefined;
       exactUndispatchedRetirement =
-        !!command &&
-        command.kind === 'execution.cancel' &&
-        command.status === 'applied' &&
-        command.originStoreId === work.originStoreId &&
-        command.sessionId === work.sessionId &&
-        command.subjectId === stop.exact.subjectId &&
-        request?.kind === 'execution.cancel' &&
-        request.executionId === executionId &&
-        receipt?.outcome === 'cancel_requested' &&
-        receipt.executionId === executionId &&
-        receipt.affectedCount === 1;
+        command?.id === stop.exact.commandId &&
+        exactToolCancellation(finished, command, stop.exact.subjectId);
     }
 
     const persistedActivation =

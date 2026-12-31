@@ -551,18 +551,20 @@ export async function formatModelResult(
         !humanDenied &&
         execution.status === 'failed' &&
         check?.executionId === execution.id &&
-        check.status === 'succeeded' &&
-        check.decision === 'reject' &&
         details?.code === 'permission_denied' &&
         details.dispatchCommitted === false &&
         details.adapterAttempted === false
-      )
-        return actionReviewRefusal(
-          check.reason,
-          owner === 'builtin.files' &&
-            execution.definitionId === 'files.write' &&
-            execution.definitionVersion === '3',
-        );
+      ) {
+        if (check.status === 'failed' && check.decision === 'unavailable')
+          return 'The automatic approval check failed. No approval or rejection decision was obtained. This operation was not executed. Continue independent authorized work without repeating this request.';
+        if (check.status === 'succeeded' && check.decision === 'reject')
+          return actionReviewRefusal(
+            check.reason,
+            owner === 'builtin.files' &&
+              execution.definitionId === 'files.write' &&
+              execution.definitionVersion === '3',
+          );
+      }
       const failure = toolFailurePresentation({
         result,
         notDispatched,

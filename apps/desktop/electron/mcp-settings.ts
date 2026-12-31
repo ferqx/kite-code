@@ -290,26 +290,21 @@ export class NativeMcpSettings {
       return structuredClone(facts);
     });
   }
-  /** The approval card answers Core directly. Re-entering the directory is where
-   * Main can reconcile the original journal entry, including after a restart.
-   * The store lock spans sessions. Query each original in its own session and
-   * never infer a decision from the current directory or a local phase hint. */
+  /** Review submission shares a Store-wide lock with all managed operations.
+   * Verify lost replies by original command, even for a different server or Session. */
   private async workspaceReviewStatus(scope: Scope, read: number, signal: AbortSignal) {
     for (const { row, state } of this.blockers(scope.storeId)) {
-      if (
-        row.request.actionId !== 'mcp.source.approve' ||
-        state.association !== 'current' ||
-        // Cold terminal hints are verified on explicit submission, not on every page load.
-        (terminal(row.phase) && state.phase !== 'pending')
-      )
-        continue;
+      if (state.association !== 'current') return 'unknown';
+      // Only an explicit submission verifies untouched cold terminal hints.
+      if (terminal(row.phase) && state.phase !== 'pending' && !state.error) continue;
       if (this.flights.has(row.request.commandId)) return 'unknown';
       const result = await this.lookup(row.request.commandId);
       signal.throwIfAborted();
       if (read !== this.workspaceRead) throw new ClientError('mcp_workspace_directory_changed');
       if (terminal(result.phase) && result.association === 'current') continue;
       if (result.phase !== 'pending') return 'unknown';
-      return row.sessionId === scope.sessionId ? 'pending' : 'other_session';
+      if (row.sessionId === scope.sessionId) return 'pending';
+      return row.request.actionId === 'mcp.source.approve' ? 'other_session' : 'unknown';
     }
     return undefined;
   }

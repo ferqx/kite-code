@@ -3,10 +3,22 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import type { ComponentProps } from 'react';
 import type { NativeApproval } from '../native-approval';
 import { isOrdinaryNativeApproval } from '../native-approval-priority';
+import type { NativeCallerMetadata } from '../native-bridge';
 import type { useDesktopState } from './use-desktop-state';
 import type { useSessionSelection } from './use-session-selection';
 
 type DesktopState = ReturnType<typeof useDesktopState>;
+
+export function matchesApprovalCancellation(row: NativeCallerMetadata, card: Interaction) {
+  return (
+    row.request.kind === 'execution.cancel' &&
+    row.target.kind === 'execution' &&
+    row.target.id === card.executionId &&
+    row.scope.sessionId === card.sessionId &&
+    row.scope.storeId === card.originStoreId &&
+    isOrdinaryNativeApproval(card)
+  );
+}
 
 export function nativeApprovalCancellation(input: {
   callerSubmissions: NonNullable<DesktopState['state']>['callerSubmissions'];
@@ -18,7 +30,10 @@ export function nativeApprovalCancellation(input: {
   bridge: DesktopState['bridge'];
   showOperationMessage: DesktopState['showOperationMessage'];
   refresh: ReturnType<typeof useSessionSelection>['refresh'];
-}): Pick<ComponentProps<typeof NativeApproval>, 'cancellationPhase' | 'onCancelOperation'> {
+}): Pick<
+  ComponentProps<typeof NativeApproval>,
+  'cancellationPhase' | 'cancellationRejected' | 'onCancelOperation'
+> {
   const {
     callerSubmissions,
     interaction,
@@ -30,16 +45,15 @@ export function nativeApprovalCancellation(input: {
     showOperationMessage,
     refresh,
   } = input;
-  const approvalCancellation = callerSubmissions?.find(
-    (row) =>
-      row.request.kind === 'execution.cancel' &&
-      row.target.kind === 'execution' &&
-      row.target.id === interaction.executionId &&
-      row.scope.sessionId === interaction.sessionId &&
-      row.scope.storeId === interaction.originStoreId &&
-      row.phase !== 'rejected',
+  const cancellations = callerSubmissions?.filter((row) =>
+    matchesApprovalCancellation(row, interaction),
   );
+  const approvalCancellation = cancellations?.find((row) => row.phase !== 'rejected');
   return {
+    cancellationRejected: (commandId) =>
+      !!cancellations?.some(
+        (row) => row.request.commandId === commandId && row.phase === 'rejected',
+      ),
     cancellationPhase:
       approvalCancellation?.phase === 'unknown'
         ? 'unknown'
@@ -51,8 +65,7 @@ export function nativeApprovalCancellation(input: {
       interaction.state === 'pending' &&
       interaction.presentationSessionId === sessionId &&
       interaction.originStoreId === storeId
-        ? async () => {
-            const commandId = crypto.randomUUID();
+        ? async (commandId) => {
             let prepared = false;
             try {
               if (!current()) throw new ClientError('interaction_observation_changed');
@@ -60,6 +73,7 @@ export function nativeApprovalCancellation(input: {
                 method: 'caller.prepare',
                 generation,
                 sessionId,
+                approval: { interactionId: interaction.id, revision: interaction.revision },
                 intent: {
                   kind: 'execution.cancel',
                   expectedStoreId: interaction.originStoreId,
@@ -68,30 +82,34 @@ export function nativeApprovalCancellation(input: {
                 },
               });
               prepared = true;
-              const result = await bridge.request({
+              const result = (await bridge.request({
                 method: 'caller.submit',
                 generation,
                 commandId,
-              });
-              if (result && 'phase' in result && result.phase === 'rejected') {
-                showOperationMessage(
-                  displayText('activity', 'stopNotSubmittedStateOrPermissionsChanged'),
-                );
+              })) as NativeCallerMetadata;
+              if (
+                result?.request?.commandId !== commandId ||
+                !matchesApprovalCancellation(result, interaction)
+              )
+                return 'unknown';
+              if (result.phase === 'rejected') {
+                if (current()) showOperationMessage(displayText('activity', 'stopRequestFailed'));
                 return undefined;
               }
-              return result && 'phase' in result && result.phase === 'unknown'
-                ? 'unknown'
-                : 'stopping';
+              return result.phase === 'applied' || result.phase === 'accepted'
+                ? 'stopping'
+                : 'unknown';
             } catch {
-              showOperationMessage(
-                prepared
-                  ? displayText(
-                      'activity',
-                      'stopUnconfirmedCheckOriginalRequestWithoutResubmitting',
-                      [commandId],
-                    )
-                  : displayText('activity', 'stopNotSubmittedStateOrPermissionsChanged'),
-              );
+              if (current())
+                showOperationMessage(
+                  prepared
+                    ? displayText(
+                        'activity',
+                        'stopUnconfirmedCheckOriginalRequestWithoutResubmitting',
+                        [commandId],
+                      )
+                    : displayText('activity', 'requestNotSentCheckChatAndRetry'),
+                );
               return prepared ? 'unknown' : undefined;
             } finally {
               void refresh().catch(() => {});

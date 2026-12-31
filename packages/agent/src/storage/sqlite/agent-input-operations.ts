@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
+import { agentMailPlaceholder } from '../agent-collaboration';
 import type { AcceptAgentInput, InterruptAgentInput } from '../port';
 import { AgentError, type CommandRecord, type Json } from '../types';
 import { sealReportFollowUp } from './agent-report-groups';
@@ -332,10 +333,18 @@ export function applyAgentCommand(
       input.originCommandId,
       input.sessionId,
     );
+    const wake =
+      sender?.state === 'succeeded' &&
+      input.extensionId === 'builtin.task' &&
+      input.kind === 'follow_up' &&
+      input.content === agentMailPlaceholder &&
+      input.expectedWork &&
+      input.request.kind === 'agent' &&
+      canonicalJson(input.request.input) === canonicalJson({ content: agentMailPlaceholder });
     if (
       sender?.kind !== 'tool' ||
       sender.origin_store_id !== input.expectedStoreId ||
-      !['dispatching', 'running'].includes(String(sender.state))
+      (!wake && !['dispatching', 'running'].includes(String(sender.state)))
     )
       throw new AgentError('invalid_operation_parent');
     db.ancestors(input.owner, input.parentExecutionId);
@@ -358,6 +367,21 @@ export function applyAgentCommand(
     const carrier = db.row('SELECT * FROM execution WHERE id=?', target.ref.executionId!)!;
     if (carrier.state === 'outcome_unknown') throw new AgentError('operation_needs_review');
     const active = !['succeeded', 'failed', 'cancelled'].includes(String(carrier.state));
+    if (wake) {
+      if (!sender.run_id) throw new AgentError('input_target_changed');
+      if (active) {
+        if (
+          target.runId &&
+          db.row(
+            "SELECT id FROM run WHERE id=? AND status='completed' AND cancel_requested=0",
+            target.runId,
+          )
+        )
+          throw new AgentError('agent_target_settling');
+        throw new AgentError('input_target_changed');
+      }
+      db.active(input.owner, input.originCommandId, String(sender.run_id));
+    }
     // The current parent Tool explicitly targets this owned collaborator. A new
     // conversation turn is not a reason to deny that command; exact parent,
     // namespace, carrier, cancellation and current Tool authorization still apply.
@@ -494,7 +518,7 @@ export function applyAgentCommand(
         };
       }
     }
-    if (input.extensionId === 'builtin.task' && input.kind === 'follow_up') {
+    if (!wake && input.extensionId === 'builtin.task' && input.kind === 'follow_up') {
       const reportLink = sealReportFollowUp(db, sender, target.ref, String(origin.subject_id));
       if (reportLink) receipt.reportLink = reportLink;
     }

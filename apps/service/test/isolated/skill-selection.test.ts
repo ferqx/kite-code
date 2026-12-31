@@ -1564,6 +1564,73 @@ test('Desktop refreshes implicit project skills on demand without expanding a se
   }
 }, 20000);
 
+for (const first of ['search', 'explicit load'] as const)
+  test(`a project Skill keeps its original version after ${first} until the next Run`, async () => {
+    const f = await fixture(false, true);
+    try {
+      const dir = join(f.workspace, '.kite-code', 'skills', 'guide');
+      mkdirSync(dir, { recursive: true });
+      const save = (body: string) =>
+        writeFileSync(
+          join(dir, 'SKILL.md'),
+          `---\nname: guide\ndescription: Project guide\n---\n${body}`,
+        );
+      async function run(commandId: string) {
+        await f.runtime.submitCommand({
+          ...f.base,
+          commandId,
+          request: {
+            kind: 'run.start',
+            modelId: routeId('test', 'parent'),
+            content: 'Read project guidance.',
+            ...(first === 'explicit load' ? { selectedSkills: ['guide', 'beta'] } : {}),
+          },
+        });
+        const command = await f.runtime.waitForCommand(commandId);
+        const runId = (command.receipt as { runId: string }).runId;
+        expect((await f.store.getRun(runId))?.status).toBe('completed');
+        return (await f.store.listExecutions('s', 100))
+          .filter((e) => e.runId === runId && e.kind === 'tool')
+          .map(({ definitionId, status, input, result }) => ({
+            definitionId,
+            status,
+            input,
+            result,
+          }));
+      }
+      save('ORIGINAL_GUIDE');
+      const replaceBeforeLoad = () =>
+        f.load('guide', () => {
+          save('UPDATED_GUIDE');
+          f.search({ query: 'project guide' }, () => f.load('beta'));
+        });
+      if (first === 'search') f.search({ query: 'project guide' }, replaceBeforeLoad);
+      else f.load('guide', replaceBeforeLoad);
+      const tools = await run('initial');
+      expect(tools).toMatchObject([
+        { status: 'succeeded', definitionId: first === 'search' ? 'skills.search' : 'skills.load' },
+        {
+          status: 'failed',
+          definitionId: 'skills.load',
+          result: { content: 'skill_version_changed' },
+        },
+        { status: 'succeeded', definitionId: 'skills.search' },
+        { status: 'succeeded', definitionId: 'skills.load', input: { id: 'beta' } },
+      ]);
+      expect(JSON.parse((tools[2]!.result as { content: string }).content).items).toEqual([]);
+      expect(JSON.stringify(f.records)).not.toContain('UPDATED_GUIDE');
+      if (first === 'explicit load')
+        expect(JSON.stringify(f.records.at(-1))).toContain('ORIGINAL_GUIDE');
+      f.load('guide');
+      expect(await run('next')).toMatchObject([
+        { status: 'succeeded', result: { content: expect.stringContaining('UPDATED_GUIDE') } },
+      ]);
+      expect(JSON.stringify(f.records.at(-1))).toContain('UPDATED_GUIDE');
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+
 test('Desktop discovers project skills next turn and tolerates removal during unrelated work', async () => {
   const f = await fixture(false, true);
   try {

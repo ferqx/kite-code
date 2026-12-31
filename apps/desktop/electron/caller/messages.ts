@@ -1,4 +1,5 @@
 import { type AgentClient, ClientError, type Message } from '@kite-ai/client';
+import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { recentConversationWindowRows, recentHistoryAfterSeq } from '../../src/native-bridge';
 import { callerCanonical, callerTextDigest } from '../caller-journal';
@@ -8,7 +9,6 @@ import {
   verifyNativeConversationWindow,
 } from '../conversation-window';
 import { nativePlanWriteFile } from '../tool-message-fact';
-import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import { commandsWithoutWorkspace } from './contracts';
 import type { NativeCaller } from './core';
 import { previewUploadId } from './reference-inputs';
@@ -569,6 +569,14 @@ export async function invokeMessages(
             candidate.state === 'pending' &&
             isOrdinaryNativeApproval(candidate),
         );
+        // The card may have closed or changed while the IPC was in flight.
+        // Never reinterpret its stop as a generic cancellation of a live Job.
+        if (
+          request.approval &&
+          (card?.id !== request.approval.interactionId ||
+            card.revision !== request.approval.revision)
+        )
+          throw new ClientError('interaction_observation_changed');
         if (card) {
           const selection = this.selection;
           const verify = () => {
@@ -682,9 +690,16 @@ export async function invokeMessages(
       }
       const row = this.requireCaller().record(request.commandId);
       if (!row) throw new ClientError('caller_intent_missing');
+      // A stop rejected before the client call has no server receipt to find.
+      // Never infer this from a missing GET for a submitted or unknown request.
+      const settledStop =
+        row.intent.request.kind === 'execution.cancel' &&
+        (row.phase === 'rejected' || row.phase === 'applied') &&
+        row.intent.scope.storeId === this.client.serverInfo?.storeId &&
+        row.intent.subjectId === this.client.serverInfo.subjectId;
       result = {
         ...this.callerMetadata(row),
-        ...(!verified ? { phase: 'unknown' as const } : {}),
+        ...(!verified && !settledStop ? { phase: 'unknown' as const } : {}),
       };
       break;
     }

@@ -338,6 +338,13 @@ test('scrolling overflowing message markers keeps the transcript and highlight i
     });
     await act(async () => f.resize());
     expect(list.scrollTop).toBe(1280);
+    // Earlier messages are prepended across frames. Measure marker scrolling
+    // only once those commits can no longer move a following transcript.
+    for (let frame = 0; frame < 16 && f.rows().length < markers.length; frame++)
+      await act(async () => {
+        await new Promise<number>((resolve) => f.dom.window.requestAnimationFrame(resolve));
+      });
+    expect(f.rows()).toHaveLength(markers.length);
     const transcriptTop = f.viewport().scrollTop;
     await act(async () => {
       list.scrollTop = 0;
@@ -658,11 +665,31 @@ test('the active viewport sheds rows in both directions and still selects the co
     const allText = await f.selectAll();
     expect(allText).toContain('History #0 marker.');
     expect(allText).toContain('History #219 marker.');
+    const { document } = f.dom.window;
+    const selection = document.getSelection()!;
+    const changed = () =>
+      act(async () => document.dispatchEvent(new f.dom.window.Event('selectionchange')));
+    await changed();
+    const retained = selection.toString();
+    expect([...retained.matchAll(/History #\d+ marker\./g)].map(([text]) => text)).toEqual(
+      messages(220).map((message) => message.text),
+    );
     expect(f.host.querySelector('[data-fork-divider]')).toBeTruthy();
-    f.dom.window.document.getSelection()!.removeAllRanges();
+    selection.removeAllRanges();
+    await changed();
+    expect(f.rows().length).toBeLessThan(30);
     await f.scroll(0);
     expect(f.row('u-0')).toBeTruthy();
     expect(f.row('u-219')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
+    const outside = document.createElement('p');
+    outside.textContent = 'Other panel';
+    document.body.append(outside);
+    await f.selectAll();
+    expect(f.rows()).toHaveLength(220);
+    selection.selectAllChildren(outside);
+    await changed();
+    expect(selection.toString()).toBe('Other panel');
     expect(f.rows().length).toBeLessThan(30);
   } finally {
     await f.close();
@@ -1167,6 +1194,13 @@ test('an active streaming row stays mounted across distant reads without mountin
     });
     const original = live();
     expect(original).not.toBeNull();
+    const viewport = f.viewport();
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    await act(async () =>
+      viewport.dispatchEvent(
+        new f.dom.window.WheelEvent('wheel', { deltaY: -viewport.scrollTop, bubbles: true }),
+      ),
+    );
     await f.scroll(0);
     expect(f.row('u-0')).toBeTruthy();
     expect(f.row('u-110')).toBeUndefined();

@@ -152,7 +152,13 @@ export function useConversationViewport(
     const document = element.ownerDocument;
     const release = () => {
       const selection = document.getSelection();
-      if (selection && !selection.isCollapsed && selection.containsNode(element, true)) return;
+      // Both endpoints can be inside the viewport without selecting the viewport itself.
+      if (selection && !selection.isCollapsed) {
+        for (let index = 0; index < selection.rangeCount; index++) {
+          const range = selection.getRangeAt(index);
+          if (!range.collapsed && range.intersectsNode(element)) return;
+        }
+      }
       setShowAllHistory(false);
     };
     document.addEventListener('selectionchange', release);

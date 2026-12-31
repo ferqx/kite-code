@@ -1,13 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ArtifactRef, ToolContext, ToolDefinition, ToolResult } from '../../extensions';
 import { AgentError, type Json } from '../../storage/types';
-import {
-  imageBatchBytes,
-  imageBatchCount,
-  imageInputBytes,
-  type LocalImageMediaType,
-} from './format';
-import { imagePaths } from './input';
+import { imageBatchCount, imagePaths } from '../../tool-image-paths';
+import { imageBatchBytes, imageInputBytes, type LocalImageMediaType } from './format';
 import { ImageProcessCleanupError, processViewImage } from './processor';
 
 export interface ImageSource {

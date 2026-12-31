@@ -1927,6 +1927,15 @@ test('one visible stop tool has its own row beside a standalone child creation',
 test('a reply receipt freezes the clock without a live announcement and falls back on a sustained gap', async () => {
   await withConversationRoot(async (host, root) => {
     const start = Date.now() - 4000;
+    const timing: Message = {
+      id: 'timing',
+      turnId: 'run',
+      role: 'system',
+      systemKind: 'turn_timing',
+      text: '',
+      settled: false,
+      turnStartedAtMs: start,
+    };
     const reply: Message = {
       id: 'reply',
       role: 'assistant',
@@ -1934,7 +1943,6 @@ test('a reply receipt freezes the clock without a live announcement and falls ba
       text: '完成',
       streaming: true,
       settled: false,
-      turnStartedAtMs: start,
     };
     const draw = async (executionUnconfirmed: boolean) =>
       act(async () =>
@@ -1945,7 +1953,7 @@ test('a reply receipt freezes the clock without a live announcement and falls ba
             connected
             loading={false}
             saveReading={() => {}}
-            messages={[user('request'), reply]}
+            messages={[user('request'), timing, reply]}
             turnActivity={{ turnId: 'run', status: 'running', executionUnconfirmed }}
           />,
         ),
@@ -1953,7 +1961,7 @@ test('a reply receipt freezes the clock without a live announcement and falls ba
     await draw(false);
     const header = host.querySelector('.agent-turn-summary')!;
     const label = header.textContent;
-    expect(label).toContain('进行中');
+    expect(label).toMatch(/进行中 \d+ 秒/);
     await draw(true);
     expect(host.querySelector('.agent-turn-summary')).toBe(header);
     expect(header.textContent).toBe(label);

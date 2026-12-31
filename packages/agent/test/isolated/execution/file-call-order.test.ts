@@ -66,7 +66,7 @@ test('independent writes can hold the response permit together, restore waits fo
   expect(released).toBe(1);
 });
 
-test('physical aliases share the predecessor while different files stay independent', () => {
+test('physical aliases share the predecessor while different files stay independent', async () => {
   const root = mkdtempSync(join(tmpdir(), 'file-queue-'));
   const file = join(root, 'a.txt'),
     alias = join(root, 'alias.txt');
@@ -83,6 +83,9 @@ test('physical aliases share the predecessor while different files stay independ
       scope,
     )!;
     expect([...order.waits.keys()]).toEqual(['b']);
+    order.retire('a');
+    order.complete('a');
+    expect(await order.waits.get('b')).toBe(true);
   } finally {
     unlinkSync(alias);
     unlinkSync(file);
@@ -176,6 +179,50 @@ test('exact cancelled mutation propagates only to its existing dependency edges'
   expect(await order.waits.get('parent')).toBe(true);
   order.complete('parent');
   expect(await order.waits.get('descendant')).toBe(true);
+});
+
+test('image observation keeps all paths and aliases in dependency order across list_agents', async () => {
+  const image = { id: 'files.view_images', version: '1' };
+  const list = { id: 'task.list', version: '1' };
+  const scope = {
+    extensions: [
+      { id: 'builtin.files', version: '1', tools: [...tools, image] },
+      { id: 'builtin.task', version: '1', tools: [list] },
+    ],
+    tools: new Map([...tools, image, list].map((tool) => [tool.id, tool])),
+    toolBehaviors: [
+      {
+        fileQueueKey: (_root: string, path: string) => (path === 'alias.png' ? 'a.png' : path),
+      },
+    ],
+  } as unknown as ScopedBindings;
+  const calls = [
+    {
+      id: 'view',
+      name: image.id,
+      arguments: JSON.stringify({ paths: ['a.png', 'alias.png', 'b.png'] }),
+    },
+    { id: 'agents', name: list.id, arguments: '{}' },
+    call('alias', 'write', 'alias.png'),
+    call('second-image', 'edit', 'b.png'),
+    call('other', 'write', 'unrelated.txt'),
+  ];
+  const order = fileCallOrder(calls, scope)!;
+  expect([...order.observations]).toEqual(['view', 'agents']);
+  expect([...order.readiness.keys()]).toEqual(['alias', 'second-image', 'other']);
+  expect([...order.waits.keys()]).toEqual(['alias', 'second-image']);
+  order.retire('view');
+  order.complete('view');
+  expect(await order.waits.get('alias')).toBe(true);
+  expect(await order.waits.get('second-image')).toBe(true);
+  expect(
+    fileCallOrder([{ ...calls[0]!, arguments: '{"paths":[]}' }], scope)!.observations.size,
+  ).toBe(0);
+  const wrongOwner = {
+    ...scope,
+    extensions: [scope.extensions[0]!, { ...scope.extensions[1]!, id: 'other' }],
+  };
+  expect(fileCallOrder(calls, wrongOwner)!.observations.has('agents')).toBe(false);
 });
 
 test('creation probe waits only earlier descendant mutation, not read or independent prefix', async () => {

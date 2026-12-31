@@ -46,6 +46,8 @@ Desktop 配套 Service 启动后，按当前 Store 与主体分页核查仍活�
 | Model 从未派发，因已应用 steer 被准确取消替代 | 核原 Command／Message／应用回执与 superseded IDs，使用当前历史创建新请求，原取消尝试不重放 |
 | Model running/dispatching，或最后一次 failed/incomplete，且没有派生 Tool/Job | 保留 partial 和旧身份；原子结束未闭合尝试，下一请求创建新 Execution 与 retry lineage |
 | 完整 Model 与已结算 Tool | 使用完整输出和准确原结果，不重发模型段或已确认效果 |
+| 父轮已确认发信，活动子轮先正常结束，消息尚未接收 | 只为原前沿内已确认的在途消息交接执行归属。[交接](../../runtime/confirmed-mail.ts)核原目标、实际接收记录和当前权限，沿原命令唤醒同一子会话，不重发消息。[强杀恢复](../../../test/isolated/business/task/late-mail-resume.test.ts) |
+| 同一 Step 一项工具已被单独取消，其他工具仍待批 | [恢复分页](run-resume-operations.ts)按原 Store、会话和主体查找取消命令。[Runtime](../../runtime/recovery.ts)核对原 Model、调用参数、准确单项回执和零派发、零尝试事实，再按原依赖关系继续独立的待批项。原执行和审批卡身份保持，不能从结果文案推断单项取消。[重开回归](../../../../../apps/service/test/isolated/single-operation-cancellation.test.ts) |
 | 自动压缩准备后中断、完整摘要尚未发布 | 从未派发的摘要结算为未派发，已尝试的摘要保留原结果。接续原轮次时跳过自动压缩，使用上个已发布点或原上下文 |
 | 业务 Model 已明确超限，超限恢复摘要已准备但尚未发布 | 保存原裁决与摘要执行事实，接续时以原超限报错结束，避免重复申请摘要或再次派发已知超限的业务窗口 |
 | 压缩已经发布 | 沿原 selected 点读取，不因恢复重复摘要 |

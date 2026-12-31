@@ -1156,7 +1156,90 @@ test('new managed MCP actions preserve a cross-Session unresolved card even with
     await f.close();
   }
 }, 30000);
-test('workspace directory reconciles only original source reviews before offering another review', async () => {
+test('workspace directory verifies a lost connection reply before offering another source review', async () => {
+  const f = await fixture();
+  try {
+    const serverId = (await f.manager.read()).sources.find(({ name }) => name === 'original')!.id;
+    const selected = await operate(f, { kind: 'select', serverId, scope: 'user', enabled: true });
+    f.manager.clear(selected.commandId);
+    const observation = await f.manager.read();
+    f.loseReply();
+    const original = await f.manager.submit(observation.observationId, {
+      kind: 'connect',
+      serverId,
+    });
+    expect(original.phase).toBe('outcome_unknown');
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const { receipt } = await f.client.getCommand(original.commandId);
+      if ((receipt as { status?: string } | null)?.status === 'succeeded') break;
+      if (Date.now() >= deadline) throw Error('original_connection_unconfirmed');
+      await Bun.sleep(10);
+    }
+    f.manager.release();
+    const reads: string[] = [];
+    const client = new Proxy(f.tracked, {
+      get(target, key) {
+        if (key === 'getCommand')
+          return async (...args: Parameters<AgentClient['getCommand']>) => {
+            reads.push(args[0]);
+            if (reads.length === 1) throw Error('fixture_original_unavailable');
+            return target.getCommand(...args);
+          };
+        return Reflect.get(target, key, target);
+      },
+    });
+    const cold = new NativeMcpSettings(
+      client,
+      () => f.scope,
+      () => {},
+      f.data,
+    );
+    try {
+      const scope = {
+        generation: f.scope.generation,
+        expectedStoreId: f.scope.storeId,
+        sessionId: f.scope.sessionId,
+        workspaceId: 'w',
+      };
+      const read = () =>
+        cold.workspaceDirectory({ method: 'settings.workspaceMcp.read', ...scope });
+      const posts = f.posts;
+      expect(reads).toEqual([]);
+      const unconfirmed = await read();
+      expect(unconfirmed.reviewStatus).toBe('unknown');
+      expect(unconfirmed.sources[0]!.reviewId).toBeUndefined();
+      expect(f.data.mcps()[0]?.phase).toBe('outcome_unknown');
+      expect(f.posts).toBe(posts);
+      const ready = await read();
+      expect(reads).toEqual([original.commandId, original.commandId]);
+      expect(ready.reviewStatus).toBeUndefined();
+      expect(ready.sources[0]?.name).toBe('project');
+      expect(ready.sources[0]?.reviewId).toBeDefined();
+      expect(cold.submissions).toMatchObject([
+        { commandId: original.commandId, phase: 'completed' },
+      ]);
+      await cold.workspaceReview({
+        method: 'settings.workspaceMcp.review',
+        ...scope,
+        reviewId: ready.sources[0]!.reviewId!,
+      });
+      const question = cold.submissions.at(-1)!;
+      expect(question.actionId).toBe('mcp.source.approve');
+      expect((await read()).reviewStatus).toBe('pending');
+      expect((await settle({ ...f, manager: cold }, question, 'approved')).phase).toBe('completed');
+      expect((await read()).sources).toEqual([{ name: 'project', state: 'configured' }]);
+      expect(f.posts).toBe(posts + 1);
+      expect(f.wire).toEqual(['server/discover', 'tools/list']);
+    } finally {
+      cold.release();
+    }
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('workspace directory reconciles original source reviews before offering another review', async () => {
   const f = await fixture();
   try {
     const config = JSON.parse(readFileSync(f.project, 'utf8'));

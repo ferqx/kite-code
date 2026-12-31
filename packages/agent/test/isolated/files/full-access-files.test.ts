@@ -569,8 +569,8 @@ test('external file grant offers match only the verified file slot, without exec
     const decision = await permissions.authorize(request);
     expect(decision.allowed).toBe(false);
     expect(decision.approval?.options?.map(({ presentation }) => presentation.label)).toEqual([
-      '仅此次',
-      '允许后续编辑',
+      '允许一次',
+      '允许后续执行',
     ]);
     expect(existsSync(path)).toBe(false);
     renameSync(f.external, join(f.root, 'previous-parent'));

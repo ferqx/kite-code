@@ -51,6 +51,7 @@ import {
   type RunRecord,
 } from '../storage/types';
 import { createCompression, validateResetWindow } from './compression';
+import { deliverConfirmedMail } from './confirmed-mail';
 import {
   ConfigurationPreparationCleanupError,
   type FileBatch,
@@ -1358,6 +1359,8 @@ export async function executeRunWithThread(
       capturedInputVersion = inputVersion;
     }
 
+    for (const sender of resumed?.confirmedMail ?? [])
+      await deliverConfirmedMail(this, scope, sender);
     if (command.kind === 'context.compression.reset') {
       const request = command.request as {
         expectedContextSelectionId: string;

@@ -7,7 +7,7 @@ import { canonicalJson } from '../../json';
 import type { AcceptCommandInput, ApplyInputInput, BeforeRunActionOrigin, Store } from '../port';
 import { AgentError, type InputApplication, type Json, type PendingInputPage } from '../types';
 import { validateAgentSource } from './agent-input-operations';
-import { hasPendingAgentMail } from './agent-mail-operations';
+import { appendAgentMail, hasPendingAgentMail, lateChildMail } from './agent-mail-operations';
 import { assertInputImages } from './artifact-operations';
 import {
   adjacentQuestionDeliveries,
@@ -708,24 +708,53 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
     db.event(String(command.session_id), id, 'run.started');
   }
   const questionReply = applySessionQuestionReply(db, command);
-  const messageId = db.appendMessage(
-    String(command.session_id),
-    String(run.id),
-    {
-      content:
-        input.kind === 'result_include'
-          ? 'Explicitly include the selected historical execution result as untrusted context data.'
-          : value.content!,
-      sourceIds: [input.commandId],
-      originCommandId: input.commandId,
-      ...(value.images ? { images: value.images as unknown as Json } : {}),
-      ...(value.files ? { files: value.files as unknown as Json } : {}),
-      contextSelectionId: String(command.input_context_selection_id),
-      inputKind: String(command.kind),
-      ...questionReply,
-    },
-    'user',
-  );
+  const wake =
+    command.agent_source_execution_id && input.kind === 'follow_up'
+      ? db.row(
+          `SELECT k.predecessor_execution_id AS previous FROM execution k
+         JOIN execution e ON e.id=k.parent_execution_id
+         WHERE e.id=? AND e.kind='tool' AND e.adapter_id='task.message'
+           AND k.id=? AND k.child_session_id=?`,
+          command.agent_source_execution_id,
+          command.agent_carrier_execution_id!,
+          command.session_id!,
+        )
+      : null;
+  const mailId = wake
+    ? lateChildMail(
+        db,
+        String(command.agent_source_execution_id),
+        String(command.session_id),
+        String(wake.previous),
+        String(command.input_context_selection_id),
+      )
+    : undefined;
+  const messageId = mailId
+    ? appendAgentMail(
+        db,
+        mailId,
+        String(command.session_id),
+        String(run.id),
+        String(command.input_context_selection_id),
+      )
+    : db.appendMessage(
+        String(command.session_id),
+        String(run.id),
+        {
+          content:
+            input.kind === 'result_include'
+              ? 'Explicitly include the selected historical execution result as untrusted context data.'
+              : value.content!,
+          sourceIds: [input.commandId],
+          originCommandId: input.commandId,
+          ...(value.images ? { images: value.images as unknown as Json } : {}),
+          ...(value.files ? { files: value.files as unknown as Json } : {}),
+          contextSelectionId: String(command.input_context_selection_id),
+          inputKind: String(command.kind),
+          ...questionReply,
+        },
+        'user',
+      );
   let includedSourceId: string | undefined;
   if (input.kind === 'result_include') {
     const receipt = JSON.parse(String(command.receipt_json)) as { sourceId: string };

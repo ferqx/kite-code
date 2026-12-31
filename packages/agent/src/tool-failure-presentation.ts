@@ -26,6 +26,18 @@ const explanations: Readonly<Record<string, string>> = {
   plan_approval_required: 'The current plan requires approval before this action can run.',
   authorization_check_unavailable:
     'The approval check could not finish. No approval or rejection decision was obtained.',
+  image_process_exit_unconfirmed:
+    'A previous local image process has not confirmed exit. Local image processing is unavailable.',
+  image_generation_processor_unavailable:
+    'Local image verification is unavailable. No generation request was sent.',
+  image_generation_invalid_image:
+    'The provider returned image data, but local PNG validation failed. The request may have been billed. Do not generate it again automatically.',
+  image_generation_validation_interrupted:
+    'The provider returned an image, but validation was interrupted. No attachment was published. Check the original request before attempting another generation.',
+  image_generation_cleanup_unconfirmed:
+    'The provider returned an image. Local verification could not confirm process cleanup. Do not repeat the generation request.',
+  image_generation_delivery_unconfirmed:
+    'The provider returned an image, but local attachment publication could not be confirmed. Check the original output and do not repeat the generation request.',
   authorization_check_timeout:
     'The approval check timed out without a decision, and this operation cannot continue under the current policy.',
   invalid_tool_arguments:
@@ -109,7 +121,7 @@ const explanations: Readonly<Record<string, string>> = {
   skill_not_discovered:
     'The requested skill is not in the current trusted catalogue. Use an actually discovered skill.',
   skill_version_changed:
-    'The selected skill changed since it was captured. Refresh the catalogue and load the current skill by its skill_id before using its instructions.',
+    'The selected skill changed during this task. Its new instructions are unavailable for this run. Continue independent work and discover the current version in a new task.',
   skill_resource_not_declared:
     'This resource is not declared by the selected skill. Use an exact path from its actual declaration or its verified package resource list.',
   skill_resource_missing:

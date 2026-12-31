@@ -34,6 +34,7 @@ const profileInput = JSON.parse(profileJson!),
   connection = JSON.parse(connectionJson!),
   input = JSON.parse(requestJson!) as CallerCommandRequest;
 const actual = globalThis.fetch;
+const losePost = mode === 'post' || mode === 'approval-post';
 let drop = true;
 globalThis.fetch = Object.assign(
   async (...args: Parameters<typeof fetch>) => {
@@ -51,7 +52,7 @@ globalThis.fetch = Object.assign(
     );
     if (
       drop &&
-      ((mode === 'post' && method === 'POST' && path === `/v1/sessions/${sessionId}/commands`) ||
+      ((losePost && method === 'POST' && path === `/v1/sessions/${sessionId}/commands`) ||
         (mode === 'get' && method === 'GET' && path === `/v1/commands/${input.commandId}`))
     ) {
       drop = false;
@@ -66,7 +67,7 @@ globalThis.fetch = Object.assign(
                 res.on('data', () => {
                   socket.destroy();
                   controller.error(Error('owned_physical_loss'));
-                  if (mode === 'post') process.kill(process.pid, 'SIGKILL');
+                  if (losePost) process.kill(process.pid, 'SIGKILL');
                 });
                 res.on('error', (e) => controller.error(e));
               },
@@ -143,7 +144,25 @@ try {
       db.close();
     }
   } else {
-    if (mode === 'post' || mode === 'prepared' || mode === 'prepare' || mode === 'hot-drift') {
+    if (mode === 'approval-read-loss' || mode === 'approval-post') {
+      if (input.kind !== 'execution.cancel') throw Error('approval stop expected');
+      const pending = await client.listInteractions(sessionId, {
+        storeId: input.expectedStoreId,
+        state: 'pending',
+      });
+      const card = pending.interactions.find((row) => row.executionId === input.executionId);
+      if (!card) throw Error('missing original approval');
+      await journal.prepareApprovalStop(card, input.commandId, () => {});
+      if (mode === 'approval-read-loss')
+        client.getExecution = async () => {
+          throw Error('approval preflight lost');
+        };
+    } else if (
+      mode === 'post' ||
+      mode === 'prepared' ||
+      mode === 'prepare' ||
+      mode === 'hot-drift'
+    ) {
       await journal.prepare(sessionId, input);
       if (mode === 'prepared') process.kill(process.pid, 'SIGKILL');
     }

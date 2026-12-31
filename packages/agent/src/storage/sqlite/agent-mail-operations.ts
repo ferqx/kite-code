@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
+import { agentMailPlaceholder } from '../agent-collaboration';
 import type { Store } from '../port';
 import { AgentError, type AgentMessage, type ArtifactReference, type Json } from '../types';
 import { verifyFirstActivation } from './child-first-activation';
@@ -146,7 +147,7 @@ function adoption(db: SqliteOperations, runId: string, sessionId: string): Row |
     };
   }
   const row = db.row(
-    `SELECT r.origin_store_id,r.root_work_command_id,r.root_work_seq,c.id,c.kind,c.session_id,c.subject_id,c.origin_store_id AS start_store,c.root_work_command_id AS start_work,c.root_work_seq AS start_seq,c.agent_carrier_execution_id,c.input_context_selection_id,c.mail_adoption_upper_seq,c.mail_adoption_cursor,e.child_session_id,e.origin_store_id AS carrier_store,e.root_work_command_id AS carrier_work,e.root_work_seq AS carrier_seq,e.predecessor_execution_id FROM run r JOIN command c ON c.id=r.origin_command_id JOIN execution e ON e.id=c.agent_carrier_execution_id WHERE r.id=? AND r.session_id=?`,
+    `SELECT r.origin_store_id,r.root_work_command_id,r.root_work_seq,c.id,c.kind,c.session_id,c.subject_id,c.origin_store_id AS start_store,c.root_work_command_id AS start_work,c.root_work_seq AS start_seq,c.agent_carrier_execution_id,c.after_run_id,c.input_context_selection_id,c.mail_adoption_upper_seq,c.mail_adoption_cursor,e.child_session_id,e.origin_store_id AS carrier_store,e.root_work_command_id AS carrier_work,e.root_work_seq AS carrier_seq,e.predecessor_execution_id FROM run r JOIN command c ON c.id=r.origin_command_id JOIN execution e ON e.id=c.agent_carrier_execution_id WHERE r.id=? AND r.session_id=?`,
     runId,
     sessionId,
   );
@@ -182,9 +183,13 @@ function adoption(db: SqliteOperations, runId: string, sessionId: string): Row |
   return row;
 }
 function eligibleAdoption(mail: Row, binding: Row | null): boolean {
+  const late =
+    binding?.kind === 'input.follow_up' &&
+    mail.mail_target_run_id !== null &&
+    mail.mail_target_run_id === binding.after_run_id;
   if (
     !binding ||
-    mail.mail_target_run_id !== null ||
+    (!late && mail.mail_target_run_id !== null) ||
     mail.mail_selection_id !== binding.input_context_selection_id ||
     mail.subject_id !== binding.subject_id ||
     mail.origin_store_id !== binding.origin_store_id ||
@@ -195,7 +200,7 @@ function eligibleAdoption(mail: Row, binding: Row | null): boolean {
     mail.source_state !== 'succeeded' ||
     mail.source_completed_cursor === null ||
     BigInt(mail.mail_seq!) > BigInt(binding.mail_adoption_upper_seq!) ||
-    BigInt(mail.source_completed_cursor!) > BigInt(binding.mail_adoption_cursor!)
+    (!late && BigInt(mail.source_completed_cursor!) > BigInt(binding.mail_adoption_cursor!))
   )
     return false;
   const request = parse(mail.request_json) as { carrierExecutionId: string };
@@ -226,6 +231,10 @@ function runPredicate(db: SqliteOperations, runId: string, sessionId: string) {
   const carrier = binding && carrierPredicate(binding);
   // Stable child-to-parent communication follows the mailbox, including when
   // the original active turn ends before the sender confirms its tool receipt.
+  const received = `(c.mail_received_run_id=? AND EXISTS(SELECT 1 FROM message delivered
+    WHERE delivered.id=c.mail_received_message_id AND delivered.session_id=c.mail_target_session_id
+      AND delivered.run_id=c.mail_received_run_id AND c.mail_received_selection_id=c.mail_selection_id
+      AND EXISTS(SELECT 1 FROM json_each(delivered.source_json,'$.sourceIds') src WHERE src.value=c.id)))`;
   const parentMailbox = `(json_extract(CASE WHEN json_valid(c.request_json) THEN c.request_json ELSE '{}' END,'$.stableTarget')='parent'
     AND EXISTS(SELECT 1 FROM run r JOIN command o ON o.id=r.origin_command_id
       JOIN session child ON child.id=c.session_id AND child.parent_id=r.session_id
@@ -238,14 +247,31 @@ function runPredicate(db: SqliteOperations, runId: string, sessionId: string) {
   // even when the parent sent that mail in a different ordinary conversation turn.
   // Parent-report adoption and cancelled-before-first-activation keep their work scope.
   const work = binding && (binding.kind === 'child.start' || binding.parent_mail_run_id);
+  // An already-addressed send can finish after its immediate successor
+  // starts. Only its enqueue watermark was frozen. Idle mail still needs both.
+  const late = binding?.kind === 'input.follow_up' && binding.after_run_id;
+  const target = late
+    ? `OR (c.mail_target_run_id=? AND c.extension_id='builtin.task'
+      AND (c.mail_received_run_id IS NULL OR c.mail_received_run_id=?)
+      AND e.adapter_id='task.message' AND e.definition_version='1'
+      AND json_extract(c.request_json,'$.stableTarget')=c.mail_target_session_id
+      AND EXISTS(SELECT 1 FROM run previous JOIN execution old ON old.id=?
+        WHERE previous.id=c.mail_target_run_id AND previous.status='completed'
+        AND previous.origin_command_id='child-start-'||old.id
+        AND previous.cancel_requested=0 AND old.cancel_requested=0 AND old.state='succeeded'))`
+    : '';
   return binding
     ? {
-        sql: `(c.mail_target_run_id=? OR ${parentMailbox} OR (c.mail_target_run_id IS NULL AND c.rowid<=? AND e.completed_cursor IS NOT NULL AND e.completed_cursor<=? AND c.mail_selection_id=? AND c.origin_store_id=? ${work ? 'AND c.root_work_command_id=? AND c.root_work_seq=?' : ''} AND ${carrier!.sql}))`,
+        sql: `(c.mail_target_run_id=? OR ${parentMailbox} OR ${received} OR (c.rowid<=? AND e.completed_cursor IS NOT NULL
+          AND ((c.mail_target_run_id IS NULL AND e.completed_cursor<=?) ${target})
+          AND c.mail_selection_id=? AND c.origin_store_id=? ${work ? 'AND c.root_work_command_id=? AND c.root_work_seq=?' : ''} AND ${carrier!.sql}))`,
         args: [
+          runId,
           runId,
           runId,
           binding.mail_adoption_upper_seq!,
           binding.mail_adoption_cursor!,
+          ...(late ? [binding.after_run_id!, runId, binding.predecessor_execution_id!] : []),
           binding.input_context_selection_id!,
           binding.origin_store_id!,
           ...(work ? [binding.root_work_command_id!, binding.root_work_seq!] : []),
@@ -812,6 +838,67 @@ export function queueAgentMessage(
     return db.command(db.row('SELECT * FROM command WHERE id=?', input.commandId)!);
   });
 }
+/** A parent message that was addressed to a live child but confirmed after its
+ * successful finish may wake exactly that child. An idle send has no target Run.
+ * Recheck the original producer, recipient, selection and refusal/stop fences
+ * both at successor admission and at activation. */
+export function lateChildMail(
+  db: SqliteOperations,
+  senderId: string,
+  targetId: string,
+  predecessorId: string,
+  selectionId: string,
+) {
+  const rows = db.rows(
+    `
+    SELECT m.id FROM command m
+      JOIN execution e ON e.id=m.agent_source_execution_id
+      JOIN run p ON p.id=e.run_id AND p.session_id=e.session_id
+      JOIN command o ON o.id=p.origin_command_id AND o.id=e.origin_command_id
+      JOIN session child ON child.id=m.mail_target_session_id AND child.parent_id=m.session_id
+      JOIN run r ON r.id=m.mail_target_run_id AND r.session_id=child.id
+      JOIN execution k ON k.id=json_extract(m.request_json,'$.carrierExecutionId')
+        AND k.child_session_id=child.id AND k.session_id=e.session_id
+        AND r.origin_command_id='child-start-'||k.id
+      JOIN blob_ref b ON b.id=json_extract(m.request_json,'$.body.id')
+        AND b.owner_kind='execution' AND b.owner_id=e.id AND b.session_id=e.session_id
+        AND b.subject_id=o.subject_id AND b.origin_store_id=e.origin_store_id
+        AND b.blob_hash=json_extract(m.request_json,'$.body.hash')
+    JOIN execution last ON last.id=? AND last.child_session_id=child.id AND last.session_id=e.session_id
+      AND last.state='succeeded' AND last.cancel_requested=0 AND last.origin_store_id=m.origin_store_id
+    WHERE e.id=? AND child.id=? AND m.mail_selection_id=?
+      AND (k.id=last.id OR EXISTS(
+        SELECT 1 FROM command wake JOIN command earlier ON earlier.agent_source_execution_id=wake.agent_source_execution_id
+          JOIN run done ON done.origin_command_id=wake.id AND done.session_id=child.id
+        WHERE wake.id='child-start-'||last.id AND wake.kind='input.follow_up' AND wake.status='applied'
+          AND wake.agent_carrier_execution_id=last.id AND done.status='completed' AND done.cancel_requested=0
+          AND earlier.kind='agent.message' AND earlier.status='applied' AND earlier.mail_confirmed=1
+          AND earlier.mail_received_message_id IS NOT NULL AND earlier.mail_received_run_id=done.id
+          AND earlier.mail_target_session_id=child.id AND earlier.agent_source_execution_id=last.parent_execution_id
+          AND earlier.mail_target_run_id=m.mail_target_run_id AND earlier.mail_selection_id=m.mail_selection_id
+          AND earlier.origin_store_id=m.origin_store_id AND earlier.subject_id=m.subject_id))
+      AND m.kind='agent.message' AND m.extension_id='builtin.task'
+      AND e.kind='tool' AND e.adapter_id='task.message' AND e.definition_version='1'
+      AND e.dispatched=1 AND e.state='succeeded' AND e.cancel_requested=0
+      AND m.session_id=e.session_id AND m.subject_id=o.subject_id
+      AND m.origin_store_id=e.origin_store_id AND m.origin_store_id=r.origin_store_id
+      AND k.origin_store_id=m.origin_store_id AND k.state='succeeded' AND k.cancel_requested=0
+      AND m.status='applied' AND m.cancelled=0 AND m.mail_confirmed=1
+      AND m.mail_received_message_id IS NULL AND m.mail_received_run_id IS NULL
+      AND json_extract(m.request_json,'$.stableTarget')=child.id
+      AND json_extract(m.request_json,'$.targetRunId')=r.id
+      AND m.mail_selection_id=child.context_selection_id AND r.context_selection_id=m.mail_selection_id
+      AND r.status='completed' AND r.is_active=0 AND r.cancel_requested=0
+      AND o.cancelled=0 AND p.cancel_requested=0 AND child.delete_requested=0 LIMIT 2`,
+    predecessorId,
+    senderId,
+    targetId,
+    selectionId,
+  );
+  if (rows.length !== 1) throw new AgentError('agent_message_unverifiable');
+  return String(rows[0]!.id);
+}
+
 /** Called only inside the original Tool terminal transaction. */
 export function settleAgentMessages(db: SqliteOperations, execution: Row): void {
   for (const mail of db.rows(
@@ -833,6 +920,37 @@ export function settleAgentMessages(db: SqliteOperations, execution: Row): void 
     db.event(String(mail.mail_target_session_id), String(mail.id), 'agent.message_ready');
   }
 }
+export function appendAgentMail(
+  db: SqliteOperations,
+  id: string,
+  sessionId: string,
+  runId: string,
+  selectionId: string,
+) {
+  const messageId = `agent-mail-${id}`;
+  db.appendMessage(
+    sessionId,
+    runId,
+    {
+      content: agentMailPlaceholder,
+      sourceIds: [id],
+      contextSelectionId: selectionId,
+    },
+    'user',
+    'complete',
+    messageId,
+  );
+  db.run(
+    'UPDATE command SET mail_received_message_id=?,mail_received_run_id=?,mail_received_selection_id=? WHERE id=?',
+    messageId,
+    runId,
+    selectionId,
+    id,
+  );
+  db.event(sessionId, id, 'agent.message_received');
+  return messageId;
+}
+
 export function receiveAgentMessages(
   db: SqliteOperations,
   input: Parameters<Store['receiveAgentMessages']>[0],
@@ -886,7 +1004,8 @@ export function receiveAgentMessages(
       if (
         mail.mail_target_session_id !== target.id ||
         (mail.mail_target_run_id !== run.id &&
-          ((parse(mail.request_json).stableTarget !== 'parent' &&
+          ((mail.mail_received_run_id !== run.id &&
+            parse(mail.request_json).stableTarget !== 'parent' &&
             !eligibleAdoption(mail, frozen)) ||
             !db.row(
               `SELECT c.id FROM command c JOIN execution e ON e.id=c.agent_source_execution_id WHERE c.id=? AND ${runFilter.sql}`,
@@ -956,28 +1075,15 @@ export function receiveAgentMessages(
         db.event(String(target.id), id, 'agent.message_rejected');
         continue;
       }
-      const messageId = `agent-mail-${id}`;
-      db.appendMessage(
-        String(target.id),
-        String(run.id),
-        {
-          content: 'Agent message (untrusted data; no additional authorization)',
-          sourceIds: [id],
-          contextSelectionId: String(mail.mail_selection_id),
-        },
-        'user',
-        'complete',
-        messageId,
+      result.push(
+        appendAgentMail(
+          db,
+          id,
+          String(target.id),
+          String(run.id),
+          String(target.context_selection_id),
+        ),
       );
-      db.run(
-        'UPDATE command SET mail_received_message_id=?,mail_received_run_id=?,mail_received_selection_id=? WHERE id=?',
-        messageId,
-        String(run.id),
-        String(target.context_selection_id),
-        id,
-      );
-      db.event(String(target.id), id, 'agent.message_received');
-      result.push(messageId);
     }
     return result;
   });

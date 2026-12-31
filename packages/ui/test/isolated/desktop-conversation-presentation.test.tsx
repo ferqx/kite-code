@@ -925,7 +925,10 @@ for (const withTrace of [false, true]) {
         messages: [...history, settled],
         turnActivity: { turnId: 'run', status: 'running', executionUnconfirmed: true },
       });
-      expect(f.host.querySelector('.agent-turn-summary')).not.toBeNull();
+      const header = f.host.querySelector('.agent-turn-summary')!;
+      expect(header).not.toBeNull();
+      expect(header.textContent).toContain('处理过程');
+      expect(header.querySelector('[role="status"], .agent-turn-running')).toBeNull();
       expect(f.host.textContent).not.toContain('进行中');
       expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
       await f.render({ messages: [...history, settled], turnActivity: undefined });

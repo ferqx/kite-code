@@ -13,6 +13,196 @@ import { openSqliteStore } from '../../../../../src/sqlite';
 import { call, finish, openFaultDatabase } from './fixture';
 
 export function registerMessagesTests() {
+  for (const timing of ['late', 'stopped', 'live', 'concurrent', 'staggered'] as const) {
+    test(`confirmed mail for a child at its final boundary: ${timing}`, async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-late-mail-')));
+      const profile = { dataRoot: join(root, 'data'), profile: 'test' };
+      const store = await openSqliteStore(profile);
+      const expectedStoreId = (await store.getMetadata()).storeId;
+      const identity = { expectedStoreId, subjectId: 'owner', sessionId: 'root' };
+      const content = 'A fact arriving at the original child turn boundary.';
+      const ready = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const bothQueued = Promise.withResolvers<void>();
+      const queuedIds: string[] = [];
+      const pair = timing === 'concurrent' || timing === 'staggered';
+      const requests: import('@kite-ai/ai').ModelRequest[] = [];
+      let stage = 0,
+        targetId = '',
+        original = '',
+        originalRun = '';
+      const child: ModelAdapter = {
+        async *stream(request) {
+          requests.push(structuredClone(request));
+          yield { type: 'text_delta', text: 'Child response' };
+          ready.resolve();
+          if (requests.length === 1) await release.promise;
+          yield finish;
+        },
+      };
+      const parent: ModelAdapter = {
+        async *stream(request) {
+          const last = request.messages.filter((m) => m.role === 'tool').at(-1);
+          if (stage++ === 0) {
+            yield* call('spawn_agent', { task_name: 'Check', message: 'Check the supplied facts' });
+          } else if (stage === 2) {
+            await ready.promise;
+            const body = JSON.parse(last!.content);
+            original = body.dispatch_id;
+            targetId = (await store.getExecution(original))!.childSessionId!;
+            if (pair) {
+              yield call('send_agent_message', {
+                target: body.target,
+                message: 'Independent item',
+              })[0]!;
+            }
+            yield* call('send_agent_message', { target: body.target, message: content });
+          } else {
+            release.resolve();
+            yield finish;
+          }
+        },
+      };
+      const queue = store.queueAgentMessage.bind(store);
+      store.queueAgentMessage = async (input) => {
+        const out = await queue(input);
+        if (input.stableTarget === targetId) {
+          queuedIds.push(out.id);
+          const pending = await store.getAgentMessage({
+            ...identity,
+            sessionId: targetId,
+            messageId: out.id,
+          });
+          expect(pending?.state).toBe('pending_sender');
+          originalRun = pending!.targetRunId!;
+          if (pair) {
+            if (queuedIds.length === 2) bothQueued.resolve();
+            await bothQueued.promise;
+          }
+          if (timing === 'stopped')
+            await runtime.cancelExecution({
+              ...identity,
+              executionId: original,
+              commandId: 'stop-child',
+            });
+          if (timing !== 'live') {
+            release.resolve();
+            const deadline = Date.now() + 5000;
+            while (
+              !['succeeded', 'cancelled'].includes((await store.getExecution(original))!.status)
+            ) {
+              if (Date.now() > deadline) throw Error('original child did not settle');
+              await Bun.sleep(5);
+            }
+            if (timing === 'staggered' && out.id === queuedIds[1]) {
+              for (;;) {
+                const second = (await store.getView(targetId)).runs[1];
+                if (second?.status === 'completed') break;
+                if (Date.now() > deadline) throw Error('first wake did not finish');
+                await Bun.sleep(5);
+              }
+            }
+          }
+        }
+        return out;
+      };
+      const runtime = createRuntime({
+        store,
+        artifacts: createArtifactStore({ profile, store }),
+        model: parent,
+        modelId: 'parent',
+        modelConcurrency: 3,
+        extensions: [
+          createTaskExtension({
+            roles: [{ id: 'worker', configurationId: 'worker', description: 'General child' }],
+          }),
+        ],
+        permissions: { authorize: async () => ({ allowed: true, revision: 'test' }) },
+        childConfigurations: [
+          { id: 'worker', version: '1', model: child, modelId: 'child', toolIds: [], snapshot: {} },
+        ],
+      });
+      try {
+        await runtime.createWorkspace({
+          expectedStoreId,
+          id: 'w',
+          name: 'private',
+          rootUri: pathToFileURL(root).href,
+        });
+        await runtime.createSession({
+          ...identity,
+          commandId: 'create',
+          workspaceId: 'w',
+          title: 'mail',
+        });
+        const command = {
+          ...identity,
+          commandId: 'work',
+          request: { kind: 'run.start' as const, content: 'Coordinate' },
+        };
+        await runtime.submitCommand(command);
+        const applied = await runtime.waitForCommand('work', { timeoutMs: 15000 });
+        expect((await store.getRun((applied.receipt as { runId: string }).runId))?.status).toBe(
+          'completed',
+        );
+        expect(await runtime.submitCommand(command)).toEqual(applied);
+        const deadline = Date.now() + 5000;
+        while ((await store.getView(targetId)).runs.some((r) => r.isActive)) {
+          if (Date.now() > deadline) throw Error('child still active');
+          await Bun.sleep(5);
+        }
+        const runs = (await store.getView(targetId)).runs;
+        const mails = (await store.listAgentMessages({ ...identity, sessionId: targetId })).items;
+        expect(mails).toHaveLength(pair ? 2 : 1);
+        const delivered = timing !== 'stopped';
+        expect(runs).toHaveLength(timing === 'staggered' ? 3 : timing === 'late' || pair ? 2 : 1);
+        for (const id of queuedIds) {
+          const mail = mails.find((m) => m.id === id);
+          const receiving = timing === 'staggered' && id === queuedIds[0] ? runs[1]! : runs.at(-1)!;
+          expect(mail).toMatchObject({
+            targetRunId: originalRun,
+            receivedRunId: delivered ? receiving.id : null,
+          });
+          if (delivered) {
+            expect(mail!.state).toBe('received');
+            for (const run of runs.slice(1)) {
+              const page = await store.listAgentMessages({
+                ...identity,
+                sessionId: targetId,
+                runId: run.id,
+              });
+              expect(page.items.filter((item) => item.id === id)).toHaveLength(
+                receiving.id === run.id ? 1 : 0,
+              );
+            }
+          }
+          if (delivered) {
+            const shown = (await runtime.getView(targetId)).messages.filter(
+              (m) => m.agentMessage?.messageId === id,
+            );
+            expect(shown).toHaveLength(1);
+            expect(shown[0]!.role).toBe('system');
+            expect(shown[0]!.agentMessage?.contentComplete).toBe(true);
+            expect([content, 'Independent item']).toContain(shown[0]!.content);
+          }
+          expect(
+            (await store.listMessages(targetId)).filter((m) => m.sourceIds?.includes(id)),
+          ).toHaveLength(delivered ? 1 : 0);
+        }
+        const next = requests.at(-1)!.messages;
+        expect(next.filter((m) => m.content.includes(content))).toHaveLength(delivered ? 1 : 0);
+        if (pair)
+          expect(next.filter((m) => m.content.includes('Independent item'))).toHaveLength(1);
+      } finally {
+        release.resolve();
+        bothQueued.resolve();
+        await runtime.close();
+        await store.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 25000);
+  }
+
   test('managed Agent waits isolate target sets and resume committed receipts after reopening SQLite', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-agent-wait-resume-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };

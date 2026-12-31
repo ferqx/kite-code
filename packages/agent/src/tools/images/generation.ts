@@ -4,12 +4,19 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '../../generated-image';
-import { ImageProcessCleanupError, processImage } from './processor';
+import {
+  canValidateGeneratedImage,
+  ImageProcessCleanupError,
+  prepareImageGeneration,
+  processImage,
+} from './processor';
 
 export type ImageGenerationPort = (request: {
   prompt: string;
   runId: string;
   signal: AbortSignal;
+  /** Recheck immediately before sending when provider discovery was asynchronous. */
+  canValidate?: () => boolean;
 }) => Promise<
   | { outcome: 'succeeded'; bytes: Uint8Array; requestedModel: string }
   | { outcome: 'failed' | 'outcome_unknown' | 'cancelled'; code: string }
@@ -26,6 +33,16 @@ function failure(
         ? `${code}. The provider may have processed and billed this request. Check the original request before trying again.`
         : code,
     details: { code },
+  };
+}
+
+function localFailure(code: string, stage: 'preflight' | 'validation' | 'publication'): ToolResult {
+  const received = stage !== 'preflight';
+  const unknown = stage === 'publication' || code === 'image_generation_cleanup_unconfirmed';
+  return {
+    outcome: unknown ? 'outcome_unknown' : 'failed',
+    content: stage === 'preflight' ? 'image_generation_processor_unavailable' : code,
+    details: { code, stage, providerRequested: received, providerSucceeded: received },
   };
 }
 
@@ -69,27 +86,55 @@ export function createImageGenerationExtension(generate: ImageGenerationPort): E
           )
             return failure('image_generation_invalid_prompt');
           const { signal, runId } = context;
-          signal.throwIfAborted();
-          const result = await generate({ prompt: input.prompt, runId, signal });
-          if (result.outcome !== 'succeeded') return failure(result.code, result.outcome);
-          signal.throwIfAborted();
+          try {
+            await prepareImageGeneration(signal);
+          } catch (error) {
+            if (signal.aborted) return failure('image_generation_cancelled', 'cancelled');
+            return localFailure(
+              error instanceof ImageProcessCleanupError
+                ? error.code
+                : 'image_generation_processor_unavailable',
+              'preflight',
+            );
+          }
+          if (signal.aborted) return failure('image_generation_cancelled', 'cancelled');
+          if (!canValidateGeneratedImage())
+            return localFailure('image_process_exit_unconfirmed', 'preflight');
+          const result = await generate({
+            prompt: input.prompt,
+            runId,
+            signal,
+            canValidate: canValidateGeneratedImage,
+          });
+          if (result.outcome !== 'succeeded')
+            return result.code === 'image_process_exit_unconfirmed' && result.outcome === 'failed'
+              ? localFailure(result.code, 'preflight')
+              : failure(result.code, result.outcome);
           let metadata: Record<string, Json>;
           try {
             // Verify in the isolated decoder, but keep the original PNG, not its resized derivative.
             ({ metadata } = await processImage(async () => ({ bytes: result.bytes }), signal));
             if (metadata.sourceFormat !== 'png' || metadata.animated)
-              return failure('image_generation_invalid_image');
+              return localFailure('image_generation_invalid_image', 'validation');
           } catch (error) {
-            if (error instanceof ImageProcessCleanupError) throw error;
-            signal.throwIfAborted();
-            return failure('image_generation_invalid_image');
+            if (error instanceof ImageProcessCleanupError)
+              return localFailure('image_generation_cleanup_unconfirmed', 'validation');
+            if (signal.aborted)
+              return localFailure('image_generation_validation_interrupted', 'validation');
+            return localFailure('image_generation_invalid_image', 'validation');
           }
-          signal.throwIfAborted();
-          const ref = await context.artifacts.publish({
-            key: 'generated-image',
-            mediaType: 'image/png',
-            content: result.bytes,
-          });
+          if (signal.aborted)
+            return localFailure('image_generation_validation_interrupted', 'validation');
+          let ref: Awaited<ReturnType<typeof context.artifacts.publish>>;
+          try {
+            ref = await context.artifacts.publish({
+              key: 'generated-image',
+              mediaType: 'image/png',
+              content: result.bytes,
+            });
+          } catch {
+            return localFailure('image_generation_delivery_unconfirmed', 'publication');
+          }
           const name = generatedImageName(context.executionId);
           return {
             outcome: 'succeeded',

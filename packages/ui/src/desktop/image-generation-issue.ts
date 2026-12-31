@@ -5,6 +5,14 @@ import type { Message } from './types';
 const failures = () =>
   new Map([
     [
+      'image_generation_processor_unavailable',
+      displayText('activity', 'imageVerificationUnavailable'),
+    ],
+    [
+      'image_generation_validation_interrupted',
+      displayText('activity', 'imageVerificationIncomplete'),
+    ],
+    [
       'image_generation_unavailable',
       displayText('activity', 'imageGenerationUnavailableCheckProviderAndModel'),
     ],
@@ -96,6 +104,19 @@ export function imageGenerationIssue(message: Message) {
     message.decisionRefresh
   )
     return;
+  if (
+    message.status === 'unknown' &&
+    ['image_generation_delivery_unconfirmed', 'image_generation_cleanup_unconfirmed'].includes(
+      message.text.trim(),
+    )
+  )
+    return {
+      title: displayText('activity', 'imageResultUnconfirmed'),
+      description:
+        message.text.trim() === 'image_generation_delivery_unconfirmed'
+          ? displayText('activity', 'imageDeliveryUnconfirmed')
+          : displayText('activity', 'imageVerificationIncomplete'),
+    };
   if (message.status === 'unknown')
     return {
       title: displayText('activity', 'imageResultUnconfirmed'),

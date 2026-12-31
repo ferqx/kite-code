@@ -436,6 +436,22 @@ export function insertNativePlanReviewHistory(
 
 /** Original Conversation presentation from exact public Run ownership and confirmed tool receipts. */
 function nativeRunFailure(reason: string | null, interrupted: boolean) {
+  const delivery = 'final_file_delivery_failed';
+  if (reason === delivery || reason?.startsWith(delivery + ':')) {
+    const name = reason.slice(delivery.length + 1);
+    return {
+      summary: displayText('activity', 'fileDeliveryFailed'),
+      text:
+        name &&
+        name.length <= 160 &&
+        name === name.trim() &&
+        name !== '.' &&
+        name !== '..' &&
+        !/[\\/:\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)
+          ? displayText('activity', 'fileAttachmentFailedNamed', [name])
+          : displayText('activity', 'fileAttachmentFailed'),
+    };
+  }
   switch (reason) {
     case 'child_deadline_exceeded':
       return {

@@ -13,11 +13,28 @@ import {
   outputCollectionLimits as limits,
   outputMediaType,
 } from '../output-files';
-import type { RunRecord } from '../storage/types';
+import { AgentError, type ArtifactReference, type RunRecord } from '../storage/types';
 import type { AgentRuntime } from './core';
 
 const digest = (input: string[]) =>
   createHash('sha256').update(JSON.stringify(input)).digest('hex');
+const contentHash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+// Run reasons are public. Never include a parent path, unsafe name or storage exception.
+function deliveryFailure(path: string) {
+  const name = path.split('/').at(-1);
+  const code = 'final_file_delivery_failed';
+  if (
+    !name ||
+    name.length > 160 ||
+    name !== name.trim() ||
+    name === '.' ||
+    name === '..' ||
+    /[\\/:\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)
+  )
+    return new AgentError(code);
+  return new AgentError(`${code}:${name}`);
+}
 
 // Match the desktop renderer's syntax without importing UI code into the runtime.
 const parser = unified()
@@ -198,27 +215,46 @@ export async function finalFiles(
     if (!snapshot.bytes || seen.has(snapshot.absolute) || snapshot.bytes.byteLength > maxBytes)
       continue;
     total += snapshot.bytes.byteLength;
-    const { bytes, path, absolute } = snapshot;
+    const { bytes, ...original } = snapshot;
+    const { path, absolute } = original;
+    const hash = contentHash(bytes);
+    const fileId = digest([storeId, sessionId, message.id, absolute, hash]);
+    const stage = (content: Uint8Array) =>
+      artifacts.stageFinalFile!({
+        expectedStoreId: storeId,
+        sessionId,
+        subjectId,
+        scope: { kind: 'session', id: sessionId },
+        refId: `reply-${fileId}`,
+        mediaType: outputMediaType(path),
+        content,
+        signal,
+      });
+    let reference: ArtifactReference;
+    try {
+      reference = await stage(bytes);
+    } catch (error) {
+      signal.throwIfAborted();
+      const failure = deliveryFailure(path);
+      if (error instanceof AgentError && !error.retryable && error.code !== 'artifact_write_failed')
+        throw failure;
+      // Staging publishes no reference. Retry once under the original authorization,
+      // file identity, byte digest and time window, without rerunning the producer.
+      try {
+        const current = await read(href, signal, seen, false, window, bytes.byteLength);
+        signal.throwIfAborted();
+        if (!current?.bytes) throw failure;
+        const { bytes: verified, ...identity } = current;
+        if (!isDeepStrictEqual(identity, original) || contentHash(verified) !== hash) throw failure;
+        reference = await stage(verified);
+      } catch {
+        signal.throwIfAborted();
+        throw failure;
+      }
+    }
+    signal.throwIfAborted();
     seen.add(absolute);
     seen.add(snapshot.objectKey);
-    const fileId = digest([
-      storeId,
-      sessionId,
-      message.id,
-      absolute,
-      createHash('sha256').update(bytes).digest('hex'),
-    ]);
-    const reference = await artifacts.stageFinalFile({
-      expectedStoreId: storeId,
-      sessionId,
-      subjectId,
-      scope: { kind: 'session', id: sessionId },
-      refId: 'reply-' + fileId,
-      mediaType: outputMediaType(path),
-      content: bytes,
-      signal,
-    });
-    signal.throwIfAborted();
     const replyTargetKeys = [target];
     destinations.set(snapshot.objectKey, replyTargetKeys);
     records.push({

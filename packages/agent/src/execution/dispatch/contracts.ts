@@ -351,6 +351,7 @@ export interface ExecutionOptions {
     executionId: string,
     source: Json,
   ) => Promise<ActionContext>;
+  onConfirmedMail?: (scope: ExecutionScope, sender: ExecutionRecord) => Promise<void>;
   onLiveExecution?: (
     executionId: string,
     scope: ToolScope,

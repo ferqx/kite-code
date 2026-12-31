@@ -59,10 +59,14 @@ test(
     const identity = { expectedStoreId, subjectId: 'owner', sessionId: 'root' };
     const childRequests: { sessionId: string; tools: string[] }[] = [];
     const attempted = new Set<string>();
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const note = 'The final measurement was 431 metres.';
+    const observations: { runId: string; ids: readonly string[] }[] = [];
     let target = '';
     const parent: ModelAdapter = {
       async *stream(request) {
-        const next = ['first', 'second', 'changed', 'changed-scope'].find(
+        const next = ['first', 'second', 'changed', 'changed-scope', 'late-scope'].find(
           (id) =>
             !attempted.has(id) &&
             request.messages.some(({ role, content }) => role === 'user' && content === id),
@@ -84,6 +88,20 @@ test(
             ),
           };
           yield finish('tool_calls');
+        } else if (
+          attempted.has('late-scope') &&
+          !attempted.has('send-note') &&
+          (await store.getExecution(request.requestId))?.originCommandId === 'late-scope'
+        ) {
+          attempted.add('send-note');
+          await ready.promise;
+          yield {
+            type: 'tool_call',
+            id: 'send-note',
+            name: 'send_agent_message',
+            arguments: JSON.stringify({ target, message: note }),
+          };
+          yield finish('tool_calls');
         } else {
           yield { type: 'text_delta', text: 'Parent reported.' };
           yield finish('stop');
@@ -98,6 +116,12 @@ test(
           sessionId: execution.sessionId,
           tools: request.tools.map(({ id }) => id),
         });
+        if (request.messages.some(({ content }) => content === 'Read the late-scope task.')) {
+          for (const message of request.messages.filter(({ content }) => content.includes(note)))
+            observations.push({ runId: execution.runId!, ids: message.sourceIds ?? [] });
+          ready.resolve();
+          await release.promise;
+        }
         const revokedTurn = request.messages.some(
           ({ role, content }) => role === 'user' && content === 'Read the changed-scope task.',
         );
@@ -375,20 +399,63 @@ test(
         fourth.id,
       );
       expect((await directory()).items).toHaveLength(1);
+      const rootExecutions = await store.listExecutions('root');
       expect(
-        (await store.listExecutions('root'))
+        rootExecutions
           .filter(({ childSessionId }) => childSessionId)
           .map(({ childSessionId }) => childSessionId),
       ).toEqual([childId, childId, childId, childId]);
+      const spawn = rootExecutions.find((row) => row.definitionId === 'task.spawn');
+      expect(spawn).toMatchObject({ status: 'succeeded', authorization: { dispatched: true } });
+      expect(spawn?.authorization?.check).toBeUndefined();
+      expect(spawn?.authorization?.human).toBeUndefined();
       expect(approvals.inputs.map(({ operation }) => operation)).toEqual([
-        'task.spawn',
         'task.follow_up',
         'task.follow_up',
         'task.follow_up',
         'task.message',
       ]);
+      // Force a real Service-bound send to settle after its original child.
+      // The successor consumes the approved envelope with the reduced catalogue.
+      const queue = store.queueAgentMessage.bind(store);
+      store.queueAgentMessage = async (input) => {
+        const row = await queue(input);
+        if (input.stableTarget === childId) {
+          release.resolve();
+          await until(async () => (await directory()).items.find(({ state }) => state === 'idle'));
+        }
+        return row;
+      };
+      const previousCalls = childRequests.length;
+      await begin('late-scope');
+      await completeParent('late-scope');
+      const completed = await until(async () => {
+        const { runs } = await store.getView(childId);
+        return runs[5]?.status === 'completed' ? runs : undefined;
+      });
+      expect(completed).toHaveLength(6);
+      const messages = (await store.listAgentMessages({ ...identity, sessionId: childId })).items;
+      const sent = messages.filter(
+        (m) => m.kind === 'message' && m.targetRunId === completed[4]!.id,
+      );
+      expect(sent).toMatchObject([{ state: 'received', receivedRunId: completed[5]!.id }]);
+      expect(observations).toEqual([{ runId: completed[5]!.id, ids: [sent[0]!.id] }]);
+      const lateCalls = childRequests.slice(previousCalls);
+      expect(lateCalls).toHaveLength(2);
+      for (const { sessionId, tools } of lateCalls) {
+        expect(sessionId).toBe(childId);
+        expect(tools).toEqual(childRequests[previousCalls - 1]!.tools);
+        expect(tools).not.toContain('read_file');
+        expect(tools).not.toContain('write_file');
+      }
+      expect(approvals.inputs.slice(4).map(({ operation }) => operation)).toEqual([
+        'task.follow_up',
+        'task.message',
+      ]);
       expect(diagnostics).toEqual([]);
     } finally {
+      ready.resolve();
+      release.resolve();
       await runtime.close();
       await store.close();
       removeTemporaryDirectory(root);
