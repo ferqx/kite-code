@@ -664,7 +664,6 @@ export function createBindings(
     selected: ModelConfiguration,
     transport: Awaited<ReturnType<typeof resolveModelTransport>>,
     sessionId: string,
-    models: readonly ModelConfiguration[] = [],
   ) => {
     if (selected.provider === 'codex') {
       if (!localCodex) throw new ConfigurationError('codex_auth_required');
@@ -786,16 +785,6 @@ export function createBindings(
               baseURL: provider.baseURL,
               transport: transport.fetch,
               apiKey,
-              disabledModels: new Set(
-                models
-                  .filter(
-                    (candidate) =>
-                      candidate.enabled === false &&
-                      candidate.provider === 'openai' &&
-                      providerConnectionId(candidate) === providerConnectionId(selected),
-                  )
-                  .map((candidate) => candidate.model),
-              ),
             })
           : undefined,
     };

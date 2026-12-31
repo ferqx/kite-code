@@ -274,7 +274,8 @@ export default {
     '画像生成が利用できません。プロバイダーとモデルの設定を確認してください。',
   'connectionUnavailableCheckSignInOrApi':
     '接続できません。ログイン状態または API キーを確認してください。',
-  'enableAnImageModelInProvidersModels': '「プロバイダとモデル」で画像モデルを有効にしてください。',
+  'enableAnImageModelInProvidersModels':
+    '以前は画像モデルが無効でした。再試行すると自動選択されます。',
   'checkImageModelAvailabilityAndAccountPermissions':
     'この接続の画像モデルとアカウント権限を確認してください。',
   'imageDescriptionEmptyOrTooLongEdit': '画像の説明が空か長すぎます。修正してください。',

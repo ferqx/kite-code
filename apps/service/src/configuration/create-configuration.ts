@@ -383,12 +383,7 @@ export function createConfiguration(
         networkPolicy: await readDesktopNetworkPolicy(userConfiguration.path),
       });
       try {
-        const { model } = await processBindings.resolveModel(
-          selected,
-          transport,
-          thread,
-          effective.models,
-        );
+        const { model } = await processBindings.resolveModel(selected, transport, thread);
         return await editInline(model, selected.id, input, signal, thread, onCache);
       } finally {
         await transport.close();

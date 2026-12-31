@@ -469,7 +469,7 @@ for (const protocol of ['chat-completions', 'responses'] as const) {
   }, 60000);
 }
 
-test('OpenAI picks the highest numeric release and skips snapshots, retired aliases, previews, and blocked IDs', () => {
+test('OpenAI picks the highest numeric release and skips snapshots, retired aliases, and previews', () => {
   const entries = [
     'gpt-image-2.9-sunburst',
     'gpt-image-2.10-flare',
@@ -484,9 +484,6 @@ test('OpenAI picks the highest numeric release and skips snapshots, retired alia
   ];
   expect(latestOpenAIImageModel(entries)).toBe('gpt-image-2.10-sunburst');
   expect(latestOpenAIImageModel([...entries].reverse())).toBe('gpt-image-2.10-sunburst');
-  expect(latestOpenAIImageModel(entries, new Set(['gpt-image-2.10-sunburst']))).toBe(
-    'gpt-image-2.10-flare',
-  );
   expect(latestOpenAIImageModel([...entries, 'gpt-image-3'])).toBe('gpt-image-3');
   expect(latestOpenAIImageModel(['gpt-image-2.5-flare', 'gpt-image-2'])).toBe(
     'gpt-image-2.5-flare',
@@ -494,8 +491,7 @@ test('OpenAI picks the highest numeric release and skips snapshots, retired alia
   expect(latestOpenAIImageModel(['chatgpt-image-latest', 'gpt-image-1.5'])).toBe(
     'gpt-image-2.6-sunburst',
   );
-  expect(latestOpenAIImageModel(entries, new Set(entries))).toBeUndefined();
-  expect(latestOpenAIImageModel([], new Set(['gpt-image-2.6-sunburst']))).toBeUndefined();
+  expect(latestOpenAIImageModel([])).toBe('gpt-image-2.6-sunburst');
 });
 
 test('a restricted model catalog uses the current default without exposing the prompt or retrying generation', async () => {
@@ -520,13 +516,13 @@ test('a restricted model catalog uses the current default without exposing the p
   }
 }, 30000);
 
-test('disabled image IDs on the selected connection stay disabled during discovery', async () => {
+test('conversation model visibility does not restrict the image generation model', async () => {
   const f = await fixture('responses', { disabledImageModels: ['gpt-image-2.6-sunburst'] });
   try {
     const { view } = await f.finish();
-    expect(f.requests[2]!.body.model).toBe('gpt-image-2.6-flare');
+    expect(f.requests[2]!.body.model).toBe('gpt-image-2.6-sunburst');
     expect(view.executions.find((e) => e.definitionId === 'image.generate')?.result).toMatchObject({
-      details: { requestedModel: 'gpt-image-2.6-flare' },
+      details: { requestedModel: 'gpt-image-2.6-sunburst' },
     });
   } finally {
     await f.close();
@@ -613,7 +609,7 @@ test('a stalled catalog expires independently and only the current default goes 
   ]);
 }, 10000);
 
-test('a catalog containing only disabled image models cannot cause a generation', async () => {
+test('image generation works even if all image IDs are hidden from the conversation model list', async () => {
   const disabledImageModels = [
     'gpt-image-2.5-sunburst',
     'gpt-image-2.6-flare',
@@ -622,12 +618,17 @@ test('a catalog containing only disabled image models cannot cause a generation'
   const f = await fixture('responses', { disabledImageModels });
   try {
     const { view } = await f.finish();
-    expect(f.requests.map((r) => r.path)).toEqual(['/v1/responses', '/v1/models', '/v1/responses']);
+    expect(f.requests.map((r) => r.path)).toEqual([
+      '/v1/responses',
+      '/v1/models',
+      '/v1/images/generations',
+      '/v1/responses',
+    ]);
+    expect(f.requests[2]!.body.model).toBe('gpt-image-2.6-sunburst');
     expect(view.executions.find((e) => e.definitionId === 'image.generate')?.result).toMatchObject({
-      outcome: 'failed',
-      content: 'image_generation_model_disabled',
+      outcome: 'succeeded',
+      details: { requestedModel: 'gpt-image-2.6-sunburst' },
     });
-    await f.expectNoOutputs();
   } finally {
     await f.close();
   }

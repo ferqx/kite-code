@@ -36,7 +36,7 @@ export function registerGroupingTests() {
     expect(toolDetailText(failed)).toContain('image_generation_http_403');
     expect(notice({ ...failed, text: 'image_generation_http_404' })).not.toContain('gpt-image-2');
     expect(notice({ ...failed, text: 'image_generation_model_disabled' })).toContain(
-      '提供商与模型',
+      '自动选择生图模型',
     );
     for (const [code, reason] of [
       ['connection_unavailable', '登录状态'],

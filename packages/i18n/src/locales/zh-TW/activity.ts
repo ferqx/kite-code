@@ -257,7 +257,7 @@ export default {
   'imageGenerationUnavailableCheckProviderAndModel':
     '目前對話無法使用生圖工具，請檢查供應商和模型設定。',
   'connectionUnavailableCheckSignInOrApi': '無法使用目前連線，請檢查登入狀態或 API 密鑰。',
-  'enableAnImageModelInProvidersModels': '可用的生圖模型已禁用，請在“供應商與模型”中啟用後再試。',
+  'enableAnImageModelInProvidersModels': '先前可用的生圖模型已停用；重新嘗試時會自動選擇生圖模型。',
   'checkImageModelAvailabilityAndAccountPermissions':
     '目前連線無法使用所選生圖模型，請檢查模型是否可用和帳戶權限。',
   'imageDescriptionEmptyOrTooLongEdit': '圖片描述為空或過長，請調整描述後再試。',

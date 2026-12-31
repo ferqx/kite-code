@@ -10,7 +10,7 @@ const defaultOpenAIImageModel = 'gpt-image-2.6-sunburst';
 const codexImageModel = 'gpt-image-2';
 
 /** Stable release names only. A dated snapshot, preview, or similarly named fine-tune is not a release channel. */
-export function latestOpenAIImageModel(names: readonly string[], disabled?: ReadonlySet<string>) {
+export function latestOpenAIImageModel(names: readonly string[]) {
   const releases = names.flatMap((name) => {
     const match = /^gpt-image-([1-9]\d{0,8})(?:\.(0|[1-9]\d{0,8}))?(?:-(sunburst|flare))?$/.exec(
       name,
@@ -19,8 +19,7 @@ export function latestOpenAIImageModel(names: readonly string[], disabled?: Read
     const variant = match[3] === 'sunburst' ? 2 : match[3] === 'flare' ? 0 : 1;
     return [{ name, major: Number(match[1]), minor: Number(match[2] ?? 0), variant }];
   });
-  if (!releases.length)
-    return disabled?.has(defaultOpenAIImageModel) ? undefined : defaultOpenAIImageModel;
+  if (!releases.length) return defaultOpenAIImageModel;
   releases.sort(
     (a, b) =>
       b.major - a.major ||
@@ -28,7 +27,7 @@ export function latestOpenAIImageModel(names: readonly string[], disabled?: Read
       b.variant - a.variant ||
       a.name.localeCompare(b.name),
   );
-  return releases.find(({ name }) => !disabled?.has(name))?.name;
+  return releases[0]!.name;
 }
 
 async function readImagePayload(response: Response, signal: AbortSignal, limit: number) {
@@ -113,7 +112,7 @@ export function imageGenerationBinding(
     transport: typeof fetch;
   } & (
     | { provider: 'codex'; authorization: (runId: string) => Record<string, string> }
-    | { provider: 'openai'; apiKey?: string; disabledModels?: ReadonlySet<string> }
+    | { provider: 'openai'; apiKey?: string }
   ),
 ): ImageGenerationPort {
   return async ({ prompt, runId, signal }) => {
@@ -146,9 +145,8 @@ export function imageGenerationBinding(
       ).catch(() => []);
       if (requestSignal.aborted)
         return { outcome: 'cancelled', code: 'image_generation_cancelled' };
-      const latest = latestOpenAIImageModel(names, options.disabledModels);
-      if (!latest) return { outcome: 'failed', code: 'image_generation_model_disabled' };
-      model = latest;
+      // Conversation model visibility is independent of the image tool's own enablement.
+      model = latestOpenAIImageModel(names);
     }
     try {
       const response = await options.transport(endpoint, {

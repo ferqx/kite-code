@@ -1296,7 +1296,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               `Original binding changed: ${changed.join(', ')}.`,
             );
         }
-        const resolved = await resolveModel(selected, modelTransport, session.id, effective.models);
+        const resolved = await resolveModel(selected, modelTransport, session.id);
         const { model } = resolved;
         generateImage = resolved.generateImage;
         const authorizationCheckPreset = recovery?.authorizationCheckPreset ?? {

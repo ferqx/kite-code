@@ -271,7 +271,7 @@ export default {
     '이미지를 생성할 수 없습니다. 공급자와 모델 설정을 확인하세요.',
   'connectionUnavailableCheckSignInOrApi': '연결할 수 없습니다. 로그인 상태나 API 키를 확인하세요.',
   'enableAnImageModelInProvidersModels':
-    '공급자 및 모델에서 이미지 모델을 활성화하고 다시 시도하세요.',
+    '이전에는 이미지 모델이 비활성화되었습니다. 다시 시도하면 자동으로 선택됩니다.',
   'checkImageModelAvailabilityAndAccountPermissions':
     '이 연결의 이미지 모델 사용 가능 여부와 계정 권한을 확인하세요.',
   'imageDescriptionEmptyOrTooLongEdit':

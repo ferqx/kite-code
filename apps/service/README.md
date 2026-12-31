@@ -258,7 +258,7 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 [图片请求](src/image-generation.ts)使用当前连接的 `POST /images/generations`，单张 PNG、自动尺寸与质量。图片请求不传完整历史、工具、系统指令或登录文件。成功工具的 `details.requestedModel` 保留请求标识，不能据此判断服务内部实际版本。
 
-OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定密钥调用[目录读取](src/model-providers.ts)一次。GET 不含图片描述，不改用户设置。按主次版本号选择目录中未禁用的 `gpt-image-N[.M]`、`-sunburst`、`-flare`，从第 2 代起，同版本依次优先 Sunburst、无后缀、Flare。忽略日期快照和预览版。未取得可识别目录时使用 [GPT-Image-2.6 Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst)，同连接全部候选或需使用的默认型号被禁用时停止。目录读取限 3 秒，计入总期限。期间明确取消时不提交图片请求。[目录回归](test/isolated/provider-settings.test.ts)继续核对显式获取和保存的原有语义。
+OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定密钥调用[目录读取](src/model-providers.ts)一次。GET 不含图片描述，不改用户设置。按主次版本号选择目录中的 `gpt-image-N[.M]`、`-sunburst`、`-flare`，从第 2 代起，同版本依次优先 Sunburst、无后缀、Flare。忽略日期快照和预览版。未取得可识别目录时使用 [GPT-Image-2.6 Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst)，对话模型列表的启用开关不限制生图选型；生图工具自身的禁用和请求权限仍然生效。目录读取限 3 秒，计入总期限。期间明确取消时不提交图片请求。[目录回归](test/isolated/provider-settings.test.ts)继续核对显式获取和保存的原有语义。
 
 [本机登录](src/codex-auth.ts)在发送时再次核对原账户，使用固定本机登录通道地址、本轮标识与官方工具的 `gpt-image-2` 路由，不使用公共 API 目录。聊天请求仍只发往原 Responses 地址。协议依据见 [OpenAI Images](https://developers.openai.com/api/docs/guides/image-generation)。
 

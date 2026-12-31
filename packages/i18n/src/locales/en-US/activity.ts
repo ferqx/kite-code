@@ -270,7 +270,8 @@ export default {
   'imageGenerationUnavailableCheckProviderAndModel':
     'Image generation unavailable. Check provider and model settings.',
   'connectionUnavailableCheckSignInOrApi': 'Connection unavailable. Check sign-in or API key.',
-  'enableAnImageModelInProvidersModels': 'Enable an image model in Providers & models and retry.',
+  'enableAnImageModelInProvidersModels':
+    'Image models were previously disabled. Retry to select an image model automatically.',
   'checkImageModelAvailabilityAndAccountPermissions':
     'Check image model availability and account permissions for this connection.',
   'imageDescriptionEmptyOrTooLongEdit': 'Image description empty or too long. Edit and retry.',
