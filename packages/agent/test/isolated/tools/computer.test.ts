@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { Json, ToolContext } from '../../../src/extensions';
 import { parseDesktopCommand } from '../../../src/jobs/desktop-application';
+import { AgentError } from '../../../src/storage/types';
 import { computerCommand, createComputerTool } from '../../../src/tools/computer';
+import { reviewComputerAction } from '../../../src/tools/computer-review';
 import { needsImage } from '../../../src/tools/computer-vision';
 
 test('computer calls preserve native arguments and reject shell and app overrides', () => {
@@ -366,4 +368,55 @@ test('extended visual grammar rejects arbitrary shortcuts, mixing effects and un
     ['doubleClick', '--pixels 1,1 --key Home'],
   ] as const)
     expect(parseDesktopCommand(command(action, params))).toBeUndefined();
+});
+
+test('desktop review retries only observation timeouts on the original approval and respects cancellation', async () => {
+  for (const scenario of ['allow', 'deny', 'abort', 'error'] as const) {
+    const controller = new AbortController();
+    const ref = { executionId: 'approval', sessionId: 's', originStoreId: 'store' };
+    let creates = 0;
+    let waits = 0;
+    const context = {
+      executionId: 'tool',
+      sessionId: 's',
+      signal: controller.signal,
+      dispatchAuthorization: {
+        snapshot: {
+          namespace: 'builtin.permissions',
+          version: '1',
+          data: { mode: 'accept_edits' },
+        },
+      },
+      operations: {
+        ensure: async (input: { cancellation: string }) => {
+          creates++;
+          expect(input.cancellation).toBe('attached');
+          return ref;
+        },
+        wait: async (original: unknown, options: { signal: AbortSignal }) => {
+          expect(original).toBe(ref);
+          expect(options.signal).toBe(controller.signal);
+          waits++;
+          if (scenario === 'error') throw Error('other_error');
+          if (waits === 1 && scenario === 'abort') controller.abort();
+          if (waits <= 2) throw new AgentError('wait_timeout');
+          return {
+            status: scenario === 'allow' ? 'succeeded' : 'failed',
+            parentExecutionId: 'tool',
+            definitionId: 'computer.action',
+            sessionId: 's',
+            authorization: { dispatched: scenario === 'allow' },
+          };
+        },
+      },
+    } as unknown as ToolContext;
+    const result = reviewComputerAction(context, { app: 'Test', method: 'click', target: 'Save' });
+    if (scenario === 'allow') await expect(result).resolves.toBeUndefined();
+    else if (scenario === 'deny')
+      await expect(result).rejects.toThrow('computer_action_not_authorized');
+    else if (scenario === 'error') await expect(result).rejects.toThrow('other_error');
+    else await expect(result).rejects.toBeDefined();
+    expect(creates).toBe(1);
+    expect(waits).toBe(scenario === 'allow' || scenario === 'deny' ? 3 : 1);
+  }
 });
