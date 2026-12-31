@@ -58,6 +58,8 @@ export function useFirstSubmission(
     noteDraftStates,
     imageDrafts,
     modelChoices,
+    modelSnapshots,
+    settingsRevision,
     draftCache,
     firstClearedDraft,
     selected,
@@ -810,6 +812,13 @@ export function useFirstSubmission(
           };
           setFirstSendRows((previous) => [...previous, row]);
         }
+        modelSnapshots.current.rememberSentModel(
+          current,
+          original.creation.expectedStoreId,
+          settingsRevision,
+          original.choice,
+          showOperationMessage,
+        );
         const value = await bridge.request({
           method: 'conversation.send',
           ...(firstInputRetryToken && { firstInputRetryToken }),

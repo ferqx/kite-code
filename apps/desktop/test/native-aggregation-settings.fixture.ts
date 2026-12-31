@@ -1416,13 +1416,13 @@ export async function verifySettings(sample: {
     const newInput = page.getByRole('textbox', { name: '新对话草稿', exact: true });
     await newInput.waitFor();
     const preparedPicker = page.getByRole('region', { name: '下一轮模型选择', exact: true });
-    const remembered = preparedPicker.getByRole('button', {
-      name: /^模型：Model B/,
+    const unselected = preparedPicker.getByRole('button', {
+      name: '模型：选择模型',
+      exact: true,
       disabled: false,
     });
-    await remembered.waitFor();
-    assert.ok(await remembered.isEnabled());
-    await stage('settings-new-conversation-remembered-model');
+    await unselected.waitFor();
+    await stage('settings-new-conversation-unsent-model');
     assert.equal(
       await page.evaluate(
         () =>
@@ -1432,18 +1432,7 @@ export async function verifySettings(sample: {
       ),
       0,
     );
-    // Only the explicit browser preference can restore a prepared route; no preference
-    // must still ignore the configured default and the adjacent Session selection.
-    await page.evaluate(() => {
-      for (const key of Object.keys(localStorage))
-        if (key.startsWith('kite.desktop.recommended-model.')) localStorage.removeItem(key);
-    });
     await newConversation.click();
-    const unselected = preparedPicker.getByRole('button', {
-      name: '模型：选择模型',
-      exact: true,
-      disabled: false,
-    });
     await unselected.waitFor();
     assert.ok(await unselected.isEnabled());
     await newInput.fill('new unsent draft requires an explicit model 雪🙂');
@@ -1484,7 +1473,7 @@ export async function verifySettings(sample: {
     );
     modelChoiceVerification = {
       ...modelChoiceVerification,
-      remembered: 'Model B',
+      remembered: null,
       preparing: '选择模型',
       sendDisabled: true,
       preparingRequests,

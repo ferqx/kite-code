@@ -31,6 +31,14 @@ export function chatEffortChoices(
     : supported;
 }
 
+export const nativeModelPreferenceChannel = 'kite:native:model-preference';
+export type NativeModelPreferenceReply =
+  | { ok: true; value: NativeRecommendedModel | null }
+  | { ok: false; code: string };
+export interface NativeModelPreferenceBridge {
+  readRecommendedModel(storeId: string): Promise<NativeRecommendedModel | null>;
+  rememberRecommendedModel(storeId: string, choice: NativeRecommendedModel): Promise<void>;
+}
 export function isNativeRecommendedModel(value: unknown): value is NativeRecommendedModel {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const choice = value as NativeRecommendedModel;

@@ -72,20 +72,20 @@ try {
   await page.waitForFunction(() =>
     document.querySelector('[data-model-trigger]')?.textContent?.includes('Ultar'),
   );
-  expect(await page.getByRole('button', { name: '发送测试', exact: true }).isEnabled()).toBe(true);
-  expect(
-    await page.evaluate(
-      () =>
-        'readRecommendedModel' in window.kiteNative! ||
-        'rememberRecommendedModel' in window.kiteNative!,
-    ),
-  ).toBe(false);
+  expect(await page.evaluate(() => window.kiteNative!.readRecommendedModel!('store'))).toBe(null);
+  await page.getByRole('button', { name: '发送测试', exact: true }).click();
+  await page.waitForFunction(
+    async () =>
+      (await window.kiteNative!.readRecommendedModel!('store'))?.reasoningEffort === 'ultar',
+  );
   frames.push({ phase: 'chosen', text: await page.locator('main').innerText() });
   await page.screenshot({ path: join(root, 'chosen.png') });
   await stop(1);
   page = await launch(new URL(secondUrl), 2);
-  expect(await page.locator('[data-model-trigger]').innerText()).toBe('选择模型');
-  expect(await page.getByRole('button', { name: '发送测试', exact: true }).isDisabled()).toBe(true);
+  await page.waitForFunction(() =>
+    document.querySelector('[data-model-trigger]')?.textContent?.includes('Fixture BUltar'),
+  );
+  expect(await page.getByRole('button', { name: '发送测试', exact: true }).isEnabled()).toBe(true);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
   frames.push({ phase: 'cold-restored', text: await page.locator('main').innerText() });
   await page.screenshot({ path: join(root, 'cold-restored.png') });
@@ -96,8 +96,9 @@ try {
   await page.screenshot({ path: join(root, 'other-store.png') });
   expect(await page.getByRole('button', { name: '发送测试', exact: true }).isDisabled()).toBe(true);
   await page.getByRole('button', { name: '切换数据源', exact: true }).click();
-  expect(await page.locator('[data-model-trigger]').innerText()).toBe('选择模型');
-  expect(await page.getByRole('button', { name: '发送测试', exact: true }).isDisabled()).toBe(true);
+  await page.waitForFunction(() =>
+    document.querySelector('[data-model-trigger]')?.textContent?.includes('Fixture BUltar'),
+  );
   expect(await page.getByRole('alert').count()).toBe(0);
   expect(errors).toEqual([]);
   expect(origins[0]).not.toBe(origins[1]);

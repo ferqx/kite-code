@@ -11,9 +11,14 @@ import type {
   NativeBridge,
   NativeModelSettingsFacts,
   NativeReasoningEffort,
+  NativeRecommendedModel,
   NativeSelection,
 } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
+import {
+  readNativeRecommendedModel,
+  rememberNativeRecommendedModel,
+} from './native-model-preference';
 import {
   chatEffortChoices,
   configuredProviderEfforts,
@@ -141,6 +146,30 @@ export class NativeModelSnapshots {
     this.observe(scope);
     this.entries.set(scope.displayKey, facts);
   }
+  private preferenceSequence = 0;
+  rememberSentModel(
+    generation: number,
+    storeId: string,
+    revision: number,
+    choice: NativeModelChoice | undefined,
+    report: (message: string) => void,
+  ) {
+    if (!choice?.modelId) return;
+    const sequence = ++this.preferenceSequence;
+    const scope = nativeModelScope(generation, undefined, { storeId }, String(revision));
+    const saved = { modelId: choice.modelId, reasoningEffort: choice.reasoningEffort };
+    this.recommend(scope, saved);
+    void rememberNativeRecommendedModel(storeId, saved).catch(() => {
+      if (this.preferenceSequence === sequence && this.boundary === scope.boundary)
+        report(displayText('settings', 'cannotSaveTheRecommendationThisSelection'));
+    });
+  }
+  recommend(scope: ReturnType<typeof nativeModelScope>, choice: NativeRecommendedModel) {
+    if (this.boundary !== scope.boundary) return;
+    const key = JSON.stringify(['preparing', undefined, undefined]);
+    const facts = this.entries.get(key);
+    if (facts) this.entries.set(key, { ...facts, recommendedModel: choice });
+  }
   async prepare(
     bridge: NativeBridge,
     generation: number,
@@ -199,7 +228,9 @@ export async function prepareNativeModels(
       throw Error('store_identity_mismatch');
     return {
       key: scope.readKey,
-      facts: response,
+      facts: preparing
+        ? { ...response, recommendedModel: await readNativeRecommendedModel(response.storeId) }
+        : response,
       error: '',
     };
   } catch (cause) {
@@ -251,18 +282,29 @@ export function resolveNativeModelChoice(
         model.configured &&
         (!protocol.protocol || modelProtocol(model) === protocol.protocol),
     ) ?? [];
+  const recommendation = preparing ? facts?.recommendedModel : undefined;
   const forkModel = preparing ? undefined : selection?.forkModel;
   const requestedId =
     value.modelId ??
     (preparing
       ? undefined
       : (facts?.selectedModelId ?? forkModel?.modelId ?? scheduledSessionModel(selection)));
-  const selected = models.find((model) => model.id === requestedId);
+  const selected = models.find((model) => model.id === (requestedId ?? recommendation?.modelId));
   const supported = selected ? chatEffortChoices(selected, facts) : [];
   const previousEffort = preparing ? undefined : previousSessionEffort(selection, selected?.id);
+  const recommendedEffort =
+    !requestedId &&
+    recommendation?.reasoningEffort &&
+    supported.includes(recommendation.reasoningEffort)
+      ? recommendation?.reasoningEffort
+      : undefined;
   const forkEffort = forkModel?.modelId === selected?.id ? forkModel?.reasoningEffort : undefined;
   const requestEffort = selected
-    ? allowedPreference(facts, selected, value.reasoningEffort ?? previousEffort ?? forkEffort)
+    ? allowedPreference(
+        facts,
+        selected,
+        value.reasoningEffort ?? previousEffort ?? forkEffort ?? recommendedEffort,
+      )
     : undefined;
   const modelEffort = selected
     ? resolveThinkingEffort(allowedPreference(facts, selected, selected.reasoningEffort), supported)

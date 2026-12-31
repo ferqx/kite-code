@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { NativeBridge, NativeModelSettingsFacts } from '../src/native-bridge';
-import { type NativeModelChoice, NativeModelPicker } from '../src/native-model-picker';
+import {
+  type NativeModelChoice,
+  NativeModelPicker,
+  NativeModelSnapshots,
+} from '../src/native-model-picker';
 import '../src/native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 
@@ -34,7 +38,8 @@ const models: NativeModelSettingsFacts['models'] = ['a', 'b'].map((id) => ({
 function Fixture() {
   const [storeId, setStoreId] = useState('store');
   const [choice, setChoice] = useState<NativeModelChoice>({});
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState<NativeModelChoice>();
+  const snapshots = useMemo(() => new NativeModelSnapshots(), []);
   const bridge = useMemo<NativeBridge>(
     () => ({
       watch: () => () => {},
@@ -59,6 +64,7 @@ function Fixture() {
         type="button"
         onClick={() => {
           setChoice({});
+          setReady(undefined);
           setStoreId(storeId === 'store' ? 'other' : 'store');
         }}
       >
@@ -71,9 +77,19 @@ function Fixture() {
         preparing={{ storeId }}
         value={choice}
         onChange={setChoice}
-        onReady={setReady}
+        snapshots={snapshots}
+        revision="0"
+        onReady={(enabled, resolved) => setReady(enabled ? resolved : undefined)}
       />
-      <button type="button" disabled={!ready}>
+      <button
+        type="button"
+        disabled={!ready}
+        onClick={() =>
+          snapshots.rememberSentModel(1, storeId, 0, ready, (message) => {
+            throw Error(message);
+          })
+        }
+      >
         发送测试
       </button>
     </main>

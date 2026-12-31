@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Message, Run } from '@kite-ai/client';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeState } from '../../../src/native-bridge';
+import { readNativeRecommendedModel } from '../../../src/native-model-preference';
 import { captureQueuedPromptChange, promptValue } from '../../native-page-dom.fixture';
 import {
   chatRunConfiguration,
@@ -932,12 +933,15 @@ export function registerNavigationTests() {
         await f.click('Original A');
         await f.edit('original submitted prompt 雪🙂', '当前会话私有草稿');
         await f.click('发送明确的新轮次');
+        const sentModel = { modelId: 'model', reasoningEffort: 'medium' } as const;
+        expect(await readNativeRecommendedModel('store')).toEqual(sentModel);
         expect(release).toBeDefined();
         await f.click('Other B');
         expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved B');
         // One successful receipt also arrives after A has already become visible again.
         if (phase === 'applied') await f.click('Original A');
         await act(async () => release?.());
+        expect(await readNativeRecommendedModel('store')).toEqual(sentModel);
         if (phase !== 'applied') expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved B');
         else expect(promptValue(f.input('当前会话私有草稿'))).toBe('');
         await f.click('Original A');

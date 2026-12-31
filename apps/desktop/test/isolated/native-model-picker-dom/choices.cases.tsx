@@ -7,6 +7,10 @@ import type {
 } from '../../../src/native-bridge';
 import type { NativeModelChoice, NativeModelPresentation } from '../../../src/native-model-picker';
 import {
+  readNativeRecommendedModel,
+  rememberNativeRecommendedModel,
+} from '../../../src/native-model-preference';
+import {
   facts,
   fixture,
   NativeModelPicker,
@@ -15,8 +19,6 @@ import {
   previousRun,
   selected,
 } from './fixture';
-
-const oldModelKey = 'kite.desktop.recommended-model.store';
 
 export function registerChoicesTests() {
   test('an unselected picker stays at its placeholder across model catalogue refreshes until the user chooses an exact route', async () => {
@@ -268,10 +270,67 @@ export function registerChoicesTests() {
     }
   });
 
+  test('browser preference storage keeps model and effort together, isolates Stores, and leaves invalid bytes untouched', async () => {
+    const f = fixture();
+    try {
+      expect(await readNativeRecommendedModel('store')).toBeUndefined();
+      await rememberNativeRecommendedModel('store', { modelId: 'a', reasoningEffort: 'high' });
+      const storage = f.dom.window.localStorage,
+        key = storage.key(0)!;
+      expect(await readNativeRecommendedModel('store')).toEqual({
+        modelId: 'a',
+        reasoningEffort: 'high',
+      });
+      expect(await readNativeRecommendedModel('other')).toBeUndefined();
+      await rememberNativeRecommendedModel('other', { modelId: 'b', reasoningEffort: 'low' });
+      expect(await readNativeRecommendedModel('store')).toEqual({
+        modelId: 'a',
+        reasoningEffort: 'high',
+      });
+      for (const raw of [
+        'broken',
+        '{"modelId":"a","reasoningEffort":"invalid"}',
+        '{"modelId":"a","extra":true}',
+        'x'.repeat(1025),
+      ]) {
+        storage.setItem(key, raw);
+        expect(await readNativeRecommendedModel('store')).toBeUndefined();
+        expect(storage.getItem(key)).toBe(raw);
+      }
+      await rememberNativeRecommendedModel('store', { modelId: 'a' });
+      expect(await readNativeRecommendedModel('store')).toEqual({ modelId: 'a' });
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('each send immediately updates the model and effort without a receipt', async () => {
+    const f = fixture();
+    try {
+      const snapshots = new NativeModelSnapshots();
+      const scope = nativeModelScope(1, undefined, { storeId: 'store' }, '0');
+      snapshots.set(scope, facts);
+      const send = (modelId: string) =>
+        snapshots.rememberSentModel(1, 'store', 0, { modelId, reasoningEffort: 'low' }, () => {});
+      send('b');
+      expect(await readNativeRecommendedModel('store')).toEqual({
+        modelId: 'b',
+        reasoningEffort: 'low',
+      });
+      send('a');
+      expect(await readNativeRecommendedModel('store')).toEqual({
+        modelId: 'a',
+        reasoningEffort: 'low',
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
   test.each([
     'browser',
     'host',
-  ])('unavailable %s storage still permits a current choice and reports that remembering failed', async (storage) => {
+  ])('unavailable %s storage still permits a current choice without attempting to save', async (storage) => {
     const f = fixture();
     let resolved: NativeModelChoice | undefined;
     Object.defineProperty(f.dom.window, 'localStorage', {
@@ -324,13 +383,36 @@ export function registerChoicesTests() {
     }
   });
 
+  test('remembered recommendations update cached new-conversation labels while fresh reads still qualify sending', () => {
+    const snapshots = new NativeModelSnapshots();
+    const preparing = nativeModelScope(1, undefined, { storeId: 'store' });
+    snapshots.set(preparing, {
+      ...facts,
+      recommendedModel: { modelId: 'a', reasoningEffort: 'low' },
+    });
+    snapshots.recommend(nativeModelScope(1, selected('existing')), {
+      modelId: 'b',
+      reasoningEffort: 'high',
+    });
+    expect(snapshots.get(preparing)?.recommendedModel).toEqual({
+      modelId: 'b',
+      reasoningEffort: 'high',
+    });
+    snapshots.recommend(nativeModelScope(2, selected('existing')), { modelId: 'a' });
+    expect(snapshots.get(preparing)?.recommendedModel).toEqual({
+      modelId: 'b',
+      reasoningEffort: 'high',
+    });
+  });
+
   test.each([
-    undefined,
-    { modelId: 'b' },
-    { modelId: 'b', reasoningEffort: 'high' },
-    { modelId: 'disabled', reasoningEffort: 'high' },
-    { modelId: 'missing', reasoningEffort: 'high' },
-  ] as const)('new conversations ignore global and remembered selections: %j', async (recommendedModel) => {
+    [undefined, undefined, undefined],
+    [{ modelId: 'b' }, 'b', 'medium'],
+    [{ modelId: 'b', reasoningEffort: 'high' }, 'b', 'high'],
+    [{ modelId: 'b', reasoningEffort: 'minimal' }, 'b', 'medium'],
+    [{ modelId: 'disabled', reasoningEffort: 'high' }, undefined, undefined],
+    [{ modelId: 'missing', reasoningEffort: 'high' }, undefined, undefined],
+  ] as const)('new conversations restore only a valid explicit recommendation and otherwise keep the placeholder: %j', async (recommendedModel, modelId, reasoningEffort) => {
     const f = fixture(),
       calls: NativeRequest[] = [];
     let resolved: NativeModelChoice | undefined;
@@ -342,8 +424,7 @@ export function registerChoicesTests() {
       },
     };
     try {
-      if (recommendedModel)
-        f.dom.window.localStorage.setItem(oldModelKey, JSON.stringify(recommendedModel));
+      if (recommendedModel) await rememberNativeRecommendedModel('store', recommendedModel);
       await act(async () =>
         f.root.render(
           <NativeModelPicker
@@ -358,19 +439,21 @@ export function registerChoicesTests() {
           />,
         ),
       );
-      expect(f.dom.window.localStorage.getItem(oldModelKey)).toBe(
-        recommendedModel ? JSON.stringify(recommendedModel) : null,
+      expect(resolved).toEqual(
+        modelId ? { modelId, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined,
       );
-      expect(resolved).toBeUndefined();
-      expect(f.element.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');
+      if (!modelId)
+        expect(f.element.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');
       expect(calls).toEqual([{ method: 'conversation.models.read', generation: 1 }]);
-      expect(f.element.querySelector('.model-effort-summary')).toBeNull();
+      expect(f.element.querySelector('.model-effort-summary')?.textContent).toBe(
+        reasoningEffort === 'high' ? '高' : reasoningEffort === 'medium' ? '中' : undefined,
+      );
     } finally {
       await f.close();
     }
   });
 
-  test('a manual choice stays scoped to this session and leaves a new conversation unselected', async () => {
+  test('unsent changes leave the last sent model and effort intact for new conversations', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
     let resolved: NativeModelChoice | undefined;
@@ -398,6 +481,7 @@ export function registerChoicesTests() {
       );
     }
     try {
+      await rememberNativeRecommendedModel('store', { modelId: 'b', reasoningEffort: 'high' });
       await act(async () => f.root.render(<Host key="old" fresh={false} identity="old" />));
       await f.click('模型：remote-a，思考程度：轻度');
       await f.click('选择模型 b');
@@ -408,10 +492,11 @@ export function registerChoicesTests() {
         );
       });
       expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'ultar' });
-      expect(f.dom.window.localStorage.getItem(oldModelKey)).toBeNull();
+      const recommendation = await readNativeRecommendedModel('store');
+      expect(recommendation).toEqual({ modelId: 'b', reasoningEffort: 'high' });
       await act(async () => f.root.render(<Host key="new" fresh={true} identity="project-b" />));
-      expect(resolved).toBeUndefined();
-      expect(f.element.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');
+      expect(resolved).toEqual(recommendation);
+      expect(f.element.querySelector('.model-effort-summary')?.textContent).toBe('高');
       await act(async () =>
         f.root.render(<Host key="existing" fresh={false} identity="existing" />),
       );
@@ -483,7 +568,7 @@ export function registerChoicesTests() {
       await act(async () => f.root.render(<Host />));
       expect(observed.reasoningEffort).toBe('high');
       expect(calls).toHaveLength(1);
-      expect(f.dom.window.localStorage.getItem(oldModelKey)).toBeNull();
+      expect(await readNativeRecommendedModel('store')).toBeUndefined();
       expect(f.element.querySelector('[aria-label="选择模型 disabled"]')).toBeNull();
       expect(f.element.querySelector('[aria-label="选择模型 broken"]')).toBeNull();
       expect(
@@ -492,7 +577,7 @@ export function registerChoicesTests() {
       expect(f.element.querySelectorAll('[data-model-scroll]')).toHaveLength(1);
       await f.click('选择模型 b');
       expect(observed).toEqual({ modelId: 'b', reasoningEffort: 'high' });
-      expect(f.dom.window.localStorage.getItem(oldModelKey)).toBeNull();
+      expect(await readNativeRecommendedModel('store')).toBeUndefined();
       expect(resolved.at(-1)).toEqual({ modelId: 'b', reasoningEffort: 'high' });
       expect(f.element.querySelector('.effort-value')?.textContent).toBe('高');
       const deepseekEffort = f.element.querySelector<HTMLElement>('[role="slider"]')!;

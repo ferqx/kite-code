@@ -10,7 +10,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 const preferenceTimeoutMs = process.env.GITHUB_ACTIONS === 'true' ? 180_000 : 120_000;
 
 test(
-  'actual sandboxed Electron requires a fresh model choice after process exit on a new renderer origin',
+  'actual sandboxed Electron restores model and effort after process exit on a new renderer origin',
   async () => {
     const root = resolve('.cache', `model-preference-${randomUUID()}`);
     privateDirectory(root);

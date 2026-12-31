@@ -266,7 +266,9 @@ export function registerWorktreeTests() {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click(fresh ? '在 Workspace 中新建对话' : 'Original A');
       await choose('second');
-      expect(f.dom.window.document.querySelector('.effort-value')?.textContent).toBe('中');
+      expect(f.dom.window.document.querySelector('.effort-value')?.textContent).toBe(
+        fresh ? '中' : '轻度',
+      );
       const values = fresh ? [efforts.length - 1] : efforts.map((_effort, index) => index);
       for (const index of values) {
         if (index > 0 && !fresh)
@@ -310,13 +312,19 @@ export function registerWorktreeTests() {
         await f.click('Original A');
         expect(f.host.querySelector('.model-effort-summary')?.textContent).toBe('Ultar');
       }
+      if (!fresh) {
+        await f.click('新对话');
+        await f.until(() => f.host.querySelector('.model-effort-summary')?.textContent === '轻度');
+        await f.click('Original A');
+      }
       await choose('model');
-      expect(f.dom.window.document.querySelector('.effort-value')?.textContent).toBe('轻度');
+      expect(f.dom.window.document.querySelector('.effort-value')?.textContent).toBe('Ultar');
       await closePicker();
       await f.edit('new model configuration', '当前会话私有草稿');
       await f.click('发送明确的新轮次');
-      expect(sends().at(-1)?.intent).toMatchObject({ modelId: 'model' });
-      expect(sends().at(-1)?.intent).toMatchObject({ reasoningEffort: 'low' });
+      expect(sends().at(-1)?.intent).toMatchObject({ modelId: 'model', reasoningEffort: 'ultar' });
+      await f.click('新对话');
+      await f.until(() => f.host.querySelector('.model-effort-summary')?.textContent === 'Ultar');
     } finally {
       await f.close();
     }

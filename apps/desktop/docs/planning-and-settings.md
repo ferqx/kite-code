@@ -780,13 +780,13 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时沿用当前显示的可用档位，刷新后从已保存的来源恢复。
 
-[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话始终从未选择状态开始。原选择失效时需重新选择。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
+[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话只在没有有效记忆时从未选择状态开始。原选择失效时需重新选择。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
 
 档位依次取手动选择、[同一会话中匹配模型的轮次快照](../src/native-model-preference-bridge.ts)、分叉来源，再取模型配置。缺省使用 `medium`，目录不支持时使用最低可选档位。保留已存的 `none` 与 `minimal`。其他历史档位不可选时仍显示原值，改选可用档位后才能发送。
 
 [主输入](../src/native-input.ts)保存新轮次或后续输入的模型和档位。[引导发送](../src/native-input-queue.ts)使用点击时的选择，已派发的请求按原配置结算。核对同一轮内的模型切换时，通过 `getRunAtSettledExecution` 取得每次执行当时的配置，分别核对原始输入和实际请求。
 
-[选择器](../src/native-model-picker.tsx)只保存当前会话的选择。桌面已移除跨会话推荐的 Main IPC、preload 方法和浏览器存储读写，升级不会导入旧记录。新建定时任务同样要求明确选模。[实窗回归](../test/isolated/native-model-preference-electron.test.ts)验证手选、退出重启和切换数据源。以下旧版推荐测试只记录历史行为。
+[选择器](../src/native-model-picker.tsx)在首条消息、重试或后续普通输入提交给桌面宿主时，按 Store 记住发送时的模型 ID 和实际档位。手动选模和调档只更新本次选择，发送前校验失败不写入偏好。写入不等待回执，后续失败、拒绝、撤回或迟到的回执均不改写记忆。仅新对话读取这份偏好，缓存只用于展示，当前目录核实后才允许发送。已有会话仍按自身记录恢复。偏好读写失败不阻止手选或发送。[桌面偏好](../src/native-model-preference.ts)通过 preload 交给 [Main](../electron/model-preference.ts) 在用户数据目录的 `last-chat-model` 下原子保存，独立于渲染页面地址。无宿主接口时使用同源存储，不导入旧推荐记录。新建定时任务仍要求明确选模。[实窗回归](../test/isolated/native-model-preference-electron.test.ts)验证未发送不写入、发送后退出重启和切换数据源。以下旧版推荐测试只记录历史行为。
 
 2026-11-05，`161f96cb6` 加本次未提交修复，Windows x64／Bun1.4.4／Node24.15.0／Electron44.3.0：`bun test --parallel=1 --max-concurrency=1` 运行上述持久化与 IPC、选择器 DOM 和[主输入](../test/native-input.test.ts)共40项／435断言通过；以准确 `./apps/desktop/test/isolated/` 路径定向运行[新对话](../test/isolated/native-new-conversation-dom.test.tsx)与[冷页面准备](../test/isolated/native-session-shell-dom.test.tsx)的模型门禁、已存 Session 路由和迟到隔离7项／95断言通过。`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-model-preference-electron.test.ts` 真实窗口通过：沿生产 Picker、共享样式、沙箱 preload 与实际偏好 IPC 选择非默认 B／Ultar，进程正常退出0后换页面端口重开，空 `localStorage` 仍恢复同组设置；其他 Store 为空，返回原 Store 再恢复，第二进程正常退出0。逐步核对浮层、七张过程截图和222帧记录，目录读取期间禁用、恢复后可选，只有一个选择器，零页面错误和保存错误；此为隔离模型目录与实际 Electron 持久化验证，不启动 Service 或模型，不代表完整安装、其他平台资格。扩大整文件检查另有3项输入失败提示问题，修改前模型源码对照同样失败；Main 生命周期的4项 Windows 浏览器租约测试仍因未提供 automation host 失败，其平台分支未改。它们不计为本次通过项。本机原始证据已缺失。
 

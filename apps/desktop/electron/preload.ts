@@ -70,6 +70,12 @@ import {
   nativeWindowMenuChannel,
 } from '../src/native-menu-bridge';
 import {
+  isNativeRecommendedModel,
+  type NativeModelPreferenceBridge,
+  type NativeModelPreferenceReply,
+  nativeModelPreferenceChannel,
+} from '../src/native-model-preference-bridge';
+import {
   type NativePlanModeBridge,
   type NativePlanModeReply,
   nativePlanModeChannel,
@@ -254,6 +260,7 @@ declare const __KITE_UPDATE_VERSION__: string | null;
 const bridge: NativeBridge &
   NativeBrowserBridge &
   NativeThemeBridge &
+  NativeModelPreferenceBridge &
   NativePlanModeBridge &
   NativeWindowBridge &
   NativeWindowMenuBridge &
@@ -562,6 +569,16 @@ const bridge: NativeBridge &
     const reply = (await ipcRenderer.invoke(nativeThemeChannel, { theme })) as NativeReply;
     if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
   },
+  async readRecommendedModel(storeId) {
+    const reply = (await ipcRenderer.invoke(nativeModelPreferenceChannel, {
+      action: 'read',
+      storeId,
+    })) as NativeModelPreferenceReply;
+    if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
+    if (reply.value !== null && !isNativeRecommendedModel(reply.value))
+      throw Error('model_preference_invalid');
+    return reply.value;
+  },
   async readPlanMode(storeId, sessionId) {
     const reply = (await ipcRenderer.invoke(nativePlanModeChannel, {
       action: 'read',
@@ -579,6 +596,15 @@ const bridge: NativeBridge &
       active,
     })) as NativePlanModeReply;
     if (!reply.ok) throw Error(reply.code);
+  },
+  async rememberRecommendedModel(storeId, choice) {
+    if (!isNativeRecommendedModel(choice)) throw Error('model_preference_invalid');
+    const reply = (await ipcRenderer.invoke(nativeModelPreferenceChannel, {
+      action: 'remember',
+      storeId,
+      choice,
+    })) as NativeModelPreferenceReply;
+    if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
   },
   async request(input: NativeRequest) {
     const reply = (await ipcRenderer.invoke(nativeChannel, input)) as NativeReply;

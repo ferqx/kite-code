@@ -274,8 +274,8 @@ test.skipIf(process.platform !== 'darwin')(
       ]);
       expect(bodies.slice(0, 4).map((x) => x.body.reasoning?.effort)).toEqual([
         'high',
-        'medium',
-        'medium',
+        'high',
+        'high',
         'low',
       ]);
       expect(bodies.slice(4).map((x) => x.alias)).toEqual([
@@ -288,7 +288,7 @@ test.skipIf(process.platform !== 'darwin')(
         'low',
         'high',
         'high',
-        'medium',
+        'high',
       ]);
       expect(report.refsRevoked).toBe(2);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();

@@ -65,7 +65,7 @@ import { disposeImageDisplay } from './image-display-service';
 import { macosAddressPopup } from './macos-address-popup';
 import { registerMacSidebarMenu, registerMacTextMenus } from './macos-context-menu';
 import { configureMacosElectronResize, type MacosElectronResize } from './macos-electron-resize';
-import { nativeDisplayPreferences } from './model-preference';
+import { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import { parseNativeAssets, resolveNativeCandidate, verifyNativeAsset } from './native-assets';
 import { registerNativeBrowserIpc } from './native-browser';
 import { createNativeCallerGenerationOwner, NativeCaller } from './native-caller';
@@ -77,6 +77,7 @@ import { createNativeImageGalleryHost } from './native-image-gallery-host';
 import {
   assertNativeSender,
   registerNativeIpc,
+  registerNativeModelPreferenceIpc,
   registerNativePlanModeIpc,
   registerNativeStartupIpc,
   registerNativeThemeIpc,
@@ -1555,34 +1556,31 @@ function createDesktopRoot(
         return currentCaller()?.browserScope('input');
       },
     });
+    const rendererIpc = { ipcMain, window: currentWindow, rendererUrl };
     registerNativePlanModeIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
+      ...rendererIpc,
       preferences: planModePreferences,
     });
+    registerNativeModelPreferenceIpc({
+      ...rendererIpc,
+      preferences: () => nativeModelPreferences(join(app.getPath('userData'), 'last-chat-model')),
+    });
     registerNativeThemeIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
+      ...rendererIpc,
       setTheme(theme) {
         nativeTheme.themeSource = theme;
         updateSystemBackground();
       },
     });
     registerNativeFullPermissionDialogIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
+      ...rendererIpc,
       async showDialog(parent, language, signal) {
         if (parent !== window || quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm({ kind: 'full-permission', language }, signal);
       },
     });
     registerNativeWindowIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
+      ...rendererIpc,
       getAppearance: () => ({ backgroundMaterial: windowMaterial }),
       writeClipboardText: (text) => clipboard.writeText(text),
       writeClipboardImage(width, height, bgra) {
@@ -1593,9 +1591,7 @@ function createDesktopRoot(
       },
     });
     registerNativeStartupIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
+      ...rendererIpc,
       report: () =>
         startupDiagnostic && !quitting ? formatServiceStartupReport(startupDiagnostic) : null,
       async pickPath(window) {

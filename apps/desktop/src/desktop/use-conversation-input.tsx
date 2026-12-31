@@ -105,6 +105,8 @@ export function useConversationInput(
     draftRevision,
     interactionDrafts,
     resolvedChoice,
+    modelSnapshots,
+    settingsRevision,
     firstSubmission,
     submittedDrafts,
     firstRef,
@@ -341,18 +343,22 @@ export function useConversationInput(
         throw Error('native_selection_changed');
       if (waitingForAskUserRef.current || waitingForPlanReviewRef.current) return;
       draftCache.current.set(draftKey, submittedDraft);
+      const sentModel =
+        resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice : undefined;
       const intent = {
-        ...nativeTextIntent(
-          selection,
-          commandId,
-          submittedText,
-          !!plan,
-          resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice : undefined,
-        ),
+        ...nativeTextIntent(selection, commandId, submittedText, !!plan, sentModel),
         ...nativeInputFileIntent(files),
       };
       if (intent.kind !== 'input.steer' && !nextModelReady)
         throw Error('model_selection_unavailable');
+      const rememberSentModel = () =>
+        modelSnapshots.current.rememberSentModel(
+          current,
+          selection.storeId,
+          settingsRevision,
+          sentModel,
+          showOperationMessage,
+        );
       const submittedImages = imageDrafts.submittedImages(sessionId, commandId, images);
       const span = referenceSpan(noteDocument);
 
@@ -387,6 +393,7 @@ export function useConversationInput(
         setDraft('');
         const page = pageIntent.current;
         try {
+          rememberSentModel();
           const value = await bridge.request({
             method: 'conversation.send',
             ...(attachmentRevision === undefined ? {} : { attachmentSessionId: sessionId }),
@@ -487,6 +494,7 @@ export function useConversationInput(
       if (savedForSend) savedForSend.consumedCommand = commandId;
       let value: NativeResult;
       try {
+        rememberSentModel();
         value = await bridge.request({
           method: 'submit',
           draftDocument: noteDocument,

@@ -499,6 +499,9 @@ try {
     modelId: id('compatible'),
   });
   await send('NATIVE_openai_next');
+  // Neither the unsent model switch nor its effort should follow us into a new chat.
+  await choose('compatible');
+  await effort('low');
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   const beforeCreate = Number(await (await fetch(`${control}/count`)).text());
@@ -508,10 +511,9 @@ try {
   await page.locator('.new-conversation-page').waitFor();
   assert.equal(Number(await (await fetch(`${control}/count`)).text()), beforeCreate);
   assert.equal(await page.getByRole('textbox', { name: '新对话草稿', exact: true }).count(), 1);
-  // New conversations require an explicit account choice.
+  // The picker remembers the last send while the Service remains unbound.
   await page
-    .locator('[data-model-picker] [data-model-trigger]')
-    .getByText('选择模型', { exact: true })
+    .getByRole('button', { name: '模型：model-openai，思考程度：高', exact: true, disabled: false })
     .waitFor();
   assert.equal(
     await page.getByRole('button', { name: '发送首条消息', exact: true }).isDisabled(),
@@ -522,11 +524,6 @@ try {
       await window.kiteNative!.request({ method: 'conversation.models.read', generation: 1 }),
   );
   assert.equal((unbound as { selectedModelId?: string }).selectedModelId, undefined);
-  await choose('openai');
-  await page
-    .getByRole('region', { name: '下一轮模型选择', exact: true })
-    .getByRole('button', { name: '模型：model-openai，思考程度：中', exact: true })
-    .waitFor();
   await send('NATIVE_openai_newsession');
   const newSession = runs.at(-1)!;
   await until(

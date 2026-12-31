@@ -3,6 +3,7 @@ import type { Execution, Message, Run } from '@kite-ai/client';
 import { act } from 'react';
 import { markdownMarkup } from '../../../../../packages/ui/test/markdown-dom.fixture';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../../src/native-bridge';
+import { readNativeRecommendedModel } from '../../../src/native-model-preference';
 import { nextDesktopPresentation, promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
@@ -856,6 +857,7 @@ export function registerWorkspaceTests() {
       await f.click('在 Workspace 中新建对话');
       await f.edit('first raw\n雪🙂\n\n');
       await f.chooseModel();
+      expect(await readNativeRecommendedModel('store')).toBeUndefined();
       await act(async () => {
         const send = f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')!;
         expect(send).not.toBeNull();
@@ -867,9 +869,12 @@ export function registerWorkspaceTests() {
       expect(f.host.body.textContent).toContain('first raw');
       expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
       expect(f.host.querySelector('.composer-action')!.getAttribute('aria-busy')).toBe('true');
+      const sentModel = { modelId: 'model', reasoningEffort: 'medium' } as const;
+      expect(await readNativeRecommendedModel('store')).toEqual(sentModel);
       await f.click('Other B');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved B');
       const send = await f.resolve('failed');
+      expect(await readNativeRecommendedModel('store')).toEqual(sentModel);
       expect(f.selected()).toBe('b');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved B');
       expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();

@@ -12,6 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import type { NativeRecommendedModel } from '../src/native-bridge';
+import { isNativeRecommendedModel } from '../src/native-model-preference-bridge';
 
 /** Client display preferences survive renderer origins and never select a Session route. */
 export function nativeDisplayPreferences<T>(
@@ -73,5 +75,24 @@ export function nativeDisplayPreferences<T>(
         throw error;
       }
     },
+  };
+}
+
+export function nativeModelPreferences(directory: string) {
+  const storage = nativeDisplayPreferences(
+    directory,
+    isNativeRecommendedModel,
+    1024,
+    'model_preference',
+  );
+  function key(storeId: string) {
+    if (typeof storeId !== 'string' || !/^[A-Za-z0-9_.:/-]{1,128}$/.test(storeId))
+      throw Error('model_preference_invalid');
+    return storeId;
+  }
+  return {
+    read: (storeId: string) => storage.read(key(storeId)),
+    remember: (storeId: string, choice: NativeRecommendedModel) =>
+      storage.remember(key(storeId), choice),
   };
 }
