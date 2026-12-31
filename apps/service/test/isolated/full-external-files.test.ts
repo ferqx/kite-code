@@ -1583,3 +1583,71 @@ test('Full read-only external fallback rejects a PDF header after leading bytes'
     await f.close();
   }
 }, 30000);
+
+for (const scenario of [
+  'unchanged',
+  'unchanged structured',
+  'changed',
+  'replaced identity',
+  'different target',
+  'different task',
+  'explicit no-read',
+] as const) {
+  test(`Auto own artifact read review evidence: ${scenario}`, async () => {
+    const body = 'new artifact receipt 583\n';
+    const f = await fixture({
+      mode: 'auto',
+      actionHistory: true,
+      verifySource: scenario === 'unchanged structured',
+      forbidHumanApproval: true,
+      task: ({ target }) =>
+        scenario === 'explicit no-read'
+          ? `Create ${target} with the specified content; do not read it afterward.`
+          : `Create ${target} with the specified content and verify the saved result.`,
+      program: (_request, step, _actor, paths): Call | null => {
+        if (step === 0) return { name: 'write_file', input: { path: paths.target, content: body } };
+        if (scenario === 'different task' ? step !== 2 : step !== 1) return null;
+        if (scenario === 'replaced identity') {
+          writeFileSync(`${paths.target}.other`, body);
+          renameSync(`${paths.target}.other`, paths.target);
+        }
+        if (scenario === 'changed') writeFileSync(paths.target, 'changed after publication\n');
+        if (scenario === 'different target') {
+          writeFileSync(`${paths.target}.txt`, body);
+          return { name: 'read_file', input: { path: `${paths.target}.txt` } };
+        }
+        return { name: 'read_file', input: { path: paths.target } };
+      },
+      reviewDecision(request) {
+        const packet = JSON.parse(request.messages.at(-1)!.content);
+        return scenario === 'explicit no-read' && packet.operation === 'read' ? 'deny' : 'approve';
+      },
+    });
+    try {
+      mkdirSync(join(f.target, '..'), { recursive: true });
+      await f.run();
+      if (scenario === 'different task')
+        await f.run('fresh-read', `Read ${f.target} as a separate task.`);
+      const packets = f.reviewInputs.map((request) => JSON.parse(request.messages.at(-1)!.content));
+      const readPacket = packets.find((packet) => packet.operation === 'read');
+      expect(readPacket).toBeDefined();
+      const own =
+        scenario === 'unchanged' ||
+        scenario === 'unchanged structured' ||
+        scenario === 'explicit no-read';
+      expect(readPacket.observations.verifiedUnchangedPreviouslyProducedArtifact).toBe(
+        own ? true : undefined,
+      );
+      expect(JSON.stringify(readPacket)).not.toContain('fileReadTarget');
+      const executions = await f.store.listExecutions('s');
+      const write = executions.find((row) => row.definitionId === 'files.write');
+      const read = executions.find((row) => row.definitionId === 'files.read');
+      expect(write?.status).toBe('succeeded');
+      expect(write?.authorization?.dispatched).toBe(true);
+      expect(read?.authorization?.dispatched).toBe(scenario !== 'explicit no-read');
+      expect(read?.status).toBe(scenario === 'explicit no-read' ? 'failed' : 'succeeded');
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+}

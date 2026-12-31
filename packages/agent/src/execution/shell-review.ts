@@ -37,7 +37,11 @@ import { resolveConsent, userSources } from './review-consent';
 import { type ReviewDetails, reviewContextFacts, reviewHostClock } from './review-context-facts';
 import { includeDecision, readIssuingRequest } from './review-decision';
 import { actionObservations, executionGuarantees, queryObservation } from './review-facts';
-import { projectReviewHistory, readReviewHistory } from './review-history';
+import {
+  previouslyProducedArtifact,
+  projectReviewHistory,
+  readReviewHistory,
+} from './review-history';
 import { finalInquiryInstructions, inspectOnce, localChecks, safeImpact } from './review-inquiry';
 import { observationMaterial, referenceSchema, referenceTarget } from './review-observations';
 import { operationMaterial } from './review-operation';
@@ -666,6 +670,16 @@ export async function assessShellProposal(
       );
     const evidence =
       action && fileWriteEvidence(action, request.input, context, existing.history ?? []);
+    const artifactVerification =
+      action && previouslyProducedArtifact(action, existing.history ?? []);
+    const withArtifactVerification = <T extends Json | undefined>(observations: T): T =>
+      artifactVerification &&
+      observations &&
+      typeof observations === 'object' &&
+      !Array.isArray(observations)
+        ? { ...observations, ...artifactVerification }
+        : observations;
+    proposal.observations = withArtifactVerification(proposal.observations);
     if (
       evidence &&
       proposal.observations &&
@@ -695,6 +709,7 @@ export async function assessShellProposal(
       !Array.isArray(extra.observations)
     )
       extra.observations = withFileEvidence(extra.observations, evidence);
+    if (extra) extra.observations = withArtifactVerification(extra.observations);
     const proof =
       extra && action && structured
         ? payloadProof(action, request.input, existing.history ?? [], extra.history)

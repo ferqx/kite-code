@@ -28,6 +28,7 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
         size: number;
         device: string;
         inode: string;
+        created?: true;
       };
       verifiedFile?: { file: string; body: string; parts: Record<string, string> };
       callTimeUnknown?: boolean;
@@ -51,6 +52,38 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
       contentHash?: string;
     }
 );
+
+/** Equality evidence about an already frozen read; never an authorization or grant. */
+export function previouslyProducedArtifact(risk: ActionRisk, items: readonly ReviewHistoryItem[]) {
+  const target =
+    risk.domain === 'files' && risk.operation === 'read' ? risk.fileReadTarget : undefined;
+  if (!target) return undefined;
+  const matched = items.some((item) => {
+    if (
+      item.kind !== 'tool' ||
+      item.operation !== 'files.write' ||
+      !item.dispatched ||
+      item.status !== 'succeeded'
+    )
+      return false;
+    const receipt = item.fileReceipt;
+    return (
+      receipt?.created === true &&
+      receipt.absolute === target.path &&
+      receipt.hash === target.hash &&
+      receipt.size === target.size &&
+      receipt.device === target.device &&
+      receipt.inode === target.inode
+    );
+  });
+  return matched
+    ? ({
+        verifiedUnchangedPreviouslyProducedArtifact: true,
+        artifactVerificationMeaning:
+          'The frozen proposed read matches the exact file created by a successful native write in this task. It does not write again. This is evidence, not permission; honor any user restriction on reading.',
+      } as const)
+    : undefined;
+}
 
 export const textHash = (content: string) => createHash('sha256').update(content).digest('hex');
 const object = (v: Json | undefined) =>

@@ -20,6 +20,8 @@
 
 [写入证据](../execution/file-write-evidence.ts)在本轮审核上下文内定位用户原文。[明确的行块](../execution/file-write-literal.ts)按原文偏移比较完整提案和末尾换行，区分相同、末尾多一个或少一个 LF 及其他差异。未加引号的行块不附带引文未匹配的提示，原裁决仍保留逐字覆盖限制。差异不能满足逐字一致条件。[原执行记录](../storage/sqlite/action-review-history.ts)提供本轮原生文件回执，按目标身份和完整读取基线比较用户提及的另一文件的写入与读回结果。审核端只收到比较结果和必要的路径、计量，不能据此认定副本此后未变化。 对当前用户明确指定的同目录备份，宿主使用受限原生文件读取得到当前完整字节及独立文件身份，并和原任务最后一次完整源文件读取回执核对。验证与工具来源无关，不采信 Shell 输出、不扫描目录。当前证据随审核指纹绑定，副本变化会使原审核失效；证据本身不授予覆盖权限。 对已归档的模型输出，原生工具历史复用已提交的完整调用清单及其原输出归属、参数摘要，仍核对原 Step 和实际成功派发，不依赖已移出 SQLite 的正文。见[宿主验证与真实派发回归](../../../../apps/service/test/isolated/verified-file-backup.test.ts)。
 
+原生外部读取准备阶段如果已有冻结目标，仅对同一 Run／根工作中实际成功派发且新建文件的原生写入回执核对绝对路径、字节摘要、长度和设备／文件身份；全部吻合时向本次审核提供“仍为原任务产物”的核实事实，不转成读许可，也不重写文件。任一证据缺失、身份或内容变化时照常判断；用户明确不允许读取的限制始终生效。见[原生读取审核回归](../../../../apps/service/test/isolated/full-external-files.test.ts)。
+
 [MCP 许可候选](mcp-session.ts)同时检查参数名称和声明类型，只接受受限封闭查询。手动范围只允许原申请人在原注册内调整合格的简单搜索词或页码，Auto [复用](../storage/sqlite/shell-review.ts)仍要求完全相同的审核指纹、原实际成功和未变更的清除序号。验证见[候选](../../test/isolated/permissions/mcp-session.test.ts)、[真实派发](../../../../apps/service/test/isolated/mcp-configuration.test.ts)及[动作边界](../../../../apps/service/test/isolated/tool-action-risk.test.ts)。
 
 默认 Service 的新运行采用[基于证据的 MCP 和委派审核](../../../../docs/plans/2026-12-28-approval-context.md#c-组收敛与验收)。审核材料包含一份 [Recorded events 时间线](../execution/review-transcript.ts)与末尾的 Proposed operation 对象。用户实际回答与原问题一起保留，提问、助手、委派、回执和摘要不能授予权限。用户授权和当前任务的明确限制同时有效，委派不必重述同意。后续修订只替代针对的条件。沿用原文筛选、来源核验、隐私预算与超长退回。主子 Shell 不进入该路径。

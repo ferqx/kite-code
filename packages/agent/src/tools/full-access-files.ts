@@ -285,6 +285,7 @@ export function withFullAccessFiles(options: {
       scope: string;
       missing: boolean;
       binding: string;
+      fileReadTarget?: CapabilityDescription['fileReadTarget'];
     }
   >();
   const requestKey = (request: AuthorizationRequest) =>
@@ -335,6 +336,7 @@ export function withFullAccessFiles(options: {
     return {
       ...current,
       revision: prepared.revision,
+      ...(prepared.fileReadTarget ? { fileReadTarget: prepared.fileReadTarget } : {}),
       // A completed missing read exposes no bytes. Native policy still applies its
       // own hard gates; independent parent/child checkers are not rewritten.
       ...(prepared.missing ? { effects: ['read'] as const, safeRead: true } : {}),
@@ -379,7 +381,17 @@ export function withFullAccessFiles(options: {
       scope !== (await readScopeIdentity(request))
     )
       throw new AgentError('file_preparation_changed');
+    const baseline = snapshot.value?.baseline;
     const metadata = {
+      ...(baseline && {
+        fileReadTarget: {
+          path: snapshot.path,
+          hash: baseline.hash,
+          size: baseline.size,
+          device: baseline.device,
+          inode: baseline.inode,
+        },
+      }),
       key: requestKey(request),
       baseRevision: initial.revision,
       revision: `${initial.revision}:prepared:${randomUUID()}`,

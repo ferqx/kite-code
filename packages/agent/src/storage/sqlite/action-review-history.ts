@@ -67,7 +67,7 @@ function filePaths(root: string, path: string) {
 }
 
 function fileScope(target: Row) {
-  if (target.adapter_id !== 'files.write') return;
+  if (!['files.write', 'files.read'].includes(String(target.adapter_id))) return;
   const write = object(json(target.intent_json));
   const root = object(object(json(target.decision_source_json))?.executionRoot);
   if (
@@ -83,7 +83,12 @@ function fileScope(target: Row) {
     return;
   try {
     const directory = fileURLToPath(root.effectiveRootUri);
-    return { directory, sealed: canonicalJson(root), ...filePaths(directory, write.path) };
+    return {
+      directory,
+      sealed: canonicalJson(root),
+      read: target.adapter_id === 'files.read',
+      ...filePaths(directory, write.path),
+    };
   } catch {
     return;
   }
@@ -279,7 +284,24 @@ function toolItem(
       baseline.hash === textHash(content)
     ) {
       const { hash, size, device, inode } = baseline;
-      item.fileReceipt = { path: data.path, absolute: paths.absolute, hash, size, device, inode };
+      const change = object(data.fileChange);
+      const created =
+        id === 'files.write' &&
+        row.definition_version === '3' &&
+        args.base === undefined &&
+        args.baseRef === undefined &&
+        change?.before === null &&
+        change.path === data.path &&
+        canonicalJson(change.after ?? null) === canonicalJson(baseline);
+      item.fileReceipt = {
+        path: data.path,
+        absolute: paths.absolute,
+        hash,
+        size,
+        device,
+        inode,
+        ...(created ? { created: true as const } : {}),
+      };
     }
   }
   return item;
@@ -348,11 +370,15 @@ export function actionReviewHistory(
         `SELECT e.id FROM json_each(?) source JOIN execution e ON e.id=source.value
            WHERE e.session_id=? AND e.origin_store_id=? AND e.kind='tool'
              AND e.adapter_id IN ('files.read','files.write','files.edit')
+             ${scope.read ? "AND e.run_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND e.adapter_id='files.write'" : ''}
              AND e.state='succeeded' AND e.dispatched=1 AND json_extract(e.intent_json,'$.path') IN (?,?)
            ORDER BY source.key DESC LIMIT 1`,
         sources,
         target.session_id!,
         target.origin_store_id!,
+        ...(scope.read
+          ? [target.run_id!, target.root_work_command_id!, target.root_work_seq!]
+          : []),
         scope.native,
         scope.absolute,
       )?.id

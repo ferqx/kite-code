@@ -66,6 +66,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
     workspacePath?: string;
     backup?: import('./action-risk').ActionRisk['fileBackup'];
   };
+  /** Private identity of already frozen native read; never itself a grant. */
+  readonly fileReadTarget?: import('./action-risk').ActionRisk['fileReadTarget'];
   readonly actionRisk?: import('./action-risk').ActionRisk;
   readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */

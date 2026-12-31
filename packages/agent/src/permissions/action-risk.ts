@@ -27,6 +27,14 @@ export interface ActionRisk {
   readonly observation?: 'registered-query';
   /** Private subset of the native mutation stamp. Never sent to a reviewer. */
   readonly fileTarget?: { device: string; inode: string };
+  /** Private frozen read identity, compared locally with a native publication receipt. */
+  readonly fileReadTarget?: {
+    path: string;
+    hash: string;
+    size: number;
+    device: string;
+    inode: string;
+  };
   /** Private host-verified current backup; projected only against the original read receipt. */
   readonly fileBackup?: { path: string; bytes: number; sourceHash: string; stamp: string };
   readonly fingerprint: string;
@@ -50,6 +58,7 @@ export function actionRisk(
     effect?: Json;
     identity?: Json;
     fileTarget?: ActionRisk['fileTarget'];
+    fileReadTarget?: ActionRisk['fileReadTarget'];
     fileBackup?: ActionRisk['fileBackup'];
   } = {},
 ): ActionRisk {
@@ -69,6 +78,7 @@ export function actionRisk(
       : {}),
     effect,
     ...(options.fileTarget ? { fileTarget: options.fileTarget } : {}),
+    ...(options.fileReadTarget ? { fileReadTarget: options.fileReadTarget } : {}),
     ...(options.fileBackup ? { fileBackup: options.fileBackup } : {}),
   };
   return { ...proposal, fingerprint: digest({ ...proposal, identity: options.identity ?? null }) };
