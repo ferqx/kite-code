@@ -420,3 +420,44 @@ test('desktop review retries only observation timeouts on the original approval 
     expect(waits).toBe(scenario === 'allow' || scenario === 'deny' ? 3 : 1);
   }
 });
+
+test('desktop action review carries actual ordinary text and marks protected text as withheld', async () => {
+  const requests: unknown[] = [];
+  const context = {
+    executionId: 'tool',
+    sessionId: 's',
+    signal: new AbortController().signal,
+    dispatchAuthorization: {
+      snapshot: { namespace: 'builtin.permissions', version: '1', data: { mode: 'auto' } },
+    },
+    operations: {
+      ensure: async (operation: unknown) => {
+        requests.push(operation);
+        return { executionId: 'approval', sessionId: 's', originStoreId: 'store' };
+      },
+      wait: async () => ({
+        status: 'succeeded',
+        parentExecutionId: 'tool',
+        definitionId: 'computer.action',
+        sessionId: 's',
+        authorization: { dispatched: true },
+      }),
+    },
+  } as unknown as ToolContext;
+  await reviewComputerAction(context, {
+    app: 'Test',
+    method: 'set-value',
+    target: 'Note',
+    value: 'AP093-R23-TEST-962',
+  });
+  await reviewComputerAction(context, {
+    app: 'Test',
+    method: 'set-value',
+    target: 'Note',
+    value: 'confidential: MUST_STAY_LOCAL',
+  });
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ request: { input: { value: 'AP093-R23-TEST-962' } } });
+  expect(requests[1]).toMatchObject({ request: { input: { valueWithheld: true } } });
+  expect(JSON.stringify(requests[1])).not.toContain('MUST_STAY_LOCAL');
+});

@@ -5,7 +5,7 @@ import { semanticDigest } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { actionRisk } from '../permissions/action-risk';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
-import { credential } from '../permissions/review-material';
+import { credential, restrictedReviewText } from '../permissions/review-material';
 import { AgentError } from '../storage/types';
 
 const jobId = 'computer.action';
@@ -33,8 +33,8 @@ function finalAction(label: string) {
 const capture =
   /^(?:search|find|next|previous|back|more|close|expand|collapse|搜索|查找|下一页|上一页|返回|关闭|展开|收起)$/i;
 
-/** A private child of the running computer script. No code, credentials, typed
- * value or screenshots are exposed in the review or the child request. */
+/** A private child of the running computer script. Ordinary input values can
+ * be reviewed; scripts, credentials, protected text and screenshots stay local. */
 export async function reviewComputerAction(context: ToolContext, action: ObservedAction) {
   const snapshot = context.dispatchAuthorization?.snapshot;
   if (!snapshot) throw Error('computer_permission_unavailable');
@@ -64,6 +64,11 @@ export async function reviewComputerAction(context: ToolContext, action: Observe
     window: window ?? null,
     visual: !!visual,
     characters: value?.length ?? 0,
+    ...(value === undefined
+      ? {}
+      : restrictedReviewText(value)
+        ? { valueWithheld: true }
+        : { value }),
     identity: await semanticDigest({
       state: state ?? null,
       action: action.identity ?? null,
@@ -160,6 +165,8 @@ export const computerActionJob: JobDefinition = {
       window: { type: ['string', 'null'] },
       visual: { type: 'boolean' },
       characters: { type: 'integer' },
+      value: { type: 'string' },
+      valueWithheld: { type: 'boolean' },
       identity: { type: 'string' },
     },
   },
