@@ -391,10 +391,12 @@ export function actionRefusal(reason?: string, suggestion?: string) {
     action_review_repeated: '相同操作已被拒绝，授权范围未变。',
   };
   return [
-    '自动审批未通过，本次操作未执行。',
+    reason === 'shell_review_unavailable' || reason === 'shell_review_timeout'
+      ? '自动审批未形成有效决定，本次操作未执行。'
+      : '自动审批未通过，本次操作未执行。',
     reason && Object.hasOwn(errors, reason) ? errors[reason] : reason,
     suggestion,
-    '不要重复或绕过该限制，继续其他已授权工作。',
+    '请拆分可独立执行的步骤，主动尝试能完成原目标的安全、已授权方案，避免再次造成被拒绝的效果。确无可行替代时说明具体阻碍。',
   ]
     .filter(Boolean)
     .join(' ');

@@ -152,6 +152,36 @@ export function failureOutcomeExplanation(outcome: Json): string | undefined {
   return undefined;
 }
 
+// The tool response is already paired with its original call. Refer to that
+// target without copying arguments, reviewer prose or private execution IDs.
+export function actionReviewRefusal(reason: string, fileWrite: boolean) {
+  const explanations: Record<string, string> = {
+    shell_review_private_or_missing_context: 'There was insufficient material safe to review.',
+    shell_review_context_incomplete: 'The full task authorization could not be verified.',
+    shell_review_explicit_consent_missing: 'Required explicit consent could not be verified.',
+    action_review_repeated:
+      'This same operation was already rejected under unchanged authorization.',
+    action_review_unsettled: 'An earlier attempt has an unknown outcome.',
+    action_review_target_missing: 'The target or scope could not be verified.',
+    action_review_source_changed: 'The proposed content differs from the required source.',
+    action_review_source_missing: 'The required source could not be verified.',
+    action_review_condition: 'A required condition could not be verified.',
+    action_review_incomplete: 'The target or required authorization could not be verified.',
+  };
+  return [
+    'Automatic approval rejected this call.',
+    fileWrite
+      ? 'The write to the path in this call was not executed.'
+      : 'This operation was not executed. The refusal covers the requested effect on the target of this call.',
+    ...(Object.hasOwn(explanations, reason) ? [explanations[reason]] : []),
+    'Do not retry the denied operation or bypass the refusal through another tool or path.',
+    'Reassess the original goal. Actively pursue a different authorized approach that avoids the denied effect and any unresolved previous effect. Continue independent work instead of abandoning the task. If no safe alternative exists, identify the concrete blocker.',
+    fileWrite
+      ? 'Other requested files are assessed separately.'
+      : 'Independent operations are assessed separately.',
+  ].join(' ');
+}
+
 /** Readable model context for a verified original failure. Raw receipts stay unchanged. */
 export function toolFailurePresentation(input: {
   result: Record<string, Json>;

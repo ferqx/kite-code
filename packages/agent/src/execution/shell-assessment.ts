@@ -229,5 +229,9 @@ export function shellRefusal(reason?: string, suggestion?: string) {
   const [why, next] = (reason && Object.hasOwn(defaults, reason)
     ? defaults[reason]
     : undefined) ?? [reason || '该操作未获授权。', suggestion || '缩小操作范围，先执行只读预览。'];
-  return `自动审批未通过，命令未执行。原因是${why}\n建议${next} 不要重复提交相同命令或绕过限制，继续其余已授权工作。`;
+  const headline =
+    reason === 'shell_review_unavailable' || reason === 'shell_review_timeout'
+      ? '自动审批未形成有效决定，命令未执行。'
+      : '自动审批未通过，命令未执行。';
+  return `${headline}原因是${why}\n建议${next} 请拆分可独立执行的步骤，主动尝试能完成原目标的安全、已授权方案，避免再次造成被拒绝的效果。确无可行替代时说明具体阻碍。`;
 }
