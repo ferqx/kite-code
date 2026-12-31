@@ -28,6 +28,8 @@ Runtime 的 `modelMessages` 另在新 Model 请求内说明当前 Store／Sessio
 
 系统中断、失败和放弃遗留 owner 恢复时，[Model Step 回退](../model-step-rollback.ts)在原结算事务内复用 Message 元数据，原始正文、Execution 与真实审批不变；未完整提交的 assistant/tool 协议组退出选区，存在真实执行事实时在原 assistant 序号提供一份紧凑结果投影。没有真实事实的组不再补造未执行消息。完整 Step、精确 resume 及人工停止合同保持；选区、压缩重建、Fork 读同一投影，不改数据库结构。
 
+同文件合并编辑只有一次物理派发。核实原模型调用或封存清单、全组执行身份、共同摘要及成功或未知结果后，投影逐项保留原调用 ID、执行 ID、实际派发标志和主调用执行 ID。长输入按路径、查找与替换字段分别摘录。缺少成员或原证据不匹配时，不增加关联输入。详见[批次恢复](../recovery/README.md#同文件合并编辑)和[投影反例](../../../../test/isolated/storage/human-work-handoff.test.ts)。
+
 一次 Model 历史重建复用同一原 Command 的读取，助手回复仍逐条核实原执行和封存正文。每次重建独立读取，进入下一页或处理下一条消息前检查取消信号。子 Agent 截止时，剩余历史扫描可随信号退出，终态仍等待原取消事务结算。
 
 `listPendingJobResults` is a pure read using actual execution.finished cursors persisted as execution.completed_cursor in the same terminal transaction. Pending delivery remains authoritative when disposable notification rows are trimmed; listing does not depend on their continued existence. It returns at most 100 lean terminal pending references for the exact delivery target Session. Freeze upperCursor at highWaterCursor and advance afterCursor by completion facts, never execution IDs; a lower ID completing later remains visible at the next checkpoint. snapshotCursor reports the read's actual Store high water. Wrong Store, invalid INT64 cursor or cursor ahead of committed history rejects without writes. Consumption remains a separate owner transaction, so concurrent consumers must check its final receipt.

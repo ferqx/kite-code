@@ -224,7 +224,8 @@ export function recordStoppedTools(
         recoveryCommandId !== undefined &&
         tool.state === 'outcome_unknown' &&
         result?.code === 'recovery_outcome_unknown' &&
-        result.recoveryCommandId === recoveryCommandId
+        (result.recoveryCommandId === recoveryCommandId ||
+          result.reconciliationCommandId === recoveryCommandId)
       ) {
         if (!rollback)
           db.appendMessage(

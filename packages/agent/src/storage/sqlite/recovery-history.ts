@@ -7,8 +7,14 @@ import type {
   StoppedModelProof,
 } from '../recovery-history';
 import { AgentError, type Json, type ToolCall } from '../types';
-import { userStopCommand } from './cancel-operations';
+import { recordStoppedTools, userStopCommand } from './cancel-operations';
+import { appendRecoveredFileEdits, recoveredFileEdits } from './file-edit-batch-recovery';
 import { verifyModelOutput } from './model-output';
+import {
+  markRolledBackModelStep,
+  modelStepTools,
+  uncommittedModelStep,
+} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import { unpublishedRootSwitch } from './session-execution-root';
 import { withReconciledFrontier } from './session-reconciliation';
@@ -158,10 +164,15 @@ export function partitionRecoveryHistory(
 ) {
   const stoppedBatches = reconciledStoppedModelHistories(db, rootSessionId);
   const stoppedByRun = new Map(stoppedBatches.map((batch) => [batch.runId, batch]));
+  const fileEdits = recoveredFileEdits(db, executions);
   const histories: RecoveryToolHistory[] = [];
   for (const tool of executions) {
     const batch = stoppedByRun.get(String(tool.run_id));
+    // Check every original edit, including the one attempted leader. A shared
+    // decision must not be split across the stopped-call and ordinary paths.
+    const edit = fileEdits.has(String(tool.id));
     if (
+      !edit &&
       batch &&
       tool.kind === 'tool' &&
       tool.state === 'planned' &&
@@ -175,11 +186,45 @@ export function partitionRecoveryHistory(
     const history = recoveryToolHistory(
       db,
       tool,
-      includeAttempted || unpublishedRootSwitch(db, tool),
+      edit || includeAttempted || unpublishedRootSwitch(db, tool),
     );
+    if (edit && !history) return unavailable();
     if (history) histories.push(history);
   }
-  return { histories, stoppedBatches };
+  return { histories, stoppedBatches, fileEdits };
+}
+
+/** Capture the affected model identities while the original runs are still active. */
+export function incompleteRecoverySteps(db: SqliteOperations, runs: readonly Row[]) {
+  const models = new Map<string, Row>();
+  for (const { id } of runs) {
+    if (userStopCommand(db, String(id))) continue;
+    const model = uncommittedModelStep(db, String(id));
+    if (model) models.set(String(model.id), model);
+  }
+  return models;
+}
+
+/** Both retirement paths commit original receipts before projecting the next
+ * request. A complete, refused batch may now be a valid protocol group. */
+export function finishRecoveryHistory(
+  db: SqliteOperations,
+  command: { expectedStoreId: string; commandId: string },
+  history: ReturnType<typeof partitionRecoveryHistory>,
+  incomplete: ReadonlyMap<string, Row>,
+  proofs?: StoppedModelProof[],
+) {
+  const stopped = validateStoppedModelProofs(history.stoppedBatches, proofs);
+  appendRecoveredFileEdits(db, history.fileEdits, history.histories);
+  const denials = new Set<string>();
+  for (const batch of stopped.values())
+    for (const id of recordStoppedTools(db, command.expectedStoreId, batch, command.commandId))
+      denials.add(id);
+  for (const model of incomplete.values()) {
+    if (uncommittedModelStep(db, String(model.run_id))?.id === model.id)
+      markRolledBackModelStep(db, model, modelStepTools(db, model));
+  }
+  return denials;
 }
 
 /** Shared candidate set for the original explicit interrupt observation and transaction. */
@@ -239,8 +284,8 @@ export function readRecoveryToolHistory(
       throw new AgentError('owner_changed');
     const result = withReconciledFrontier(db, input, () => {
       if (input.reconciledOnly) return readReconciledInputHistory(db, input);
-      // Explicit interruption retains uncertain attempted effects without inventing
-      // their result messages. Only fresh input after reconciliation pairs them.
+      // Only a verified shared edit needs the attempted leader's original call
+      // proof here. Other attempted effects keep their existing unknown boundary.
       const executions = activeRecoveryExecutions(db, input.sessionId);
       if (executions.length > 4096) throw new AgentError('recovery_too_large');
       return partitionRecoveryHistory(db, input.sessionId, executions);
@@ -328,7 +373,7 @@ export function matchesStoppedModelProof(
   );
 }
 
-export function validateStoppedModelProofs(
+function validateStoppedModelProofs(
   histories: StoppedModelHistory[],
   proofs: StoppedModelProof[] = [],
 ) {

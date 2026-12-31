@@ -22,6 +22,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { FileCheckpointRecord } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { createFixedModel } from '@kite-ai/ai';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { type Call, fixture, type Program } from './full-external-files.fixture';
@@ -213,37 +214,53 @@ for (const action of ['stop', 'auto'] as const) {
   }, 20000);
 }
 
-const restartPhases = ['pending', 'published', 'committed'] as const;
+const restartPhases = [
+  'pending',
+  'published',
+  'committed',
+  'committed-before-read',
+  'denied',
+  'denied-then-stopped',
+] as const;
+type RestartPhase = (typeof restartPhases)[number];
 const restartFixtureName = 'owned file batch restart child barrier';
-const processPhase = process.env.KITE_TEST_FILE_BATCH_RESTART as
-  | (typeof restartPhases)[number]
-  | undefined;
+const processPhase = process.env.KITE_TEST_FILE_BATCH_RESTART as RestartPhase | undefined;
 const processParent = process.env.KITE_TEST_FILE_BATCH_RESTART_ROOT;
 const restartSeed = 'a = 1\nb = 2\n';
-const restartUpdate = 'a = 11\nb = 22\n';
-const restartProgram: Program = (_body, step, _actor, paths) =>
-  step === 0
-    ? { name: 'read_file', input: { path: paths.target } }
-    : step === 1
-      ? [
-          {
-            name: 'edit_file',
-            input: { path: paths.target, old_string: 'a = 1', new_string: 'a = 11' },
-          },
-          {
-            name: 'edit_file',
-            input: { path: paths.target, old_string: 'b = 2', new_string: 'b = 22' },
-          },
-        ]
-      : null;
+function restartBatch(phase: RestartPhase) {
+  const denied = phase === 'denied' || phase === 'denied-then-stopped';
+  const undispatched = phase === 'pending' || denied;
+  const withRead = phase === 'committed-before-read';
+  // The second replacement must remain identifiable even outside the leader's diff excerpt.
+  const first = withRead ? `a = 11${'X'.repeat(3000)}` : 'a = 11';
+  const second = withRead ? `b = 22${'Y'.repeat(3000)}` : 'b = 22';
+  const program: Program = (_body, step, _actor, { target: path }) => {
+    const read = { name: 'read_file', input: { path } };
+    if (step === 0) return read;
+    if (step !== 1) return null;
+    return [
+      { name: 'edit_file', input: { path, old_string: 'a = 1', new_string: first } },
+      { name: 'edit_file', input: { path, old_string: 'b = 2', new_string: second } },
+      ...(withRead ? [read] : []),
+    ];
+  };
+  return {
+    denied,
+    undispatched,
+    withRead,
+    program,
+    bytes: undispatched ? restartSeed : `${first}\n${second}\n`,
+  };
+}
 
 test('same-file batch stop after confirmed publication keeps both successful receipts', async () => {
+  const { program, bytes: restartUpdate } = restartBatch('published');
   const atPublication = Promise.withResolvers<void>();
   const resumeReceipt = Promise.withResolvers<void>();
   const f = await fixture({
     mode: 'accept_edits',
     editOnly: true,
-    program: restartProgram,
+    program,
     async afterBatchPublication() {
       atPublication.resolve();
       await resumeReceipt.promise;
@@ -288,6 +305,7 @@ test('same-file batch stop after confirmed publication keeps both successful rec
 
 if (processPhase && processParent && restartPhases.includes(processPhase)) {
   test(restartFixtureName, async () => {
+    const { program, bytes, denied, undispatched, withRead } = restartBatch(processPhase);
     const pending = Promise.withResolvers<import('@kite-ai/agent/storage').InteractionRecord>();
     const stopped = Promise.withResolvers<void>();
     const held = async () => {
@@ -298,33 +316,33 @@ if (processPhase && processParent && restartPhases.includes(processPhase)) {
       fixtureParent: processParent,
       mode: 'accept_edits',
       editOnly: true,
-      program: restartProgram,
+      program,
       afterBatchPublication: processPhase === 'published' ? held : undefined,
-      afterBatchSettlement: processPhase === 'committed' ? held : undefined,
+      beforeBatchSettlement: denied ? () => stopped.promise : undefined,
+      afterBatchSettlement: processPhase === 'committed' || withRead ? held : undefined,
       batchAnswer(card) {
         if (card.definitionId !== 'files.edit') return 'approve';
         pending.resolve(card);
-        return processPhase === 'pending' ? 'hold' : 'approve';
+        return undispatched ? 'hold' : 'approve';
       },
     });
     async function capture() {
       const card = await pending.promise;
-      const edits = (await f.store.listExecutions('s')).filter(
-        (row) => row.definitionId === 'files.edit',
-      );
-      expect(edits).toHaveLength(2);
+      const executions = await f.store.listExecutions('s');
+      const edits = executions.filter((row) => row.definitionId === 'files.edit');
+      expect(edits.map((row) => row.callId)).toEqual(['call-root-1-0', 'call-root-1-1']);
+      expect(edits[0]?.id).toBe(card.executionId);
+      expect(executions.some((row) => row.callId === 'call-root-1-2')).toBe(false);
       const dispatched = edits.filter((row) => row.authorization?.dispatched).length;
-      expect(dispatched).toBe(processPhase === 'pending' ? 0 : 1);
+      expect(dispatched).toBe(undispatched ? 0 : 1);
       expect(edits.map(({ status }) => status).sort()).toEqual(
-        processPhase === 'pending'
+        undispatched
           ? ['planned', 'planned']
           : processPhase === 'published'
             ? ['dispatching', 'planned']
             : ['succeeded', 'succeeded'],
       );
-      expect(readFileSync(f.target, 'utf8')).toBe(
-        processPhase === 'pending' ? restartSeed : restartUpdate,
-      );
+      expect(readFileSync(f.target, 'utf8')).toBe(bytes);
       const session = (await f.store.getSession('s'))!;
       const ready = join(processParent!, 'ready.json');
       writeFileSync(
@@ -346,13 +364,35 @@ if (processPhase && processParent && restartPhases.includes(processPhase)) {
       mkdirSync(join(f.target, '..'), { recursive: true });
       writeFileSync(f.target, restartSeed);
       const run = f.run();
-      if (processPhase === 'pending') {
+      if (undispatched) {
         await Promise.race([
           pending.promise,
           run.then(() => {
             throw Error('missing-batch-card');
           }),
         ]);
+        if (denied) {
+          const card = await pending.promise;
+          const base = { expectedStoreId: f.storeId, subjectId: 'owner' };
+          const answer = await f.runtime.answerInteraction({
+            ...base,
+            commandId: 'deny-batch',
+            presentationSessionId: card.presentationSessionId,
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+          expect(answer.receipt).toMatchObject({ outcome: 'answer_saved', cancelled: false });
+          if (processPhase === 'denied-then-stopped') {
+            const stop = await f.runtime.cancelRun({
+              ...base,
+              sessionId: 's',
+              commandId: 'stop-after-denial',
+              runId: card.runId!,
+            });
+            expect(stop.status).toBe('applied');
+          }
+        }
         await capture();
       }
       await stopped.promise;
@@ -362,10 +402,14 @@ if (processPhase && processParent && restartPhases.includes(processPhase)) {
   }, 30000);
 }
 
-for (const phase of restartPhases) {
+const restartScenarios = restartPhases.flatMap((phase) =>
+  (phase === 'committed' ? [false] : [false, true]).map((fresh) => ({ phase, fresh })),
+);
+for (const { phase, fresh } of restartScenarios) {
   test.skipIf(process.platform === 'win32')(
-    `same-file batch owned restart from ${phase} preserves shared effects and original receipts`,
+    `same-file batch owned restart from ${phase} preserves shared effects and original receipts${fresh ? ' on fresh input' : ''}`,
     async () => {
+      const { bytes, denied, undispatched, withRead } = restartBatch(phase);
       const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-batch-restart-')));
       const child = Bun.spawn(
         [process.execPath, 'test', import.meta.path, '--test-name-pattern', restartFixtureName],
@@ -405,14 +449,26 @@ for (const phase of restartPhases) {
         expect(ready.root.startsWith(parent + '/')).toBe(true);
         child.kill('SIGKILL');
         expect(await child.exited).not.toBe(0);
+        const original = statSync(ready.target, { bigint: true });
+        expect(readFileSync(ready.target, 'utf8')).toBe(bytes);
         const profile = selectProfile({ dataRoot: join(ready.root, 'profiles'), profile: 'test' });
         store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
         artifacts = createArtifactStore({ profile, store });
+        const next = createFixedModel([
+          [
+            { type: 'text_delta', text: 'New task complete.' },
+            { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+          ],
+        ]);
+        let unexpectedDispatches = 0;
         runtime = createRuntime({
           store,
           artifacts,
+          ...(fresh ? { model: next, modelId: 'fixed' } : {}),
           permissions: {
-            async authorize() {
+            async authorize(request) {
+              if (fresh && request.kind === 'model') return { allowed: true, revision: 'next' };
+              unexpectedDispatches++;
               throw Error('recovery_must_not_dispatch');
             },
           },
@@ -423,40 +479,143 @@ for (const phase of restartPhases) {
           expectedOwnerGeneration: ready.generation,
           commandId: 'reconcile-owned-batch',
         });
-        const expected =
-          phase === 'pending'
+        const expected = denied
+          ? 'failed'
+          : phase === 'pending'
             ? 'cancelled'
             : phase === 'published'
               ? 'outcome_unknown'
               : 'succeeded';
         const observe = async () =>
           Promise.all(ready.edits.map(({ id }) => store!.getExecution(id)));
-        expect((await observe()).map((row) => row?.status)).toEqual([expected, expected]);
-        if (reconciled.report)
-          await runtime.recoverSession({
+        const initial = await observe();
+        expect(initial.map((row) => row?.status)).toEqual([expected, expected]);
+        expect(reconciled.outcome).toBe('reconciled');
+        const executionIds = ready.edits.map(({ id }) => id).sort();
+        if (denied) {
+          expect(reconciled.report?.cancelledExecutionIds).toEqual([]);
+          expect([...(reconciled.report?.settledExecutionIds ?? [])].sort()).toEqual(executionIds);
+          for (const row of initial)
+            expect(row?.result).toMatchObject({ details: { code: 'approval_denied' } });
+        }
+        if (fresh) {
+          const input = {
             ...ownership,
-            expectedOwnerGeneration: reconciled.report.generation,
+            commandId: 'fresh-input',
+            request: { kind: 'run.start' as const, content: 'New independent task' },
+          };
+          await runtime.submitCommand(input);
+          const command = await runtime.waitForCommand(input.commandId);
+          expect(command.status).toBe('applied');
+          const successor = await store.getRun((command.receipt as { runId: string }).runId);
+          expect(successor?.status).toBe('completed');
+          expect(await runtime.submitCommand(input)).toEqual(command);
+          expect(next.requests).toHaveLength(1);
+          expect(next.requests[0]!.messages.at(-1)?.content).toBe(input.request.content);
+        } else {
+          const interrupt = {
+            ...ownership,
+            expectedOwnerGeneration: reconciled.report!.generation,
             commandId: 'recover-owned-batch',
-            decision: 'interrupt',
-          });
+            decision: 'interrupt' as const,
+          };
+          const report = await runtime.recoverSession(interrupt);
+          expect(await runtime.recoverSession(interrupt)).toEqual(report);
+          if (denied) {
+            expect(report.cancelledExecutionIds).toEqual([]);
+            expect([...report.settledExecutionIds].sort()).toEqual(executionIds);
+          }
+        }
+        expect(unexpectedDispatches).toBe(0);
         const after = await observe();
         expect(after.map((row) => row?.status)).toEqual([expected, expected]);
-        expect(after.filter((row) => row?.authorization?.dispatched)).toHaveLength(
-          phase === 'pending' ? 0 : 1,
+        expect(after.map((row) => row?.authorization?.dispatched)).toEqual([!undispatched, false]);
+        const all = await store.listMessages('s');
+        const ids = ready.edits.map(({ callId }) => callId);
+        const leaderExecutionId = ready.edits[0]!.id;
+        const source = all.find((m) => m.toolCalls?.some((c) => c.id === ids[0]));
+        expect(source?.toolCalls?.map((c) => c.id)).toEqual(
+          withRead ? [...ids, 'call-root-1-2'] : ids,
         );
-        const messages = (await store.listMessages('s')).filter(
-          (m) => m.role === 'tool' && ready.edits.some(({ callId }) => m.toolCallId === callId),
-        );
-        expect(messages.map(({ toolCallId }) => toolCallId).sort()).toEqual(
-          ready.edits.map(({ callId }) => callId).sort(),
-        );
-        expect(readFileSync(ready.target, 'utf8')).toBe(
-          phase === 'pending' ? restartSeed : restartUpdate,
-        );
-        if (phase === 'pending')
-          expect(
-            (await store.getInteraction({ ...ownership, interactionId: ready.card }))?.state,
-          ).toBe('cancelled');
+        expect(
+          (await store.listExecutions('s'))
+            .filter((row) => row.kind === 'tool')
+            .map(({ callId }) => callId),
+        ).toEqual(['call-root-0', ...ids]);
+        const messages = all.filter((m) => m.role === 'tool' && m.toolCallId !== 'call-root-0');
+        expect(messages.map(({ toolCallId }) => toolCallId).sort()).toEqual(ids);
+        for (const [index, { id, callId }] of ready.edits.entries()) {
+          const message = messages.find((m) => m.toolCallId === callId);
+          expect(message).toMatchObject({
+            sourceIds: [id],
+            runId: source!.runId,
+            status: 'complete',
+          });
+          if (phase !== 'pending')
+            expect(message?.content).toBe((after[index]!.result as { content: string }).content);
+        }
+        const card = await store.getInteraction({ ...ownership, interactionId: ready.card });
+        if (phase === 'pending') expect(card?.state).toBe('cancelled');
+        if (denied) {
+          expect(card?.answer).toEqual({ kind: 'approval', decision: 'deny' });
+          expect(await store.getCommand('deny-batch')).toMatchObject({
+            status: 'applied',
+            receipt: { outcome: 'answer_saved', cancelled: false },
+          });
+          if (phase === 'denied-then-stopped')
+            expect((await store.getCommand('stop-after-denial'))?.status).toBe('applied');
+          for (const row of after)
+            expect(row?.result).toMatchObject({ details: { code: 'approval_denied' } });
+          expect(after[1]?.result).toMatchObject({
+            details: { kind: 'file_edit_batch@1', leaderExecutionId },
+          });
+        }
+        if (phase === 'published')
+          for (const row of after)
+            expect(row?.result).toMatchObject({
+              outcome: 'outcome_unknown',
+              details: { kind: 'file_edit_batch@1', leaderExecutionId },
+            });
+        const selected = (await store.getModelContext(ownership)).messages;
+        const projected = selected.filter((m) => m.modelStepProjection);
+        const paired = phase === 'committed' || denied;
+        const expectedPairs = paired ? ['call-root-0', ...ids] : ['call-root-0'];
+        for (const history of [selected, ...next.requests.map((request) => request.messages)]) {
+          expect(history.flatMap((m) => m.toolCalls?.map((c) => c.id) ?? [])).toEqual(
+            expectedPairs,
+          );
+          expect(history.filter((m) => m.role === 'tool').map((m) => m.toolCallId)).toEqual(
+            expectedPairs,
+          );
+        }
+        if (paired || phase === 'pending') {
+          expect(projected).toHaveLength(0);
+          if (phase === 'pending') expect(selected.some((m) => m.id === source!.id)).toBe(false);
+        } else {
+          expect(projected).toHaveLength(1);
+          const summary = projected[0]!;
+          expect(summary.id).toBe(source!.id);
+          const record = JSON.parse(summary.content.split('\n').at(-1)!);
+          expect(record.kind).toBe('interrupted_step_effects');
+          expect(record.effects).toHaveLength(2);
+          for (const [index, { id, callId }] of ready.edits.entries()) {
+            const effect = record.effects[index];
+            expect(effect).toMatchObject({
+              executionId: id,
+              callId,
+              leaderExecutionId,
+              status: expected,
+              dispatched: !undispatched && index === 0,
+            });
+            expect(effect.input).toContain(ready.target);
+            expect(effect.input).toContain(index === 0 ? 'a = 11' : 'b = 22');
+          }
+          if (fresh)
+            expect(next.requests[0]!.messages.map((m) => m.content)).toContain(summary.content);
+        }
+        expect(readFileSync(ready.target, 'utf8')).toBe(bytes);
+        const current = statSync(ready.target, { bigint: true });
+        expect([current.ino, current.mtimeNs]).toEqual([original.ino, original.mtimeNs]);
       } finally {
         if (child.exitCode === null) child.kill('SIGKILL');
         await child.exited;
@@ -986,10 +1145,20 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const) {
           const spawn = (await f.store.listExecutions('s')).find(
             (row) => row.definitionId === 'task.spawn',
           );
-          expect(spawn?.authorization?.check).toMatchObject({
-            status: 'succeeded',
-            decision: 'approve_once',
-          });
+          // Ordinary built-in roles can start directly. The child's external
+          // write must still have its own exact approval.
+          expect(spawn).toMatchObject({ status: 'succeeded', authorization: { dispatched: true } });
+          expect(spawn?.authorization?.check).toBeUndefined();
+          expect(spawn?.authorization?.human).toBeUndefined();
+          expect(f.reviewRequests()).toBe(preset === 'general' ? 1 : 0);
+          if (preset === 'general') {
+            const write = child.find((row) => row.definitionId === 'files.write');
+            expect(write?.authorization).toMatchObject({
+              dispatched: true,
+              check: { status: 'succeeded', decision: 'approve_once' },
+            });
+            expect(write?.authorization?.human).toBeUndefined();
+          }
         }
         if (mode === 'full') {
           expect(f.reviewRequests()).toBe(0);

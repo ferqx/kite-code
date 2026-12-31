@@ -54,6 +54,7 @@ export async function fixture(options: {
   images?: boolean;
   failBatchSnapshot?: boolean;
   afterBatchPublication?: () => Promise<void>;
+  beforeBatchSettlement?: () => Promise<void>;
   afterBatchSettlement?: () => Promise<void>;
   fixtureParent?: string;
   forbidHumanApproval?: boolean;
@@ -363,15 +364,26 @@ export async function fixture(options: {
   let management: ReturnType<NonNullable<typeof host.permissionManagement>>;
   const observedStore = new Proxy(store, {
     get(target, property) {
-      if (property === 'finishExecution' && options.afterBatchSettlement) {
+      if (
+        property === 'finishExecution' &&
+        (options.beforeBatchSettlement || options.afterBatchSettlement)
+      ) {
         return async (input: Parameters<typeof store.finishExecution>[0]) => {
+          if (options.beforeBatchSettlement) {
+            const pending = await store.getExecution(input.executionId);
+            if (
+              pending?.definitionId === 'files.edit' &&
+              (pending.decisionSource as Record<string, Json>).fileEditBatch
+            )
+              await options.beforeBatchSettlement();
+          }
           const receipt = await store.finishExecution(input);
           if (
             receipt.definitionId === 'files.edit' &&
             receipt.status === 'succeeded' &&
             (receipt.decisionSource as Record<string, Json>).fileEditBatch
           )
-            await options.afterBatchSettlement!();
+            await options.afterBatchSettlement?.();
           return receipt;
         };
       }

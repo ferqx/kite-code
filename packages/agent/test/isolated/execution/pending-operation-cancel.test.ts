@@ -9,6 +9,7 @@ import {
 import { createRuntime } from '../../../src';
 import { defineExtension, type ToolDefinition } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
+import type { InteractionRecord } from '../../../src/storage/types';
 
 test('exact cancellation of a runless pending approval preserves its parent and sibling', async () => {
   const root = temporaryDirectory('kite-pending-operation-cancel-');
@@ -111,7 +112,7 @@ test('exact cancellation of a runless pending approval preserves its parent and 
       request: { kind: 'run.start', content: 'Run both independent operations' },
     });
     const until = Date.now() + 5000;
-    let original;
+    let original: InteractionRecord | undefined;
     while (Date.now() < until) {
       original = (await runtime.listInteractions({ ...base, state: 'pending' })).interactions[0];
       if (original && siblingEffects === 1) break;

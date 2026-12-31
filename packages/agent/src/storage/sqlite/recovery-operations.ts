@@ -3,18 +3,12 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json, type RecoveryReport } from '../types';
 import { closeOutstandingAsyncQuestions } from './async-questions';
-import { recordStoppedTools, userStopCommand } from './cancel-operations';
-import { uncertainFileEditBatches } from './file-edit-batch-recovery';
-import {
-  markRolledBackModelStep,
-  modelStepTools,
-  uncommittedModelStep,
-} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import {
   activeRecoveryExecutions,
+  finishRecoveryHistory,
+  incompleteRecoverySteps,
   partitionRecoveryHistory,
-  validateStoppedModelProofs,
 } from './recovery-history';
 import { recoveryOutcome } from './recovery-outcome';
 import {
@@ -96,16 +90,9 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       if (BigInt(execution.result_revision!) >= 9223372036854775807n)
         throw new AgentError('sequence_exhausted');
     }
-    const { histories, stoppedBatches } = partitionRecoveryHistory(db, input.sessionId, executions);
-    const stoppedByModel = validateStoppedModelProofs(stoppedBatches, input.stoppedModelProofs);
-    const rollbackModels = runs.flatMap(({ id }) => {
-      if (userStopCommand(db, String(id))) return [];
-      const model = uncommittedModelStep(db, String(id));
-      return model ? [model] : [];
-    });
-    const rollbackToolIds = new Set(
-      rollbackModels.flatMap((model) => modelStepTools(db, model).map((tool) => String(tool.id))),
-    );
+    const recovery = partitionRecoveryHistory(db, input.sessionId, executions);
+    const { histories, fileEdits } = recovery;
+    const incomplete = incompleteRecoverySteps(db, runs);
     if (input.toolHistoryProofs !== undefined) {
       const proofs = input.toolHistoryProofs;
       if (
@@ -149,29 +136,21 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       snapshotCursor: '',
     };
     if (report.unknownExecutionIds.length > 4096) throw new AgentError('recovery_too_large');
-    const uncertainBatches = uncertainFileEditBatches(db, executions);
     for (const execution of executions) {
-      const batch = uncertainBatches.get(String(execution.id));
+      const edit = fileEdits.get(String(execution.id));
       const { state, code } = recoveryOutcome(
         db,
         execution,
         input.expectedStoreId,
-        !!batch,
+        edit,
         'recovery_cancelled_unstarted',
       );
       const result: Json = {
         code,
-        incomplete: state === 'failed',
+        incomplete: state === 'failed' && !edit,
         recoveryCommandId: input.commandId,
         evidenceSource: 'local_process_recovery',
-        ...(batch
-          ? {
-              outcome: 'outcome_unknown',
-              content:
-                'The shared file edit outcome could not be confirmed. Do not repeat this edit.',
-              details: { kind: 'file_edit_batch@1', ...batch, code: 'recovery_outcome_unknown' },
-            }
-          : {}),
+        ...edit,
       };
       db.run(
         'UPDATE execution SET state=?,result_json=?,result_revision=result_revision+1 WHERE id=?',
@@ -180,15 +159,13 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
         execution.id,
       );
       const history = histories.find((history) => history.executionId === execution.id);
-      if ((history || batch) && !rollbackToolIds.has(String(execution.id)))
+      if (history && !edit && !incomplete.has(history.modelExecutionId))
         db.appendMessage(
           String(execution.session_id),
           String(execution.run_id),
           {
-            content: batch
-              ? String((result as Record<string, Json>).content)
-              : canonicalJson(result),
-            toolCallId: history?.callId ?? String(execution.call_id),
+            content: canonicalJson(result),
+            toolCallId: history.callId,
             sourceIds: [String(execution.id)],
           },
           'tool',
@@ -220,12 +197,13 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       );
       db.event(String(execution.session_id), String(execution.id), 'execution.recovered', result);
     }
-    const recoveredDenials = new Set<string>();
-    for (const batch of stoppedByModel.values())
-      for (const id of recordStoppedTools(db, input.expectedStoreId, batch, input.commandId))
-        recoveredDenials.add(id);
-    for (const model of rollbackModels)
-      markRolledBackModelStep(db, model, modelStepTools(db, model));
+    const recoveredDenials = finishRecoveryHistory(
+      db,
+      input,
+      recovery,
+      incomplete,
+      input.stoppedModelProofs,
+    );
     report.cancelledExecutionIds = report.cancelledExecutionIds.filter(
       (id) => !recoveredDenials.has(id),
     );

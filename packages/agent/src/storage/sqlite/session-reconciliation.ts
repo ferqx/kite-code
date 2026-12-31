@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json, type RecoveryReport, type SessionReconciliation } from '../types';
-import { uncertainFileEditBatches } from './file-edit-batch-recovery';
+import { recoveredFileEdits } from './file-edit-batch-recovery';
 import type { SqliteOperations } from './operations';
-import { recoveryOutcome } from './recovery-outcome';
+import { reconciliationResult } from './recovery-outcome';
 import {
   recoveryPartialMessageIds,
   unresolvedRecoveryExecutions,
@@ -349,35 +349,22 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
       });
       db.event(String(run.session_id), String(run.id), 'run.interrupted', { reason: 'owner_lost' });
     }
-    const uncertainBatches = uncertainFileEditBatches(db, executions);
+    const fileEdits = recoveredFileEdits(db, executions);
     for (const execution of executions) {
       if (BigInt(execution.result_revision!) >= 9223372036854775807n)
         throw new AgentError('sequence_exhausted');
-      const batch = uncertainBatches.get(String(execution.id));
-      const { state, code } = recoveryOutcome(
+      const edit = fileEdits.get(String(execution.id));
+      const { state, result } = reconciliationResult(
         db,
         execution,
+        input.commandId,
         input.expectedStoreId,
-        !!batch,
-        'owner_lost_before_dispatch',
+        edit,
       );
       db.run(
         'UPDATE execution SET state=?,result_json=?,result_revision=result_revision+1 WHERE id=?',
         state,
-        canonicalJson({
-          code,
-          incomplete: execution.kind === 'model',
-          reconciliationCommandId: input.commandId,
-          evidenceSource: 'owner_lost',
-          ...(batch
-            ? {
-                outcome: 'outcome_unknown',
-                content:
-                  'The shared file edit outcome could not be confirmed. Do not repeat this edit.',
-                details: { kind: 'file_edit_batch@1', ...batch, code: 'recovery_outcome_unknown' },
-              }
-            : {}),
-        }),
+        result,
         execution.id!,
       );
       checkpoint.executions.push({

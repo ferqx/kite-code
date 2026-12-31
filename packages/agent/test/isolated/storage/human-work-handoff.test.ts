@@ -5,10 +5,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { createArtifactStore } from '../../../src/artifacts';
+import { canonicalJson } from '../../../src/json';
+import { ModelOutputWriter } from '../../../src/model-output';
 import { grantDigest } from '../../../src/permission-grants';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
-import type { Json } from '../../../src/storage/types';
+import type { Json, ToolCall } from '../../../src/storage/types';
 
 async function fixture() {
   const dataRoot = temporaryDirectory('kite-stopped-input-');
@@ -210,6 +213,216 @@ test('explicit run stop preserves a confirmed file batch denial on every origina
     await f.close();
   }
 });
+
+async function archiveCalls(f: Awaited<ReturnType<typeof fixture>>, calls: ToolCall[]) {
+  const artifacts = createArtifactStore({
+    profile: { dataRoot: f.dataRoot, profile: 'test' },
+    store: f.store,
+  });
+  try {
+    let seq = 0;
+    const writer = new ModelOutputWriter(
+      { storeId: f.scope.expectedStoreId, sessionId: 's', subjectId: 'user', executionId: 'model' },
+      (value) =>
+        artifacts.publish({
+          ...f.scope,
+          refId: `segment-${++seq}`,
+          scope: { kind: 'execution', id: 'model' },
+          mediaType: 'application/vnd.kite.model-output+json',
+          content: Buffer.from(canonicalJson(value)),
+        }),
+      (modelOutput) =>
+        f.store.persistModelPartial({ ...f.owned, executionId: 'model', content: '', modelOutput }),
+    );
+    for (const call of calls) await writer.call(call);
+    return writer.descriptor(true)!;
+  } finally {
+    await artifacts.close();
+  }
+}
+
+for (const mode of [
+  'succeeded',
+  'archived',
+  'missing manifest',
+  'outcome_unknown',
+  'recovered unknown',
+  'wrong leader',
+  'denied',
+  'wrong digest',
+  'wrong call',
+] as const)
+  test(`interrupted model step identifies each covered edit without a second dispatch: ${mode}`, async () => {
+    const f = await fixture();
+    try {
+      const modelSource = { kind: 'model_request', requestId: 'model' };
+      await f.plan('model', 'model', modelSource);
+      await f.dispatch('model', modelSource);
+      const edits = [
+        { path: 'sample.txt', find: 'a = 1', replace: 'a = 11' },
+        {
+          path: 'sample.txt',
+          find: `b = 2${'x'.repeat(3500)}`,
+          replace: `b = 22${'y'.repeat(3500)}`,
+        },
+      ];
+      const calls = edits.map((input, index) => ({
+        id: `call-${index}`,
+        name: 'files.edit',
+        arguments: JSON.stringify(mode === 'wrong call' && index === 1 ? edits[0] : input),
+      }));
+      calls.push({ id: 'untouched', name: 'fixture.effect', arguments: '{}' });
+      const archive =
+        mode === 'archived' || mode === 'missing manifest' ? await archiveCalls(f, calls) : null;
+      const output = {
+        content: '',
+        toolCalls: archive ? [] : calls,
+        ...(archive ? { modelOutput: archive } : {}),
+      };
+      await f.store.finishExecution({
+        ...f.owned,
+        executionId: 'model',
+        status: 'succeeded',
+        result: {
+          ...output,
+          ...(mode === 'archived'
+            ? {
+                modelToolCalls: calls.map((call) => ({
+                  id: call.id,
+                  name: call.name,
+                  inputDigest: grantDigest(JSON.parse(call.arguments)),
+                })),
+              }
+            : {}),
+        } as unknown as Json,
+        message: { role: 'assistant', ...output, sourceIds: ['model'] },
+      });
+      const digest = grantDigest(edits);
+      const source = {
+        kind: 'model_decision',
+        modelExecutionId: 'model',
+        fileEditBatch: {
+          kind: 'file_edit_batch@1',
+          modelExecutionId: 'model',
+          leaderExecutionId: 'edit-0',
+          digest,
+          members: edits.map((input, index) => ({
+            callId: calls[index]!.id,
+            inputDigest: grantDigest(input),
+          })),
+        },
+      };
+      for (const [index, input] of edits.entries())
+        await f.store.planExecution({
+          ...f.owned,
+          executionId: `edit-${index}`,
+          sessionId: 's',
+          runId: f.run.id,
+          originCommandId: 'A',
+          stepId: 'step',
+          callId: calls[index]!.id,
+          kind: 'tool',
+          definitionId: 'files.edit',
+          definitionVersion: '2',
+          input,
+          decisionSource: source,
+        });
+      if (mode !== 'denied')
+        await f.store.markDispatching({
+          ...f.owned,
+          executionId: 'edit-0',
+          authorization: {
+            allowed: true,
+            revision: 'policy',
+            definitionVersion: '2',
+            inputDigest: grantDigest(edits[0]!),
+          },
+          requirements: [],
+          freshness: { checked: true, source },
+        });
+      const recovered = mode === 'recovered unknown' || mode === 'wrong leader';
+      const status =
+        mode === 'denied'
+          ? 'failed'
+          : recovered || mode === 'outcome_unknown'
+            ? 'outcome_unknown'
+            : 'succeeded';
+      const content = mode === 'denied' ? 'approval_denied' : 'shared edit result';
+      const details: Json = recovered
+        ? {
+            kind: 'file_edit_batch@1',
+            digest,
+            leaderExecutionId: mode === 'wrong leader' ? 'other' : 'edit-0',
+            code: 'recovery_outcome_unknown',
+          }
+        : status === 'outcome_unknown'
+          ? { code: 'file_publish_outcome_unknown' }
+          : mode === 'denied'
+            ? { code: 'approval_denied' }
+            : { fileEditBatchDigest: digest };
+      await f.store.finishExecution({
+        ...f.owned,
+        executionId: 'edit-0',
+        status,
+        result: {
+          outcome: status,
+          content,
+          ...(recovered ? { code: 'recovery_outcome_unknown' } : {}),
+          details,
+        },
+        message: { role: 'tool', content, toolCallId: 'call-0', sourceIds: ['edit-0'] },
+      });
+      if (mode === 'wrong digest')
+        f.database.run(
+          "UPDATE execution SET result_json=json_set(result_json,'$.details.digest',?) WHERE id='edit-1'",
+          [grantDigest('unrelated')],
+        );
+      await f.plan('untouched');
+      await f.store.cancelCommand({ ...f.scope, commandId: 'shutdown', targetCommandId: 'A' });
+      const [history] = await f.store.readStoppedModelHistory({ ...f.scope, runId: f.run.id });
+      await f.store.finishRun({
+        ...f.owned,
+        runId: f.run.id,
+        status: 'cancelled',
+        reason: 'service_shutdown',
+        requirements: [],
+        stoppedModelOutput: { ...history!, calls: calls.map(({ id, name }) => ({ id, name })) },
+      });
+      const raw = await f.store.listMessages('s');
+      expect(
+        raw.filter((message) => message.role === 'tool').map((message) => message.toolCallId),
+      ).toEqual(['call-0', 'call-1']);
+      const context = (await f.store.getModelContext(f.scope)).messages;
+      expect((await f.store.getExpandedContext(f.scope)).messages).toEqual(context);
+      expect(context.some((message) => message.toolCalls?.length || message.toolCallId)).toBe(
+        false,
+      );
+      const summary = context.filter((message) => message.modelStepProjection);
+      expect(summary).toHaveLength(1);
+      const { effects } = JSON.parse(summary[0]!.content.split('\n').at(-1)!);
+      expect(summary[0]!.content).not.toContain('untouched');
+      if (mode === 'denied' || mode === 'missing manifest' || mode.startsWith('wrong')) {
+        expect(summary[0]!.content).not.toContain('b = 22');
+        expect(summary[0]!.content).not.toContain('leaderExecutionId');
+        if (mode === 'denied') expect(summary[0]!.content).not.toContain('a = 11');
+      } else {
+        expect(effects).toHaveLength(2);
+        for (const index of [0, 1]) {
+          expect(effects[index]).toMatchObject({
+            executionId: `edit-${index}`,
+            callId: `call-${index}`,
+            leaderExecutionId: 'edit-0',
+            dispatched: index === 0,
+            status,
+          });
+          expect(effects[index].input).toContain(index ? 'b = 22' : 'a = 11');
+          expect(effects[index].input.length).toBeLessThanOrEqual(2060);
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  });
 
 for (const mode of ['unstarted', 'partial', 'complete'] as const)
   test(`system interruption retains only committed model-step history: ${mode}`, async () => {

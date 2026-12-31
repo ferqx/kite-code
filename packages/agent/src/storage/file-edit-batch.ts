@@ -51,12 +51,10 @@ export function fileEditBatchSeal(source: Json): FileEditBatchSeal | undefined {
   };
 }
 
-/** Co-settlement is evidence of one shared effect, never another dispatch or approval. */
-export function assertFileEditBatchMember(
+function assertFileEditBatchIdentity(
   leader: ExecutionRecord,
   member: ExecutionRecord,
   model: ExecutionRecord,
-  phase: 'dispatch' | 'settlement',
 ) {
   const invalid = () => new AgentError('file_edit_batch_binding_changed');
   const seal = fileEditBatchSeal(leader.decisionSource);
@@ -73,10 +71,8 @@ export function assertFileEditBatchMember(
     model.kind !== 'model' ||
     model.status !== 'succeeded' ||
     model.modelDispatched !== true ||
-    member.status !== 'planned' ||
     member.interactionBinding ||
     member.authorization?.dispatched ||
-    (phase === 'dispatch' && member.cancelRequestedAt !== null) ||
     !leader.runId ||
     ![leader, member].every(
       (execution) =>
@@ -105,6 +101,58 @@ export function assertFileEditBatchMember(
   )
     throw invalid();
   return seal;
+}
+
+/** Co-settlement is evidence of one shared effect, never another dispatch or approval. */
+export function assertFileEditBatchMember(
+  leader: ExecutionRecord,
+  member: ExecutionRecord,
+  model: ExecutionRecord,
+  phase: 'dispatch' | 'settlement',
+) {
+  if (member.status !== 'planned' || (phase === 'dispatch' && member.cancelRequestedAt !== null))
+    throw new AgentError('file_edit_batch_binding_changed');
+  return assertFileEditBatchIdentity(leader, member, model);
+}
+
+/** Only the immutable terminal evidence may link a non-dispatched edit to a real dispatch. */
+export function settledFileEditMember(
+  leader: ExecutionRecord,
+  member: ExecutionRecord,
+  model: ExecutionRecord,
+) {
+  const seal = assertFileEditBatchIdentity(leader, member, model);
+  const receipt = rec(member.result);
+  const details = rec(receipt?.details);
+  const result = rec(leader.result);
+  const publication = rec(result?.details);
+  if (
+    leader.authorization?.dispatched !== true ||
+    member.authorization?.dispatched !== false ||
+    member.status !== leader.status ||
+    result?.outcome !== leader.status ||
+    receipt?.outcome !== member.status ||
+    typeof result.content !== 'string' ||
+    typeof receipt.content !== 'string' ||
+    details?.kind !== seal.kind ||
+    details.leaderExecutionId !== leader.id ||
+    details.digest !== seal.digest
+  )
+    return false;
+  if (leader.status === 'succeeded') return publication?.fileEditBatchDigest === seal.digest;
+  // A live unknown can predate the publication receipt. A recovered unknown
+  // has an explicit batch identity on the leader as well as on each member.
+  if (leader.status !== 'outcome_unknown') return false;
+  if (publication?.kind !== undefined || result.code === 'recovery_outcome_unknown')
+    return (
+      publication?.kind === seal.kind &&
+      publication.leaderExecutionId === leader.id &&
+      publication.digest === seal.digest
+    );
+  return (
+    publication?.fileEditBatchDigest === undefined ||
+    publication.fileEditBatchDigest === seal.digest
+  );
 }
 
 export function coveredFileEdit(

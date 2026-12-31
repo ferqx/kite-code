@@ -1212,10 +1212,28 @@ for (const action of ['resume', 'abandon', 'new_task'] as const)
             commandId: 'new',
             request: { kind: 'run.start', content: 'A new independent task' },
           });
+        // Renaming does not turn a planned call into a completed tool step.
+        const messages = await f.store.listMessages('s');
+        expect(messages.find((message) => message.sourceIds?.includes('model'))).toMatchObject({
+          role: 'assistant',
+          toolCalls: [{ id: 'call', name: 'fixture.tool', arguments: '{}' }],
+        });
+        expect(messages.filter((message) => message.toolCallId === 'call')).toHaveLength(0);
+        expect(await f.store.getExecution('tool')).toMatchObject({
+          status: 'cancelled',
+          authorization: { dispatched: false },
+        });
+        const selected = await f.store.getModelContext({
+          expectedStoreId: input.expectedStoreId,
+          sessionId: 's',
+        });
         expect(
-          (await f.store.listMessages('s')).filter((message) => message.toolCallId === 'call'),
-        ).toHaveLength(1);
-        expect((await f.store.getExecution('tool'))!.status).toBe('cancelled');
+          selected.messages.some(
+            (message) =>
+              message.toolCallId === 'call' ||
+              message.toolCalls?.some((call) => call.id === 'call'),
+          ),
+        ).toBe(false);
       }
       expect((await f.store.getSession('s'))!.title).toBe('rename-twice');
       expect(f.db.query('SELECT count(*) AS n FROM session_reconciliation').get()).toEqual({
