@@ -173,25 +173,29 @@ test('one retry reduces high entropy alpha output to the PNG byte budget', async
   expect(result.metadata.width).toBeLessThan(2048);
   let publications = 0,
     reads = 0;
+  const small = await sample().encode('png');
   const batch = await createViewImagesTool(async (path) => {
     reads++;
-    return { path, bytes: result.png };
+    return { path, bytes: path === 'd' ? small : result.png };
   }).execute({ paths: ['a', 'b', 'c', 'd'] }, {
     signal: signal(),
     artifacts: {
       async publish() {
         publications++;
-        throw Error('must_not_publish');
+        return { id: String(publications) };
       },
     },
   } as unknown as ToolContext);
-  expect(batch).toMatchObject({ outcome: 'failed', content: 'image_batch_too_large' });
-  expect(batch.modelImages).toBeUndefined();
-  expect(reads).toBe(3);
-  expect(publications).toBe(0);
+  expect(batch.outcome).toBe('succeeded');
+  expect(batch.modelImages).toHaveLength(3);
+  expect(JSON.parse(batch.content).failures).toEqual([
+    { path: 'c', code: 'image_batch_too_large' },
+  ]);
+  expect(reads).toBe(4);
+  expect(publications).toBe(3);
 });
 
-test('one call reads ten images in order, rejects invalid batches before IO and discards failed or cancelled batches', async () => {
+test('one call reads ten images in order, rejects invalid batches before IO and keeps valid images unless cancelled', async () => {
   const bytes = await sample().encode('png'),
     paths = Array.from({ length: 10 }, (_, i) => `${i}.png`);
   const reads: string[] = [],
@@ -260,10 +264,12 @@ test('one call reads ten images in order, rejects invalid batches before IO and 
     reads.push(path);
     return { path, bytes: path === 'bad' ? new Uint8Array([1, 2, 3]) : bytes };
   }).execute({ paths: ['good', 'bad', 'never'] }, context);
-  expect(failed.outcome).toBe('failed');
-  expect(failed.modelImages).toBeUndefined();
-  expect(reads).toEqual(['good', 'bad']);
-  expect(keys).toHaveLength(0);
+  expect(failed.outcome).toBe('succeeded');
+  expect(failed.modelImages).toHaveLength(2);
+  expect(JSON.parse(failed.content).failures).toEqual([{ path: 'bad', code: expect.any(String) }]);
+  expect(reads).toEqual(['good', 'bad', 'never']);
+  expect(keys).toEqual(['image-1', 'image-2']);
+  keys.length = 0;
   const cancelled = new AbortController();
   reads.length = 0;
   const stopped = await createViewImagesTool(async (path) => {

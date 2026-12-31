@@ -503,6 +503,33 @@ test('default view_images publishes execution PNGs and preserves paired visual h
   }
 }, 30000);
 
+test('view_images delivers valid neighbors and identifies the corrupt input in the model receipt', async () => {
+  const f = await fixture();
+  try {
+    const paths = ['first.png', 'bad.png', 'last.png'].map((name) => join(f.workspace, name));
+    paths.forEach((path, index) => {
+      writeFileSync(path, index === 1 ? 'broken' : png(index === 2));
+    });
+    const result = await f.run([{ id: 'partial', paths }]);
+    const visual = result.requests[1]!.messages.find(
+      (message) => message.toolCallId === 'partial',
+    )!;
+    expect(visual.images).toHaveLength(2);
+    expect(imageMetadata(visual)).toMatchObject({
+      images: [{ path: paths[0] }, { path: paths[2] }],
+      failures: [{ path: paths[1], code: expect.any(String) }],
+    });
+    for (const protocol of ['responses', 'chat-completions'] as const) {
+      const wire = JSON.stringify(await wireRequest(result.requests[1]!, protocol));
+      expect([...(wire.match(/data:image\/png;base64,[^"]+/g) ?? [])]).toEqual(
+        visual.images!.map((image) => `data:image/png;base64,${image.data}`),
+      );
+    }
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
 test('default one-call ten-image batch reaches both protocols in order and survives cold reopen and Fork', async () => {
   const f = await fixture();
   const paths = Array.from({ length: 10 }, (_, i) => join(f.workspace, `image-${i}.png`));

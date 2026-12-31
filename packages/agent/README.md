@@ -107,7 +107,7 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 ## 本地图片读取
 
-默认宿主注册 `builtin.files/files.view_images@1`，模型入口 `view_images({paths:[...]})` 一次1至10张，兼容单图`path`；两者互斥，整批PNG最多16MiB，失败不交付部分图片。它复用 Files 作用域、权限及完整字节读取，在受监督独立进程严格解码后发布原 Execution 的 PNG `modelImages`；下一次请求、冷历史和 Fork 继续使用现有 Tool/Artifact/ModelInput 链，既有工具和协议版本保持。[Files owner](src/tools/files/README.md#图片读取)维护格式、处理和资源预算、本地持久目录、实际性能及平台范围；[Model body](src/model-body/README.md#工具视觉结果)维护准确来源和请求累计预算。读取权限不因排队或缓存变成长期授权。
+默认宿主注册 `builtin.files/files.view_images@1`，模型入口 `view_images({paths:[...]})` 一次1至10张，兼容单图`path`；两者互斥，整批最多16MiB，普通单图读取或格式失败保留其他有效图像并逐项报告；取消、权限拒绝与未确认退出仍不交付部分图片。它复用 Files 作用域、权限及完整字节读取，在受监督独立进程严格解码后发布原 Execution 的 PNG `modelImages`；下一次请求、冷历史和 Fork 继续使用现有 Tool/Artifact/ModelInput 链，既有工具和协议版本保持。[Files owner](src/tools/files/README.md#图片读取)维护格式、处理和资源预算、本地持久目录、实际性能及平台范围；[Model body](src/model-body/README.md#工具视觉结果)维护准确来源和请求累计预算。读取权限不因排队或缓存变成长期授权。
 
 ## 用户图片输入
 

@@ -38,7 +38,7 @@
 
 [监督器](../images/processor.ts)启动固定校验摘要的程序，stdin 只传字节，不传路径、URL、Provider 配置或凭据。Electron Node 使用同一 Electron 运行已核入口和固定原生处理资产，启动环境只从明确允许集合构造。Bun 夹具使用空 config／tsconfig 并禁用自动环境加载和安装。单宿主只允许一个处理进程，30秒取消预算；Windows 使用原 Job owner，512MiB Job 内存和单进程限制，核原 HANDLE wait 与 Job tree 停止后才释放名额。退出／关闭无法确认时保 owner、返回 unknown 并停止新的图片处理；停止证明失败独立于 stdout／exit Promise 结算，不无限等待已经缺失的证明。普通失败确认退出后允许下一次读取。POSIX 使用固定单程序、原 ChildProcess 与管道 close 收口，操作错误与 close 证明分开等待，无 PID 时不发送 kill；stdin 的结束回调拒绝写入失败，error 监听保留至管道 close，避免随后 EPIPE 成为未处理异常。输出越限先发起停止并退出迭代器关闭溢出管道，再等原退出证明，避免等待 close 与未消费管道相互阻塞。当前 Linux 的监督器、严格解码和 Service 链路验证见下文，没有硬内存资格。合作取消不对单次慢磁盘调用承诺实时上限。
 
-成功结果发布当前 Execution 的同格式原字节 `artifactRefs/modelImages`，沿[完整模型正文链](../../model-body/README.md)进入下一次模型请求，保原 Tool 来源、调用顺序和完整 Artifact 校验；历史／冷重开／Fork 不重读源路径。所选历史超出单请求图片预算时，由模型正文层选择原图、安排独立只读观察并核对投递回执，不静默丢图。用户图片、PDF 和浏览器原预算保持。AI 两协议编码和版本保持，真实视觉能力由 Provider 决定。
+普通单图读取、解码或资源超限失败保留其他有效图片，模型回执包含失败路径与错误码；全部失败、取消、权限拒绝及处理进程退出未确认时不发布部分图片。成功结果发布当前 Execution 的同格式原字节 `artifactRefs/modelImages`，沿[完整模型正文链](../../model-body/README.md)进入下一次模型请求，保原 Tool 来源、调用顺序和完整 Artifact 校验；历史／冷重开／Fork 不重读源路径。所选历史超出单请求图片预算时，由模型正文层选择原图、安排独立只读观察并核对投递回执，不静默丢图。用户图片、PDF 和浏览器原预算保持。AI 两协议编码和版本保持，真实视觉能力由 Provider 决定。
 
 Core只为准确`files.view_images@1`接纳最多10张、每张8MiB、整批16MiB；其他工具的4张／16MiB合同保持。Native同样按原Execution读取1至10张，并保持每张尺寸和总量校验，不依赖renderer上报计数。
 

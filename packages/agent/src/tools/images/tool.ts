@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ArtifactRef, ToolContext, ToolDefinition } from '../../extensions';
+import type { ArtifactRef, ToolContext, ToolDefinition, ToolResult } from '../../extensions';
 import { AgentError, type Json } from '../../storage/types';
 import {
   imageBatchBytes,
@@ -56,39 +56,60 @@ export function createViewImagesTool(
     },
     resources: { slot: 'process' },
     contextDiscovery: 'read_only',
-    async execute(input, context) {
+    async execute(input, context): Promise<ToolResult> {
       if (!context.artifacts) throw new AgentError('artifact_publication_unavailable');
       const images: {
         bytes: Uint8Array;
         mediaType: LocalImageMediaType;
         metadata: Record<string, Json>;
       }[] = [];
+      const failures: { path: string; code: string }[] = [];
       try {
         const paths = imagePaths(input);
         const read = typeof source === 'function' ? source : await source.prepare(paths, context);
         let size = 0;
         for (const path of paths) {
-          const result = await processViewImage(async (signal) => {
-            const value = await read(path, context, signal);
-            signal.throwIfAborted();
-            if (value.bytes.length > imageInputBytes) throw new AgentError('image_input_too_large');
-            return value;
-          }, context.signal);
-          context.signal.throwIfAborted();
-          size += result.bytes.length;
-          if (size > imageBatchBytes) throw new AgentError('image_batch_too_large');
-          images.push({
-            bytes: result.bytes,
-            mediaType: result.mediaType,
-            metadata: {
-              path: result.source.path,
-              sourceHash:
-                result.source.hash ??
-                createHash('sha256').update(result.source.bytes).digest('hex'),
-              sourceSize: result.source.bytes.length,
-              ...result.metadata,
-            },
-          });
+          try {
+            const result = await processViewImage(async (signal) => {
+              const value = await read(path, context, signal);
+              signal.throwIfAborted();
+              if (value.bytes.length > imageInputBytes)
+                throw new AgentError('image_input_too_large');
+              return value;
+            }, context.signal);
+            context.signal.throwIfAborted();
+            if (size + result.bytes.length > imageBatchBytes)
+              throw new AgentError('image_batch_too_large');
+            size += result.bytes.length;
+            images.push({
+              bytes: result.bytes,
+              mediaType: result.mediaType,
+              metadata: {
+                path: result.source.path,
+                sourceHash:
+                  result.source.hash ??
+                  createHash('sha256').update(result.source.bytes).digest('hex'),
+                sourceSize: result.source.bytes.length,
+                ...result.metadata,
+              },
+            });
+          } catch (error) {
+            if (
+              context.signal.aborted ||
+              !(error instanceof AgentError) ||
+              (!error.code.startsWith('image_') &&
+                !['file_too_large', 'file_not_found', 'ENOENT', 'file_not_regular'].includes(
+                  error.code,
+                )) ||
+              /_(?:unknown|unconfirmed)$/.test(error.code)
+            )
+              throw error;
+            failures.push({ path, code: error.code });
+          }
+        }
+        if (!images.length) {
+          const code = failures[0]!.code;
+          return { outcome: 'failed', content: code, details: { code, failures } };
         }
       } catch (error) {
         if (error instanceof ImageProcessCleanupError) throw error;
@@ -107,7 +128,7 @@ export function createViewImagesTool(
         context.signal.throwIfAborted();
         references.push(
           await context.artifacts.publish({
-            key: images.length === 1 ? 'image' : `image-${index + 1}`,
+            key: images.length === 1 && !failures.length ? 'image' : `image-${index + 1}`,
             content: image.bytes,
             mediaType: image.mediaType,
           }),
@@ -117,9 +138,12 @@ export function createViewImagesTool(
       return {
         outcome: 'succeeded',
         content: JSON.stringify(
-          images.length === 1
+          images.length === 1 && !failures.length
             ? images[0]!.metadata
-            : { images: images.map((image) => image.metadata) },
+            : {
+                images: images.map((image) => image.metadata),
+                ...(failures.length ? { failures } : {}),
+              },
         ),
         artifactRefs: references,
         modelImages: references,
