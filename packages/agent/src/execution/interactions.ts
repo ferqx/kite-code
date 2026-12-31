@@ -44,6 +44,7 @@ import { shellRefusal } from './shell-assessment';
 import { reviewOperation } from './shell-review';
 import {
   canCommitShellRead,
+  independentManualApproval,
   independentRead,
   type ToolDispatchAdmission,
 } from './tool-dispatch-admission';
@@ -649,7 +650,20 @@ export class InteractionGate {
       throw new AuthorizationRefreshRequired();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
-    if (scope.readAdmission?.read) {
+    const manualAhead =
+      !!scope.readAdmission?.review &&
+      !execution.interactionBinding &&
+      !scope.fileEditBatch &&
+      independentManualApproval(decision);
+    if (
+      scope.readAdmission?.review &&
+      (decision.actionRisk || manualAhead) &&
+      !execution.interactionBinding
+    ) {
+      // Independent file evidence may be reviewed now. The dispatch gate still
+      // requires the original ordered admission and a fresh exact authorization.
+      await scope.readAdmission.review.wait(scope.signal);
+    } else if (scope.readAdmission?.read) {
       if (
         !execution.interactionBinding &&
         independentRead(decision, request.definitionId, request.definitionVersion)
@@ -666,6 +680,9 @@ export class InteractionGate {
           return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
       }
       scope.signal.throwIfAborted();
+    } else if (scope.readAdmission?.review) {
+      await scope.readAdmission.wait();
+      return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
     }
     const deferFreshness =
       scope.onDirectRead &&
@@ -682,6 +699,12 @@ export class InteractionGate {
         : null);
     scope.signal.throwIfAborted();
     if (confirmation && deferFreshness) await scope.checkFreshness?.();
+    if (confirmation && manualAhead) {
+      // A confirmation has its own causal contract, not this ordinary
+      // independent file approval. Fall back to its original ordered gate.
+      await scope.readAdmission!.wait(scope.signal);
+      return this.authorizeOnce({ ...scope, readAdmission: undefined }, request, source);
+    }
     if (confirmation)
       return this.confirmExecution(
         { ...scope, executionConfirmation: confirmation },

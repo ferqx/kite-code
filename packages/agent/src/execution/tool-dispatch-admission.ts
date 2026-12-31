@@ -1,4 +1,5 @@
 import type { PermissionDecision, ToolResult } from '../extensions';
+import { approvalOptions } from '../permission-grants';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { AgentError } from '../storage/types';
 import type { AcceptedAuthorization } from './interactions';
@@ -11,12 +12,55 @@ export class ToolDispatchCancelledError extends Error {
 
 /** The default policy orders admission, never Tool completion or resource ownership. */
 export interface ToolDispatchAdmission {
-  wait(): Promise<void>;
+  wait(signal?: AbortSignal): Promise<void>;
+  /** Independent file reviews may enter after their segment fence, before ordered dispatch. */
+  review?: { wait(signal?: AbortSignal): Promise<void> };
   read?: { wait(): Promise<void>; authorized(): void; readonly revision: number };
   dispatched(): void;
-  settled(result?: ToolResult, error?: unknown, dispatched?: boolean): void;
+  settled(
+    result?: ToolResult,
+    error?: unknown,
+    dispatched?: boolean,
+    exactUndispatchedRetirement?: true,
+  ): void;
 }
 // Classification only. Permission comes from the complete gate decision, never a leaf.
+// Only ordinary manual decisions with exact file scopes can follow the same
+// verified independent review readiness. No broader grant or check is inferred.
+export function independentManualApproval(decision: PermissionDecision) {
+  if (
+    decision.allowed ||
+    !decision.approval ||
+    decision.check ||
+    decision.shellRisk ||
+    decision.actionRisk ||
+    !decision.snapshot
+  )
+    return false;
+  try {
+    const leaves = [...dispatchScopeLeaves(decision.snapshot, 'invalid_manual_approval_proof')];
+    if (
+      !leaves.length ||
+      !leaves.every(
+        (leaf) => leaf.namespace === 'builtin.permissions' && leaf.data.mode === 'accept_edits',
+      )
+    )
+      return false;
+    const options = decision.approval.options ?? approvalOptions(decision.grantOffers);
+    return (
+      options.length > 0 &&
+      options.every(
+        (option) =>
+          option.kind === 'once' ||
+          option.contractId === 'builtin.files.exact-location' ||
+          option.contractId === 'builtin.files.read-slot',
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function independentRead(
   decision: PermissionDecision,
   id: string,
@@ -92,10 +136,22 @@ export function createToolDispatchBatch(
   let previous = Promise.resolve();
   const admissions = new Map<string, ToolDispatchAdmission>();
   let segment: { tail: Promise<void> } | undefined;
+  let reviewFence: Promise<void> | undefined;
+  let group = 0;
+  let priorFile = false;
+  let retiredGroup: number | undefined;
   let readTail: Promise<void> | undefined;
   let revision = 0;
   for (const id of callIds) {
     const before = previous;
+    const file = files?.has(id) === true;
+    if (!file || !priorFile) group++;
+    priorFile = file;
+    const currentGroup = group;
+    reviewFence = file ? (reviewFence ?? before) : undefined;
+    const reviewReady = reviewFence
+      ? Promise.all([reviewFence, files?.get(id)]).then(() => {})
+      : undefined;
     const { promise: admitted, resolve: release } = Promise.withResolvers<void>();
     let predecessor: Promise<void>;
     if (files?.has(id) && !reads?.has(id)) {
@@ -130,24 +186,30 @@ export function createToolDispatchBatch(
         parallel?.resolve();
       }
     };
-    const wait = async (barrier: Promise<void>) => {
-      if (signal.aborted) throw new ToolDispatchCancelledError(signal.reason);
+    const wait = async (barrier: Promise<void>, attempt?: AbortSignal) => {
+      const current = attempt ? AbortSignal.any([signal, attempt]) : signal;
+      const reason = () =>
+        signal.aborted ? new ToolDispatchCancelledError(signal.reason) : current.reason;
+      if (current.aborted) throw reason();
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
-          signal.removeEventListener('abort', abort);
-          reject(new ToolDispatchCancelledError(signal.reason));
+          current.removeEventListener('abort', abort);
+          reject(reason());
         };
-        signal.addEventListener('abort', abort, { once: true });
+        current.addEventListener('abort', abort, { once: true });
         barrier.then(() => {
-          signal.removeEventListener('abort', abort);
+          current.removeEventListener('abort', abort);
           resolve();
         });
-        if (signal.aborted) abort();
+        if (current.aborted) abort();
       });
-      if (signal.aborted) throw new ToolDispatchCancelledError(signal.reason);
+      if (current.aborted) throw reason();
+      if (retiredGroup !== undefined && currentGroup > retiredGroup)
+        throw new AgentError('tool_dependency_cancelled');
     };
     admissions.set(id, {
-      wait: () => wait(predecessor),
+      wait: (attempt) => wait(predecessor, attempt),
+      ...(reviewReady ? { review: { wait: (attempt) => wait(reviewReady, attempt) } } : {}),
       ...(parallel
         ? {
             read: {
@@ -163,13 +225,24 @@ export function createToolDispatchBatch(
           }
         : {}),
       dispatched: advance,
-      settled(result, error, dispatched) {
+      settled(result, error, dispatched, exactUndispatchedRetirement) {
         if (released) return;
+        const exactRetired =
+          exactUndispatchedRetirement === true &&
+          file &&
+          dispatched === false &&
+          result?.outcome === 'cancelled';
+        if (exactRetired && !error && !signal.aborted)
+          retiredGroup = Math.min(retiredGroup ?? currentGroup, currentGroup);
         const retired =
           dispatched === false &&
           result?.outcome === 'cancelled' &&
           ['superseded_by_user_input', 'cancelled_before_dispatch'].includes(result.content);
-        if (!error && !signal.aborted && (retired || result?.outcome === 'failed')) {
+        if (
+          !error &&
+          !signal.aborted &&
+          (retired || exactRetired || result?.outcome === 'failed')
+        ) {
           // A rejection or retired decision can settle before an earlier interactive
           // Tool. It cannot let the next call jump that unresolved admission.
           void predecessor.then(() => {

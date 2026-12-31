@@ -197,7 +197,10 @@ export class UnifiedExecution {
           final,
           onDirectRead,
           onAdmissionPhase,
-          ...(!final && request.kind === 'tool' && 'run' in scope && scope.toolAdmission?.read
+          ...(!final &&
+          request.kind === 'tool' &&
+          'run' in scope &&
+          (scope.toolAdmission?.read || scope.toolAdmission?.review)
             ? { readAdmission: scope.toolAdmission }
             : {}),
           ...(executionConfirmation
@@ -633,8 +636,12 @@ export class UnifiedExecution {
       scope.bindings?.permissions?.immediateShellReads === true;
     for (;;) {
       // No slot, serial key or host queue means there is no resource wait to observe.
+      const reviewAdmission =
+        kind === 'tool' && 'run' in scope && scope.toolAdmission?.review
+          ? scope.toolAdmission
+          : undefined;
       const cursor =
-        !hostAuthorization && (resources || admit)
+        !hostAuthorization && (resources || admit || reviewAdmission)
           ? (await this.options.store.getMetadata()).lastChangeCursor
           : undefined;
       const request = {
@@ -664,7 +671,7 @@ export class UnifiedExecution {
             : undefined,
           onJobDiagnosticPhase,
         ));
-      if (
+      const directRead =
         kind === 'tool' &&
         'run' in scope &&
         scope.toolAdmission?.read &&
@@ -672,8 +679,12 @@ export class UnifiedExecution {
         !decision.checkExecutionId &&
         !decision.executionConfirmation &&
         independentRead(decision, definitionId, definitionVersion)
-      )
-        scope.toolAdmission.read.authorized();
+          ? scope.toolAdmission.read
+          : undefined;
+      directRead?.authorized();
+      // Every call admitted for review ahead of effects must cross the original
+      // ordered effect boundary, independent of which authorization receipt it got.
+      const effectWait = directRead ? undefined : reviewAdmission;
       onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;
       let releaseResources: (() => void) | undefined;
@@ -684,7 +695,7 @@ export class UnifiedExecution {
         releaseAdmission = undefined;
       };
       try {
-        if (resources || admit) {
+        if (resources || admit || effectWait) {
           const controller = new AbortController();
           const abort = () => controller.abort(scope.signal.reason);
           scope.signal.addEventListener('abort', abort, { once: true });
@@ -697,6 +708,8 @@ export class UnifiedExecution {
           try {
             await Promise.race([
               (async () => {
+                await effectWait?.wait(controller.signal);
+                controller.signal.throwIfAborted();
                 releaseAdmission = await admit?.(controller.signal);
                 controller.signal.throwIfAborted();
                 const acquire = () =>

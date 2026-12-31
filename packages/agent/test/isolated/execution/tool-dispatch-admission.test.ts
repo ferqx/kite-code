@@ -760,3 +760,100 @@ test('a direct Shell Tool and Job each authorize once and independently commit t
     expect(calls).toEqual(immediate ? ['tool', 'job'] : ['tool', 'tool', 'job', 'job']);
   }
 });
+
+test('review readiness is independent of ordered dispatch but fenced by prerequisite calls', async () => {
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['prior', 'a', 'b', 'follow'],
+    controller.signal,
+    () => controller.abort(),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+    ]),
+  );
+  const prior = batch.forCall('prior')!,
+    a = batch.forCall('a')!,
+    b = batch.forCall('b')!,
+    follow = batch.forCall('follow')!;
+  const reviews: string[] = [];
+  const ready = Promise.all([
+    a.review!.wait().then(() => reviews.push('a')),
+    b.review!.wait().then(() => reviews.push('b')),
+  ]);
+  await Promise.resolve();
+  expect(reviews).toEqual([]);
+  const reviewAttempt = new AbortController();
+  const queuedReview = b.review!.wait(reviewAttempt.signal);
+  reviewAttempt.abort(Error('cancel exact review wait'));
+  await expect(queuedReview).rejects.toThrow('cancel exact review wait');
+  prior.dispatched();
+  await ready;
+  expect(reviews.sort()).toEqual(['a', 'b']);
+  expect(follow.review).toBeUndefined();
+  const attempt = new AbortController();
+  const waiting = b.wait(attempt.signal);
+  attempt.abort(Error('policy change'));
+  await expect(waiting).rejects.toThrow('policy change');
+  await a.wait();
+  a.dispatched();
+  await b.wait();
+  b.dispatched();
+  await follow.wait();
+  batch.finish();
+});
+
+test('only a proven undispatched exact retirement releases independent siblings, never a later unknown fence', async () => {
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['a', 'b', 'fence', 'later-file'],
+    controller.signal,
+    (reason) => controller.abort(reason),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+      ['later-file', undefined],
+    ]),
+  );
+  const a = batch.forCall('a')!,
+    b = batch.forCall('b')!,
+    fence = batch.forCall('fence')!,
+    later = batch.forCall('later-file')!;
+  a.settled(
+    { outcome: 'cancelled', content: 'execution_cancel_requested' },
+    undefined,
+    false,
+    true,
+  );
+  await b.wait();
+  expect(controller.signal.aborted).toBe(false);
+  b.dispatched();
+  await expect(fence.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
+  fence.settled({ outcome: 'failed', content: 'tool_dependency_cancelled' }, undefined, false);
+  await expect(later.review!.wait()).rejects.toMatchObject({ code: 'tool_dependency_cancelled' });
+  batch.finish();
+});
+test('unproved, dispatched, unknown and non-file cancellations cannot use exact retirement', () => {
+  for (const [result, dispatched, proof, file] of [
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, false, undefined, true],
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, true, true, true],
+    [{ outcome: 'outcome_unknown', content: 'execution_cancel_requested' }, false, true, true],
+    [{ outcome: 'cancelled', content: 'execution_cancel_requested' }, false, true, false],
+  ] as const) {
+    const controller = new AbortController();
+    const batch = createToolDispatchBatch(
+      ['a', 'b'],
+      controller.signal,
+      (reason) => controller.abort(reason),
+      file
+        ? new Map([
+            ['a', undefined],
+            ['b', undefined],
+          ])
+        : undefined,
+    );
+    batch.forCall('a')!.settled(result, undefined, dispatched, proof);
+    expect(controller.signal.aborted).toBe(true);
+    batch.finish();
+  }
+});

@@ -48,7 +48,13 @@ export async function stopOwnedBeforeCancellationWrite(
   if (input.kind === 'execution.cancel') {
     const live = this.activeExecutions.get(input.executionId);
     if (live && owned(live) && live.sessionId === input.sessionId)
-      live.controller.abort(new PendingUserCancellation('execution_cancel_requested', persisted));
+      live.controller.abort(
+        new PendingUserCancellation('execution_cancel_requested', persisted, {
+          executionId: input.executionId,
+          commandId: input.commandId,
+          subjectId: input.subjectId,
+        }),
+      );
     return;
   }
   if (input.kind === 'run.cancel') {

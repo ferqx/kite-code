@@ -99,3 +99,81 @@ test('batch-local stop leaves queued calls available for durable non-dispatch re
   await waiting;
   await waitForFileCall(Promise.resolve(), signal.signal);
 });
+
+test('ancestor and descendant effects wait; siblings remain independently reviewable', async () => {
+  const order = fileCallOrder(
+    [
+      call('parent', 'write', 'dir'),
+      call('child-a', 'write', 'dir/a.txt'),
+      call('child-b', 'write', 'dir/b.txt'),
+      call('next-parent', 'read', 'dir'),
+      call('sibling', 'write', 'other/else.txt'),
+    ],
+    bindings(),
+  )!;
+  expect([...order.waits.keys()]).toEqual(['child-a', 'child-b', 'next-parent']);
+  let parentReady = false;
+  const done = order.waits.get('next-parent')!.then(() => {
+    parentReady = true;
+  });
+  order.complete('parent');
+  await Promise.all([order.waits.get('child-a'), order.waits.get('child-b')]);
+  order.complete('child-a');
+  await Promise.resolve();
+  expect(parentReady).toBe(false);
+  order.complete('child-b');
+  await done;
+  expect(parentReady).toBe(true);
+  expect(order.waits.has('sibling')).toBe(false);
+});
+
+test('read-only ancestors may overlap without weakening exact same-file ordering', async () => {
+  const order = fileCallOrder(
+    [
+      call('parent-read', 'read', 'dir'),
+      call('child-read', 'read', 'dir/a.txt'),
+      call('same-read', 'read', 'dir/a.txt'),
+      call('parent-write', 'write', 'dir'),
+      call('descendant-after-write', 'read', 'dir/b.txt'),
+    ],
+    bindings(),
+  )!;
+  expect([...order.waits.keys()]).toEqual(['same-read', 'parent-write', 'descendant-after-write']);
+  let completed = false;
+  const waiting = order.waits.get('parent-write')!.then(() => {
+    completed = true;
+  });
+  order.complete('parent-read');
+  order.complete('child-read');
+  await order.waits.get('same-read');
+  expect(completed).toBe(false);
+  order.complete('same-read');
+  await waiting;
+  expect(completed).toBe(true);
+  order.complete('parent-write');
+  await order.waits.get('descendant-after-write');
+});
+
+test('exact cancelled mutation propagates only to its existing dependency edges', async () => {
+  const order = fileCallOrder(
+    [
+      call('first', 'write', 'dir/a.txt'),
+      call('independent', 'write', 'dir/b.txt'),
+      call('same', 'read', 'dir/a.txt'),
+      call('parent', 'write', 'dir'),
+      call('descendant', 'read', 'dir/c.txt'),
+      call('other', 'read', 'other.txt'),
+    ],
+    bindings(),
+  )!;
+  order.retire('first');
+  order.complete('first');
+  order.complete('independent');
+  expect(order.waits.has('independent')).toBe(false);
+  expect(order.waits.has('other')).toBe(false);
+  expect(await order.waits.get('same')).toBe(true);
+  order.complete('same');
+  expect(await order.waits.get('parent')).toBe(true);
+  order.complete('parent');
+  expect(await order.waits.get('descendant')).toBe(true);
+});

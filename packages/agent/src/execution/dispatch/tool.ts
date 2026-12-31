@@ -29,7 +29,11 @@ import {
   isPublicAuthorizationDeniedError,
 } from '../interactions';
 import { createProgressWriter } from '../progress';
-import { independentRead, ToolDispatchCancelledError } from '../tool-dispatch-admission';
+import {
+  independentManualApproval,
+  independentRead,
+  ToolDispatchCancelledError,
+} from '../tool-dispatch-admission';
 import {
   authorizationDeniedContent,
   DesktopWebApprovalPaused,
@@ -285,7 +289,13 @@ export async function toolExecution(
     failure = error;
     throw error;
   } finally {
-    if ('run' in scope) scope.toolAdmission?.settled(outcome?.result, failure, outcome?.dispatched);
+    if ('run' in scope)
+      scope.toolAdmission?.settled(
+        outcome?.result,
+        failure,
+        outcome?.dispatched,
+        outcome?.exactUndispatchedRetirement,
+      );
   }
 }
 
@@ -465,7 +475,10 @@ export async function performTool(
   );
   try {
     const admission = 'run' in scope ? scope.toolAdmission : undefined;
-    if (!admission?.read || resuming) await admission?.wait();
+    if (!resuming && admission?.review) await admission.review.wait(scope.signal);
+    else if (!admission?.read || resuming) await admission?.wait();
+    if (!resuming && 'run' in scope && scope.fileDependencyCancelled)
+      throw new AgentError('tool_dependency_cancelled');
     const batchSeal = fileEditBatchSeal(source);
     if (batchSeal && (!('run' in scope) || scope.fileEditBatch?.digest !== batchSeal.digest))
       throw new AgentError('file_edit_batch_binding_changed');
@@ -526,7 +539,15 @@ export async function performTool(
         definition.id === 'files.read' &&
         definition.version === '5' &&
         independentRead(policy, definition.id, definition.version);
-      if (!ordinaryRead && admission?.read) {
+      const manualAhead =
+        !!admission?.review &&
+        !('run' in scope && scope.fileEditBatch) &&
+        independentManualApproval(policy);
+      if (
+        !ordinaryRead &&
+        admission?.read &&
+        !(admission.review && (policy.actionRisk || manualAhead))
+      ) {
         await admission.wait();
         policy = await permissions.authorize(request);
       }
@@ -865,11 +886,16 @@ export async function performTool(
                             ),
                         ) === true,
                     )
-                  : error instanceof ToolDispatchCancelledError
-                    ? error.code
-                    : error instanceof AgentError
+                  : !attempted &&
+                      !dispatched &&
+                      error instanceof AgentError &&
+                      error.code === 'tool_dependency_cancelled'
+                    ? 'This tool was not executed because an earlier operation it may depend on was cancelled.'
+                    : error instanceof ToolDispatchCancelledError
                       ? error.code
-                      : 'tool_failed',
+                      : error instanceof AgentError
+                        ? error.code
+                        : 'tool_failed',
       details: {
         code:
           error instanceof AgentError || error instanceof ToolDispatchCancelledError
@@ -960,6 +986,49 @@ export async function performTool(
         : {}),
     });
     const persisted = finished.result as unknown as ToolResult | null;
+    const stop = scope.signal.reason;
+    let exactUndispatchedRetirement = false;
+    if (
+      cancelledBeforeAdapter &&
+      !dispatched &&
+      !attempted &&
+      'run' in scope &&
+      scope.toolAdmission?.review &&
+      !scope.fileEditBatch &&
+      stop instanceof PendingUserCancellation &&
+      stop.code === 'execution_cancel_requested' &&
+      stop.exact?.executionId === executionId &&
+      finished.id === executionId &&
+      finished.sessionId === work.sessionId &&
+      finished.originStoreId === work.originStoreId &&
+      finished.runId === work.runId &&
+      finished.ownerGeneration === scope.owner.generation &&
+      finished.status === 'cancelled' &&
+      finished.cancelRequestedAt !== null &&
+      finished.authorization?.dispatched === false &&
+      persisted?.outcome === 'cancelled' &&
+      persisted.content === 'execution_cancel_requested'
+    ) {
+      // The local abort can be raised before persistence, and its error can be
+      // propagated to siblings. Only the original applied exact command and
+      // its own durable zero-dispatch receipt may retire this admission.
+      const command = await this.options.store.getCommand(stop.exact.commandId).catch(() => null);
+      const request = command?.request as Record<string, Json> | undefined;
+      const receipt = command?.receipt as Record<string, Json> | undefined;
+      exactUndispatchedRetirement =
+        !!command &&
+        command.kind === 'execution.cancel' &&
+        command.status === 'applied' &&
+        command.originStoreId === work.originStoreId &&
+        command.sessionId === work.sessionId &&
+        command.subjectId === stop.exact.subjectId &&
+        request?.kind === 'execution.cancel' &&
+        request.executionId === executionId &&
+        receipt?.outcome === 'cancel_requested' &&
+        receipt.executionId === executionId &&
+        receipt.affectedCount === 1;
+    }
+
     const persistedActivation =
       definition.id === 'git.worktree' &&
       definition.version === '1' &&
@@ -974,6 +1043,7 @@ export async function performTool(
     return {
       result: cancelledBeforeAdapter || persistedActivation ? persisted! : result,
       dispatched,
+      ...(exactUndispatchedRetirement ? { exactUndispatchedRetirement: true as const } : {}),
     };
   } finally {
     release?.();
