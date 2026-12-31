@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { lstatSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createWorkspaceFiles, filesNativeAssets } from '@kite-ai/agent/files';
-import { mcpSchemaWorkerAssets } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -21,7 +20,7 @@ import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
-test('actual default Service reads ordinary files and rejects protected assets and a replaced execution root', async () => {
+test('actual default Service reads workspace and runtime text, writes a Profile file and rejects a replaced execution root', async () => {
   const root = temporaryDirectory('kite-files-native-service-');
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
@@ -29,14 +28,8 @@ test('actual default Service reads ordinary files and rejects protected assets a
   privateDirectory(profile.profilePath);
   const assets = filesNativeAssets().map((url) => fileURLToPath(url));
   const metadata = join(assets[1]!, 'manifest.json');
-  const deniedNew = join(assets[1]!, `qualification-denied-${process.pid}.txt`);
   const original = readFileSync(metadata);
-  const compilerAssets = [mcpSchemaWorkerAssets()].flatMap((assets) => [
-    assets.worker,
-    assets.checksum,
-  ]);
-  const originalCompilerBytes = compilerAssets.map((path) => readFileSync(path));
-  expect(existsSync(deniedNew)).toBe(false);
+  const created = join(profile.profilePath, 'test-output.txt');
   const ordinary = join(root, 'ordinary.txt');
   createPrivateText(ordinary, 'complete external ordinary text');
   const sourcePath = join(workspace, 'workspace.ts');
@@ -58,12 +51,7 @@ test('actual default Service reads ordinary files and rejects protected assets a
         [find('read'), { path: sourcePath }],
         [find('read'), { path: ordinary }],
         [find('read'), { path: metadata }],
-        [find('read'), { path: assets[0] }],
-        [find('write'), { path: deniedNew, content: 'must not publish' }],
-        ...compilerAssets.flatMap((path) => [
-          [find('read'), { path }],
-          [find('write'), { path, content: 'must not overwrite' }],
-        ]),
+        [find('write'), { path: created, content: 'allowed by full' }],
       ];
       modelCalls++;
       let toolCalls: typeof calls = modelCalls === 1 ? calls : [];
@@ -214,7 +202,7 @@ test('actual default Service reads ordinary files and rejects protected assets a
         (await store.getCommand('work'))?.receipt,
         (await store.getView('s')).runs.map((r) => r.status),
       );
-    expect(tools).toHaveLength(6 + compilerAssets.length * 2);
+    expect(tools).toHaveLength(5);
     for (const tool of tools.slice(0, 2)) {
       expect(tool.status, JSON.stringify(tool.result)).toBe('succeeded');
       expect(JSON.parse((tool.result as { content: string }).content)).toMatchObject({
@@ -229,25 +217,13 @@ test('actual default Service reads ordinary files and rejects protected assets a
     expect((tools[2]!.result as { content: string }).content).toContain(
       'complete external ordinary text',
     );
-    for (const tool of tools.slice(3)) {
-      expect(tool.status).toBe('failed');
-      expect(tool.result).toMatchObject({
-        details: {
-          code: 'permission_denied',
-          reason: 'file_path_protected',
-          adapterAttempted: false,
-          dispatchCommitted: false,
-        },
-      });
-      expect((tool.result as { content: string }).content).toContain('file_path_protected');
-      expect((tool.result as { content: string }).content).not.toContain(
-        'This is a limitation of this tool entry',
-      );
-    }
-    expect(existsSync(deniedNew)).toBe(false);
+    expect(tools[3]!.status, JSON.stringify(tools[3]!.result)).toBe('succeeded');
+    expect(JSON.parse((tools[3]!.result as { content: string }).content).content).toBe(
+      original.toString('utf8'),
+    );
+    expect(tools[4]!.status, JSON.stringify(tools[4]!.result)).toBe('succeeded');
+    expect(readFileSync(created, 'utf8')).toBe('allowed by full');
     expect(readFileSync(metadata)).toEqual(original);
-    for (const [index, path] of compilerAssets.entries())
-      expect(readFileSync(path)).toEqual(originalCompilerBytes[index]!);
     expect(readFileSync(ordinary, 'utf8')).toBe('complete external ordinary text');
     expect(modelCalls).toBe(2);
 
@@ -286,7 +262,6 @@ test('actual default Service reads ordinary files and rejects protected assets a
     await artifacts.close();
     await store.close();
     provider.stop(true);
-    rmSync(deniedNew, { force: true });
     removeTemporaryDirectory(root);
   }
 }, 30000);

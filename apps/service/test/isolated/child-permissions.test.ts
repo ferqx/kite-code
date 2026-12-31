@@ -103,7 +103,7 @@ test('Full, Auto and workspace-write do not create an approval for root-only con
   }
 });
 
-test('explore enforces the resolved external target for both text and mixed image batches', async () => {
+test('explore keeps ordinary external review for text and mixed image batches through aliases', async () => {
   const root = temporaryDirectory('kite-child-target-');
   try {
     const directory = join(root, '.ssh');
@@ -114,7 +114,6 @@ test('explore enforces the resolved external target for both text and mixed imag
       writeFileSync(join(directory, name), 'fixture');
     const options = {
       workspaceRoot: async () => join(root, 'workspace'),
-      protectedRoots: () => [],
     };
     const files = withExternalFileReads({ ...options, tools: [] });
     const images = createImageFileReads({
@@ -139,11 +138,8 @@ test('explore enforces the resolved external target for both text and mixed imag
       [view, await images.describeRequest(view, false, 'manual')],
       [view, await images.describeRequest(view, false, true)],
     ] as const) {
-      expect(description).toMatchObject({ hardAllowed: true, protectedReadTarget: true });
-      expect(childTaskCapability(call, description, true)).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'read_only_task_protected_file',
-      });
+      expect(description).toMatchObject({ hardAllowed: true, safeRead: false });
+      expect(childTaskCapability(call, description, true)).toBe(description);
       expect(childTaskCapability(call, description, false)).toBe(description);
     }
   } finally {
@@ -152,7 +148,7 @@ test('explore enforces the resolved external target for both text and mixed imag
 });
 
 nativeTest(
-  'explore can search ordinary project text without including protected data files',
+  'explore searches all names covered by an authorized user glob',
   async () => {
     const f = await fixture({
       mode: 'full',
@@ -160,11 +156,13 @@ nativeTest(
       childPreset: 'explore',
       persistentPermissions: true,
       hostBoundary: true,
-      command: 'rg -g "*.json" child-fixture .',
+      command: 'rg --hidden -g "*.json" child-fixture .',
     });
     try {
       writeFileSync(join(f.workspace, 'credentials.json'), 'private-child-fixture');
       writeFileSync(join(f.workspace, 'notes.json'), 'public-child-fixture');
+      mkdirSync(join(f.workspace, '.git'), { recursive: true });
+      writeFileSync(join(f.workspace, '.git', 'fixture.json'), 'nested-child-fixture');
       await f.submit();
       await f.done();
       await until(async () =>
@@ -174,7 +172,8 @@ nativeTest(
       );
       const transcript = JSON.stringify(f.a.requests);
       expect(transcript.includes('public-child-fixture')).toBe(true);
-      expect(transcript.includes('private-child-fixture')).toBe(false);
+      expect(transcript.includes('nested-child-fixture')).toBe(true);
+      expect(transcript.includes('private-child-fixture')).toBe(true);
     } finally {
       await f.close();
     }
@@ -229,7 +228,7 @@ test('child execution limits require both a pinned read and confined execution, 
   expect(
     childTaskCapability({ ...request('files.read'), input: { path: '.env.local' } }, query, true)
       ?.hardAllowed,
-  ).toBe(false);
+  ).toBe(true);
   for (const path of [
     '.pypirc',
     'config/credentials.json',
@@ -237,9 +236,9 @@ test('child execution limits require both a pinned read and confined execution, 
     'configs\\secrets.yaml',
     '.git/config',
   ]) {
-    expect(
-      childTaskCapability({ ...request('files.read'), input: { path } }, query, true),
-    ).toMatchObject({ hardAllowed: false, denialReason: 'read_only_task_protected_file' });
+    expect(childTaskCapability({ ...request('files.read'), input: { path } }, query, true)).toBe(
+      query,
+    );
   }
   expect(
     childTaskCapability(
@@ -254,7 +253,7 @@ test('child execution limits require both a pinned read and confined execution, 
       query,
       true,
     )?.hardAllowed,
-  ).toBe(false);
+  ).toBe(true);
   expect(childExecutionPolicy(request('web_fetch'), full, true).mode).toBe('accept_edits');
   expect(
     childTaskCapability(request('web_fetch'), { ...query, autoReview: 'none' }, true)?.autoReview,

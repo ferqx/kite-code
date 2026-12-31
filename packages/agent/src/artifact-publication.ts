@@ -13,13 +13,22 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { artifactRelativePath, isArtifactAddress } from './artifact-port';
 import { artifactChunkBytes, artifactPath, verifyPublishedArtifactAsync } from './artifacts-files';
 import { assertNoSymlinkPath } from './platform/profile';
 import { createWindowsArtifactTemporary } from './platform/windows-artifact-files';
 import { AgentError } from './storage/types';
+
+// Only a content-addressed file uses the attachment protocol. Nearby files
+// follow the same permissions as any other path.
+export function isArtifactPath(profile: string, path: string): boolean {
+  if (!isAbsolute(path)) return false;
+  const address = relative(profile, path).split(sep).join('/');
+  const hash = basename(path).split('.')[0]!;
+  return /^[a-f0-9]{64}$/.test(hash) && isArtifactAddress(address, hash);
+}
 
 export function artifactPrivateDirectory(path: string): void {
   assertNoSymlinkPath(path);

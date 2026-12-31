@@ -13,7 +13,6 @@ import {
   readOnlySearchLeaf,
   textOptions,
   windowsBashRead,
-  workspaceRipgrepArguments,
 } from './shell-search';
 
 interface ReadContext {
@@ -197,8 +196,7 @@ function operands(name: string, args: string[]): string[] | undefined {
     if (
       args.some(
         (x) =>
-          ['--follow', '--hidden', '--unrestricted'].includes(x) ||
-          /^-[^-]*u/.test(x) ||
+          x === '--follow' ||
           sensitive.test(x) ||
           /^-[^-]*L/.test(x) ||
           x === '--ignore-file' ||
@@ -306,12 +304,7 @@ function archiveOrChecksumRead(ctx: ReadContext, name: string, args: string[]) {
   if (
     paths.length === 0 ||
     paths.some((path) => {
-      if (
-        path.startsWith('-') ||
-        /[\p{Cc}\p{Cf}]/u.test(path) ||
-        path.split(/[\\/]/u).includes('.git') ||
-        !local(ctx, path, true)
-      )
+      if (path.startsWith('-') || /[\p{Cc}\p{Cf}]/u.test(path) || !local(ctx, path, true))
         return true;
       const candidate = resolve(ctx.cwd, path);
       const canonical = realpathSync.native(candidate);
@@ -527,11 +520,6 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
       .map(quote)
       .join(' ');
   }
-  if (name === 'rg') {
-    const filtered = workspaceRipgrepArguments(args);
-    if (!filtered) return;
-    argv = [name, ...filtered];
-  }
   if (process.platform === 'win32')
     return windowsBashRead({ argv }, ctx.shell, ctx.git, ctx.rgPath)?.command;
   if (!programs.has(name))
@@ -679,10 +667,9 @@ export function windowsQuery(
     return { command: "[Console]::Write('" + output.replaceAll("'", "''") + "')" };
   }
   const search = program === 'rg' || program === 'rg.exe';
-  const filtered = search && rg && workspaceRipgrepArguments(args);
   const query =
-    filtered && rg
-      ? [rg, '--no-config', ...filtered]
+    search && rg && readOnlyRipgrepPaths(args)
+      ? [rg, '--no-config', ...args]
       : (program === 'git' || program === 'git.exe') && git && !discard
         ? gitQuery(args)
         : undefined;

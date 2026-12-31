@@ -25,7 +25,6 @@ function fixture() {
   const api = withExternalFileReads({
     tools: original,
     workspaceRoot: async () => workspace,
-    protectedRoots: () => [protectedRoot],
   });
   const read = api.tools.find((tool) => tool.id === 'files.read')!;
   const request = (path: string): AuthorizationRequest => ({
@@ -124,7 +123,7 @@ test('one read_file paginates external BOM/CRLF without a baseline while workspa
   }
 });
 
-test('external hardlinks are readable and private path rules cover actual symlink targets', async () => {
+test('external reads preserve actual target checks without a directory deny list', async () => {
   const f = fixture();
   const alias = join(f.external, 'private-link');
   try {
@@ -136,22 +135,25 @@ test('external hardlinks are readable and private path rules cover actual symlin
     const privateFile = join(f.protectedRoot, 'secret.txt');
     writeFileSync(privateFile, 'private');
     expect(await f.api.describeRequest(f.request(privateFile))).toMatchObject({
-      hardAllowed: false,
-      denialReason: 'file_path_protected',
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['read', 'external'],
     });
     if (process.platform === 'win32')
       expect(await f.api.describeRequest(f.request(privateFile.toUpperCase()))).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'file_path_protected',
+        hardAllowed: true,
+        safeRead: false,
+        effects: ['read', 'external'],
       });
     symlinkSync(f.protectedRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
     expect(await f.api.describeRequest(f.request(join(alias, 'secret.txt')))).toMatchObject({
-      hardAllowed: false,
-      denialReason: 'file_path_protected',
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['read', 'external'],
     });
-    expect((await f.execute({ path: join(alias, 'secret.txt') })).content).toBe(
-      'file_path_protected',
-    );
+    const read = await f.execute({ path: join(alias, 'secret.txt') });
+    expect(read.outcome).toBe('succeeded');
+    expect(JSON.parse(read.content).content).toBe('private');
   } finally {
     if (lstatSync(alias, { throwIfNoEntry: false })) rmSync(alias);
     await f.close();

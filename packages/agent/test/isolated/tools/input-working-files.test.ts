@@ -39,7 +39,6 @@ for (const scenario of [
   'symlink',
   'replaced',
   'cancel',
-  'protected',
   'wrong-hash',
   'valid',
 ]) {
@@ -49,9 +48,7 @@ for (const scenario of [
       const relativePath = artifactRelativePath(reference.hash);
       const path = join(root, relativePath);
       const rootUri = pathToFileURL(root).href;
-      const port = createWorkingInputFiles({
-        protectedPaths: scenario === 'protected' ? [root] : [],
-      });
+      const port = createWorkingInputFiles();
       const input = { rootUri, relativePath, reference, existing: null };
       if (scenario === 'missing') {
         await expect(port.inspect(input)).rejects.toThrow();

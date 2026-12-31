@@ -62,7 +62,6 @@ export interface DocumentScope {
   expectedStoreId: string;
   subjectId: string;
   workspace: string;
-  protectedPaths: readonly string[];
   bases: Map<string, Base>;
 }
 
@@ -97,7 +96,7 @@ export async function verifyProjectRevision(
   source: string,
   signal: AbortSignal,
 ) {
-  const files = createWorkspaceFiles({ root: workspace, strictReads: true, protectReads: true });
+  const files = createWorkspaceFiles({ root: workspace, strictReads: true });
   try {
     const path = relative(workspace, source).split(sep).join('/');
     const { file } = await files.inspectIdentity(path);
@@ -198,18 +197,9 @@ export async function localDocument(
   const origin = await originalPath(runtime, scope, sessionId, item);
   if (!origin) return { bytes: undefined, hash: undefined };
   const { path, root } = origin;
-  const full = join(scope.workspace, path);
-  if (
-    scope.protectedPaths.some((root) => {
-      const diff = relative(root, full);
-      return !isAbsolute(diff) && diff !== '..' && !diff.startsWith('..' + sep);
-    })
-  )
-    throw Error('document_source_unavailable');
   const files = createWorkspaceFiles({
     root: scope.workspace,
     strictReads: true,
-    protectReads: true,
   });
   try {
     let bytes: Uint8Array | undefined,

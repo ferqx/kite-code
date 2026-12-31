@@ -86,7 +86,6 @@ async function canonicalTarget(path: string): Promise<string> {
 export function withFullAccessFiles(options: {
   tools: readonly ToolDefinition[];
   workspaceRoot(request: Request): Promise<string>;
-  protectedRoots(): readonly string[];
   skillDirectory?(
     request: Request,
     path: string,
@@ -135,12 +134,6 @@ export function withFullAccessFiles(options: {
       throw new AgentError('file_path_invalid');
     const actual = await canonicalTarget(selected.path);
     const skill = await loadedSkill(request, input);
-    for (const root of skill ? [] : options.protectedRoots()) {
-      const logicalRoot = resolve(root),
-        actualRoot = await canonicalTarget(logicalRoot);
-      if (within(selected.path, logicalRoot) || within(actual, actualRoot))
-        throw new AgentError('file_path_protected');
-    }
     let probe = selected.path;
     for (;;) {
       try {
@@ -324,7 +317,6 @@ export function withFullAccessFiles(options: {
     return canonicalJson({
       ...scope,
       root: resolve(scope.root),
-      protectedRoots: [...options.protectedRoots()],
     });
   };
   async function describeReadRequest(
@@ -673,7 +665,7 @@ export function withFullAccessFiles(options: {
                     type: 'string',
                     maxLength: 4096,
                     description:
-                      'Workspace-relative or absolute path. External absolute write/edit targets require authorization under the current mode; protected resources and native file checks remain.',
+                      'Workspace-relative or absolute path. External absolute write/edit targets require authorization under the current mode and native file identity checks.',
                   },
                 },
               },

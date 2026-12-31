@@ -19,7 +19,7 @@ import { routeId } from '../../src/user-configuration';
 import { assignmentReply } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
-// Historical paths remain protected after retiring the Files delivery adapter.
+// Retired output paths are ordinary external targets.
 const retiredOutputDirectory = (profile: string, store: string, session: string) =>
   join(
     profile,
@@ -100,7 +100,7 @@ export async function fixture(options: {
     root,
     workspace,
     target: join(root, 'external', 'missing-parent', 'report.txt'),
-    privateTarget: join(profile.profilePath, 'must-not-create.txt'),
+    privateTarget: join(profile.profilePath, 'profile-example.txt'),
     output: '',
     foreignOutput: '',
   };

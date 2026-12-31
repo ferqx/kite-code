@@ -239,10 +239,6 @@ export function createCodexLocalSource(
     get authPath() {
       return authPath;
     },
-    /** Invalid sources can never bind. Valid absent credentials must stay protected. */
-    get protectedAuthPath() {
-      return validHome ? authPath : undefined;
-    },
     discover(): CodexLocalDiscovery | undefined {
       let auth: LocalAuth;
       try {

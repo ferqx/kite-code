@@ -79,7 +79,6 @@ export async function fixture(
   });
   const checkpointOptions: FileCheckpointOptions = {
     workspace: { id: 'w', root: workspace },
-    protectedPaths: [],
     maxBytes: 2 * 1024 * 1024,
     ...(mode === 'no-boundary'
       ? {}

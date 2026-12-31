@@ -47,8 +47,6 @@ for (const fault of [
     const files = createDefaultFileCheckpointConfiguration({
       profile,
       runtime: () => runtime,
-      isolatedRoots: [profile.dataRoot],
-      runtimeAssets: () => [],
     });
     const planning = createPlanningValidation({}, createPlanFiles(profile.profilePath));
     const requests: ModelRequest[] = [];

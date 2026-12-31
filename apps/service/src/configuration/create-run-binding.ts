@@ -911,9 +911,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   outputCollection: undefined,
                   host: {
                     controlBase: options.profile.coordinationPath,
-                    protectedRoots: [],
-                    readonlyAssets: [],
-                    runtimeReadOnlyRoots: [],
                     ...runShellOptions.host,
                     temporaryRoot: prepareOutputStaging(
                       join(options.profile.coordinationPath, 'shell-staging'),

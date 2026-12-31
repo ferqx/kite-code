@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { authorizedArtifactPath } from '../artifact-publication';
+import { authorizedArtifactPath, isArtifactPath } from '../artifact-publication';
 import type { AuthorizationRequest, ToolContext, ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from '../permissions';
@@ -33,13 +33,11 @@ function inputName(input: InputFileImport) {
 /** Trusted exact-target adapter. It grants no directory capability to ordinary file tools. */
 export function withInputFileReads(options: {
   profilePath: string;
-  skillDirectory?(request: InputReadRequest, path: string): Promise<unknown>;
   workspaceRoot?(request: InputReadRequest): Promise<string>;
   tools: readonly ToolDefinition[];
   resolve(request: InputReadRequest, uri: string): Promise<InputFileImport | null>;
 }) {
   const root = resolve(options.profilePath);
-  const normalized = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
   function pathOf(input: Json): string | null {
     if (
       !input ||
@@ -49,10 +47,7 @@ export function withInputFileReads(options: {
     )
       return null;
     const path = input.path;
-    if (!isAbsolute(path)) return null;
-    const candidate = normalized(resolve(path)),
-      profile = normalized(root);
-    if (candidate !== profile && !candidate.startsWith(`${profile}${sep}`)) return null;
+    if (!isArtifactPath(root, path)) return null;
     if (resolve(path) !== path || path.includes('\0')) throw new AgentError('file_path_invalid');
     return path;
   }
@@ -65,7 +60,7 @@ export function withInputFileReads(options: {
       options.workspaceRoot
         ? pathOf({ path: resolve(await options.workspaceRoot(request), requested) })
         : pathOf(input);
-    if (!path || (await options.skillDirectory?.(request, path))) return null;
+    if (!path) return null;
     const uri = pathToFileURL(path).href;
     const imported = await options.resolve(request, uri);
     request.signal.throwIfAborted();
@@ -127,15 +122,15 @@ export function withInputFileReads(options: {
         definitionVersion: request.definitionVersion,
       };
       try {
-        if (savedAttachmentOnly && !pathOf(request.input))
-          throw new AgentError('input_file_scope_denied');
         if (request.definitionId !== 'files.read' || request.definitionVersion !== '5') {
-          const path = pathOf(request.input);
-          if (!path || (await options.skillDirectory?.(request, path))) return null;
+          if (!pathOf(request.input)) return null;
           throw new AgentError('input_file_read_only');
         }
         const resolved = await target(request, request.input);
-        if (!resolved) return null;
+        if (!resolved) {
+          if (savedAttachmentOnly) throw new AgentError('input_file_scope_denied');
+          return null;
+        }
         return {
           ...identity,
           hardAllowed: true,
@@ -172,7 +167,7 @@ export function withInputFileReads(options: {
                     type: 'string',
                     maxLength: 4096,
                     description:
-                      'Workspace-relative or ordinary external absolute file path, or an exact saved attachment path provided in this conversation. Other private paths are denied.',
+                      'Workspace-relative or ordinary external absolute file path, or an exact saved attachment path provided in this conversation.',
                   },
                 },
               },

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+默认工具对目录及运行资产的额外限制已由[按操作授权目录访问](2027-01-01-agent-directory-access.md)取代。凭据来源本身的只读访问、宿主显式授权和执行时身份校验继续适用。
+
 ## Problem
 
 用户明确要求保留 macOS 宿主 Shell、工具链和广泛只读宿主视图，且先解决 macOS。普通命令需要 fork/exec，后代可 setsid 或成为 orphan；原 POSIX 进程组不能据此证明完整停止。固定 deny-fork 样本支持声明补偿，却不能满足普通宿主工具。默认 Job 还需要真实私有根/运行资产保护、最终权限范围、持久输出和父退出清理。

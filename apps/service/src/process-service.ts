@@ -84,7 +84,6 @@ import { initializeSystemSkills } from './system-skills';
 import {
   createProfileTraceRuntime,
   type ProfileTraceRuntime,
-  selectTraceRuntimeAssetPaths,
   TraceRuntimeCleanupError,
 } from './trace-runtime';
 import { createTrajectorySource } from './trajectory';
@@ -168,21 +167,6 @@ export interface ProcessServiceOptions {
   desktopReadHost?: ReturnType<typeof import('@kite-ai/agent/sqlite').createDesktopReadHost>;
 }
 
-/** Standard development hosts share one service module and protect both actual entries. */
-function defaultRuntimeAssets(entrypoint: string | undefined): string[] {
-  if (!entrypoint || !isAbsolute(entrypoint)) return [];
-  const module = fileURLToPath(import.meta.url);
-  const suffix = module.endsWith('.ts') ? '.ts' : '.js';
-  const entries = ['main', 'daemon-main'].map((name) => join(dirname(module), name + suffix));
-  if (!entries.includes(entrypoint)) return [entrypoint];
-  for (const path of entries) {
-    if (!existsSync(path)) return [entrypoint];
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink() || realpathSync(path) !== path) return [entrypoint];
-  }
-  return entries;
-}
-
 /** One selected profile, Runtime and HTTP listener; the caller owns process liveness. */
 export async function assembleProcessService(
   input: PrivateStartup,
@@ -206,15 +190,6 @@ export async function assembleProcessService(
   )
     throw new Error('profile_identity_mismatch');
   let runtimeAssetAccess: { release(): void } | undefined;
-  let runtimeAssets = startup.runtimeProtection
-    ? []
-    : [
-        ...defaultRuntimeAssets(entrypoint),
-        ...[options.desktopWorkerEntrypoint, options.desktopEventWorkerEntrypoint]
-          .filter((workerEntry): workerEntry is URL => workerEntry?.protocol === 'file:')
-          .map((workerEntry) => fileURLToPath(workerEntry)),
-        ...Object.values(selectTraceRuntimeAssetPaths()),
-      ];
   if (startup.runtimeProtection && process.platform === 'win32') {
     try {
       const actual = {
@@ -226,7 +201,6 @@ export async function assembleProcessService(
         ? borrowWindowsPairedArtifact(options.windowsArtifact, startup.runtimeProtection, actual)
         : retainWindowsPairedArtifact(startup.runtimeProtection, actual);
       runtimeAssetAccess = access;
-      runtimeAssets = [...runtimeProtectionRoots(startup.runtimeProtection)];
     } catch (error) {
       if (
         windowsRuntimePinCloseUnknown(error) ||
@@ -252,13 +226,11 @@ export async function assembleProcessService(
     try {
       for (const root of runtimeProtectionRoots(startup.runtimeProtection))
         leases.push(acquireArtifactAccess({ root: realpathSync(root), mode: 'shared' }));
-      runtimeAssets = [
-        ...verifyRuntimeProtection(startup.runtimeProtection, {
-          entrypoint: entrypoint ?? '',
-          executable: process.execPath,
-          buildId: startup.buildId,
-        }),
-      ];
+      verifyRuntimeProtection(startup.runtimeProtection, {
+        entrypoint: entrypoint ?? '',
+        executable: process.execPath,
+        buildId: startup.buildId,
+      });
     } catch (error) {
       if (windowsRuntimePinCloseUnknown(error))
         throw new ProcessServiceCleanupError('runtime_assembly', error, error, {
@@ -362,7 +334,6 @@ export async function assembleProcessService(
             desktopVisuals: isDesktopPairedStartup(startup),
             mcpSources: { ...packagedMcpSourceAssets(), ...options.mcpSources },
             ...(options.credentialBackend ? { credentialBackend: options.credentialBackend } : {}),
-            runtimeAssets,
             registryRuntime,
             shell,
             ...(desktopShell
@@ -471,9 +442,7 @@ export async function assembleProcessService(
         runtime = createRuntime({
           ...runtimeConfiguration,
           artifacts,
-          workingInputFiles: createWorkingInputFiles({
-            protectedPaths: [selected.coordinationPath, ...runtimeAssets],
-          }),
+          workingInputFiles: createWorkingInputFiles(),
           outputCollections: runtimeConfiguration.outputCollections ?? {
             prepare: (context, identity) => prepareOutputDirectory(runtime!, context, identity),
           },
@@ -555,12 +524,7 @@ export async function assembleProcessService(
     const desktopShellSettings = runtime && store && desktopShell?.settings(store);
     const desktopWorktreeSettings =
       desktopPair && store && permissions && desktopStartupWorktreeHostAvailable(shell)
-        ? createDesktopWorktreeSettings(store, [
-            selected.profilePath,
-            selected.coordinationPath,
-            ...runtimeAssets,
-            ...shell!.host!.protectedRoots,
-          ])
+        ? createDesktopWorktreeSettings(store)
         : undefined;
     if (desktopWorktreeSettings && runtime && permissions) {
       const qualifiedShell = shell!;
@@ -1033,9 +997,6 @@ async function packagedShellAssets(
         : {}),
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
-      protectedRoots: [],
-      readonlyAssets: [],
-      runtimeReadOnlyRoots: windows ? runtimeRoots : [],
       ...(!windows
         ? { bundledRuntime: { assets: helperFfi ? [helperFfi] : [], roots: runtimeRoots } }
         : {}),

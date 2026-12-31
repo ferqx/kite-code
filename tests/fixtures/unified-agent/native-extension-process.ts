@@ -4,7 +4,6 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import type { ConfigureProcessHost } from '@kite-ai/service/bootstrap';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { runServiceProcess as runDefaultServiceProcess } from '@kite-ai/service/main';
-import { runtimeProtectionRoots } from '@kite-ai/service/runtime-protection';
 import type { PermissionManagementPort } from '../../../apps/service/src/permission-management';
 import { createMiniReview } from '../extensions/mini-review/src';
 
@@ -14,10 +13,6 @@ const configure: ConfigureProcessHost = async (startup, context) => {
     profile: selectProfile(startup.profile),
     observerSubjectId: context.subjectId,
     hostConfiguration: startup.hostConfiguration,
-    runtimeAssets: [
-      process.argv[1]!,
-      ...(startup.runtimeProtection ? runtimeProtectionRoots(startup.runtimeProtection) : []),
-    ],
   });
   const reference = createMiniReview().extension;
   let runtime: AgentRuntime | undefined, managed: PermissionManagementPort | undefined;

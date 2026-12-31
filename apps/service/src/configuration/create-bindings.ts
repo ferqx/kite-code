@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AfterTurnPolicy,
   AgentError,
   type AgentRuntime,
-  agentLoopThreadAsset,
   type ContextCompressor,
   type RuntimeOptions,
 } from '@kite-ai/agent';
@@ -20,9 +19,7 @@ import {
   resolveConfiguration,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
-import { filesNativeAssets, imageAssets, pdfAssets } from '@kite-ai/agent/files';
-import { bundledRipgrepPath } from '@kite-ai/agent/jobs/shell';
-import { type McpLifecycleOptions, mcpSchemaWorkerAssets } from '@kite-ai/agent/mcp';
+import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
 import {
@@ -37,8 +34,6 @@ import {
 } from '@kite-ai/agent/planning';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createSessionTitleExtension } from '@kite-ai/agent/session-title';
-import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
-import { webExtractorAssets } from '@kite-ai/agent/web-fetch';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore } from '../agent-plugin-store';
 import type { createWorkspaceAssembly } from '../assembly';
@@ -98,8 +93,6 @@ export function createBindings(
     systemSkills?: import('../system-skills').SystemSkills;
     /** Trusted local source. Embedded hosts with a custom user file opt in explicitly. */
     localCodex?: ReturnType<typeof createCodexLocalSource> | false;
-    /** Verified host runtime closure deny paths; never supplied by JSONC, Model or public API. */
-    runtimeAssets?: readonly string[];
     registryRuntime?: RegistryRuntime;
     hostConfiguration?: Json;
     /** Trusted packaged clients select everyday tools; embedded hosts keep explicit selection. */
@@ -152,7 +145,6 @@ export function createBindings(
         (options.userConfigurationPath === undefined ? createCodexLocalSource() : undefined));
   const userConfiguration = createUserConfiguration(options.userConfigurationPath, localCodex);
   const controls = controlSettings(() => userConfiguration.read(), options.computerAccess);
-  const codexProtectionPath = localCodex?.protectedAuthPath;
   const externalPermissionAuthority =
     options.permissions !== undefined || options.permissionPolicy !== undefined;
   const explicit = structuredClone(options.hostConfiguration);
@@ -232,7 +224,7 @@ export function createBindings(
     ((shell?.platform === 'win32' && !!shell.host?.desktopCliDigest) ||
       (shell?.platform === 'darwin' && !!shell.host?.macosGui)) &&
     !!shell.host?.desktopCli &&
-    !shell.host.protectedRoots.length &&
+    !shell.host.protectedRoots?.length &&
     !shell.host.protectedFiles?.length;
   const configurationDefaults = options.ordinaryHostTools
     ? ordinaryHostConfigurationDefaults(
@@ -313,57 +305,6 @@ export function createBindings(
         })
       : options.mcp;
   let policyRuntime: AgentRuntime | undefined;
-  // Discover the installed dependencies once per Service, not once per file
-  // authorization. Files still resolves each protected path in the current workspace.
-  let mediaPaths: readonly string[] | undefined;
-  const mediaAssetPaths = () => {
-    const pdf = pdfAssets();
-    const image = imageAssets();
-    return [
-      pdf.worker,
-      pdf.checksum,
-      ...pdf.dependencies,
-      image.child,
-      image.checksum,
-      ...image.dependencies,
-    ];
-  };
-  const runtimeAssets = () => {
-    mediaPaths ??= mediaAssetPaths();
-    const storage = sqliteStorageAssets();
-    const extractor = webExtractorAssets();
-    const compilers = [mcpSchemaWorkerAssets()];
-    return [
-      ...(codexProtectionPath === undefined ? [] : [codexProtectionPath]),
-      process.execPath,
-      fileURLToPath(import.meta.url),
-      bundledRipgrepPath(),
-      ...filesNativeAssets().map((asset) => fileURLToPath(asset)),
-      fileURLToPath(storage.module),
-      fileURLToPath(storage.worker),
-      fileURLToPath(agentLoopThreadAsset()),
-      ...storage.migrations.map((migration) => fileURLToPath(migration)),
-      fileURLToPath(storage.preload),
-      ...storage.observerModules.map((module) => fileURLToPath(module)),
-      ...compilers.flatMap((assets) => [
-        assets.worker,
-        assets.checksum,
-        assets.preload,
-        ...assets.observerModules,
-      ]),
-      ...(options.shell
-        ? [options.shell.supervisorPath, options.shell.bunExecutable, options.shell.shellExecutable]
-        : []),
-      ...(options.mcpSources?.stdio
-        ? [options.mcpSources.stdio.guardianPath, options.mcpSources.stdio.bunExecutable]
-        : []),
-      ...(options.webFetch?.extractor ? [] : [extractor.worker, extractor.checksum]),
-      ...mediaPaths,
-      browser.privateDirectory,
-      ...browser.runtimeAssets,
-      ...(options.runtimeAssets ?? []),
-    ];
-  };
   const runFileBindings = new Map<
     string,
     {
@@ -372,19 +313,8 @@ export function createBindings(
       directory: Awaited<ReturnType<typeof createWorkspaceAssembly>>['skillDirectory'];
     }
   >();
-  // Configuration data follows ordinary file policy. The host alone classifies
-  // independently deployed resources, before supplying them to Files.
-  const configRoot = dirname(userConfiguration.path);
-  const home = basename(configRoot) === '.kite-code' ? configRoot : join(homedir(), '.kite-code');
-  const { dataRoot, profilePath, coordinationPath } = options.profile;
-  const isolatedRoots = [dataRoot, profilePath, coordinationPath].filter((path) => {
-    const rel = relative(home, path);
-    return isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
-  });
   const files = createDefaultFileCheckpointConfiguration({
     profile: options.profile,
-    isolatedRoots,
-    runtimeAssets,
     async skillDirectory(context, path) {
       const binding = context.runId ? runFileBindings.get(context.runId) : undefined;
       return binding?.sessionId === context.sessionId ? binding.directory(path) : undefined;

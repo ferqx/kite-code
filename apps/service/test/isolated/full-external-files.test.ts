@@ -938,32 +938,24 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
   }
 }
 
-test('Full external file support keeps the private Profile protected', async () => {
+test('Full writes ordinary Profile files without changing nearby configuration', async () => {
   const f = await fixture({
     program: (_body, step, _actor, paths) =>
       step === 0
         ? {
             name: 'write_file',
-            input: { path: paths.privateTarget, content: 'must not publish' },
+            input: { path: paths.privateTarget, content: 'profile example' },
           }
         : null,
   });
   const originalConfiguration = readFileSync(f.configurationPath);
   try {
     await f.run();
-    expect(existsSync(f.privateTarget)).toBe(false);
+    expect(readFileSync(f.privateTarget, 'utf8')).toBe('profile example');
     expect(readFileSync(f.configurationPath)).toEqual(originalConfiguration);
     const tool = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'files.write')!;
-    expect(tool.status).toBe('failed');
-    expect(tool.result).toMatchObject({
-      details: {
-        code: 'permission_denied',
-        reason: 'input_file_read_only',
-        adapterAttempted: false,
-        dispatchCommitted: false,
-      },
-    });
-    expect((tool.result as { content: string }).content).toContain('input_file_read_only');
+    expect(tool.status).toBe('succeeded');
+    expect(tool.authorization?.dispatched).toBe(true);
     expect(
       (
         await f.runtime.listInteractions({
@@ -1281,7 +1273,7 @@ for (const scope of ['workspace', 'external'] as const) {
 for (const mode of ['auto', 'accept_edits', 'full'] as const) {
   for (const decision of ['approve', 'deny'] as const) {
     if (mode === 'full' && decision === 'deny') continue;
-    test(`${mode} retired session output stays protected even with ${decision}`, async () => {
+    test(`${mode} retired session paths follow normal external approval with ${decision}`, async () => {
       const f = await fixture({
         mode,
         decision,
@@ -1291,7 +1283,7 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const) {
             : step === 1
               ? {
                   name: 'write_file',
-                  input: { path: paths.foreignOutput, content: 'must not publish' },
+                  input: { path: paths.foreignOutput, content: 'another deliverable' },
                 }
               : null,
       });
@@ -1300,11 +1292,15 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const) {
         const writes = (await f.store.listExecutions('s')).filter(
           (row) => row.definitionId === 'files.write',
         );
-        expect(writes[0]?.authorization?.dispatched).toBe(false);
-        expect(existsSync(f.output)).toBe(false);
-        expect(existsSync(f.foreignOutput)).toBe(false);
-        expect(writes[1]?.authorization?.dispatched).toBe(false);
-        expect(f.reviewRequests()).toBe(0);
+        const approved = decision === 'approve';
+        expect(writes).toHaveLength(2);
+        for (const write of writes) {
+          expect(write.authorization?.dispatched).toBe(approved);
+          expect(write.status).toBe(approved ? 'succeeded' : 'failed');
+        }
+        expect(existsSync(f.output)).toBe(approved);
+        expect(existsSync(f.foreignOutput)).toBe(approved);
+        expect(f.reviewRequests()).toBe(mode === 'auto' ? 2 : 0);
       } finally {
         await f.close();
       }
@@ -1461,11 +1457,11 @@ test('a directly dispatched Auto workspace edit rejects changed target text', as
   }
 });
 
-for (const target of ['protected', 'symlink'] as const) {
+for (const target of ['git', 'symlink'] as const) {
   test.skipIf(target === 'symlink' && process.platform === 'win32')(
-    `Auto ${target} path cannot use the workspace mutation exemption`,
+    `Auto ${target} path uses ordinary workspace permissions and link checks`,
     async () => {
-      const path = target === 'protected' ? '.git/private.txt' : 'alias/private.txt';
+      const path = target === 'git' ? '.git/fixture.txt' : 'alias/private.txt';
       const f = await fixture({
         mode: 'auto',
         decision: 'approve',
@@ -1480,11 +1476,11 @@ for (const target of ['protected', 'symlink'] as const) {
         const write = (await f.store.listExecutions('s')).find(
           ({ definitionId }) => definitionId === 'files.write',
         );
-        expect(write?.status).toBe('failed');
+        expect(write?.status).toBe(target === 'git' ? 'succeeded' : 'failed');
         if (target === 'symlink') expect(write?.authorization?.dispatched ?? false).toBe(false);
         expect(write?.authorization?.check).toBeUndefined();
         expect(f.reviewRequests()).toBe(0);
-        expect(existsSync(join(f.workspace, path))).toBe(false);
+        expect(existsSync(join(f.workspace, path))).toBe(target === 'git');
         expect(existsSync(join(parent, 'private.txt'))).toBe(false);
       } finally {
         await f.close();
@@ -1627,8 +1623,8 @@ test('cancelling an external Auto read discards its snapshot and ignores late al
   }
 }, 30000);
 
-for (const error of ['encoding', 'binary', 'not-directory', 'protected'] as const)
-  test(`Auto external pre-read ${error} is not a missing observation or an approval`, async () => {
+for (const error of ['encoding', 'binary', 'not-directory', 'profile-missing'] as const)
+  test(`Auto external pre-read ${error} distinguishes missing files from errors`, async () => {
     const f = await fixture({
       mode: 'auto',
       decision: 'approve',
@@ -1636,14 +1632,14 @@ for (const error of ['encoding', 'binary', 'not-directory', 'protected'] as cons
         step === 0
           ? {
               name: 'read_file',
-              input: { path: error === 'protected' ? paths.privateTarget : paths.target },
+              input: { path: error === 'profile-missing' ? paths.privateTarget : paths.target },
             }
           : null,
     });
     if (error === 'not-directory') {
       mkdirSync(join(f.root, 'external'));
       writeFileSync(join(f.root, 'external', 'missing-parent'), 'not a directory');
-    } else if (error !== 'protected') {
+    } else if (error !== 'profile-missing') {
       mkdirSync(join(f.target, '..'), { recursive: true });
       writeFileSync(
         f.target,
@@ -1655,6 +1651,12 @@ for (const error of ['encoding', 'binary', 'not-directory', 'protected'] as cons
       const read = (await f.store.listExecutions('s')).find(
         (row) => row.definitionId === 'files.read',
       )!;
+      if (error === 'profile-missing') {
+        expect(read.status).toBe('succeeded');
+        expect(read.result).toMatchObject({ details: { exists: false } });
+        expect(f.reviewRequests()).toBe(0);
+        return;
+      }
       expect(read.status).toBe('failed');
       expect(read.authorization?.dispatched).not.toBe(true);
       expect(f.reviewRequests()).toBe(0);

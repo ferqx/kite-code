@@ -10,7 +10,7 @@ export function fileReadRange(input: { offset?: unknown; limit?: unknown }) {
     !Number.isSafeInteger(limit) ||
     limit < 1
   )
-    throw new AgentError('file_input_invalid');
+    throw new AgentError('file_read_range_invalid');
   return { offset, limit };
 }
 

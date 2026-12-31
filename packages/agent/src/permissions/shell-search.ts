@@ -31,8 +31,7 @@ const rgShortValueOptions = new Set('efEmjgdtTABCMr');
 const rgShortFlagOptions = new Set('sFivxUPSawLa.ubhnN0opqHIclV');
 
 /** Read operands for the bundled binary, excluding options that launch external helpers. */
-function ripgrepOperands(args: readonly string[]) {
-  let optionsEnd = args.length;
+export function readOnlyRipgrepPaths(args: readonly string[]) {
   const operands: string[] = [];
   const files: string[] = [];
   let patternOption = false;
@@ -40,7 +39,6 @@ function ripgrepOperands(args: readonly string[]) {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === '--') {
-      optionsEnd = index;
       for (let literal = index + 1; literal < args.length; literal++) operands.push(args[literal]!);
       break;
     }
@@ -77,25 +75,7 @@ function ripgrepOperands(args: readonly string[]) {
       if (!rgShortFlagOptions.has(name)) return;
     }
   }
-  return { paths: files.concat(operands.slice(listFiles || patternOption ? 0 : 1)), optionsEnd };
-}
-
-export function readOnlyRipgrepPaths(args: readonly string[]) {
-  return ripgrepOperands(args)?.paths;
-}
-
-// Directory walks inspect paths not present in argv. Put the exclusions after
-// user globs but before the real option terminator. Explicit operands still
-// require the planner's independent realpath and protected-path checks.
-export function workspaceRipgrepArguments(args: readonly string[]) {
-  const parsed = ripgrepOperands(args);
-  if (!parsed) return;
-  const at = parsed.optionsEnd;
-  return [
-    ...args.slice(0, at),
-    '--iglob=!{.env,.env.*,.ssh,.aws,.gnupg,.npmrc,.netrc,.pypirc,.git-credentials,.git,id_rsa,id_dsa,id_ecdsa,id_ed25519,*.pem,*.key,*.p12,*.pfx,credential,credentials,credential.*,credentials.*,secret,secrets,secret.*,secrets.*}',
-    ...args.slice(at),
-  ];
+  return files.concat(operands.slice(listFiles || patternOption ? 0 : 1));
 }
 
 /** Every leaf is a literal query; callers supply only a single command or a verified && chain. */

@@ -421,7 +421,7 @@ test('queued cancellation never reads bytes; active timeout, crash, output overf
   }
 }, 20000);
 
-test('image paths reuse native/protected roots, exact input binding and dispatch revision without edit baselines', async () => {
+test('image paths use ordinary file permissions, exact input binding and dispatch revision without edit baselines', async () => {
   const root = temporaryDirectory('kite-image-permissions-'),
     workspace = join(root, 'workspace'),
     profile = join(root, 'profile'),
@@ -466,7 +466,6 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     async workspaceRoot() {
       return workspace;
     },
-    protectedRoots: () => [profile],
     async scratchRoot(request) {
       const allocated = scratch.existingDirectory(request.sessionId, workspace);
       return (
@@ -545,6 +544,13 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     expect((await adapter.tool.execute({ paths: [original, 'picture.dat'] }, bound)).content).toBe(
       'file_dispatch_scope_changed',
     );
+    const adjacent = join(profile, 'report.png');
+    writeFileSync(adjacent, bytes);
+    expect(await adapter.describeRequest(request([adjacent]), false, 'manual')).toMatchObject({
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['external'],
+    });
     const batchPaths = ['picture.dat', original, outside];
     const batchCapability = await adapter.describeRequest(request(batchPaths));
     const batchBound = {

@@ -875,6 +875,8 @@ macTest(
       protectedRoots: [],
       readonlyAssets: [],
       runtimeReadOnlyRoots: [],
+      resourceRoot: join(root, 'private'),
+      bundledRuntime: { roots: [assets], assets: [guardian] },
     });
     try {
       const events = await run(

@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { authorizedArtifactPath } from '../../artifact-publication';
+import { authorizedArtifactPath, isArtifactPath } from '../../artifact-publication';
 import type { AuthorizationRequest, ToolContext } from '../../extensions';
 import { canonicalJson } from '../../json';
 import { grantScopeDigest } from '../../permission-grants';
 import type { CapabilityDescription } from '../../permissions';
 import { actionRisk } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
-import { filePathHazards, protectedReadPath } from '../../permissions/file-path-hazards';
+import { filePathHazards } from '../../permissions/file-path-hazards';
 import type { InputFileImport } from '../../storage/input-file-imports';
 import { AgentError, type Json } from '../../storage/types';
 import { imagePaths } from '../../tool-image-paths';
@@ -29,12 +29,9 @@ export function createImageFileReads(options: {
     expectedRootIdentity: { dev: string; ino: string };
     revision: string;
   } | null>;
-  protectedRoots(): readonly string[];
   readWorkspace(path: string, context: ToolContext, signal: AbortSignal): Promise<ImageSource>;
   resolveInput(request: Request, uri: string): Promise<InputFileImport | null>;
 }) {
-  const normalize = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
-  const profile = normalize(resolve(options.profilePath));
   async function target(request: Request, input: Json, savedAttachmentOnly = false) {
     const path = (input as { path?: string } | null)?.path;
     if (
@@ -45,8 +42,7 @@ export function createImageFileReads(options: {
       Buffer.from(path).toString('utf8') !== path
     )
       throw new AgentError('file_path_invalid');
-    const absolute = normalize(resolve(path));
-    if (isAbsolute(path) && (absolute === profile || absolute.startsWith(`${profile}${sep}`))) {
+    if (isArtifactPath(options.profilePath, path)) {
       if (resolve(path) !== path) throw new AgentError('file_path_invalid');
       const imported = await options.resolveInput(request, pathToFileURL(path).href);
       request.signal.throwIfAborted();
@@ -101,12 +97,7 @@ export function createImageFileReads(options: {
       }
     }
     const workspace = await options.workspaceRoot(request);
-    const external = await externalReadTarget(
-      path,
-      workspace,
-      options.protectedRoots(),
-      request.signal,
-    );
+    const external = await externalReadTarget(path, workspace, request.signal);
     if (!external) return { kind: 'workspace' as const, path };
     const stat = external.exists ? await lstat(external.actual, { bigint: true }) : null;
     if (stat && !stat.isFile()) throw new AgentError('file_not_regular');
@@ -266,11 +257,6 @@ export function createImageFileReads(options: {
       };
       try {
         const selected = await targets(request, imagePaths(request.input), savedAttachmentOnly);
-        const targetRestriction = selected.some(
-          (item) => item.kind === 'external' && protectedReadPath.test(item.actual),
-        )
-          ? { protectedReadTarget: true as const }
-          : {};
         const external = reviewExternal ? selected.filter((item) => item.kind === 'external') : [];
         if (reviewExternal === 'manual' && external.length) {
           const stamp = revision(selected);
@@ -294,7 +280,6 @@ export function createImageFileReads(options: {
           );
           return {
             ...identity,
-            ...targetRestriction,
             effects: ['external'],
             safeRead: false,
             hardAllowed: true,
@@ -306,7 +291,6 @@ export function createImageFileReads(options: {
         }
         return {
           ...identity,
-          ...targetRestriction,
           effects: ['read'],
           ...(external.length
             ? {

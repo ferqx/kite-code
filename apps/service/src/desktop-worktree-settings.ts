@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import {
   captureTemporaryWorktreeRoots,
@@ -26,12 +26,7 @@ export const desktopWorktreeSaveSchema = z.strictObject({
   directory: path.nullable(),
 });
 
-function contains(root: string, path: string) {
-  const remainder = relative(root, path);
-  return !isAbsolute(remainder) && remainder !== '..' && !remainder.startsWith(`..${sep}`);
-}
-
-export function createDesktopWorktreeSettings(store: Store, protectedPaths: readonly string[]) {
+export function createDesktopWorktreeSettings(store: Store) {
   const privateHome = join(homedir(), '.kite-code');
   const defaultDirectory = join(privateHome, 'worktrees');
 
@@ -48,11 +43,7 @@ export function createDesktopWorktreeSettings(store: Store, protectedPaths: read
       throw invalid();
     const candidate = resolve(value);
     if (relative(defaultDirectory, candidate) === '') return null;
-    if (
-      candidate === dirname(candidate) ||
-      protectedPaths.some((root) => contains(root, candidate) || contains(candidate, root))
-    )
-      throw invalid();
+    if (candidate === dirname(candidate)) throw invalid();
     try {
       const roots = await captureTemporaryWorktreeRoots({
         platform: process.platform,

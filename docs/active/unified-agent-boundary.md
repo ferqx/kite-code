@@ -36,7 +36,7 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 默认 Service 的单会话子任务上限由 Runtime 在新轮次启动时封存。实际派发按原父 Run 上限在所属主会话内预留名额。恢复重建配置时保留原值，较早的记录沿用原清单中的子任务上限。本机运行时恢复已受理的原 carrier 时重新计入容量，仍由原恢复与取消规则结算。子任务占用数是运行时状态，模型输入中的状态随原请求封存。[Task owner](../../packages/agent/src/extensions/task/README.md)
 
-本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。
+本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 在启动时校验处理资产及 native 依赖；其他平台资格独立核实。
 
 普通预览文件与交付使用各自的文件读取边界。预览成功不授予归档权限。
 
@@ -117,7 +117,7 @@ Service 为新派发封存同批续跑及批次状态资格。父回复结束后
 
 工具反馈不成为执行权威：[Shell leaf](../../packages/agent/src/tools/shell.README.md)仅在可确定的本地引用缺失预查返回 failed，Store 读取异常及派发后未知仍保守结算。内部文件查询的过滤、预览与当前页跳过范围归 [Files owner](../../packages/agent/src/tools/files/README.md)，不恢复已退役的模型检索工具，也不能放宽原路径、权限及恢复约束。公开预设说明来自实际注册目录，准确只读 definition/version 白名单与父能力交集保持；[行为合同](../../packages/agent/src/model-context.ts)只指导推进、取证和交付，不新增完成状态、自动重放或额外审批。Runtime 仍以原 Command/Run、真实派发和必要条件作为权威。
 
-普通 Files 的确定缺失由[原读取 owner](../../packages/agent/src/tools/files-tools.ts)及[外部读取适配器](../../packages/agent/src/tools/external-file-reads.ts)返回 `outcome:succeeded/details.exists:false`，没有正文或基线；只包住实际目标读取，Artifact 发布、私有引用、保护范围与取消失败不被通用 `ENOENT` 转成缺失。[Service 最终 Files 装配](../../apps/service/src/file-checkpoint-configuration.ts)统一模型说明和 path 文案，保留输入 schema 语义、定义版本及当前模式下的准确外写授权，不让附件说明覆盖普通外部读取范围。[模型错误呈现](../../packages/agent/src/tool-failure-presentation.ts)只用已知公开原因生成英文解释，保原调用出处、审批和未知事实；[补充原因表](../../packages/agent/src/tool-failure-causes.ts)不改变分类或授权。原 stdout／stderr、MCP 业务数据与非英文业务正文不因移除解释中的内部执行术语而被翻译或裁剪，原持久回执仍完整保存。产品表现归[工具手册](../handbook/features/tools-and-approvals.md)，验收边界与取舍见[缺失观察及工具反馈记录](../../.agents/notes/implemented/bug-fix/2026-11-05-ordinary-missing-file-and-readable-tool-feedback.md)。
+普通 Files 的确定缺失由[原读取 owner](../../packages/agent/src/tools/files-tools.ts)及[外部读取适配器](../../packages/agent/src/tools/external-file-reads.ts)返回 `outcome:succeeded/details.exists:false`，没有正文或基线；只包住实际目标读取，Artifact 发布、私有引用、权限拒绝与取消失败不被通用 `ENOENT` 转成缺失。[Service 最终 Files 装配](../../apps/service/src/file-checkpoint-configuration.ts)统一模型说明和 path 文案，保留输入 schema 语义、定义版本及当前模式下的准确外写授权，不让附件说明覆盖普通外部读取范围。[模型错误呈现](../../packages/agent/src/tool-failure-presentation.ts)只用已知公开原因生成英文解释，保原调用出处、审批和未知事实；[补充原因表](../../packages/agent/src/tool-failure-causes.ts)不改变分类或授权。原 stdout／stderr、MCP 业务数据与非英文业务正文不因移除解释中的内部执行术语而被翻译或裁剪，原持久回执仍完整保存。产品表现归[工具手册](../handbook/features/tools-and-approvals.md)，验收边界与取舍见[缺失观察及工具反馈记录](../../.agents/notes/implemented/bug-fix/2026-11-05-ordinary-missing-file-and-readable-tool-feedback.md)。
 
 Files 的 observation 沿原 Tool 结果交给 [Agent 子取证预览](../../packages/agent/README.md)。child 结果预览核准确 Run／Session／Store 与配对 Tool 原执行身份，保完整原记录、正文及显式遗漏，不跨后续 Run 借证据。准确失败的子结果也保已取得的工具观察和 已保存的 Shell 模型输出段，兼容带两流预览的旧回执，原效果与失败状态不互相覆盖；不认识的证据限定保原完整 Source，不因错误简化丢失。工具数据和预览不能证明语义正确、全局不存在、实际调用可达或新增授权，不参与完成条件、重复失败计数或派发控制。Core 不按具体文件工具 ID 改写完成条件，不按搜索／读取次数注入收束提醒，不新增业务表、第二个 Loop 或完成评审模型；上述准确图像版本识别仅用于请求展开的资源预算。
 
@@ -205,7 +205,9 @@ Fork 在建立新根时初始化自己的权限模式，消息入口还可保存
 
 Workspace Files 模型工具在 [Files owner](../../packages/agent/src/tools/files/README.md#模型工具路径)按可信固定根把项目内绝对路径转换为相对路径，转换发生在原 IO／检查点 capture 前；原调用及审批保存完整原参数。底层相对路径和原目录对象约束、独立外部文件授权保持。Native 对退役工具记录只保通用 ID、状态和原结果展示，不为旧目录调用补默认路径或授予文件动作；原持久记录与导出保持。
 
-外部文件授权摘要、派发复查和读取 baseline 共用 [Files 原生身份](../../packages/agent/src/tools/files/README.md#绝对用户文件)；Windows 的 volume／128-bit FileID 不与 Node stat 身份混比。派发在实际已锚定的父目录对象上重核，目标或父对象替换继续拒绝；严格 owner／单链接、受保护路径、准确原参数和外部文件排除 Workspace 检查点的合同保持。
+默认 Agent 的 Files、Shell 和搜索均使用现有授权策略。Service 不向工具注入 Profile、协调目录、浏览器、运行资产或 `.git` 路径清单。普通 Profile 文件和已登记的附件按准确对象区分。Shell 的权限范围和操作系统执行限制不变，受管 `rg` 查询保留调用方参数。
+
+外部文件授权摘要、派发复查和读取 baseline 共用 [Files 原生身份](../../packages/agent/src/tools/files/README.md#绝对用户文件)；Windows 的 volume／128-bit FileID 不与 Node stat 身份混比。派发在实际已锚定的父目录对象上重核，目标或父对象替换继续拒绝；严格 owner／单链接、准确原参数和外部文件排除 Workspace 检查点的合同保持。
 
 普通宿主默认选择外部只读 `files.read_path`，供文件引用和准确绝对路径任务使用；没有默认增加外部写入或编辑工具。此项只补齐 Model 工具目录，仍由原权限和原生对象边界决定准确目标能否读取，不扩工作区工具根或读取外部项目说明。最小嵌入配置与显式禁用保持，当前装配与验证归 [Service owner](../../apps/service/README.md#默认装配与业务规则归属)。
 
@@ -309,7 +311,7 @@ Core 为内置 `shell.command@1` 跳过历史描述符中的 `process` 许可，
 
 恢复交接后、重新进入循环前已确认取消时，[Runtime](../../packages/agent/src/runtime/recovery.ts)只为已核验检查点中派发未结的原工具调用写入结果未知的配对消息，沿用原 owner 及执行 ID。未派发调用由原停止事务结算，子任务按各自记录收尾。[并发恢复与取消](../../packages/agent/test/isolated/recovery/run-resume-group-runtime.test.ts)
 
-原 Run 的冷恢复将持久意图、可替换 Model 尝试、已确认结果与进程监督分开。纯 Model 无派生效果时可关闭旧 running/failed 尝试并重试；自动压缩在发布前中断时，原 Run 接续跳过摘要重试，沿用上个已发布点或原窗口。已知原窗口超限且对应减量摘要未发布时以原超限结束。所选父子树在同一 root lease 下准备全部绑定并原子交接，只有提前封存的可信 Tool continuation 可接回原操作；普通外部未知效果仍需核实。原 ID、结果、审批、子期限与失败序列事实保持，失败序列不再作为 Run 取消条件。正常 Store 事务以闭合增量迁移维护恢复证明，首次冷读只核前沿/增量和必要来源；同格式恢复资产进入包内构建和 Service 文件保护。当前 Store 为 formatMajor 1，已有 Profile 的本轮 schemaChecksum 在打开 SQLite 前核验，数据库完整 schema/checksum 仍独立校验；历史 major 1 旧结构不能借相同编号通过，不迁移或清空原库；公开 HTTP 保持 `/v1`。协议、真实强杀与成本边界归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
+原 Run 的冷恢复将持久意图、可替换 Model 尝试、已确认结果与进程监督分开。纯 Model 无派生效果时可关闭旧 running/failed 尝试并重试；自动压缩在发布前中断时，原 Run 接续跳过摘要重试，沿用上个已发布点或原窗口。已知原窗口超限且对应减量摘要未发布时以原超限结束。所选父子树在同一 root lease 下准备全部绑定并原子交接，只有提前封存的可信 Tool continuation 可接回原操作；普通外部未知效果仍需核实。原 ID、结果、审批、子期限与失败序列事实保持，失败序列不再作为 Run 取消条件。正常 Store 事务以闭合增量迁移维护恢复证明，首次冷读只核前沿/增量和必要来源；同格式恢复资产进入包内构建并校验身份。当前 Store 为 formatMajor 1，已有 Profile 的本轮 schemaChecksum 在打开 SQLite 前核验，数据库完整 schema/checksum 仍独立校验；历史 major 1 旧结构不能借相同编号通过，不迁移或清空原库；公开 HTTP 保持 `/v1`。协议、真实强杀与成本边界归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 扩展完成条件可沿原必要条件等待准确Job receipt的接纳，包括Job已终态、原显式纳入尚未被原Run消费的阶段。nested Tool登记与Runtime／Store等待均核实际有界父链、Store／Session／root work、namespace、不可变记录revision与当前selection，不猜当前active Run、不借终态抢先派发模型。自定义业务记录不进入Task默认operation_result自动消费；原change cursor／取消／期限继续负责等待。Browser实际人工继续复用此接缝，准确实现与受控边界归[Browser owner](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)，不新增工具或协议版本。
 
@@ -641,13 +643,13 @@ TUI 用户模型/effort 设置按准确 Store+user scope 保存和查询原意�
 
 2026-11-02 按用户确认完整退役。正式宿主不装配原六工具、契约编译器、核验／补偿 Job、fork 激活或 manual 目录；客户端激活入口移除。旧输入在 Provider 前拒绝，历史和未知结果保持可读，不自动续跑或重放。普通 Skill 知识、通用 Planning、MCP 与原执行权限不变，验证归[Service 退役回归](../../apps/service/test/isolated/tool-retirement.test.ts)。旧配置仍是维护格式中的不透明原字节资产，不据此取得执行资格或修改格式版本。
 
-专用外部文件工具同时移除，外部路径只读接入原 `read_file`，修改使用 Shell。外部读取复用统一权限，按请求和实际路径检查保护范围，不生成编辑基线、不检查单链接数、不在 Tool 内重复核父子授权链；Workspace 编辑和私有附件／plan／output 的范围与恢复合同保持。路径规则不承诺识别同一文件的所有硬链接别名，具体交付归[Files owner](../../packages/agent/src/tools/files/README.md#统一读取工作区外文件)。
+专用外部文件工具同时移除，外部路径只读接入原 `read_file`，修改使用 Shell。外部读取复用统一权限，按请求和实际路径检查授权，不生成编辑基线、不检查单链接数、不在 Tool 内重复核父子授权链；Workspace 编辑和私有附件／plan／output 的范围与恢复合同保持。路径规则不承诺识别同一文件的所有硬链接别名，具体交付归[Files owner](../../packages/agent/src/tools/files/README.md#统一读取工作区外文件)。
 
 ## 新终端候选边界
 
 `release:terminal` 将八个运行 workspace、实际 npm 图、固定 Electron 分发和全部宿主资产封存在独立候选，完整 manifest 身份交给 CLIServiceArtifact 与客户端准入。安装发布 current/previous 指针，已经运行的 CLI/TUI/Service 固定原 candidate；独立 daemon 的 artifact lease 不依赖启动 CLI 存活。归档、目录持久化、卸载白名单与平台限制由[终端 owner](../../apps/cli/docs/terminal-release.md)完整维护。制品锁不取得 Profile 或业务权限；unsigned SHA 只证明完整性，真实沙箱、发布者身份及旧正式入口退役仍须原有资格。
 
-Service 与 CLI 现在共用 [runtime-assets](../../apps/service/src/runtime-assets.ts) 的唯一完整 tree verifier。trusted launcher 的私有 pipe 只传闭合 candidate root/manifest SHA/kind；实际 Service 独立取得 shared lease、核 build/entrypoint/executable 后才将全 closure 作为默认 Files 的保护范围，Model/JSONC/HTTP 不能提供该证明。Runtime、Workspace FD、readers/stream 全部确认关闭才释放，失败保持原资源与 listener。实际 public builder→default native paired/daemon、CLI 父退出后 live busy/stop 后 free 的 1/23 资格归 [Service owner](../../apps/service/README.md)；不能只从 parent wrapper 正常存活推定 child 已保护完整资产。
+Service 与 CLI 现在共用 [runtime-assets](../../apps/service/src/runtime-assets.ts) 的唯一完整 tree verifier。trusted launcher 的私有 pipe 只传闭合 candidate root/manifest SHA/kind；实际 Service 独立取得 shared lease、核 build/entrypoint/executable 后才使用该制品。运行时身份与文件授权分开，制品根不生成 Files 禁止访问的目录，Model/JSONC/HTTP 不能提供该证明。Runtime、Workspace FD、readers/stream 全部确认关闭才释放，失败保持原资源与 listener。实际 public builder→default native paired/daemon、CLI 父退出后 live busy/stop 后 free 的 1/23 资格归 [Service owner](../../apps/service/README.md)；不能只从 parent wrapper 正常存活推定 child 已持有完整资产的使用权。
 
 ## 完整申请与事件观察
 

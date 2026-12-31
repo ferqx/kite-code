@@ -172,12 +172,10 @@ test('supported Full external operations explain OS/path failure without imposin
     const reads = withExternalFileReads({
       tools: f.tools,
       workspaceRoot: async () => f.workspace,
-      protectedRoots: () => [f.protectedRoot],
     });
     const api = withFullAccessFiles({
       tools: reads.tools,
       workspaceRoot: async () => f.workspace,
-      protectedRoots: () => [f.protectedRoot],
     });
     async function execute(id: string, input: Json) {
       const tool = api.tools.find((item) => item.id === id)!;

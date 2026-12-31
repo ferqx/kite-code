@@ -862,7 +862,7 @@ test('Skill dependency claims do not grant a host capability and duplicate tool 
   }
 });
 
-test('read_file reads selected installed Skill resources with no access to other private files', async () => {
+test('read_file reads installed Skill resources and independently authorized Profile files', async () => {
   const skillId = 'user-skill.bound-guide';
   const body = '---\nname: bound-guide\ndescription: Fixture skill\n---\nUse available guides.\n';
   const target = { path: '', offset: 2, limit: 1 };
@@ -903,7 +903,10 @@ test('read_file reads selected installed Skill resources with no access to other
     );
     expect(JSON.stringify(provider.requests[1]!.messages)).not.toContain('Second line.');
     expect(JSON.stringify(provider.requests[2]!.messages)).toContain('Second line.');
-    expect(JSON.stringify(provider.requests)).not.toContain('Unrelated private content.');
+    expect(JSON.stringify(provider.requests[2]!.messages)).not.toContain(
+      'Unrelated private content.',
+    );
+    expect(JSON.stringify(provider.requests[3]!.messages)).toContain('Unrelated private content.');
     const read = view.executions.find(
       (execution) => execution.definitionId === 'files.read' && execution.status === 'succeeded',
     );
@@ -914,10 +917,8 @@ test('read_file reads selected installed Skill resources with no access to other
       selection: { fromLine: 2, toLine: 2, totalLines: 3, nextOffset: 3 },
     });
     expect(
-      view.executions.some(
-        (execution) => execution.definitionId === 'files.read' && execution.status === 'failed',
-      ),
-    ).toBe(true);
+      view.executions.filter((e) => e.definitionId === 'files.read' && e.status === 'succeeded'),
+    ).toHaveLength(2);
   } finally {
     await f.close();
     provider.close();

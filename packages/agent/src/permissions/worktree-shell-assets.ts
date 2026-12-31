@@ -333,7 +333,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
           };
           if (
             !plan ||
-            host.protectedRoots.some((root) =>
+            host.protectedRoots?.some((root) =>
               [source, plan.commonDir, plan.targetPath].some(
                 (path) => inside(root, path) || inside(path, root),
               ),
@@ -373,7 +373,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
         const workerCommand = buildWorkerCommand(configuration, request, mutation);
         const readonlyAssets = [
           ...new Set([
-            ...host.readonlyAssets,
+            ...(host.readonlyAssets ?? []),
             ...worktree.assets.map(({ path }) => path),
             ...(!process.versions.bun && gate ? [nodeFfiAsset()] : []),
           ]),

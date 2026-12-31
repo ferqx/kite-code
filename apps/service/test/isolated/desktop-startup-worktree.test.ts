@@ -164,11 +164,9 @@ async function holdWindowsRemoval(
 
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
-    const settings = createDesktopWorktreeSettings(store, [profile.profilePath, control]);
+    const settings = createDesktopWorktreeSettings(store);
     const artifacts = createArtifactStore({ profile, store });
-    const inputFiles = createWorkingInputFiles({
-      protectedPaths: [profile.coordinationPath],
-    });
+    const inputFiles = createWorkingInputFiles();
     let onInputVerified:
       | ((input: Parameters<typeof inputFiles.inspect>[0]) => Promise<void>)
       | undefined;
@@ -251,8 +249,6 @@ async function holdWindowsRemoval(
     const files = createDefaultFileCheckpointConfiguration({
       profile,
       runtime: () => runtime,
-      isolatedRoots: [],
-      runtimeAssets: () => [],
     });
     const readFile = files.tools.find((tool) => tool.id === 'files.read')!;
     const describeRead = async (sessionId: string, path: string) => {
@@ -689,7 +685,10 @@ async function holdWindowsRemoval(
       const protectedFile = join(dataRoot, 'private-fixture.txt');
       writeFileSync(protectedFile, 'ordinary linked fixture\n');
       expect(await describeRead('first', protectedFile)).toMatchObject({ hardAllowed: true });
-      expect((await readCheckout('first', '.git')).outcome).toBe('failed');
+      expect(await readCheckout('first', '.git')).toMatchObject({
+        outcome: 'succeeded',
+        content: expect.stringContaining('gitdir:'),
+      });
       if (!windows) {
         const alias = join(acceptedTarget, 'linked-private-fixture.txt');
         linkSync(protectedFile, alias);
@@ -867,9 +866,9 @@ async function holdWindowsRemoval(
       await expect(settings.save(expectedStoreId, 'relative')).rejects.toThrow(
         'desktop_worktree_directory_invalid',
       );
-      await expect(settings.save(expectedStoreId, dataRoot)).rejects.toThrow(
-        'desktop_worktree_directory_invalid',
-      );
+      expect(await settings.save(expectedStoreId, dataRoot)).toMatchObject({
+        customDirectory: dataRoot,
+      });
       const underHome = join(dataRoot, 'custom-trees');
       expect(await settings.save(expectedStoreId, underHome)).toMatchObject({
         customDirectory: underHome,

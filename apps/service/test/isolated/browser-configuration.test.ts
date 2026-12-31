@@ -545,7 +545,7 @@ test('Browser host fingerprint is preserved by recovery and a changed trusted li
   }
 }, 20000);
 
-test('private Browser roots are protected from ordinary external file reads even when created after host construction', async () => {
+test('Full reads ordinary Browser directory files created after host construction', async () => {
   const f = await fixture();
   try {
     const file = join(f.browser.runtimeDirectory!, 'private-profile.txt');
@@ -558,9 +558,9 @@ test('private Browser roots are protected from ordinary external file reads even
     const tool = (await f.store.listExecutions('s', 100)).find(
       (execution) => execution.definitionId === 'files.read',
     );
-    expect(tool?.status).toBe('failed');
-    expect(JSON.stringify(tool?.result)).toContain('protected');
-    expect(JSON.stringify(f.requests)).not.toContain(contents);
+    expect(tool?.status).toBe('succeeded');
+    expect(JSON.stringify(tool?.result)).toContain(contents);
+    expect(JSON.stringify(f.requests)).toContain(contents);
     expectInertView(await f.client.queryExtension('s', 'builtin.browser', 'browser.view', {}));
   } finally {
     await f.close();

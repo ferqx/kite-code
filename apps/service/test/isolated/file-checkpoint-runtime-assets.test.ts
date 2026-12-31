@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -49,9 +48,7 @@ function fixture() {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'profiles'), profile: 'owned' });
-  let assets: readonly string[] = [];
-  let runtimeReads = 0,
-    assetReads = 0;
+  let runtimeReads = 0;
   const originalSelectionReads: Parameters<AgentRuntime['readOriginalRunSelection']>[0][] = [];
   const records = new Map<string, ExtensionRecord>(),
     bodies = new Map<string, Uint8Array>();
@@ -287,18 +284,9 @@ function fixture() {
   function configuration(selectedProfile = profile) {
     return createDefaultFileCheckpointConfiguration({
       profile: selectedProfile,
-      isolatedRoots: [
-        selectedProfile.dataRoot,
-        selectedProfile.profilePath,
-        selectedProfile.coordinationPath,
-      ],
       runtime() {
         runtimeReads++;
         return runtime;
-      },
-      runtimeAssets() {
-        assetReads++;
-        return assets;
       },
     });
   }
@@ -311,14 +299,8 @@ function fixture() {
     originalSelectionReads,
     run,
     configuration,
-    setAssets(value: readonly string[]) {
-      assets = value;
-    },
     get runtimeReads() {
       return runtimeReads;
-    },
-    get assetReads() {
-      return assetReads;
     },
     async execute(id: string, input: Json) {
       const mutation = ['files.write', 'files.edit'].includes(id);
@@ -353,12 +335,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
   let calls = 0;
   const configuration = createDefaultFileCheckpointConfiguration({
     profile,
-    isolatedRoots: [profile.dataRoot],
     runtime() {
-      calls++;
-      throw new Error('must remain lazy');
-    },
-    runtimeAssets() {
       calls++;
       throw new Error('must remain lazy');
     },
@@ -414,48 +391,19 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
   ]);
 });
 
-test('actual file, directory and missing loader companion protection rejects read/write/edit while a neighboring file stays usable', async () => {
+test('checkpointed writes include runtime files and restore still rejects a changed postimage', async () => {
   const f = fixture();
   const baselineFiles = createWorkspaceFiles({ root: f.workspace });
   try {
     mkdirSync(join(f.workspace, 'runtime'));
-    writeFileSync(join(f.workspace, 'runtime', 'worker.js'), 'immutable worker');
-    writeFileSync(join(f.workspace, 'loader.js'), 'immutable loader');
+    writeFileSync(join(f.workspace, 'runtime', 'worker.js'), 'loader');
     writeFileSync(join(f.workspace, 'loader.js-neighbor'), 'original neighbor');
-    f.setAssets([
-      join(f.workspace, 'runtime'),
-      join(f.workspace, 'loader.js'),
-      join(f.workspace, 'missing.js'),
-    ]);
-    const loaderBase = (await baselineFiles.read('loader.js')).baseline;
-    for (const path of ['loader.js', 'runtime/worker.js', 'missing.js']) {
-      expect(await code(f.execute('files.read', { path }))).toBe('file_path_protected');
-      expect(
-        await code(
-          f.execute('files.write', {
-            path,
-            base: path === 'loader.js' ? { ...loaderBase } : null,
-            content: 'replace',
-          }),
-        ),
-      ).toBe('file_path_protected');
+    for (const path of ['runtime/worker.js', '.git/HEAD', 'missing.js']) {
+      const read = await f.execute('files.read', { path });
+      expect(read.outcome).toBe('succeeded');
+      if (path === 'runtime/worker.js') expect(read.content).toContain('loader');
+      else expect(read.details).toMatchObject({ exists: false });
     }
-    expect(
-      await code(
-        f.execute('files.edit', {
-          path: 'loader.js',
-          base: { ...loaderBase },
-          find: 'immutable',
-          replace: 'replace',
-          occurrences: 1,
-        }),
-      ),
-    ).toBe('file_path_protected');
-    expect(readFileSync(join(f.workspace, 'loader.js'), 'utf8')).toBe('immutable loader');
-    expect(readFileSync(join(f.workspace, 'runtime', 'worker.js'), 'utf8')).toBe(
-      'immutable worker',
-    );
-    expect(existsSync(join(f.workspace, 'missing.js'))).toBe(false);
     const neighborBase = (await baselineFiles.read('loader.js-neighbor')).baseline;
     expect(
       (
@@ -467,14 +415,13 @@ test('actual file, directory and missing loader companion protection rejects rea
       ).outcome,
     ).toBe('succeeded');
     expect(readFileSync(join(f.workspace, 'loader.js-neighbor'), 'utf8')).toBe('new neighbor');
-    expect(f.assetReads).toBeGreaterThan(0);
     for (const id of ['files.list', 'files.glob', 'files.search'])
       expect(f.configuration().tools.some((tool) => tool.id === id)).toBe(false);
     const point = [...f.records.values()].find(
       (row) => row.contentType === 'builtin.files.checkpoint',
     )!;
     f.run.isActive = false;
-    f.setAssets([join(f.workspace, 'loader.js-neighbor')]);
+    writeFileSync(join(f.workspace, 'loader.js-neighbor'), 'concurrent change');
     const action = f.configuration().extension.actions![0]!;
     expect(
       await code(
@@ -490,7 +437,7 @@ test('actual file, directory and missing loader companion protection rejects rea
       subjectId: 'owner',
       runId: 'run',
     });
-    expect(readFileSync(join(f.workspace, 'loader.js-neighbor'), 'utf8')).toBe('new neighbor');
+    expect(readFileSync(join(f.workspace, 'loader.js-neighbor'), 'utf8')).toBe('concurrent change');
     expect([...f.records.keys()].some((key) => key === 'checkpoint/restore/restore')).toBe(false);
   } finally {
     await baselineFiles.close();
@@ -498,7 +445,7 @@ test('actual file, directory and missing loader companion protection rejects rea
   }
 });
 
-test('profile protection canonicalizes actual ancestor aliases; assets containing the Workspace and invalid trusted inventories fail closed', async () => {
+test('an overlapping Profile path does not hide a workspace subtree', async () => {
   const f = fixture();
   try {
     const alias = join(f.root, 'alias');
@@ -515,26 +462,14 @@ test('profile protection canonicalizes actual ancestor aliases; assets containin
     };
     const profileTools = f.configuration(profile).tools;
     const tool = profileTools.find((tool) => tool.id === 'files.read')!;
-    expect(await code(tool.execute({ path: 'private-data/secret.txt' }, f.context))).toBe(
-      'file_path_protected',
-    );
+    const nested = await tool.execute({ path: 'private-data/secret.txt' }, f.context);
+    expect(nested.outcome).toBe('succeeded');
+    expect(nested.content).toContain('original private bytes');
     const read = await tool.execute({ path: neighbor }, f.context);
     expect(read.outcome).toBe('succeeded');
     expect(read.content).toContain('public bytes');
     for (const id of ['files.list', 'files.glob', 'files.search'])
       expect(profileTools.some((tool) => tool.id === id)).toBe(false);
-    for (const assets of [
-      [f.root],
-      ['relative-loader'],
-      Array.from({ length: 129 }, () => join(f.root, 'loader')),
-    ]) {
-      f.setAssets(assets);
-      expect(await code(f.execute('files.read', { path: neighbor }))).toBe(
-        assets[0] === f.root
-          ? 'checkpoint_workspace_protected'
-          : 'checkpoint_runtime_assets_invalid',
-      );
-    }
     expect(readFileSync(join(f.workspace, 'private-data', 'secret.txt'), 'utf8')).toBe(
       'original private bytes',
     );
@@ -550,7 +485,11 @@ test('scoped reads resolve the current original Workspace rather than reusing a 
     const path = 'ordinary.txt';
     writeFileSync(join(f.workspace, path), 'first original root');
     const tool = f.configuration().tools.find((tool) => tool.id === 'files.read')!;
-    writeFileSync(join(f.workspace, 'ordinary'), 'unsupported name');
+    writeFileSync(join(f.workspace, 'ordinary'), 'extensionless text');
+    expect((await tool.execute({ path: 'ordinary' }, f.context)).content).toContain(
+      'extensionless text',
+    );
+    writeFileSync(join(f.workspace, 'ordinary'), '%PDF-1.7\n');
     expect(await code(tool.execute({ path: 'ordinary' }, f.context))).toBe('unsupported_file_type');
     expect((await tool.execute({ path }, f.context)).content).toContain('first original root');
     renameSync(f.workspace, join(f.root, 'old-root'));

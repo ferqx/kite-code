@@ -2,6 +2,8 @@
 
 Status: implemented
 
+默认 Agent 按目录位置拒绝访问的部分已由[按操作授权目录访问](2027-01-01-agent-directory-access.md)取代。文件身份、审批和已确认效果的约定继续适用。
+
 2026-11-15：用户明确将普通外部 Files 读写扩展为 Auto 自动审批、请求批准模式人工审批；本文的「仅 Full」限制由当前 [Files owner](../../../../packages/agent/src/tools/files/README.md) 的权限修正部分取代。原 native 原子基线、保护资源、未知结果与不纳入工作区 checkpoint 的决定仍保留。新范围尚待真实客户端验收，不沿用本文历史资格。
 
 ## Problem

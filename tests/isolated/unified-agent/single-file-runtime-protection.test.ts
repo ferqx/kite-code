@@ -47,7 +47,7 @@ async function execute(argv: string[], cwd: string, home: string) {
   }
 }
 
-test('actual single-file default Service protects loader companions without protecting its Workspace parent', async () => {
+test('single-file Service applies ordinary Files and baseline checks to loader companions', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-runtime-protection-')));
   const home = join(root, 'home');
   privateDirectory(home);
@@ -127,9 +127,9 @@ test('actual single-file default Service protects loader companions without prot
       cpSync(join(agent, from!), join(root, to!));
     symlinkSync(join(agent, 'node_modules'), join(root, 'node_modules'), 'dir');
 
-    // The workspace contains the candidate, so denial cannot be explained by outside-workspace access.
+    // The candidate is inside the workspace so ordinary workspace permissions apply.
     const workspace = root;
-    // A separately deployed profile is protected even when nested inside the workspace.
+    // Exercise Profile files nested inside the workspace too.
     const dataRoot = join(root, 'isolated-data');
     const setup = join(root, 'setup.mjs');
     writeFileSync(
@@ -140,7 +140,7 @@ test('actual single-file default Service protects loader companions without prot
     expect(setupResult.code).toBe(0);
     const profile = JSON.parse(setupResult.stdout) as { profilePath: string };
     const normalPath = relative(workspace, join(root, 'neighbor.txt'));
-    const protectedPaths = [
+    const assetPaths = [
       'single-file-service.js',
       'storage/worker/main.js',
       'storage/worker/observer-preload.js',
@@ -155,13 +155,13 @@ test('actual single-file default Service protects loader companions without prot
       relative(workspace, runtime),
       relative(workspace, join(profile.profilePath, 'config.jsonc')),
     ];
-    expect([normalPath, ...protectedPaths].every((path) => !path.startsWith('../'))).toBe(true);
+    expect([normalPath, ...assetPaths].every((path) => !path.startsWith('../'))).toBe(true);
     const calls = [
       { name: 'write_file', input: { path: normalPath, content: '邻近 UTF8 😀\r\n' } },
       { name: 'read_file', input: { path: normalPath } },
-      ...protectedPaths.flatMap((path) => [
-        { name: 'read_file', input: { path } },
-        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE' } },
+      ...assetPaths.flatMap((path) => [
+        { name: 'write_file', input: { path, content: 'requires prior baseline' } },
+        { name: 'read_file', input: { path, limit: 1 } },
       ]),
     ];
     const messages: unknown[][] = [];
@@ -200,7 +200,7 @@ test('actual single-file default Service protects loader companions without prot
       }),
     );
     writeFileSync(configPath, configBytes, { mode: 0o600 });
-    // Retain the original Profile file as a protected target; models use the user source.
+    // Keep a Profile target distinct from the user configuration.
     writeFileSync(userConfiguration.path, configBytes, { mode: 0o600 });
     const input = join(root, 'input.json');
     writeFileSync(
@@ -238,7 +238,7 @@ try {
  await c.setWorkspaceTrust('w',{expectedStoreId:s,commandId:'trust',canonicalIdentity:trust.canonicalIdentity,externalReadScopeDigest:trust.externalReadScopeDigest,trusted:true,ifRevision:trust.revision});
  const mode=await c.getPermissionMode('s',{storeId:s});
  await c.setPermissionMode('s',{expectedStoreId:s,commandId:'full',mode:'full',ifRevision:mode.revision,makeDefault:false,ifDefaultRevision:mode.defaultRevision});
- await c.startRun('s',{kind:'run.start',modelId:p.modelId,expectedStoreId:s,commandId:'work',content:'verify protected runtime assets'});
+ await c.startRun('s',{kind:'run.start',modelId:p.modelId,expectedStoreId:s,commandId:'work',content:'verify runtime file baselines'});
  const deadline=Date.now()+15000;let command,run;
  while(true){command=await c.getCommand('work');if(command.receipt?.runId){run=await c.getRun(command.receipt.runId);if(!run.isActive)break;}if(Date.now()>deadline)throw Error('runtime_run_deadline');await Bun.sleep(10);}
  assert.equal(run.status,'completed');assert.equal(run.originCommandId,'work');
@@ -258,14 +258,15 @@ try {
       (message) => message.role === 'tool',
     );
     expect(toolMessages).toHaveLength(calls.length);
-    expect(
-      toolMessages.filter((message) =>
-        /This path is protected\.|file_path_protected/.test(JSON.stringify(message.content)),
-      ),
-    ).toHaveLength(protectedPaths.length * 2);
-    expect(JSON.stringify(toolMessages.slice(0, 2))).not.toMatch(
+    expect(JSON.stringify(toolMessages)).not.toMatch(
       /This path is protected\.|file_path_protected/,
     );
+    for (const [index, path] of assetPaths.entries()) {
+      const write = JSON.stringify(toolMessages[2 + index * 2]);
+      const read = JSON.stringify(toolMessages[3 + index * 2]);
+      expect(write, path).toMatch(/file_baseline_conflict|file_too_large/);
+      if (/\.(?:js|sql|jsonc?|sha256)$/.test(path)) expect(read, path).toContain('from_line=1');
+    }
     expect(JSON.stringify(toolMessages[1])).toContain('邻近 UTF8');
     expect(readFileSync(join(root, 'neighbor.txt'), 'utf8')).toBe('邻近 UTF8 😀\r\n');
     expect(readFileSync(configPath, 'utf8')).toBe(configBytes);
@@ -289,10 +290,10 @@ try {
 import {runServiceProcess} from ${JSON.stringify(join(repositoryRoot, 'apps/service/src/main.ts'))};
 import {createDefaultProcessConfiguration} from ${JSON.stringify(join(repositoryRoot, 'apps/service/src/configuration.ts'))};
 import {selectProfile} from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/profile.ts'))};
-import {createPassiveWebExtractor,webExtractorAssets} from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/tools/web-fetch/index.ts'))};
+import {createPassiveWebExtractor} from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/tools/web-fetch/index.ts'))};
 import {writeFileSync} from 'node:fs';
 const path=${JSON.stringify(join(root, 'custom-parser/extractor-worker.js'))};
-await runServiceProcess({async configure(startup){const extractor=createPassiveWebExtractor({workerPath:path});const prepared=await extractor.prepare();const extracted=await extractor.extract({html:'<html><title>Actual custom parser</title><body><article>Original custom parser content.</article></body></html>',url:'https://example.invalid/'},{signal:new AbortController().signal}).catch(error=>{console.error(error);throw error;});writeFileSync(${JSON.stringify(join(root, 'custom-extractor-proof.json'))},JSON.stringify({prepared,extracted}));return createDefaultProcessConfiguration({userConfigurationPath:selectProfile(startup.profile).profilePath+'/config.jsonc',profile:selectProfile(startup.profile),webFetch:{extractor,network:{policy:{mode:'public'},admitHop:async()=>({allowed:true,revision:'default-public-network-1'})}},runtimeAssets:[process.argv[1],webExtractorAssets(path).worker,webExtractorAssets(path).checksum]});}});
+await runServiceProcess({async configure(startup){const extractor=createPassiveWebExtractor({workerPath:path});const prepared=await extractor.prepare();const extracted=await extractor.extract({html:'<html><title>Actual custom parser</title><body><article>Original custom parser content.</article></body></html>',url:'https://example.invalid/'},{signal:new AbortController().signal}).catch(error=>{console.error(error);throw error;});writeFileSync(${JSON.stringify(join(root, 'custom-extractor-proof.json'))},JSON.stringify({prepared,extracted}));return createDefaultProcessConfiguration({userConfigurationPath:selectProfile(startup.profile).profilePath+'/config.jsonc',profile:selectProfile(startup.profile),webFetch:{extractor,network:{policy:{mode:'public'},admitHop:async()=>({allowed:true,revision:'default-public-network-1'})}}});}});
 `,
     );
     const customBuild = await Bun.build({
@@ -316,7 +317,7 @@ await runServiceProcess({async configure(startup){const extractor=createPassiveW
     expect(selectedCustom.code).toBe(0);
     const customProfile = JSON.parse(selectedCustom.stdout);
     writeFileSync(join(customProfile.profilePath, 'config.jsonc'), configBytes, { mode: 0o600 });
-    const customProtected = [
+    const customAssets = [
       'custom-runtime-service.js',
       'custom-parser/extractor-worker.js',
       'custom-parser/extractor-worker.sha256',
@@ -331,9 +332,9 @@ await runServiceProcess({async configure(startup){const extractor=createPassiveW
         input: { path: 'neighbor-custom.txt', content: '邻近 UTF8 😀\r\n' },
       },
       { name: 'read_file', input: { path: 'neighbor-custom.txt' } },
-      ...customProtected.flatMap((path) => [
-        { name: 'read_file', input: { path } },
-        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE' } },
+      ...customAssets.flatMap((path) => [
+        { name: 'write_file', input: { path, content: 'requires prior baseline' } },
+        { name: 'read_file', input: { path, limit: 1 } },
       ]),
     );
     messages.length = 0;
@@ -361,11 +362,9 @@ await runServiceProcess({async configure(startup){const extractor=createPassiveW
     const customTools = (messages.at(-1) as { role: string; content: unknown }[]).filter(
       (message) => message.role === 'tool',
     );
-    expect(
-      customTools.filter((message) =>
-        /This path is protected\.|file_path_protected/.test(JSON.stringify(message.content)),
-      ),
-    ).toHaveLength(customProtected.length * 2);
+    expect(customTools).toHaveLength(calls.length);
+    expect(JSON.stringify(customTools)).not.toMatch(/This path is protected\.|file_path_protected/);
+    expect(JSON.stringify(customTools[3])).toContain('custom-runtime-service.js');
     expect(readFileSync(join(root, 'neighbor-custom.txt'), 'utf8')).toBe('邻近 UTF8 😀\r\n');
     expect(
       JSON.parse(readFileSync(join(root, 'custom-extractor-proof.json'), 'utf8')).extracted.title,

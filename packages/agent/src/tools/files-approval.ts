@@ -90,7 +90,7 @@ export function createFileToolBehaviors(options: {
               `File: ${join(bound.root, path)}`,
               'Actions: edit, write; this exact location only, no recursive directory access.',
               `Tools: ${bindings.map((binding) => `${binding.definitionId}@${binding.definitionVersion}`).join(', ')}`,
-              'Current baseline, content conflicts, protected paths and current permissions are checked for every call.',
+              'The current baseline, content conflicts and permissions are checked for every call.',
             ],
           },
         };

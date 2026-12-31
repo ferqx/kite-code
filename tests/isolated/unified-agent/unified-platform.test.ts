@@ -80,7 +80,7 @@ test('actual invalid argv performs no profile, candidate or report I/O', async (
   }
 });
 test.skipIf(!['darwin'].includes(process.platform))(
-  'actual relocated default platform diagnostic proves macOS default Shell, Files, runtime denial, SQLite and two shared leases',
+  'actual relocated default platform diagnostic proves macOS default Shell, Files, runtime file baselines, SQLite and two shared leases',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-platform-test-')));
     try {

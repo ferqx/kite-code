@@ -18,15 +18,15 @@
 
 ## 精确位置授权范围
 
-[Files 行为工厂](../files-approval.ts)随实际 `files.edit@2`、`files.write@3` 两个定义登记到可信宿主；两者共享同一 Workspace／真实根对象、已验证父目录与精确文件槽位范围，只包含 edit/write，不递归，也不包含其他定义。范围取证复用 [WorkspaceFiles](../files.ts) 的原 native 根／父对象与普通文件核验，不新增原生文件引擎。缺失文件可以绑定已存在父目录下的准确槽位；父目录缺失、受保护路径、链接或无法描述的对象不提供后续范围，原单次安全检查保持。
+[Files 行为工厂](../files-approval.ts)随实际 `files.edit@2`、`files.write@3` 两个定义登记到可信宿主；两者共享同一 Workspace／真实根对象、已验证父目录与精确文件槽位范围，只包含 edit/write，不递归，也不包含其他定义。范围取证复用 [WorkspaceFiles](../files.ts) 的原 native 根／父对象与普通文件核验，不新增原生文件引擎。缺失文件可以绑定已存在父目录下的准确槽位；父目录缺失、链接或无法描述的对象不提供后续范围，原单次安全检查保持。
 
-位置范围不保存当前文件 inode、正文或 baseline，因此正常原子替换和正文变化不会自动撤销位置授权。实际每次写入仍核当前完整 baseline、内容冲突、no-follow、保护路径与当前权限。请求批准与默认 Auto 直接允许可核实的普通工作区写入和编辑。普通外部 Files 修改在 Auto 经过自动审核，在请求批准模式经过用户批准。Full 沿有效权限执行。领域回归见[授权行为](../../../test/isolated/tools/approval-behavior.test.ts)，统一接纳／撤销和最终派发归[grant owner](../../storage/sqlite/permission-grants.README.md)。
+位置范围不保存当前文件 inode、正文或 baseline，因此正常原子替换和正文变化不会自动撤销位置授权。实际每次写入仍核当前完整 baseline、内容冲突、no-follow 与当前权限。请求批准与默认 Auto 直接允许可核实的普通工作区写入和编辑。普通外部 Files 修改在 Auto 经过自动审核，在请求批准模式经过用户批准。Full 沿有效权限执行。领域回归见[授权行为](../../../test/isolated/tools/approval-behavior.test.ts)，统一接纳／撤销和最终派发归[grant owner](../../storage/sqlite/permission-grants.README.md)。
 
 ## 图片读取
 
 持久理由见[严格本地图片读取决定](../../../../../.agents/notes/implemented/architecture/2026-11-04-strict-local-image-reading.md)。
 
-`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配核实际工作区身份。默认 Auto 下含普通外部图片的批次须整批审核，仅提供目标路径和数量。派发时重新核验路径、文件身份及版本，受管临时目录和附件沿用原读取权限；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
+`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配核实际工作区身份。默认 Auto 下含普通外部图片的批次须整批审核，仅提供目标路径和数量。派发时重新核验路径、文件身份及版本，受管临时目录和附件沿用原读取权限；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径核对请求与实际目标，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
 
 [图片入口](../images/reader.ts)只对 `$KITE_SCRATCH_DIR/` 加相对路径查找当前任务的受管目录。使用原生 Files 严格读取，拒绝越界、链接和替换对象。完整有序派发摘要绑定目录、父目录与文件身份，读取后核原目标，元数据保留传入路径。缺少受管目录时直接失败。其他变量不展开。见[图片读取](../../../test/isolated/files/images.test.ts)与[真实 Shell 交接](../../../../../apps/service/test/isolated/image-reading.test.ts)。
 
@@ -64,7 +64,7 @@ Blob 去重不等于所有模型请求零复制：现有完整 ModelInput 封存
 
 收集 Sharp 随包资源时先将依赖清单解析到真实路径，再从所属包位置查找传递依赖，确保嵌套符号链接下的依赖也随 Service 分发。
 
-Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析入口，以便独立 Electron Node 进程加载 Sharp。该入口属于同一组受保护资产，工作区输入仍只提供图片字节。[Electron Node 回归](../../../../../tests/e2e/electron-node-runtime.test.ts)从开发版生成的 Service 入口执行看图并核结果中的 PNG。
+Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析入口，以便独立 Electron Node 进程加载 Sharp。该入口按运行资产校验，工作区输入仍只提供图片字节。[Electron Node 回归](../../../../../tests/e2e/electron-node-runtime.test.ts)从开发版生成的 Service 入口执行看图并核结果中的 PNG。
 
 2026-11-04，Linux x64／Bun1.4.4，[POSIX 监督器回归](../../../test/isolated/files/image-process-posix.test.ts)在修复前分别复现无 PID 的启动失败误封后续读取、stdin 结束回调之后的未处理 EPIPE，以及大量输出越限后的 close 等待互锁；修复后5项27断言通过。覆盖独立延迟 close 后的排队／后续恢复、真实 Writable 的回调与 error 顺序、真实子进程提前退出时的16MiB输入写入、stdout／stderr 各9MiB越限及随后正常协议往返，并保留 close 证明缺失时的全局拒绝。故障注入不启动或遗留实际故障进程，协议往返使用固定 PNG，不代替 Sharp 解码。首次仅运行该监督器文件时未安装仓库依赖；后续完整验证见下一段。
 
@@ -106,13 +106,13 @@ Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析
 
 ## 新建文件的父目录与失败反馈
 
-`createWorkspaceFiles.write` 只在 `base:null` 时通过原 `withParent` 逐段打开父链，准确 `ENOENT` 后才调用 native `create-directory`。新目录继续绑定原父句柄；POSIX 使用 cap-std 单组件创建、0700 和 no-follow 重开，Windows 使用原父 HANDLE 的 create-only `NtCreateFile`、本人私有 DACL 及原身份核对。`EEXIST` 只允许在同一父对象上 no-follow 重开一次；文件、链接、别名、受保护路径及 owner 检查不会因已审批而放宽。原生 ABI 升为 `kite-files:2/cap-std:4.0.3`，需重建 companion 并重启已加载旧模块的宿主。
+`createWorkspaceFiles.write` 只在 `base:null` 时通过原 `withParent` 逐段打开父链，准确 `ENOENT` 后才调用 native `create-directory`。新目录继续绑定原父句柄；POSIX 使用 cap-std 单组件创建、0700 和 no-follow 重开，Windows 使用原父 HANDLE 的 create-only `NtCreateFile`、本人私有 DACL 及原身份核对。`EEXIST` 只允许在同一父对象上 no-follow 重开一次；文件、链接、别名及 owner 检查不会因已审批而放宽。原生 ABI 升为 `kite-files:2/cap-std:4.0.3`，需重建 companion 并重启已加载旧模块的宿主。
 
 覆盖、edit 和原字节 restore/remove 不补齐缺失父目录；Full 外部新建复用同一 `base:null` 创建路径。创建后发生已知失败可以留下空目录；不自动删除或修改已有目录权限，不把目录纳入文件检查点恢复。句柄取得／关闭无法确认沿 `file_publish_outcome_unknown` 进入原 unknown 链路，禁止自动重放。检查点记录保留旧 `files.write@2`／`files.edit@2` 来源，并准确接受新增 `files.write@3`，不把旧审批变成新版本授权。
 
 普通写入／编辑失败的 `content` 和 `details.next_action` 给出原因与下一步，`details.code/path` 保留准确码和原请求目标；`ENOENT` 不再被解释为空工作区不可用，`EACCES` 明示审批不覆盖系统权限。Workspace 与 Full 外部错误共享[Files 原因说明](../files-tools.ts)，按实际工具范围说明路径、目录身份和系统限制，不把 Full 外部路径误说成必须移回工作区。参数、行范围与精确编辑次数错误分别解释模型字段和修正条件；不能擅自更换目标、扩大替换范围或将说明当作新授权。原始裸码沿[通用模型失败呈现](../../tool-failure-presentation.ts)补充可理解说明，原回执的错误码与 outcome 保持。
 
-父目录残留提示只由底层真实创建结果产生：已成功创建过父目录，或创建尝试结果未知时，原错误消息保留可能残留目录的说明。非法路径／参数、保护范围、创建前取消和首次创建被明确拒绝不携带该提示。父链失败与随后 close 故障同时发生时，unknown 继续保留最初原因及 close 诊断；不把未知效果降成可重试失败。描述与失败结果都要求先纠正原因并遵守原任务权限，未新增按重复次数拒绝调用的规则。安全取舍见[父目录创建决定](../../../../../.agents/notes/implemented/bug-fix/2026-10-25-safe-write-parent-directories.md)。
+父目录残留提示只由底层真实创建结果产生：已成功创建过父目录，或创建尝试结果未知时，原错误消息保留可能残留目录的说明。非法路径／参数、权限拒绝、创建前取消和首次创建被明确拒绝不携带该提示。父链失败与随后 close 故障同时发生时，unknown 继续保留最初原因及 close 诊断；不把未知效果降成可重试失败。描述与失败结果都要求先纠正原因并遵守原任务权限，未新增按重复次数拒绝调用的规则。安全取舍见[父目录创建决定](../../../../../.agents/notes/implemented/bug-fix/2026-10-25-safe-write-parent-directories.md)。
 
 2026-11-05，macOS ARM64／Bun1.4.2，当前任务未提交改动：[错误反馈](../../../test/isolated/files/feedback.test.ts)、[Full 外部文件](../../../test/isolated/files/full-access-files.test.ts)、[逐操作预览](../../../test/isolated/files/change-preview.test.ts)与[下一 Model 失败呈现](../../../test/isolated/execution/tool-failure-presentation.test.ts)四份整文件同次36项363断言通过，核参数与路径错误零文件效果、读取范围和精确编辑次数说明、Full 外部失败不虚构工作区限定、原始回执保真、真实部分父目录创建，以及原始失败与 close 故障共同保留 unknown。原生父目录／保护／CAS 相邻5项125断言通过；Agent typecheck 与变更 TS Biome 通过。该证据不代表付费模型任务稳定完成，也不取得其他平台资格。
 
@@ -154,7 +154,7 @@ Native 发送非图片附件时向模型提供名称和 Artifact Store 只读资
 
 [交付读取](../../storage/sqlite/output-collection.ts)只接受当前定位符。模型读取附件仍通过已授权的输入文件与 Artifact 链路。方案文件沿用独立的[路径合同](../session-output-path.ts)。
 
-Canvas 固定为必需依赖 `@napi-rs/canvas@1.0.10`，Agent 构建纳入 PDF Worker、校验摘要和本地资源；宿主保护范围包含实际 parser／Canvas 与平台 native 依赖根。缓存内容按字节基线读取，坏 JSON／非法 UTF-8／无效页范围或图像可在原权限核验后重新解析，发布沿相同基线 CAS；链接和不可核实 IO 不降格为普通缓存 miss。超过本地缓存字节预算仍明确失败，不承诺任意大小损坏缓存能自动修复。Worker 取消和60秒超时不等同于 OS 硬内存限制，Win/Linux 原线程退出资格仍沿现有 owner 保留 unknown。
+Canvas 固定为必需依赖 `@napi-rs/canvas@1.0.10`，Agent 构建纳入 PDF Worker、校验摘要和本地资源；宿主校验实际 parser／Canvas 与平台 native 依赖。缓存内容按字节基线读取，坏 JSON／非法 UTF-8／无效页范围或图像可在原权限核验后重新解析，发布沿相同基线 CAS；链接和不可核实 IO 不降格为普通缓存 miss。超过本地缓存字节预算仍明确失败，不承诺任意大小损坏缓存能自动修复。Worker 取消和60秒超时不等同于 OS 硬内存限制，Win/Linux 原线程退出资格仍沿现有 owner 保留 unknown。
 
 此前 Windows 本机联验曾覆盖附件→PDF→Artifact→后继模型 wire、旧 Files 输出编辑、历史快照、Fork 独立副本及备份恢复；旧输出生成／编辑特性已移除，该记录不是新入口验收。两协议 wire 不等于真实视觉模型识别资格。测试入口为 [Service 文件／Plan 联验](../../../../../apps/service/test/isolated/planning-configuration.test.ts)、[真实 PDF Worker](../../../test/isolated/files/pdf.test.ts)与 [AI 图片协议](../../../../ai/test/input-images.test.ts)。
 
@@ -164,7 +164,7 @@ Canvas 固定为必需依赖 `@napi-rs/canvas@1.0.10`，Agent 构建纳入 PDF W
 
 普通 `read_file` 只在实际目标读取边界将确定缺失返回为正常观察：`outcome:succeeded`、`File does not exist: "<path>".`、`details:{path,exists:false}`；没有空正文、行窗口、Artifact 或编辑 baseline。既有空文件保真实空正文，工作区及获准的外部安全可编辑目标仍有完整基线，其他外部只读不补造基线。`createFileTools` 的可信工厂选项 `missingRead:'error'` 由 input／plan 私有适配器显式选择，不成为模型参数。路径校验、权限／保护失败、取消、私有引用损坏和 Artifact 发布 `ENOENT` 不被通用转换；[纯结果呈现](model-result.ts)只识别准确缺失结构，未知扩展字段保原结果。
 
-[缺失读取回归](../../../test/isolated/files/missing-file.test.ts)经真实 native 核工作区／外部及 Full 缺失、空文件、保护路径及祖先别名、非法参数、取消、私有工厂和读取后 Artifact 失败；[Service 最终目录回归](../../../../../apps/service/test/isolated/full-external-files.test.ts)核三模式下一模型及最终说明。普通缺失的客户端颜色和真实模型继续行为须由相应客户端与实际测试另验，不能从这些固定回归推定。
+[缺失读取回归](../../../test/isolated/files/missing-file.test.ts)经真实 native 核工作区／外部及 Full 缺失、空文件、同目录路径及祖先别名、非法参数、取消、私有工厂和读取后 Artifact 失败；[Service 最终目录回归](../../../../../apps/service/test/isolated/full-external-files.test.ts)核三模式下一模型及最终说明。普通缺失的客户端颜色和真实模型继续行为须由相应客户端与实际测试另验，不能从这些固定回归推定。
 
 只读 `read` 的可信 options 可携带 `signal`；现役 `read_file` 的工作区与外部分支从实际 ToolContext 传入，不新增模型字段。完整文件读取仍以 64 KiB 块核 hash、UTF-8 解码及前后身份，在 8ms 或 64 块预算后通过真实 event loop 让出；行选区在块内统计完整 totalLines，只保留请求正文，不建立全文行起点数组。BOM、CRLF、跨块 UTF-8 和完整 baseline 不变，行窗口不构成字节截断。search 的单文件读取复用该异步读取，逐行匹配另按预算让出；底层未指定 limit 时保留全部命中和完整长行，模型默认改为有界预览，见下节。
 
@@ -198,7 +198,7 @@ Windows DLL 固定 `/DEPENDENTLOADFLAG:0x800`，将静态依赖解析限定 Syst
 
 2026-10-16，基于 `70cb5718` 的本任务未提交 diff，先在隔离工作树验证，三方合回主工作区后复验。环境为实际 Windows x64／Bun1.4.2／Node24.15.0／Rust1.97.1 MSVC；下方43／63项等旧执行记录对应替换前后端，不能用于授予新后端资格。
 
-- `bun test packages/agent/test/isolated/files/native-addon.test.ts packages/agent/test/isolated/files/windows.test.ts packages/agent/test/isolated/files/path-files.test.ts packages/agent/test/isolated/files/tool-paths.test.ts packages/agent/test/isolated/files/native-path-lifetime.test.ts packages/agent/test/isolated/files/native-packaged.test.ts packages/agent/test/isolated/files/built-large.test.ts apps/service/test/isolated/files-native-boundary.test.ts`：20项通过，覆盖真实原生读写／恢复、准确授权、GC、Bun／Node 空 PATH 搬迁加载、篡改拒绝、完整 Agent 包和默认 Service 的 Full 保护拒绝。新增链接数断言及 Service 类型修正另与完整 CI 合同整文件复验，共23项361断言通过。
+- `bun test packages/agent/test/isolated/files/native-addon.test.ts packages/agent/test/isolated/files/windows.test.ts packages/agent/test/isolated/files/path-files.test.ts packages/agent/test/isolated/files/tool-paths.test.ts packages/agent/test/isolated/files/native-path-lifetime.test.ts packages/agent/test/isolated/files/native-packaged.test.ts packages/agent/test/isolated/files/built-large.test.ts apps/service/test/isolated/files-native-boundary.test.ts`：20项通过，覆盖真实原生读写／恢复、准确授权、GC、Bun／Node 空 PATH 搬迁加载、篡改拒绝、完整 Agent 包和默认 Service 的 Full 目录访问。新增链接数断言及 Service 类型修正另与完整 CI 合同整文件复验，共23项361断言通过。
 - `bun test --timeout=30000 packages/agent/test/isolated/file-checkpoints/capture.test.ts`：19项267断言通过。首次与整包构建同时运行时三例达到默认5秒时限；未删断言，30秒单例时限的完整独立复验通过，平台 CI 使用同一时限。原恢复、新建反向删除、原 Run／Execution、取消、漂移和 unknown 均实际运行。
 - `bun test --timeout=30000 packages/agent/test/isolated/files/recovery-primitives.test.ts packages/agent/test/isolated/storage/build.test.ts`：7项112断言通过。旧 Node fsync mock 迁到真实 Node-API 的 sync／close 交接点，实际 native IO 仍执行；独立字节包及 Store／Worker 包携带同次构建的 companion，Windows 在所属子进程退出后才清理已映射 DLL。POSIX 保文件／目录 symlink 和根替换断言；Windows 用真实 junction 与禁止根 rename 的原 HANDLE 合同，不要求改变机器的 symlink 特权。
 - 在 [crate](../../../native/files/README.md)目录运行 `cargo fmt --check`、`cargo test --locked --lib`：4项真实 Windows 故障／8.3测试通过，包含取得后确认未知与关闭未知的原父链持有；`cargo check --locked --target x86_64-unknown-linux-gnu` 和 `--target aarch64-apple-darwin` 通过，只证明目标编译。Windows release 的 `dumpbin /dependents` 仅列系统 DLL，无 Rust／MSVC 运行时分发依赖。
@@ -215,7 +215,7 @@ Agent／Service／Desktop typecheck、原包边界与 API／测试归属、文�
 
 三个 Files 模型工具的 Workspace 分支接受相对路径及当前 Workspace 内的绝对路径。`WorkspaceFiles.relativePath` 只按工厂固定的根转换，`createFileTools` 在实际 IO 和检查点 capture 前调用它；Shell 改变 cwd 不改变文件工具基准。低层 list／glob／search 省略 path、传空字符串或 `.` 均选择根目录；Windows 另接受普通盘符绝对路径和相对路径的原生反斜杠。目录穿越段在转换前拒绝，其他盘符、UNC／设备路径和 Workspace 外目标不能借转换取得访问。
 
-原 `WorkspaceFiles` IO 和字节恢复原语仍只接收相对路径，原目录对象锚定、reparse／symlink／短名、受保护路径和 baseline 检查继续生效。Workspace 文件结果、变更预览与检查点 capture 使用转换后的相对路径；原模型调用、审批与执行记录保留原始参数。工具 schema 明确路径范围，统一外部适配器另处理工作区外绝对路径，不扩大原 Workspace IO。设计理由见[路径分层决定](../../../../../.agents/notes/implemented/bug-fix/2026-10-16-workspace-tool-paths.md)。
+原 `WorkspaceFiles` IO 和字节恢复原语仍只接收相对路径，原目录对象锚定、reparse／symlink／短名和 baseline 检查继续生效。Workspace 文件结果、变更预览与检查点 capture 使用转换后的相对路径；原模型调用、审批与执行记录保留原始参数。工具 schema 明确路径范围，统一外部适配器另处理工作区外绝对路径，不扩大原 Workspace IO。设计理由见[路径分层决定](../../../../../.agents/notes/implemented/bug-fix/2026-10-16-workspace-tool-paths.md)。
 
 [工具路径回归](../../../test/isolated/files/tool-paths.test.ts)实际调用三个现役 Files 模型工具及保留的内部查询 API，核工作区绝对路径、目录默认、原生分隔符、准确 capture／结果及越界和保护拒绝；[真实 capture](../../../test/isolated/file-checkpoints/capture.test.ts)让同一路径的首个绝对调用和后续相对调用共用原 preimage／末 postimage。[Windows Core 用例](../../../test/isolated/files/windows.test.ts)经原 Runtime 读取绝对文件，将完整 Artifact 交给下一 Model；目录与检索由同文件内的低层 API 断言覆盖。具体本机范围见下节。
 
@@ -225,13 +225,13 @@ Agent／Service／Desktop typecheck、原包边界与 API／测试归属、文�
 
 [withFullAccessFiles](../full-access-files.ts) 在此层之上复用同一个 `write_file/edit_file`，只允许最终获得授权的准确外部绝对路径。`describeRequest(request, policy)` 使用新鲜可信策略描述范围；执行前复核每一个 `builtin.permissions` 派发叶的有效模式、信任、工具定义／版本和已接纳目标 revision，父子权限交集、Planning 与工具集合限制仍由原链路落实。请求值、模型参数或工具名称都不能代替最终证明；请求批准和 Auto 使用既有人工与自动审批链，拒绝、取消或未决请求不派发；读取基线不授予后续写权。
 
-获准的外部普通文件读取使用原 native 引擎，返回可安全编辑的完整 baseline；窗口仍只返回所选正文。无法作为安全可编辑目标的普通符号链接、硬链接或 owner 不匹配文件保持原只读读取、不发基线，保护路径失败不回退。修改继续拒绝链接／不安全对象，使用完整基线、原 no-follow 目录对象与文件身份校验。预检绑定逻辑路径、实际路径及已存在父对象／目标身份；最终打开后再次核对，目录替换不取得新的写入资格。新建缺失父目录只沿原 native `base:null` 路径，不在 OS 可写共享父目录上额外要求父目录 owner。
+获准的外部普通文件读取使用原 native 引擎，返回可安全编辑的完整 baseline；窗口仍只返回所选正文。无法作为安全可编辑目标的普通符号链接、硬链接或 owner 不匹配文件保持原只读读取、不发基线。修改继续拒绝链接／不安全对象，使用完整基线、原 no-follow 目录对象与文件身份校验。预检绑定逻辑路径、实际路径及已存在父对象／目标身份；最终打开后再次核对，目录替换不取得新的写入资格。新建缺失父目录只沿原 native `base:null` 路径，不在 OS 可写共享父目录上额外要求父目录 owner。
 
 普通外部写入／编辑只有在会话执行根与已存在的真实直接父目录均可核实，且选中工具同时包含这两个动作时，才由[精确文件位置授权](../files-approval.ts)提供后续选项。授权绑定会话、工作区执行范围和准确父目录／文件位置，不含外部读取、其他文件或私有适配器。持久复用仍核当前权限、原生根和目标基线；需创建缺失父目录时只保留单次路径。
 
 获准的外部写入／编辑复用原 `createFileTools` 的取消、逐操作 `fileChange` 和完整 postimage Artifact 发布；结果路径保持原准确绝对路径。发布或结果保存无法确认保留 `outcome_unknown` 和原诊断，后续 close 失败不降成普通失败，不为取回结果重放。该适配器不改变文件系统对非合作 writer 缺少原子 CAS 的既有边界。
 
-保存的 input/plan 适配器位于普通外部读写层之上，仍只接受原准确私有引用；历史 output 仅保留记录读取，不再接管 Files 工具。Service 动态提供 Profile、数据根、协调目录和 Runtime 资产保护路径，请求及实际路径均检查；Full 不解除这些保护。普通外部读取和获准的外部修改都绕过 Workspace checkpoint capture，并保留 `fileScope:external_path/workspaceCheckpoint:false`；每次操作 Artifact 保留历史完整内容，Workspace 检查点恢复不会回写外部目标。Workspace 的原生平台、ACL、取消和完整数据校验合同保持；普通外部读取使用宿主 OS 权限，路径规则不承诺识别同一文件的所有硬链接别名。
+保存的 input/plan 适配器位于普通外部读写层之上，仍只接受原准确私有引用；历史 output 仅保留记录读取，不再接管 Files 工具。通过内容寻址识别附件引用，文件夹中的普通路径按同一文件授权策略处理。Full 仍核实原生文件身份和内容版本。普通外部读取和获准的外部修改都绕过 Workspace checkpoint capture，并保留 `fileScope:external_path/workspaceCheckpoint:false`；每次操作 Artifact 保留历史完整内容，Workspace 检查点恢复不会回写外部目标。Workspace 的原生平台、ACL、取消和完整数据校验合同保持；普通外部读取使用宿主 OS 权限，路径规则不承诺识别同一文件的所有硬链接别名。
 
 [Service 最终装配](../../../../../apps/service/src/file-checkpoint-configuration.ts)统一英文工具及 path 说明，避免附件层遮蔽普通外部读取：三种模式下普通外部读写均遵守当前授权：Auto 外部文本先私有读取，实际缺失直接反馈、存在正文审核后释放，写入／编辑仍自动审核；请求批准模式人工批准，Full 按有效权限执行；Files 没有 Shell 的文件／网络申请字段。编辑基线只用于可安全编辑的目标，准确附件和当前计划仍属各自范围。入口不支持本身不等于用户拒绝业务任务；原任务仍授权且工具／角色允许、没有真实拒绝或未知效果时，Shell 可接收独立请求并经过自身审批，不能据此扩权或重放原效果。
 
@@ -303,7 +303,7 @@ read/write/edit 的 Model JSON 结果另带当前真实 `executionId/runId`，�
 
 这些原语仅提供文件能力，不自动装配 Model Tool、审批、恢复点、SQL 状态或执行权。新的只读和恢复路径核原根及目录链 FD、同 uid 的 regular file、nlink=1 和完整 hash/size/device/inode，拒绝 symlink、hardlink、目录、外来文件对象及内容漂移。可信宿主可显式传入 `protectedPaths` 相对目录/文件前缀；禁绝绝对、dot/dotdot、空根路径，规范化后按完整组件匹配（`.git` 不匹配 `.gitignore`），所有三个字节原语均拒绝该 scope。该配置不来自 Model、JSONC 或 HTTP；宿主负责提供真实保护目录，未知保护事实不构成准许依据。原普通 write/edit 合同保持。
 
-可信宿主可以明确选择 `protectReads:true`，将同一保护范围用于普通 read/write/edit、list/search/glob；默认 false 保原普通合同。显式受保护子 scope 在读取前拒绝，枚举根目录时过滤准确受保护子项，搜索不遍历它们，不因保护 `.git` 而排除 `.gitignore` 或相邻文件。选项在工厂固定，不由 Tool input、JSONC 或 HTTP 提供。默认 Service checkpoint scope 开启该选项，保护 canonical profile/协调路径及实际运行 loader 资产；不存在的可信 companion 路径保留 deny 范围，不据此宣称资产已经存在。
+可信宿主可以明确选择 `protectReads:true`，将同一保护范围用于普通 read/write/edit、list/search/glob；默认 false 保原普通合同。显式受保护子 scope 在读取前拒绝，枚举根目录时过滤准确受保护子项，搜索不遍历它们，不因保护 `.git` 而排除 `.gitignore` 或相邻文件。选项在工厂固定，不由 Tool input、JSONC 或 HTTP 提供。该选项用于有明确范围的底层调用。默认 Agent 的文件工具与检查点不注入目录限制。
 
 restore 复制 caller bytes，先核基线、同目录私有 temp 写全/fsync、再核基线与根，原子发布后 fsync 目录并核完整字节及原发布 inode。remove 核完整基线后仅 unlinkat 原 anchored parent 的准确文件名，fsync 并确认缺失；任何发布/unlink 后同步或确认错误保留 `file_publish_outcome_unknown`。没有多文件原子恢复保证；不合作外部 writer 在最终核对与 rename/unlink 之间的竞态仍存在，dirfd 不能宣称替代它的锁。原语不捕获 Shell/外部修改，也不构成文件 checkpoint 产品交付。
 
@@ -321,13 +321,13 @@ read 的 observation 另含 `excerpt:{text,truncated}`：仅取本次真实选�
 
 每次 search 的反馈都说明：字面匹配只覆盖本次明确范围与过滤条件，扫描完整不证明调用可达、没有其他实现或没有不同写法的引用。查询含 `|`、`.*` 或字面 `\\b` 时补充具体说明：这些符号按原字符串匹配，不是 OR、通配或词边界；需要测试不同词时分别查询。提示不改变匹配、不拒绝请求、不增加正则能力、执行权或次数限制。
 
-2026-11-15 权限修正移除了默认 Files 的整类 `autoReview:none`；2026-11-16 读取调整仅恢复普通工作区 read 的免审核分类，并将普通外部文本改为先私有读取、再审核存在正文的释放。当时 write/edit 与特殊范围均未获得整类免审。当前默认 Auto 的普通工作区修改使用上文的精确范围，外部和特殊适配继续使用原授权。审核超时显式停止，不采用通用 `timeout_continue`；读取产生的 baseline 不授予编辑权。请求批准模式对应 `accept_edits`，工作区内免人工审批，普通外部请求先人工批准；Full 仍受可信工作区、父子交集、工具选择、保护路径和原生安全边界限制。原输出、上传附件、Plan 专用范围的归属校验不扩大。上述为本地实现，真实 Mac 客户端／真实模型验收和提交门禁仍待完成，不能把确定性 Service 测试称为实机验收。
+2026-11-15 权限修正移除了默认 Files 的整类 `autoReview:none`；2026-11-16 读取调整仅恢复普通工作区 read 的免审核分类，并将普通外部文本改为先私有读取、再审核存在正文的释放。当时 write/edit 与特殊范围均未获得整类免审。当前默认 Auto 的普通工作区修改使用上文的精确范围，外部和特殊适配继续使用原授权。审核超时显式停止，不采用通用 `timeout_continue`；读取产生的 baseline 不授予编辑权。请求批准模式对应 `accept_edits`，工作区内免人工审批，普通外部请求先人工批准；Full 仍受可信工作区、父子交集、工具选择和原生安全边界限制。原输出、上传附件、Plan 专用范围的归属校验不扩大。上述为本地实现，真实 Mac 客户端／真实模型验收和提交门禁仍待完成，不能把确定性 Service 测试称为实机验收。
 
 ## Auto 文本读取的私有快照
 
-[Core](../../execution/index.ts)仅为准确可信注册定义调用 `prepareTool`，先核完整父子权限硬门禁、必要条件、当前 owner／attempt 与取消。普通工作区 read 沿原 native 引擎免模型审核；普通外部文本由[外部适配](../full-access-files.ts)在本地创建私有快照。实际 `ENOENT` 才成为缺失观察；保护拒绝、悬空链接、非目录、权限与编码错误不伪装不存在。独立人工要求、输入／计划／图片私有范围保持原路径；普通文件携带 PDF 专用 `pages/mode` 时不准备快照，沿原输入适配器保留参数错误和修正提示。
+[Core](../../execution/index.ts)仅为准确可信注册定义调用 `prepareTool`，先核完整父子权限硬门禁、必要条件、当前 owner／attempt 与取消。普通工作区 read 沿原 native 引擎免模型审核；普通外部文本由[外部适配](../full-access-files.ts)在本地创建私有快照。实际 `ENOENT` 才成为缺失观察；权限拒绝、悬空链接、非目录、权限与编码错误不伪装不存在。独立人工要求、输入／计划／图片私有范围保持原路径；普通文件携带 PDF 专用 `pages/mode` 时不准备快照，沿原输入适配器保留参数错误和修正提示。
 
-正文不进入描述器、审核模型、ToolResult、事件／消息或公开 Artifact；仅 metadata 参与当前能力 revision。metadata 绑定准确执行身份与输入，根和 epoch 由宿主 `workspaceScope` 原子回调绑定；缺失只将 Files 自身默认分类设为 safeRead，所有组合策略和最终 SQL 派发仍重新检查。存在文件通过审核后只能消费该快照一次，不按原路径重读；读后文件替换不会偷偷交付新字节。read-only fallback 从同一 FD 读取并核前后 device／inode／size／mtime／ctime、普通文件类型、实际路径与保护根。native 安全读取保完整编辑基线，其他可读外部目标保无基线合同。
+正文不进入描述器、审核模型、ToolResult、事件／消息或公开 Artifact；仅 metadata 参与当前能力 revision。metadata 绑定准确执行身份与输入，根和 epoch 由宿主 `workspaceScope` 原子回调绑定；缺失只将 Files 自身默认分类设为 safeRead，所有组合策略和最终 SQL 派发仍重新检查。存在文件通过审核后只能消费该快照一次，不按原路径重读；读后文件替换不会偷偷交付新字节。read-only fallback 从同一 FD 读取并核前后 device／inode／size／mtime／ctime、普通文件类型、实际路径和当前授权。native 安全读取保完整编辑基线，其他可读外部目标保无基线合同。
 
 取消、拒绝、技术失败和作用域变化丢弃私有正文；已存在审核记录但丢失快照的恢复失败关闭，不根据旧允许重新读取。没有新增可公开读取的暂存文件或持久正文表。私有内存不承担崩溃后的内容恢复；业务工具派发与未知结果的零重放合同不变。持久取舍见[隔离读取决定](../../../../../.agents/notes/implemented/architecture/2026-11-16-private-external-file-read.md)。
 

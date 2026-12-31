@@ -35,7 +35,7 @@ test('read_file defaults to 200 lines and requires positive safe integers', () =
   const range = fileReadRange({});
   expect(selectTextWindow('x\n'.repeat(201), range).selection?.nextOffset).toBe(201);
   for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
-    expect(() => fileReadRange({ limit: value })).toThrow('file_input_invalid');
-    expect(() => fileReadRange({ offset: value })).toThrow('file_input_invalid');
+    expect(() => fileReadRange({ limit: value })).toThrow('file_read_range_invalid');
+    expect(() => fileReadRange({ offset: value })).toThrow('file_read_range_invalid');
   }
 });

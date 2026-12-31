@@ -668,7 +668,7 @@ export async function createShellConfiguration(input: {
       windows
         ? { ...supervisor, windowsSearchPath: windowsEnvironmentPath(options.env) ?? '' }
         : supervisor,
-      [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
+      riskOptions.protectedPaths,
       input.scriptEngine,
       runtime.ports,
     );

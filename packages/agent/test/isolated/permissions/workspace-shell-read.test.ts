@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { type JobDefinition, JobStartError } from '../../../src/extensions';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
-import { workspaceRipgrepArguments } from '../../../src/permissions/shell-search';
+import { readOnlyRipgrepPaths } from '../../../src/permissions/shell-search';
 import { windowsReadSequence } from '../../../src/permissions/windows-read-pair';
 import {
   createReadPlanner,
@@ -191,6 +191,9 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
       ])
         expect(await discard(src), src).toBeUndefined();
       expect(run((await plan("echo '第一行'\n\ncat a.txt | head -1"))!)).toBe('第一行\nmarker\n');
+      const hidden = await plan('rg --hidden -g "*.txt" marker .');
+      expect(hidden).toContain('--hidden');
+      expect(hidden).not.toContain('--iglob=!');
       const command = await plan("pwd && cat 'a b.txt' | head -1; grep absent a.txt || cat b.txt");
       expect(
         execFileSync(shell, ['-c', command!], { cwd: root, encoding: 'utf8', env: { PATH: root } }),
@@ -237,7 +240,6 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
         'find . -exec echo {} \\;',
         'rg --pre helper marker .',
         'rg -L marker .',
-        'rg --hidden marker .',
         'grep -rn marker .',
         'rg --files ../',
         'rg --files | head -1 > b.txt',
@@ -544,11 +546,9 @@ test('Windows installed Git and bundled rg receive only the approved literal arg
   expect(status).toContain("'core.fsmonitor=false'");
   expect(status).toEndWith("'status' '--short'\nexit $LASTEXITCODE");
   const query = windowsQuery(['rg', "it's $HOME", 'input.txt'], git, rg, true)?.command;
-  expect(query).toStartWith(
-    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' '--iglob=!",
+  expect(query).toBe(
+    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' > $null\nexit $LASTEXITCODE",
   );
-  expect(query).toContain('credentials.*');
-  expect(query).toEndWith("' > $null\nexit $LASTEXITCODE");
   for (const args of [
     ['git', 'push'],
     ['git', '-c', 'alias.a=foo'],
@@ -562,15 +562,13 @@ test('Windows installed Git and bundled rg receive only the approved literal arg
   expect(windowsQuery(['rg', 'x'], git, undefined)).toBeUndefined();
 });
 
-test('workspace search appends exclusions after user globs and before a real option terminator', () => {
-  const flags = ['-e', '--', '-g', '*.json'];
-  const operands = ['--', 'folder'];
-  expect(workspaceRipgrepArguments([...flags, ...operands])).toEqual([
-    ...flags,
-    expect.stringContaining('--iglob=!{.env,'),
-    ...operands,
-  ]);
-  expect(workspaceRipgrepArguments(['--pre', 'helper'])).toBeUndefined();
+test('workspace search preserves user globs and the real option terminator', () => {
+  const args = ['-e', '--', '-g', '*.json', '--', 'folder'];
+  expect(readOnlyRipgrepPaths(args)).toEqual(['folder']);
+  expect(windowsQuery(['rg', ...args], undefined, 'rg')?.command).toBe(
+    "& 'rg' '--no-config' '-e' '--' '-g' '*.json' '--' 'folder'\nexit $LASTEXITCODE",
+  );
+  expect(readOnlyRipgrepPaths(['--pre', 'helper'])).toBeUndefined();
 });
 
 test('read-only Windows output preserves the literal Bash subset and exact line endings', () => {

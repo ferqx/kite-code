@@ -49,7 +49,7 @@ export function detectCapabilities(
 ) {
   const { host, windows, platform } = options;
   const seatbelt = platform === 'darwin' && !!host;
-  const protectedPaths = !!(host?.protectedRoots.length || host?.protectedFiles?.length);
+  const protectedPaths = !!(host?.protectedRoots?.length || host?.protectedFiles?.length);
   const backend = windows
     ? windows.kind === 'native-git-bash'
       ? 'windows-native-git-bash'

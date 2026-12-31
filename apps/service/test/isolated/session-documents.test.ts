@@ -35,7 +35,6 @@ test('delivery versions are bound to the session and original hash before exposu
     subjectId: 'user',
     expectedStoreId: 'store',
     workspace: root,
-    protectedPaths: [],
     bases: new Map(),
   };
   const context = { sessionId: 'current', executionId: 'job', signal: AbortSignal.timeout(5000) };
@@ -117,7 +116,6 @@ test('latest binds the original job and parent run, reads saved edits and only f
     subjectId: 'user',
     expectedStoreId: 'store',
     workspace: root,
-    protectedPaths: [],
     bases: new Map(),
   };
   const context = { sessionId: 'current', executionId: 'job', signal: AbortSignal.timeout(10000) };

@@ -4,7 +4,6 @@ import {
   type CapabilityDescription,
   credential,
   type PermissionPolicySnapshot,
-  protectedReadPath,
   restrictedReviewText,
   sensitive,
 } from '@kite-ai/agent/permissions';
@@ -119,16 +118,6 @@ export function childTaskCapability(
       args.access !== undefined
     )
       return deny('readonly_scope_unavailable');
-  } else if (
-    request.kind === 'tool' &&
-    (request.definitionId === 'files.read' || request.definitionId === 'files.view_images')
-  ) {
-    const paths = Array.isArray(args.paths) ? args.paths : [args.path];
-    if (
-      capability.protectedReadTarget ||
-      paths.some((path) => typeof path === 'string' && protectedReadPath.test(path))
-    )
-      return deny('read_only_task_protected_file');
   } else if (
     capability.untrustedMcpTool ||
     capability.mcpRegistration ||

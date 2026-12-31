@@ -34,12 +34,10 @@ function fixture() {
   const reads = withExternalFileReads({
     tools,
     workspaceRoot: async () => workspace,
-    protectedRoots: () => [protectedRoot],
   });
   const full = withFullAccessFiles({
     tools: reads.tools,
     workspaceRoot: async () => workspace,
-    protectedRoots: () => [protectedRoot],
   });
   async function read(
     path: string,
@@ -150,7 +148,7 @@ test.each([
   }
 });
 
-test('external missing preflight remains readable but protected missing paths and protected aliases do not', async () => {
+test('missing files and aliases use normal external preflight and dangling links still fail', async () => {
   const f = fixture();
   try {
     const request = (path: string): AuthorizationRequest => ({
@@ -170,12 +168,14 @@ test('external missing preflight remains readable but protected missing paths an
     symlinkSync(f.protectedRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
     for (const path of [join(f.protectedRoot, 'missing.txt'), join(alias, 'missing.txt')]) {
       expect(await f.reads.describeRequest(request(path))).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'file_path_protected',
+        hardAllowed: true,
+        safeRead: false,
+        effects: ['read', 'external'],
       });
-      const result = await f.read(path, 'auto');
-      expect(result.outcome).toBe('failed');
-      expect(result.details).toMatchObject({ code: 'file_dispatch_scope_unavailable' });
+      expect(await f.read(path, 'auto')).toMatchObject({
+        outcome: 'succeeded',
+        details: { exists: false },
+      });
     }
     const protectedWorkspace = await f.read('protected/missing.txt');
     expect(protectedWorkspace.outcome).toBe('failed');

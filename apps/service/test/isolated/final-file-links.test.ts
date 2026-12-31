@@ -502,16 +502,19 @@ nativeTest(
 );
 
 nativeTest(
-  'full access allows distinct local references and preserves profile isolation',
+  'Full delivery checks external filenames without excluding same-named Profile directories',
   async () => {
     const f = await fixture({ ...settings, mode: 'full', commands: ['printf x > same.csv'] });
     try {
       const other = join(f.root, 'same.csv');
-      const secret = join(f.root, 'data', 'private.csv');
+      const nested = join(f.profile.profilePath, 'credentials.txt', 'report.csv');
+      const excluded = join(f.root, 'credentials.txt');
       f.a.reply(() => {
         writeFileSync(other, 'external');
-        writeFileSync(secret, 'private');
-        return `[local](same.csv) [other](<${other}>) [protected](<${secret}>)`;
+        mkdirSync(dirname(nested));
+        writeFileSync(nested, 'data example');
+        writeFileSync(excluded, 'fixture');
+        return `[local](same.csv) [other](<${other}>) [nested](<${nested}>) [excluded](<${excluded}>)`;
       });
       await f.submit();
       await f.done();
@@ -520,9 +523,15 @@ nativeTest(
         includeContentHash: true,
         includePathKey: true,
       });
-      expect(page.items.map((i) => i.name)).toEqual(['same.csv', 'same.csv']);
-      expect(new Set(page.items.map((i) => i.contentHash)).size).toBe(2);
-      expect(new Set(page.items.map((i) => i.pathKey)).size).toBe(2);
+      expect(page.items.map((i) => i.name).sort()).toEqual(['report.csv', 'same.csv', 'same.csv']);
+      expect(new Set(page.items.map((i) => i.contentHash))).toEqual(
+        new Set(
+          ['x', 'external', 'data example'].map((text) =>
+            createHash('sha256').update(text).digest('hex'),
+          ),
+        ),
+      );
+      expect(new Set(page.items.map((i) => i.pathKey)).size).toBe(3);
     } finally {
       await f.close();
     }

@@ -146,7 +146,9 @@ AND 与真实子 Agent 组合按本次返回的完整 `PermissionDecision` 对�
 
 已获人工授权的命令按本人选择的作用域复核。Job 启动不接受旧模型批准标志或审核 ID，GUI 进程还须匹配原应用和命令。
 
-[本地查询](workspace-shell-read.ts)将字面量表达式、实际工作目录、执行根和默认请求范围合并成同一启动计划。POSIX 顶层换行只分隔语法树中完整的命令，引用内的换行保留。固定系统程序执行无选项、无转义的 echo、受限 printf（字面量、%s、%%、换行与制表符）及单路径 test -e/-f/-d。缺失目标仅接受已核实本地目录下缺少的最后一级，悬空链接、敏感路径和受保护位置仍送审。各段必须可验证，保留 `&&`、`||`、`;`、管道的顺序及短路语义。参数动态、越界、混合写入或无法确认时不授予只读权限，另核隔离执行条件或申请必要权限。固定可执行路径和逐参数引用避免工作区同名程序参与直通。普通文本查询中，操作数后可能被不同平台解释为选项的参数交回原策略。`diff` 仅验证显式文件，避免目录比较隐式选择其他路径。POSIX Git 使用[有限查询参数](git-read.ts)，禁止可选锁、外部差异转换和隐式网络，遇到外部过滤、配置包含或需检查子模块的仓库沿普通策略。查询计划进入授权摘要，派发前重算。[分类与真实进程回归](../../test/isolated/permissions/workspace-shell-read.test.ts)
+[受管搜索](shell-search.ts)只解析参数以判断读取范围和授权条件，保留 `rg` 原始匹配参数、隐藏文件选项及 `--` 语义，不在命令中插入额外的排除规则。
+
+[本地查询](workspace-shell-read.ts)将字面量表达式、实际工作目录、执行根和默认请求范围合并成同一启动计划。POSIX 顶层换行只分隔语法树中完整的命令，引用内的换行保留。固定系统程序执行无选项、无转义的 echo、受限 printf（字面量、%s、%%、换行与制表符）及单路径 test -e/-f/-d。缺失目标仅接受已核实本地目录下缺少的最后一级，悬空链接、敏感路径和自定义宿主限制仍参与权限判断。各段必须可验证，保留 `&&`、`||`、`;`、管道的顺序及短路语义。参数动态、越界、混合写入或无法确认时不授予只读权限，另核隔离执行条件或申请必要权限。固定可执行路径和逐参数引用避免工作区同名程序参与直通。普通文本查询中，操作数后可能被不同平台解释为选项的参数交回原策略。`diff` 仅验证显式文件，避免目录比较隐式选择其他路径。POSIX Git 使用[有限查询参数](git-read.ts)，禁止可选锁、外部差异转换和隐式网络，遇到外部过滤、配置包含或需检查子模块的仓库沿普通策略。查询计划进入授权摘要，派发前重算。[分类与真实进程回归](../../test/isolated/permissions/workspace-shell-read.test.ts)
 
 Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
 
@@ -174,7 +176,7 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 [输入文件适配器](../tools/input-files.ts)只允许读取选中消息引用的准确原件。[交付读取](../storage/sqlite/output-collection.ts)按当前会话、主体、交付记录和原引用核验权限。[方案适配器](../tools/plan-files.ts)只接受 Planning 登记的准确目标。各入口仍须核对原权限、能力定义、派发身份、目标版本和取消状态。
 
-[Files 的默认装配](../../../../apps/service/src/file-checkpoint-configuration.ts)只为原生核实的普通工作区 write/edit 在默认 Auto 下返回 `autoReview: 'none'`。通用策略先核准确能力、硬拒绝与信任，Planning 及真实父子或独立策略各自继续核验。Shell 的效果和执行范围不参与这项 Files 免审。原 `write_file`／`edit_file` 对普通外部绝对目标按当前模式授权：请求批准先人批，Auto 先自动审核，有效 Full 直接执行。[外部文件适配器](../tools/full-access-files.ts)将其描述为 external 效果，并在执行时核最终接纳证明的全部权限叶：有效模式授权、Workspace 信任、准确 Tool 能力和本次目标 revision 缺一不可。父子权限／Planning 业务门禁、实际工具集合、Profile／运行资产保护及原生 no-follow、owner、CAS 检查保持；准备后目标绑定变化拒绝，发布后无法确认仍为 unknown，不重放。按当前模式获准且可安全编辑的外部读取返回完整 baseline，其他可读目标继续只读；baseline 不签发写权限，外部文件不纳入 Workspace checkpoint。适配与故障回归见[外部 Files 测试](../../test/isolated/files/full-access-files.test.ts)。
+[Files 的默认装配](../../../../apps/service/src/file-checkpoint-configuration.ts)只为原生核实的普通工作区 write/edit 在默认 Auto 下返回 `autoReview: 'none'`。通用策略先核准确能力、硬拒绝与信任，Planning 及真实父子或独立策略各自继续核验。Shell 的效果和执行范围不参与这项 Files 免审。原 `write_file`／`edit_file` 对普通外部绝对目标按当前模式授权：请求批准先人批，Auto 先自动审核，有效 Full 直接执行。[外部文件适配器](../tools/full-access-files.ts)将其描述为 external 效果，并在执行时核最终接纳证明的全部权限叶：有效模式授权、Workspace 信任、准确 Tool 能力和本次目标 revision 缺一不可。父子权限／Planning 业务门禁、实际工具集合、宿主授权及原生 no-follow、owner、CAS 检查保持；准备后目标绑定变化拒绝，发布后无法确认仍为 unknown，不重放。按当前模式获准且可安全编辑的外部读取返回完整 baseline，其他可读目标继续只读；baseline 不签发写权限，外部文件不纳入 Workspace checkpoint。适配与故障回归见[外部 Files 测试](../../test/isolated/files/full-access-files.test.ts)。
 
 默认产品策略声明可信 `toolDispatchOrder: model`，由 Agent 冻结为 Run 的批次准入顺序；连续的内置文件操作按路径等待前项结算，就绪后再加入准入队列。已识别独立文件的自动审核与普通人工确认可在同一文件段内并行；人工确认只适用于接受编辑模式的单次或精确文件位置授权，已有同范围许可沿原目录复用，人工批准不等于派发。审核就绪与实际准入分开，已有工作区文件物理别名、同路径及至少一方为修改的祖先与子路径仍依赖前项结算，非文件调用仍隔开文件段。普通外部原生 write/edit 若全部权限叶证明当前精确 native target revision 与已存在的直接父目录，可在现有文件依赖及文件段边界就绪后独立进入原派发资源与最终授权校验；无关待批文件不再阻塞该精确效果。工作区、其他效果、缺失直接父目录、未知绑定、合并 edit 和模型来源变更的原准入保持；外部路径调度仍不推断任意物理别名，native no-follow、hardlink 拒写及 CAS 持续核验。原生外部首次缺失的目录 probe 由原授权准备给出，只有同一缺失祖先下模型顺序更早的文件修改尚未结算时，才在首次审批前等其完成，然后正常重新观察当前目标；旧批准不重绑，其他缺失目录与只读同级不参与该等待。其他审批等待不能让后续免审工具提前派发，人工明确拒绝只结算当前请求。实际 dispatch 后仍可并发执行；子权限与 planning 包装保该标记，Service 只透传装配，自定义 Permissions 未声明时保通用独立并行能力。拒绝、未知结果和已知参数／策略失败各保准确终态，在原批次结算后交回下一 Model，不能把局部止效当成用户取消 Run。
 
@@ -264,7 +266,7 @@ Service 的[权限装配](../../../../apps/service/src/permission-configuration.
 
 同一整文件另在主 Agent 与第三层 child 的原 active Run 中先持有已经派发的首工具，再收紧模式并核下一工具仍 planned、零新效果，准确批准后仅派发一次；同时覆盖三层 child 的资源等待双向切换与 Auto 迟到批准。审核场景沿原 generator 关闭与 check Command 终态同步，不用固定等待代替旧审核结算。已派发工具不因模式变化被取消，下一工具必须绑定新根控制 revision。
 
-[external-file-reads](../tools/external-file-reads.ts) 将统一 `read_file` 的外部目标交给现有 capability／policy 判定，仍检查请求与实际路径的保护范围；执行层不再重复验证父子授权证明、绑定 inode 或强制单链接。该普通外部只读分支不生成编辑基线。普通外部写入、编辑及可安全编辑的读取由上层 [外部 Files 适配器](../tools/full-access-files.ts)处理，三种模式均须取得各自准确授权。保存的私有 input／plan／output 引用保留原会话范围。
+[external-file-reads](../tools/external-file-reads.ts) 将统一 `read_file` 的外部目标交给现有 capability／policy 判定，仍检查请求与实际目标的身份；执行层不再重复验证父子授权证明、绑定 inode 或强制单链接。该普通外部只读分支不生成编辑基线。普通外部写入、编辑及可安全编辑的读取由上层 [外部 Files 适配器](../tools/full-access-files.ts)处理，三种模式均须取得各自准确授权。保存的私有 input／plan／output 引用保留原会话范围。
 
 本次 macOS 当前工作树复用 [policy](../../test/isolated/permissions/policy.test.ts)、[Task 分类](../../test/isolated/permissions/task-request.test.ts) 和 [只读审阅上下文](../../test/isolated/permissions/check-context.test.ts) 的实际叶证据；另运行 [Task 整文件](https://github.com/ferqx/kite-code/blob/0dc1e3b7b8a316dc9226cc4e841186cc6486d34e/packages/agent/test/isolated/business/task/task.test.ts)，11 项、74 断言通过，其中真实父人工／子自动组合证明审核后零效果、实际批准后效果一次且不重放 checker。原 [subagent 终端整文件](../../../../tests/tui-system/scenarios/subagent-approval.test.ts) 9 项、120 断言通过，证明自动审核实际外部写入与人类拒绝／取消。局部证据不代替全体客户端或发布门禁。
 

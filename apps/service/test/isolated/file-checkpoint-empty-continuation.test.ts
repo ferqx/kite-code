@@ -144,8 +144,6 @@ for (const mode of [
                   return typeof value === 'function' ? value.bind(target) : value;
                 },
               }),
-        isolatedRoots: [profile.dataRoot],
-        runtimeAssets: () => [],
       });
       return createRuntime({
         store,

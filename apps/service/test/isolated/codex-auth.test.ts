@@ -451,12 +451,11 @@ test('explicit Codex home takes precedence, and relative CODEX_HOME cannot read 
   }
 });
 
-test('only qualified absolute Codex source paths reach tool protection, even before credentials exist', async () => {
+test('invalid or absent Codex sources cannot bind an account and do not create directories', async () => {
   const f = fixture();
   const previous = process.env.CODEX_HOME;
   try {
     expect(f.source.discover()).toBeUndefined();
-    expect(f.source.protectedAuthPath).toBe(f.authPath);
     for (const home of [
       '',
       'relative-codex-home',
@@ -465,13 +464,12 @@ test('only qualified absolute Codex source paths reach tool protection, even bef
     ]) {
       process.env.CODEX_HOME = home;
       const source = createCodexLocalSource({ home: f.root });
-      expect(source.protectedAuthPath).toBeUndefined();
       expect(source.discover()).toBeUndefined();
       await expect(source.binding('unknown')).rejects.toThrow('codex_auth_unavailable');
     }
     process.env.CODEX_HOME = join(f.root, 'future-codex-home');
     const absent = createCodexLocalSource();
-    expect(absent.protectedAuthPath).toBe(join(process.env.CODEX_HOME, 'auth.json'));
+    expect(absent.authPath).toBe(join(process.env.CODEX_HOME, 'auth.json'));
     expect(absent.discover()).toBeUndefined();
     expect(existsSync(process.env.CODEX_HOME)).toBe(false);
   } finally {

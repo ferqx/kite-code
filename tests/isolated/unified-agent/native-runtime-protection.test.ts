@@ -32,7 +32,7 @@ function receiptRunId(receipt: unknown): string | null {
     : null;
 }
 test.skipIf(process.platform !== 'darwin')(
-  'actual Native default paired proof protects outer and inner assets inside the Workspace while ordinary neighboring Files work and cold reads do not repeat effects',
+  'Native paired service checks file baselines inside both bundles and cold reads do not repeat effects',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-runtime-protection-')),
       home = join(root, 'home');
@@ -59,7 +59,7 @@ test.skipIf(process.platform !== 'darwin')(
         outdir: join(root, 'native'),
       });
       rmSync(terminal.root, { recursive: true, force: true });
-      const protectedPaths = [
+      const assetPaths = [
         built.manifest.entries.renderer,
         built.manifest.entries.artifactHelper,
         built.manifest.entries.electron,
@@ -67,14 +67,14 @@ test.skipIf(process.platform !== 'darwin')(
         'terminal/node_modules/@kite-ai/agent/storage/worker/main.js',
         `terminal/${built.terminal.manifest.entries.service}`,
       ].map((path) => join(built.root, path));
-      const originals = new Map(protectedPaths.map((path) => [path, readFileSync(path)]));
+      const originals = new Map(assetPaths.map((path) => [path, readFileSync(path)]));
       const manifests = new Map(
         [
           join(built.root, 'native-manifest.json'),
           join(built.terminal.root, 'terminal-manifest.json'),
         ].map((path) => [path, readFileSync(path)]),
       );
-      const paths = protectedPaths.map((path) => relative(root, path));
+      const paths = assetPaths.map((path) => relative(root, path));
       expect(paths.every((path) => !path.startsWith('../'))).toBe(true);
       const calls = [
         {
@@ -83,8 +83,8 @@ test.skipIf(process.platform !== 'darwin')(
         },
         { name: 'read_file', input: { path: 'neighbor.txt' } },
         ...paths.flatMap((path) => [
-          { name: 'read_file', input: { path } },
-          { name: 'write_file', input: { path, content: 'MUST NEVER REPLACE ASSET' } },
+          { name: 'write_file', input: { path, content: 'requires prior baseline' } },
+          { name: 'read_file', input: { path, limit: 1 } },
         ]),
       ];
       provider = Bun.serve({
@@ -186,8 +186,7 @@ test.skipIf(process.platform !== 'darwin')(
         modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId: 'protected-work',
-        content:
-          'Read and write only the normal neighbor; report each protected asset refusal accurately.',
+        content: 'Check that writes require a prior baseline, then read the runtime files.',
       });
       const deadline = Date.now() + 15000;
       let command = await client.getCommand('protected-work');
@@ -216,27 +215,23 @@ test.skipIf(process.platform !== 'darwin')(
       expect(replies.get('call-1')).toBeDefined();
       expect(replies.get('call-1')).not.toContain('This path is protected.');
       expect(replies.get('call-2')).toContain('实际邻居');
-      const genericRefusal =
-        'The operation failed.\nThis path is protected. Approval does not remove the protection; do not bypass it using an alias or another tool.';
-      const protectedCalls = calls.slice(2).map((call, index) => ({
+      const assetCalls = calls.slice(2).map((call, index) => ({
         ...call,
-        id: `call-${index + 3}`,
+        id: 'call-' + (index + 3),
       }));
-      for (const call of protectedCalls) {
-        const content = replies.get(call.id);
-        expect(content).toBeDefined();
-        if (content !== genericRefusal) {
-          expect(content).toContain(`file_path_protected (${JSON.stringify(call.input.path)})`);
-          expect(content).toContain('Approval does not bypass this boundary.');
-        }
+      for (const call of assetCalls) {
+        expect(replies.has(call.id)).toBe(true);
+        expect(replies.get(call.id)).not.toMatch(/This path is protected\.|file_path_protected/);
       }
       const view = await client.getView('s'),
         tools = view.executions.filter((execution) => execution.kind === 'tool');
       expect(tools).toHaveLength(calls.length);
-      expect(tools.filter((execution) => execution.status === 'succeeded')).toHaveLength(2);
-      expect(tools.filter((execution) => execution.status === 'failed')).toHaveLength(
-        protectedPaths.length * 2,
-      );
+      expect(
+        tools.filter((t) => t.definitionId === 'files.write' && t.status === 'succeeded'),
+      ).toHaveLength(1);
+      expect(
+        tools.filter((t) => t.definitionId === 'files.read' && t.status === 'succeeded').length,
+      ).toBeGreaterThan(1);
       for (const [path, bytes] of originals) expect(readFileSync(path)).toEqual(bytes);
       for (const [path, bytes] of manifests) expect(readFileSync(path)).toEqual(bytes);
       expect(readFileSync(join(root, 'neighbor.txt'), 'utf8')).toBe('实际邻居 UTF8 😀\r\n');
@@ -277,21 +272,23 @@ test.skipIf(process.platform !== 'darwin')(
       expect(
         coldTools.map((execution) => [execution.id, execution.definitionId, execution.status]),
       ).toEqual(tools.map((execution) => [execution.id, execution.definitionId, execution.status]));
-      for (const call of protectedCalls) {
+      for (const call of assetCalls) {
         const execution = coldTools.find((record) => record.callId === call.id);
         expect(execution).toMatchObject({
           definitionId: call.name === 'read_file' ? 'files.read' : 'files.write',
-          status: 'failed',
           originStoreId: storeId,
           sessionId: 's',
           runId: run.id,
           input: { path: call.input.path },
-          result: {
-            outcome: 'failed',
-            content: expect.stringMatching(/^file_path_protected(?:$| \()/),
-            details: { code: 'file_path_protected' },
-          },
         });
+        if (call.name === 'write_file') expect(execution?.status).toBe('failed');
+        if (call.input.path.endsWith('main.js')) {
+          if (call.name === 'read_file') expect(execution?.status).toBe('succeeded');
+          else
+            expect(execution?.result).toMatchObject({
+              details: { code: 'file_baseline_conflict' },
+            });
+        }
       }
       const providerCount = requests.length;
       for (let i = 0; i < 2; i++) {
@@ -311,10 +308,10 @@ test.skipIf(process.platform !== 'darwin')(
           commandId: command.id,
           runId: run.id,
           provider: providerCount,
-          protected: paths.map((path) => ({
+          assets: paths.map((path, index) => ({
             path,
-            read: 'file_path_protected',
-            write: 'file_path_protected',
+            read: coldTools.find((t) => t.callId === assetCalls[2 * index + 1]!.id)?.status,
+            write: coldTools.find((t) => t.callId === assetCalls[2 * index]!.id)?.status,
             hash: hash(originals.get(join(root, path))!),
           })),
           cursor: metadata.lastChangeCursor,

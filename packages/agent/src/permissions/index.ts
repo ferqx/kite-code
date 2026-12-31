@@ -136,8 +136,6 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly effects: readonly CapabilityEffect[];
   readonly hardAllowed: boolean;
   readonly safeRead: boolean;
-  /** A resolved file target unavailable to read-only child tasks, including through aliases. */
-  readonly protectedReadTarget?: true;
   /** Scheduling only. The Windows Job still needs its own authorization. */
   readonly readOnlyShellHandoff?: true;
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */

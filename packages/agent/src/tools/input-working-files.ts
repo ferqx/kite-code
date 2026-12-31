@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { setImmediate as yieldIo } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { artifactRelativePath, isArtifactAddress } from '../artifact-port';
@@ -17,32 +15,10 @@ const identity = (stat: Pick<WorkspaceFileStat, 'dev' | 'ino'>) => ({
   device: String(stat.dev),
   inode: String(stat.ino),
 });
-const missing = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const sameIdentity = (
   a: WorkingInputRecord['rootIdentity'],
   b: WorkingInputRecord['rootIdentity'],
 ) => a.device === b.device && a.inode === b.inode;
-
-function workspaceIo(root: string, protectedPaths: readonly string[]) {
-  const canonicalRoot = realpathSync.native(root);
-  const protectedWithinRoot: string[] = [];
-  const within = (path: string) =>
-    !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
-  for (const protectedPath of protectedPaths) {
-    let canonicalProtected: string;
-    try {
-      canonicalProtected = realpathSync.native(protectedPath);
-    } catch (error) {
-      if (!missing(error)) throw error;
-      canonicalProtected = resolve(protectedPath);
-    }
-    const below = relative(canonicalProtected, canonicalRoot);
-    if (within(below)) throw new AgentError('input_preparation_scope_denied');
-    const protectedRelative = relative(canonicalRoot, canonicalProtected);
-    if (within(protectedRelative)) protectedWithinRoot.push(protectedRelative.split(sep).join('/'));
-  }
-  return { canonicalRoot, io: createWorkspaceFileIo(root, protectedWithinRoot, true) };
-}
 
 function assertUnchanged(before: WorkspaceFileStat, after: WorkspaceFileStat): void {
   if (
@@ -83,9 +59,7 @@ async function verifyContent(
     throw new AgentError('input_file_content_mismatch');
 }
 
-export function createWorkingInputFiles(
-  options: { protectedPaths?: readonly string[] } = {},
-): WorkingInputFilesPort {
+export function createWorkingInputFiles(): WorkingInputFilesPort {
   return {
     async inspect(input) {
       input.signal?.throwIfAborted();
@@ -93,7 +67,7 @@ export function createWorkingInputFiles(
         throw new AgentError('input_preparation_invalid');
       const parts = artifactRelativePath(input.reference.hash).split('/');
       const root = fileURLToPath(input.rootUri);
-      const { io } = workspaceIo(root, options.protectedPaths ?? []);
+      const io = createWorkspaceFileIo(root, [], false);
       const handles: number[] = [];
       let parent = io.root;
       const verify = () => {

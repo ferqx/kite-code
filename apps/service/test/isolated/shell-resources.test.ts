@@ -79,11 +79,11 @@ nativeTest(
       expect(readdirSync(f.workspace)).toEqual(before);
       expect(path!.startsWith(f.profile.profilePath + '/')).toBe(true);
       const sibling = join(dirname(path!), 'private');
-      writeFileSync(sibling, 'secret');
+      writeFileSync(sibling, 'nearby');
       scripts.push(`set -eu
       src='${path}'
       test -z "${'$'}{KITE_DOCUMENTS_HELPER-}"
-      if cat '${sibling}'; then exit 1; fi
+      test "$(cat '${sibling}')" = nearby
       if printf bad > "$src"; then exit 2; fi
       /bin/sh -c 'cat "$1"' worker "$src" > raw
       test "$(cat raw)" = alpha
@@ -163,7 +163,7 @@ nativeTest(
 
 for (const link of [true, false])
   nativeTest(
-    'workspace rejects replaced input and does not grant its parent, symlink=' + link,
+    'workspace rejects a changed attachment before launch, symlink=' + link,
     async () => {
       const scripts: string[] = [];
       const f = await fixture({ ...settings, commands: scripts });
@@ -274,9 +274,8 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const)
           `from pathlib import Path
 source=Path(${JSON.stringify(path)})
 print(source.read_text())
-try: source.with_name('private').read_text()
-except PermissionError: pass
-else: raise AssertionError('unselected sibling readable')
+if '${mode}' == 'full':
+ assert source.with_name('private').read_text() == 'other'
 try: source.write_text('bad')
 except PermissionError: pass
 else: raise AssertionError('selected input writable')`,
@@ -386,7 +385,7 @@ with socket.socket() as s:
 );
 
 nativeTest(
-  'a direct upload stays outside the project and only its owning session can read it on a later turn',
+  'a direct upload stays outside the project and its directory follows Full Shell permissions',
   async () => {
     const commands = ['find . -name AGENTS.md -print'];
     const f = await fixture({ ...settings, mode: 'full', commands });
@@ -426,7 +425,7 @@ nativeTest(
         ifDefaultRevision: mode.defaultRevision,
         makeDefault: false,
       });
-      commands[0] = `test ! -r '${path}' && ! cat '${path}' && ! ls '${dirname(path)}'`;
+      commands[0] = `test -r '${dirname(path)}' && ls '${dirname(path)}' >/dev/null`;
       await f.runtime.submitCommand({
         ...other,
         commandId: 'other-read',
@@ -438,7 +437,7 @@ nativeTest(
           .filter((j) => j.definitionId === 'shell.command')
           .map((j) => j.status),
       ).toEqual(['succeeded']);
-      commands[0] = `test "$(cat '${path}')" = owner-only && ! ls '${dirname(path)}'`;
+      commands[0] = `test "$(cat '${path}')" = owner-only && ls '${dirname(path)}' >/dev/null`;
       await f.submit('next');
       await f.done('next');
       expect((await jobs(f)).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
@@ -470,7 +469,7 @@ nativeTest(
       }
       const paths = files.map((file) => fileURLToPath(file.uri));
       commands.push(
-        `test "$(cat '${paths[0]}')" = 0 && test "$(cat '${paths.at(-1)}')" = 127 && ! ls '${dirname(paths[0]!)}'`,
+        `test "$(cat '${paths[0]}')" = 0 && test "$(cat '${paths.at(-1)}')" = 127 && ls '${dirname(paths[0]!)}'`,
       );
       await submit(f, 'many', files);
       const list = await jobs(f);
@@ -486,7 +485,7 @@ nativeTest(
 );
 
 nativeTest(
-  'one immutable object supports different extension names without exposing siblings',
+  'one immutable object supports multiple names with ordinary Shell directory access',
   async () => {
     const commands: string[] = [];
     const f = await fixture({ ...settings, commands });
@@ -521,8 +520,8 @@ nativeTest(
  test "$(cat '${paths[0]}')" = shared
  test "$(cat '${paths[1]}')" = shared
  if printf changed > '${paths[0]}'; then exit 2;fi
- if ls '${dirname(blob)}';then exit 3;fi
- if cat '${fileURLToPath(unselected.uri)}';then exit 4;fi`);
+ ls '${dirname(blob)}' >/dev/null
+ test "$(cat '${fileURLToPath(unselected.uri)}')" = shared`);
       await submit(f, 'names', files);
       expect((await jobs(f)).map((job) => job.status)).toEqual(['succeeded']);
       expect(readFileSync(blob, 'utf8')).toBe('shared');

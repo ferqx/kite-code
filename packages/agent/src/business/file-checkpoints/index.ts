@@ -375,8 +375,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
   if (
     !Number.isSafeInteger(options.maxBytes) ||
     options.maxBytes < 1 ||
-    !/^[A-Za-z0-9_-]{1,128}$/.test(options.workspace.id) ||
-    !Array.isArray(options.protectedPaths)
+    !/^[A-Za-z0-9_-]{1,128}$/.test(options.workspace.id)
   )
     fail('checkpoint_configuration_invalid');
   const selected = { ...options.workspace, root: resolve(options.workspace.root) };
@@ -385,8 +384,6 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
   const files = createWorkspaceFiles({
     root: selected.root,
     expectedRootIdentity: selected.expectedIdentity,
-    protectedPaths: [...options.protectedPaths],
-    ...(options.protectReads !== undefined ? { protectReads: options.protectReads } : {}),
     ...(options.strictReads !== undefined ? { strictReads: options.strictReads } : {}),
   });
   const initial = selected.expectedIdentity ?? lstatSync(selected.root, { bigint: true });

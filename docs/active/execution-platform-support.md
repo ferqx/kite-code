@@ -86,7 +86,7 @@ owner-only DACL与non-reparse verifier，并把ACL drift负向测试接入Window
 推导Windows process support。Service可被打包也不表示Shell、writer、Skill child或local stdio MCP获得production
 execution admission。
 
-专用 Git Broker、typed schema 与发布 probe 已退役。Git 命令通过普通 Shell 治理；发行证据仍需证明原生沙箱对受保护 `.git` 路径的读取和写入约束。封存生产的 restricted read scope 仅在 Workspace Trust 历史精确授权后加入 linked worktree 外部 metadata root；开发期 broad read 不按 Git 命令名追加权限。
+专用 Git Broker、typed schema 与发布 probe 已退役。Git 命令通过普通 Shell 治理；工作区 Git 目录按相同文件和 Shell 权限处理。封存生产的 restricted read scope 仅在 Workspace Trust 历史精确授权后加入 linked worktree 外部 metadata root；开发期 broad read 不按 Git 命令名追加权限。
 
 源码安装继续使用 Bun。新版候选通过已核验的 Electron 分发提供 Node，目标机无需预装 Bun 或 Node。当前源码安装的 root `postinstall` 见[本地开发](../development/local-development.md)。Git hook 安装由
 `lefthook` 包自身的安装生命周期负责，不下载仓库管理的备用二进制，也不修改 `node_modules` 内的上游文件。
@@ -461,7 +461,7 @@ macOS 搬迁诊断夹具使用仓库已固定校验和的 SQLite 源码构建动
 
 Windows 诊断进程沿用构建用户的默认所有者约束，工作流参数只统一目录分隔符，不展开别名。搬迁前先创建私有工作区和候选根目录，确保新文件继承受限 ACL。两端搬迁测试都从重新校验的候选解析模块，拒绝候选外的实现，不需要目录链接。原文件清单、两个共享使用锁和独占冲突检查不变。
 
-搬迁诊断要求 macOS 和 Windows 的默认 Shell 各完成一个真实 Job，校验标准输出、标准错误、进程树停止和重开后的原始记录。Windows 不再接受 Shell 不可用的旧结果。macOS 原 Full 场景继续核对两个非空输出流。Windows 托管机不能把提升后的令牌交给原生 Git Bash，改用 Auto 的只读 printf，要求精确输出、空错误流、原记录 read_only 及进程树已停止。首次受限派发需准备 Git 运行库，在候选总时限内最多等原 Shell Run 90 秒，不重复启动。Files 对受保护资产的拒绝仍在 Full 模式验证。该诊断不能代替完整授权测试或正式发布资格。
+搬迁诊断要求 macOS 和 Windows 的默认 Shell 各完成一个真实 Job，校验标准输出、标准错误、进程树停止和重开后的原始记录。Windows 不再接受 Shell 不可用的旧结果。macOS 原 Full 场景继续核对两个非空输出流。Windows 托管机不能把提升后的令牌交给原生 Git Bash，改用 Auto 的只读 printf，要求精确输出、空错误流、原记录 read_only 及进程树已停止。首次受限派发需准备 Git 运行库，在候选总时限内最多等原 Shell Run 90 秒，不重复启动。Files 在 Full 模式验证读取运行文件、拒绝无基线覆盖及原文件身份和摘要保持。该诊断不能代替完整授权测试或正式发布资格。
 
 开发服务验证使用独立的 npm 与 pnpm 项目。pnpm 固定包管理器版本、禁用安装脚本并使用 copy 导入，在新的私有夹具内重建原依赖链接关系，拒绝外部链接。除框架启动、更新和取消，还检查 App Router 的真实浏览器开发包、客户端增量编译哈希与新的服务端输出。独立的 Chrome 步骤在 pnpm 夹具上点击 Vite 和 Next.js App Router 的 React 按钮，修改源码，检查更新帧、页面未重载、点击状态保持、Next.js 增量脚本加载及取消后端口关闭。不能从这些用例推导所有框架插件或正式发布资格。
 

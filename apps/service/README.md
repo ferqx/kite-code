@@ -64,7 +64,7 @@ Windows 用户主配置中的 `sandbox.enabled` 在 Service 启动时读取。�
 
 开发 CLI/TUI、只读 Web 和 Desktop 使用 Electron 内置的 Node.js 运行 Service。Desktop 的 Main 使用当前候选的同一 Electron 启动独立配套 Service。开发 CLI 启动的共享 daemon 使用同一 Node 运行时。Bun 继续负责构建和测试。 [本地开发](../../docs/development/local-development.md)
 
-Windows 桌面开发制品和默认的 [Electron 桌面专用发行制品](../../scripts/release/terminal-bundle.ts) 在同代 Service 中分别构建模型流与事件 Worker 入口。开发制品把两个文件纳入沙箱保护路径，发行制品由同一候选清单保护。配套 Service 直接传入两个入口，避免每个 Worker 重复初始化整个 Service。模型流只导入所需的存储错误类型和网络路由，不再通过 Agent 根入口加载整个执行环境。同一 Service 的并发模型流可共享网络线程，每次尝试使用独立端口；事件 Worker 由配套 Service 持有至关停。 [开发制品](../../scripts/development/desktop-reload.ts) · [模型流入口](src/desktop-model-worker.ts) · [事件入口](src/desktop-event-worker.ts) · [多 Agent 并发内存对照与入口选择理由](../../.agents/notes/implemented/architecture/2026-12-21-windows-desktop-worker-memory.md)
+Windows 桌面开发制品和默认的 [Electron 桌面专用发行制品](../../scripts/release/terminal-bundle.ts) 在同代 Service 中分别构建模型流与事件 Worker 入口。开发制品随包构建这两个文件，发行制品由同一候选清单校验。配套 Service 直接传入两个入口，避免每个 Worker 重复初始化整个 Service。模型流只导入所需的存储错误类型和网络路由，不再通过 Agent 根入口加载整个执行环境。同一 Service 的并发模型流可共享网络线程，每次尝试使用独立端口；事件 Worker 由配套 Service 持有至关停。 [开发制品](../../scripts/development/desktop-reload.ts) · [模型流入口](src/desktop-model-worker.ts) · [事件入口](src/desktop-event-worker.ts) · [多 Agent 并发内存对照与入口选择理由](../../.agents/notes/implemented/architecture/2026-12-21-windows-desktop-worker-memory.md)
 
 桌面用户可在网络设置显式跳过应用与 MCP 目标的 TLS 校验。偏好由 Main 写入当前 Profile，按 Store 分开，源配置不能指定。传输只在开启时跳过目标校验，发送前重新检查开关，关闭后旧的未验证连接不能再发送请求。OAuth、代理本身及其他网络调用继续校验证书。
 
@@ -128,7 +128,7 @@ Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-lun
 
 [工作树列表](src/desktop-startup-worktree-coordinator.ts)按已接纳的创建记录关联项目 ID 和名称，仅返回同项目、未删除的创建会话标题。展示字段不参与删除授权。
 
-一次授权内，权限模式、信任和计划检查共享同一 Runtime、会话和执行对应的身份读取。权限策略、Shell 描述和风险审核共用该执行的目录核对结果。授权返回时释放本次读取，即使异步任务仍在继续，也不能复用旧决定。不同执行、不同 Runtime 及下一次授权各自读取。默认权限策略可为无等待的只读 Shell 启用直接派发。Tool 和 Job 分别授权，SQLite 在派发事务内复核执行根代次、权限模式及信任版本。外部权限策略和计划约束仍保留分阶段复核。图像和 PDF 依赖的安装路径清单在 Service 首次使用时生成，文件访问仍按当次路径解析保护范围。
+一次授权内，权限模式、信任和计划检查共享同一 Runtime、会话和执行对应的身份读取。权限策略、Shell 描述和风险审核共用该执行的目录核对结果。授权返回时释放本次读取，即使异步任务仍在继续，也不能复用旧决定。不同执行、不同 Runtime 及下一次授权各自读取。默认权限策略可为无等待的只读 Shell 启用直接派发。Tool 和 Job 分别授权，SQLite 在派发事务内复核执行根代次、权限模式及信任版本。外部权限策略和计划约束仍保留分阶段复核。
 
 [模型请求装配](src/configuration/create-run-binding.ts)从登记 Workspace 取得项目路径，[工作区装配](src/assembly.ts)按当前会话执行根和已确认的操作目录核对 Git 工作树。模型与桌面共用[同仓检出及 HEAD 核验](../../packages/agent/src/tools/git-worktree/execution-root.ts)。Shell 信息取自当前装配，权限模式由会话已有的只读入口提供。外部权限接管或查询失败时省略模式。环境快照不替代任何授权检查。子目录向上定位最近的 Git 检出，其他检出需与项目共用 Git 元数据且指针双向一致。没有有效候选时使用默认执行目录所属检出，非 Git 目录的内部核验结果为 null，模型上下文省略工作树字段。见[同轮真实 Git 与请求回归](test/isolated/session-execution-root.test.ts)。
 
@@ -270,7 +270,7 @@ OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定�
 
 ## 图片输入协议
 
-默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入 `skills.search` 和 `skills.load`。图片查看工具从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。受保护根包括 Profile、协调目录、处理程序／摘要与实际 Sharp/native 依赖闭包。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
+默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入 `skills.search` 和 `skills.load`。图片查看工具从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。普通图片路径按当前权限判断，只有准确的附件地址和临时图片引用使用专用校验。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
 
 [运行绑定](src/configuration/create-run-binding.ts)将当前 Run 的受管临时目录属主和技能读取器共同登记，释放时按属主注销。[图片授权](src/configuration/create-bindings.ts)核对原 Execution、Run、Store、任务、会话与[当前执行根](src/session-execution-root.ts)后查找已存在的目录。普通外部图片仍按实际路径校验，私有协调目录只经受管入口访问。见[服务回归](test/isolated/image-reading.test.ts)。
 
@@ -312,9 +312,9 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 启动、配置准备和 `browser.view` Query 不启动或安装浏览器。默认只定位固定版本包内程序与系统标准位置的 Chrome／Chromium。macOS 使用固定 stdio guardian 和独立 Browser launchd coalition，当前 Desktop 宿主用随包 Electron 的 Node 模式运行 guardian。Native 共享页通过 [私有 WebSocket bridge](src/websocket-listener.ts)接入已授权的 Main 页面，原页面归属和租约由[桥接](src/desktop-browser.ts)核实。共用被动宿主检查继续拒绝会使上游关闭 Chrome sandbox 的 root／container／CI 环境及不可核实的系统信息。后端不可用时不默认选择依赖它的工具；已显式选择仍由实际 host capability 给出准确原因，不能使整个 Service 启动失败。macOS 统一解释器的 `executionAvailable` 另核同包已构建 worker 和 guardian；缺资产或平台不支持时，已选统一入口准确 `browser_executor_unavailable`，不自动改选原子工具，内置技能的依赖也不可用。源码宿主定位已构建 worker，不能把未构建 TypeScript 文件当成已具备解释器。
 
-一个 Service 共享原 controller；普通页面与自动化 daemon 仍由 `browser.session` Job、取消和 Runtime 关闭管理，不随客户端面板卸载销毁。统一代码环境另由 `browser.code_session` Job 及原绑定 disposer 收束，退出时沿原controller关闭自己持有的自动化，不销毁用户已有普通页面；它要求所属 Runtime 的总 process 容量至少为2，活跃代码环境以 `floor(totalProcess / 2)` 张票据准入，超出时沿可取消队列等待，为同一环境的解释器与页面 Job 留出容量。票据不借用或释放 Core 的真实 process permit；实际 Job 仍独立申请原资源，代码环境只有确认关闭才归还票据，网页 Job 的原业务 unknown 不因此改写。全局 Extension Query／Action 直接使用现有入口供 Native 面板观察与控制，不新增 SQL、Core 循环或 HTTP 协议。程序资产与私有目录继续进入原 Files 保护集合，普通 Shell 不再自动追加这些路径；Browser 自身不读取用户日常 Profile／Cookie。底层执行、隔离、动作来源、图像及资源证明归 [Agent Browser](../../packages/agent/src/tools/browser/README.md)。
+一个 Service 共享原 controller；普通页面与自动化 daemon 仍由 `browser.session` Job、取消和 Runtime 关闭管理，不随客户端面板卸载销毁。统一代码环境另由 `browser.code_session` Job 及原绑定 disposer 收束，退出时沿原controller关闭自己持有的自动化，不销毁用户已有普通页面；它要求所属 Runtime 的总 process 容量至少为2，活跃代码环境以 `floor(totalProcess / 2)` 张票据准入，超出时沿可取消队列等待，为同一环境的解释器与页面 Job 留出容量。票据不借用或释放 Core 的真实 process permit；实际 Job 仍独立申请原资源，代码环境只有确认关闭才归还票据，网页 Job 的原业务 unknown 不因此改写。全局 Extension Query／Action 直接使用现有入口供 Native 面板观察与控制，不新增 SQL、Core 循环或 HTTP 协议。浏览器工件和工作目录按普通路径授权；Browser 自身不读取用户日常 Profile／Cookie。底层执行、隔离、动作来源、图像及资源证明归 [Agent Browser](../../packages/agent/src/tools/browser/README.md)。
 
-[原装配回归](test/isolated/browser-configuration.test.ts)覆盖宿主关闭、无副作用 Query、版本、不可信配置与私有目录保护。[统一入口配置测试](test/isolated/browser-execution-configuration.test.ts)以真实 resolver／Runtime／SQLite、固定模型和隔离执行边界替身核新 Run 的单入口、正式 Skill 正文／资源读取、隐藏原子定义实际派发、显式选择内部操作时的隐藏规则与原 snapshot 恢复、缺执行器和宿主关闭；不启动真实 Native、解释器或外部 Provider，不能据此宣称页面操作或发布验收通过。
+[原装配回归](test/isolated/browser-configuration.test.ts)覆盖宿主关闭、无副作用 Query、版本、不可信配置与目录内文件的实际访问。[统一入口配置测试](test/isolated/browser-execution-configuration.test.ts)以真实 resolver／Runtime／SQLite、固定模型和隔离执行边界替身核新 Run 的单入口、正式 Skill 正文／资源读取、隐藏原子定义实际派发、显式选择内部操作时的隐藏规则与原 snapshot 恢复、缺执行器和宿主关闭；不启动真实 Native、解释器或外部 Provider，不能据此宣称页面操作或发布验收通过。
 
 统一入口的失败、拒绝、取消、陈旧或 unknown API 结果会阻断本批代码的后继调用，包括被 JavaScript `catch` 捕获后的调用。结果落定后，原 Loop 可把 Tool 失败或异常结果交回下一次模型继续原任务；这不清除原 unknown、不授权换路径重放，也不把审批拒绝变成用户取消整轮。原落定失败仍停止推进，规则与[Loop 回归](../../packages/agent/test/isolated/execution/loop-tool-results.test.ts)归 Agent；[统一入口 Runtime 测试](../../packages/agent/test/isolated/browser/execute.test.ts)核实际代码批次闩锁、资源容量、可取消准入及 Job 来源。
 
@@ -348,7 +348,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 工具包导出实际定义及[可信行为工厂](../../packages/agent/src/tool-behavior.ts)，`forRun` 按实际定义对象、kind／id／version 静态登记；普通 Extension／MCP 元数据和配置文本不能自签行为。Shell／Files／worktree owner 提供范围与领域审核，Service 只选择当前产品默认和全局上限。默认策略明确绑定 `check.behavior`，AND 只有所有检查选择同一行为才保留；混合独立检查沿通用 checker，不借 Shell 风险解释器替代。Run 保存准确行为 contractRef／configurationDigest；CLI/TUI/Native 同步使用 `options/optionId`，公开路由保持 `/v1`，不保留旧答案解析。范围与最终事务归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
-普通 CLI／TUI／Desktop 的[默认工具选择](src/configuration-defaults.ts)包含文件、问答、网页、当前任务执行证据，以及宿主具备时的 Shell、浏览器和协作工具；实际目录按当前注册能力与用户选择生成，不把固定数量当作完整目录。`read_file` 统一读取工作区内文件和准确外部用户文件，专用外部读写工具已移除。外部读取复用统一权限和路径保护，可安全编辑目标保完整基线，其他可读目标不附加写基线或单链接限制，不加载外部项目说明；外部写入按 Files 当前模式执行。[真实 paired 回归](test/isolated/configuration.test.ts)核实际模型目录、外部完整正文、独立项目指令及显式禁用，[退役回归](test/isolated/tool-retirement.test.ts)核旧配置与激活在模型调用前拒绝。
+普通 CLI／TUI／Desktop 的[默认工具选择](src/configuration-defaults.ts)包含文件、问答、网页、当前任务执行证据，以及宿主具备时的 Shell、浏览器和协作工具；实际目录按当前注册能力与用户选择生成，不把固定数量当作完整目录。`read_file` 统一读取工作区内文件和准确外部用户文件，专用外部读写工具已移除。外部读取复用统一权限和文件身份核验，可安全编辑目标保完整基线，其他可读目标不附加写基线或单链接限制，不加载外部项目说明；外部写入按 Files 当前模式执行。[真实 paired 回归](test/isolated/configuration.test.ts)核实际模型目录、外部完整正文、独立项目指令及显式禁用，[退役回归](test/isolated/tool-retirement.test.ts)核旧配置与激活在模型调用前拒绝。
 
 默认装配注册[Agent 命名扩展](../../packages/agent/src/business/session-title/index.ts)。beforeRun 短 Action 保存 fallback 并登记唯一 detached Job；原 Run 激活后独立生成，原 Run 正式成功后发布。不创建 child Agent，不等待完成前远端钩子。Service model-only resolver 接收原 Run 和 AbortSignal，核原配置封存摘要、所选模型绑定（含 Provider 身份）及实际路由摘要，重新读取当前凭据和宿主 ceiling；同 ID 新配置不能静默替换。只构造无工具独立绑定，不复用主 Run lease 或重新扫描知识。资源域、32KiB／10码点与真实 drain 归 Agent；自动元数据不推进 controlRevision。
 
@@ -542,7 +542,7 @@ SSE 从单一扫描游标读取持久变更。未来、过期或格式错误的�
 
 原32槽压力曾使正文GET返回503 `artifact_busy`，并使Model发布失败；Native 4主／12子也实际重现子Model失败。[Artifact owner](../../packages/agent/src/artifacts/README.md)现在用原8个活动槽、有界可取消队列和发布保留进展处理竞争，不通过重执行Model隐藏失败。SSE仍沿原有界订阅实现，未建立额外执行流。
 
-MCP完整schema及Workflow来源／参数校验现由各自owned Worker执行，Files只读、Artifact完整读取／回读和Runtime二次摘要按预算让出。Artifact注册的事务外完整验证沿原Store请求分片回队，保原类别顺序与短事务，不把业务转成并发SQL。默认配置把两类Worker的固定built资产、checksum、preload及观察模块纳入普通／外部Files与恢复保护，Full同样拒绝。新纯计算Worker不取得Model／child许可，也不改变普通父子Loop；每次来源、scope、完整size/hash及最终发布核验保持。当前完整合同、失败／取消／收尾证据归[按预算完整校验决定](../../.agents/notes/implemented/architecture/2026-10-21-nonblocking-complete-tool-verification.md)和各owner，本机固定adapter验证不代替远端模型吞吐或其他平台资格。
+MCP完整schema及Workflow来源／参数校验现由各自owned Worker执行，Files只读、Artifact完整读取／回读和Runtime二次摘要按预算让出。Artifact注册的事务外完整验证沿原Store请求分片回队，保原类别顺序与短事务，不把业务转成并发SQL。新纯计算Worker不取得Model／child许可，也不改变普通父子Loop；每次来源、scope、完整size/hash及最终发布核验保持。当前完整合同、失败／取消／收尾证据归[按预算完整校验决定](../../.agents/notes/implemented/architecture/2026-10-21-nonblocking-complete-tool-verification.md)和各owner，本机固定adapter验证不代替远端模型吞吐或其他平台资格。
 
 2026-10-15在macOS arm64／Bun1.4.2对当时工作树执行上述测试，最终3项／165断言通过。32槽持续阶段30.312秒完成234次完整正文GET，最大正文221724字节，吞吐7.72次／秒；整个32槽阶段共306次完整GET、51次主动取消、7次SSE准入及90665次change回调，意外读取失败为零。GET P50／P95为227.82／1261.68ms，健康GET P95为12.58ms，服务事件循环最大延迟70.88ms；这些是端到端测量，没有拆分Worker排队或SQL时间。16槽阶段正文GET P95为47.15ms；生产默认4槽仍单独核饱和排队。此前同负载一轮GET P95为1118.15ms、事件循环最大21.46ms，保留波动而不以较快一轮代替最终测量。
 
@@ -665,7 +665,7 @@ paired 测试使用真实 Bun child、固定 Model、显式外部效果 ledger �
 
 默认装配通过 `@kite-ai/service/configuration` 导出 `createDefaultProcessConfiguration`。[用户配置源](src/user-configuration.ts)默认只读写 `~/.kite-code/kite-code.jsonc`，完整移除 Profile `config.jsonc` 的运行配置定位、创建和回退。`userConfigurationPath` 仅供可信嵌入宿主和自有测试夹具指定文件，不接受 HTTP、renderer 或 startup JSON 的路径输入。项目 `.kite-code/kite-code.jsonc` 只允许技能来源、资源选择、压缩与审核期限。越权字段拒绝。可信显式 startup 装配和 command 的准确模型选择仍受原验证。坏 JSONC 或不可用凭据仅拒绝相关 Run，bootstrap、History、Query 和取消保持可用；禁用、未知或不支持模型不回退其他 route。宿主追加 Extension 必须保留工厂返回的全局 registrations。
 
-用户配置父目录继续加入默认 Files 的读写保护；普通 Shell 不再自动加入该目录，Shell 在原已批准范围内可以访问配置，Files 不因此获得读写资格。用户设置 API 仍按独立读取集与原意图发布。
+用户配置目录内的普通文件按当前文件工具或 Shell 授权处理。用户设置 API 仍按独立读取集与原意图发布。
 
 默认装配只创建一个用户配置适配器，配置管理与 Skills 目录复用该实例。Provider 保存按本批新增名称一次读取原格式和分配稳定路由，不为每个模型重复读取文件；目标字节 ETag、完整 read-set、凭据存储与最终发布检查保持原顺序。用户文件路径只由[纯路径函数](src/user-configuration-path.ts) `userConfigurationPath(home)` 构造，默认用户源明确传入宿主 homedir，测试必须传入自有 HOME。跨 workspace 的 HOME、路径函数和配对子进程环境通过相对导入 Service 所属的[单一测试辅助](test/fixtures/user-configuration-fixture.ts)提供；源码外 Node 窗口 driver 接收调用方已经算好的同一路径，不引入 Service 测试包。测试辅助不进入产品装配或发行构建。直接指定文件的测试仍显式注入 `userConfigurationPath`，避免测试读取开发者的真实用户配置。
 
@@ -721,21 +721,21 @@ resolver 返回每 Run 的 `extensions`、`sources` 与 `dispose`。项目来源
 
 默认全局 [Files checkpoint 配置](src/file-checkpoint-configuration.ts) 唯一登记 `builtin.files@1` 和三个 Files Tool（图片工具由独立装配补入），Run resolver 只选择这组定义，不重复注册。纯 metadata factory 不解析 Runtime 或打开文件；实际 scope 从当前 Store/Session/Workspace 的可信事实取得 canonical root，每次独立关闭 FD。捕获固定原 Run 已封存的 `contextSelectionId`，逐项核实际 Tool→成功 Model decisionSource、完整 sealed Model input/hash、原 Command/subject 与完整消费 User 的准确 source IDs/正文。nullable Execution delivery selection 不替代原 Run pin，后来 User 不成为旧 Tool trigger。
 
-同一装配支持三种权限模式下的普通外部 `write_file`／`edit_file`，不增工具版本；请求批准先人批，Auto 先自动审核，Full 按有效权限直接执行。权限 refinement 接收 Agent 本次已读取并校验的 policy 隔离副本，普通与 Planning 链均透传，Service 不另读根偏好决定外写。执行与描述优先匹配会话输出、当前 Plan 和准确输入文件，再走通用外部文件与原外部只读适配；私有例外不被通用外部能力接管。普通工作区写入和编辑由 Files 在默认 Auto 下对会话实际执行根做原生元数据核验。核验通过时由共享策略仅对本方标记免审，继续核工作区信任、所选工具、Planning、父子交集与最终派发。显式注入的策略或审核配置保留其合同。外部适配独立核最终证明的所有权限叶及目标 revision，保留 trust、父子／计划／工具集合和受保护资源限制；可安全编辑的外部读提供 baseline，外部变化不进入 Workspace checkpoint。当前源码与确定性边界见[适配器](../../packages/agent/src/tools/full-access-files.ts)、[权限 owner](../../packages/agent/src/permissions/README.md)及[默认 Service 回归](test/isolated/full-external-files.test.ts)，真实模型结果单独记录。
+同一装配支持三种权限模式下的普通外部 `write_file`／`edit_file`，不增工具版本；请求批准先人批，Auto 先自动审核，Full 按有效权限直接执行。权限 refinement 接收 Agent 本次已读取并校验的 policy 隔离副本，普通与 Planning 链均透传，Service 不另读根偏好决定外写。执行与描述优先匹配当前 Plan 和准确输入文件，再走通用外部文件与原外部只读适配；私有例外不被通用外部能力接管。普通工作区写入和编辑由 Files 在默认 Auto 下对会话实际执行根做原生元数据核验。核验通过时由共享策略仅对本方标记免审，继续核工作区信任、所选工具、Planning、父子交集与最终派发。显式注入的策略或审核配置保留其合同。外部适配独立核最终证明的所有权限叶及目标 revision，保留 trust、父子／计划／工具集合和宿主策略限制；可安全编辑的外部读提供 baseline，外部变化不进入 Workspace checkpoint。当前源码与确定性边界见[适配器](../../packages/agent/src/tools/full-access-files.ts)、[权限 owner](../../packages/agent/src/permissions/README.md)及[默认 Service 回归](test/isolated/full-external-files.test.ts)，真实模型结果单独记录。
 
 [普通外部文件编辑授权回归](test/isolated/external-file-approval.test.ts)验证后续范围限于原会话及准确文件位置：Store 冷重开后可复用，换文件、换会话或撤销后重新审批，读取仍独立审批。该验证不使用实际模型。
 
 2026-12-07，macOS arm64／Bun 1.4.4，`450fc5391` 加本次差量。[Files 与描述路由回归](test/isolated/full-external-files.test.ts)同批108项通过，覆盖工作区相对与绝对路径、父目录新建、文件基线冲突、保护边界和外部审核。另以[工作树恢复回归](test/isolated/worktree-read-recovery.test.ts)核实际工作树上的零审核写入，冷恢复仍按原执行根继续，退出返回原工作区。审核端使用受控本地响应。
 
-默认装配把 Agent `filesNativeAssets()` 的加载器及整个 Node-API companion 纳入原 runtime assets，普通读取、外部路径和 checkpoint／restore 共用该保护。它只来自可信 public entry，JSONC／HTTP／Model 不能重标；Full 仍在 adapter 前拒绝。Windows 普通工作区读取的快速核验和实际文件操作都在持有根与祖先原生句柄期间，用 `node:fs` 的 `lstat` 复核会话执行根身份。原生卷标识与 File ID 继续用于原生文件身份和编辑基线。 [真实 Service 验证](test/isolated/files-native-boundary.test.ts)
+默认 Files 不按 Node-API 模块或加载器目录拒绝读写。Windows 普通工作区读取的快速核验和实际文件操作都在持有根与祖先原生句柄期间，用 `node:fs` 的 `lstat` 复核会话执行根身份。原生卷标识与 File ID 继续用于原生文件身份和编辑基线。 [真实 Service 验证](test/isolated/files-native-boundary.test.ts)
 
 当前selected history按实际selection/upper完整分页；8192 Messages、64MiB累计来源证明、8MiB单页超限明确拒绝。历史capture verification改由私有`readOriginalRunSelection`从actual Run/Command pin读取当时选择，再按原trigger上界读取完整历史；当前point资格另核current selection。同Session保全Messages但换ID不会误拒旧点，排除trigger仍unavailable。已发布compression逐层核完整input/output/origin，前缀仅定位候选，真实User碰撞不被排除。生成摘要指令只按唯一准确 `sourceIds=[compressionId]` 及 user 身份从完整原输入定位；项目／Runtime 尾部来源不冒充该指令，不假设它位于最后，也不移除其他真实 User 或碰撞正文。restore逐项核原Source、Artifact EOF/hash/size及真实postbaseline；v2 journal/effect ledger保实际新inode或确认missing，v1只读不回填。默认full仍独立人类Ask，不继承原Tool/旧Store授权；原ID/cold只读原journal/carrier。
 
-默认scope开启`protectReads:true`，保护canonical Profile/协调目录、`.git`与实际 Service、Electron 运行时、SQLite、Shell、MCP、parser loader 及其原生资产；原六Tools使用准确组件范围。纯loader getters提供实际位置，custom extractor不附默认parser，单文件bundle不封其父项目。此前[默认capture](test/isolated/file-checkpoint-default.test.ts)、[两层compression](test/isolated/file-checkpoint-compression.test.ts)、[资产scope](test/isolated/file-checkpoint-runtime-assets.test.ts)与[真实A→B](test/isolated/file-checkpoint-restored-profile.test.ts)分别保其冻结证据；本轮[默认Fork/selector](test/isolated/file-checkpoint-fork.test.ts)3/316/0核两层aliases/未选B后像、实际codeB新inode后Fork与earlyA恢复、same-S新selector保留或排除原trigger。host head fault probe保持immutable来源、主体与真实CAS；cold原ID/provider8不重派。当前capture18/231、受影响Browser七文件29/570另为独立运行。完整合同归[Files owner](../../packages/agent/src/business/file-checkpoints/README.md)，三范围客户端与平台资格继续独立验证。
+[默认 Files](src/file-checkpoint-configuration.ts) 根据当前执行根区分工作区和外部路径，不设目录黑名单。工作区文件的读写及恢复仍核对根身份、文件基线与版本。外部文件通过同一权限系统判断。Profile 里的普通文件不继承附件或计划的特殊范围。[工作区及恢复回归](test/isolated/file-checkpoint-runtime-assets.test.ts)与[外部文件回归](test/isolated/full-external-files.test.ts)覆盖这些行为。完整恢复合同归 [Files owner](../../packages/agent/src/business/file-checkpoints/README.md)。
 
-私有 startup 可携闭合三字段 `runtimeProtection:{kind:"terminal.candidate",root,manifestSha256}`，仅由 trusted launcher 提供，不进入 HTTP、Model 或 JSONC。独立 [runtime-assets verifier](src/runtime-assets.ts) 与 CLI 共用唯一完整 terminal manifest/tree 校验，核真实 entrypoint、固定 executable 和 `terminal-<manifest digest>`；它证明完整性，不授予发布或业务权限。子 Service 先独立持有 candidate shared 使用锁，再将验证后的整个 root 加入默认 Files 保护；默认 closure 拒绝其内 Worker/CLI code 读写而邻接工作文件可读写。锁在 Runtime、Workspace handles 与 reader/stream cleanup 全部确认后才释放，失败保 listener/lease。实际 [terminal runtime protection](../../tests/isolated/unified-agent/terminal-runtime-protection.test.ts) 1/23 覆盖公开 builder、native paired 与启动 CLI 退出后的 daemon，自有实例停止后才允许 exclusive lock；新的 [single-file actual qualifier](../../tests/isolated/unified-agent/single-file-runtime-protection.test.ts) 保原34条断言并补真实 observer preload 的默认／custom 读写拒绝及两处完整字节检查，当前整文件1/36与原完整默认通过；准确 source/custom loader、parser/hash/Bun 保护、邻接成功、cold 只读、所属进程退出及实际 trusted `afterResourceClose` 失败保持 listener/shared lease继续核实。fixture必须复制真实候选的loader companion，失败保根；准确原red与当前输入归[收束进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13当前完整默认收束与单文件资产交接)。它只证明该失败位置，不概括任意 cleanup 失败。此前完整候选 [terminal bundle](../../tests/isolated/unified-agent/terminal-bundle.test.ts) 1/2521 另核搬迁、CLI/TUI/daemon、archive/install、升级回滚/卸载使用锁。完整平台安装、signed publisher 与正式入口退役仍未资格。
+私有 startup 的 `runtimeProtection` 由可信启动器提供。[运行时校验器](src/runtime-assets.ts)核对候选清单、构建标识、入口和可执行文件。Service 独立持有制品使用权，只有实际资源关闭后才释放，关闭失败仍保留原使用权。该机制不决定 Agent 的目录访问权限。[终端候选](../../tests/isolated/unified-agent/terminal-runtime-protection.test.ts)、[单文件部署](../../tests/isolated/unified-agent/single-file-runtime-protection.test.ts)和[桌面候选](../../tests/isolated/unified-agent/native-runtime-protection.test.ts)分别验证运行文件读取、缺少原基线的覆盖失败及实际资源生命周期。
 
-没有完整候选 proof 的标准开发 `main`／`daemon-main`，只在两入口与当前 Service module 同位置且实际为 canonical 普通文件时共同纳入保护资产；缺少伴随或非标准 host 仍绑定原实际入口，不猜完整候选。Agent 将保护根按集合规范化后冻结，合法同制品 paired→shared 冷恢复继续经原严格配置校验。正式 `runtimeProtection` 仍在持锁后验证整个闭包，不使用开发入口发现替代它。实际双入口保护、原审批、一次效果及冷恢复证据归 [CLI Recovery 原整文件](../cli/test/isolated/recovery-host.test.ts)。
+开发入口与打包入口使用相同的文件授权方式。用户配置、Profile、协调目录、浏览器和实际运行依赖均不作为目录拒绝条件。应用启动和冷恢复仍独立验证制品身份。
 
 macOS 的 Electron 桌面专用[内层清单](src/runtime-assets.ts)接受 arm64 和 x64，外层、内层和执行进程的架构必须一致。旧版 Bun 桌面专用清单仍只接受 arm64。
 
@@ -821,7 +821,7 @@ macOS 桌面端在配对 Service 初始化 Shell 时[静态查找安装位置](s
 
 [安装位置识别](../../packages/agent/src/platform/runtime.ts)只决定哪些目录可以用来补充工具路径。未被选作安装位置的变量仍可继承，变量本身不授予文件访问权限。
 
-macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
+macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`，供启动身份验证和依赖加载使用，目录写入取决于本次 Shell 授权。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
 
 Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、当前控制事实读取和可信能力装配。三策略分类、已知 builtin effects（含 Task 与 MCP source/auth 固定分类）、计划权限交集、Workflow 最低审批和明确文件恢复审批规则由 Agent 权限模块实现；Shell 的输入解释、命令摘要、危险拒绝与最终 scope 读取也由同一模块负责。宿主只注入当前模式/trust/revision、真实已注册能力和 transport 可用性、平台资产路径及环境，Core 保留审核/人工接纳及最终派发事务。
 
@@ -1389,9 +1389,9 @@ saved 要求 Command applied、准确原 Execution 状态、非准备下一 atte
 
 ## 本机凭据与模型绑定
 
-[本机凭据适配](src/codex-auth.ts)仅读取既有文件型登录和本地模型元数据。目录只采用可见本地缓存和明确支持的模型，来源通过原模型规则校验默认思考程度，Kite 的 `modelOptions` 仍可覆盖。凭据读取使用有界 regular-file descriptor 和严格 UTF-8，凭据与账户原文仅留在私有绑定。路由 ID 绑定认证来源与账户身份。账户切换使旧路由和设置 read-set 失效。Files 保护合法的绝对私有目录，即使该目录还缺认证文件。空值、相对路径和含 NUL 的可选值不改变手动连接的可用性。
+[本机凭据适配](src/codex-auth.ts)仅读取既有文件型登录和本地模型元数据。目录只采用可见本地缓存和明确支持的模型，来源通过原模型规则校验默认思考程度，Kite 的 `modelOptions` 仍可覆盖。凭据读取使用有界 regular-file descriptor 和严格 UTF-8，凭据与账户原文仅留在私有绑定。路由 ID 绑定认证来源与账户身份。账户切换使旧路由和设置 read-set 失效。空值、相对路径和含 NUL 的可选值不改变手动连接的可用性。
 
-默认普通 Shell 不自动注入 Profile／coordination、用户配置父目录、本机认证文件、Browser 私有目录或整目录运行资产的保护。`controlBase` 仍用于监管 IPC 与身份校验。自定义宿主显式给出的 `protectedRoots`／`protectedFiles`／`readonlyAssets` 及 confined 模式沿用原合同。准确可执行文件的 Linux 只读挂载、资产验真、已批准文件／网络范围、监管、取消和 unknown 仍按 Shell owner 的约束执行。Files、图片和 Native 文件各自执行原保护。
+默认普通 Shell 不自动注入 Profile／coordination、用户配置父目录、本机认证文件、Browser 私有目录或整目录运行资产的保护。`controlBase` 仍用于监管 IPC 与身份校验。自定义宿主显式给出的 `protectedRoots`／`protectedFiles`／`readonlyAssets` 及 confined 模式沿用原合同。准确可执行文件的 Linux 只读挂载、资产验真、已批准文件／网络范围、监管、取消和 unknown 仍按 Shell owner 的约束执行。文件工具与图片读取同样采用现有权限策略。
 
 正式默认宿主可发现本机凭据。可信嵌入宿主使用自有配置时显式决定是否提供该来源。用户配置通过[用户源](src/user-configuration.ts)投影只读连接，偏好保存只更新用户级配置，包括每个模型的上下文和整条连接共用的可选思考强度，不修改本机登录或缓存目录。用户指定的默认保留，缺少手动模型时才使用可核实的本机选择。坏用户 JSONC 保留原字节并明确拒绝模型配置。
 
@@ -1463,7 +1463,7 @@ Session closed query 新增可选 `snapshotCursor`；续页元数据变化返回
 
 目录专用的原 `mcp.auth.status` Query 支持可选严格 boolean `onlyLoginEligible`。为 true 时，仅消费已观察 target.loginAllowed；不具资格返回带原 serverId／workspaceId 的有限 eligible:false，未调用 Vault status／resolve，也不补任何凭据状态。省略或 false 保显式 Auth／Remove 的原安全状态读取；原 Command/result Query 不变。此分支只做既有目标资格的接口过滤，不增加权限策略、连接或执行授权。
 
-SQLite 恢复证明由 Agent Store 的正常事务维护。默认 Files 的 protectedRoots 保护当前 SQL 资产。只读预检拒绝旧版库并保留原文件。来源、身份及未知状态校验归[恢复协议](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
+SQLite 恢复证明由 Agent Store 的正常事务维护。只读预检拒绝旧版库并保留原文件。来源、身份及未知状态校验归[恢复协议](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 ## 上下文统计观察
 
@@ -1536,7 +1536,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 [命令绑定](src/configuration/create-run-binding.ts)只为主会话提供宿主内部的文件读取回调。文件工具必须可用，且当前工作区受信任。读取前后核验模式、信任版本和执行根身份。
 
-[文件读取](src/file-checkpoint-configuration.ts)使用固定目录句柄和严格读取，校验受保护路径，拒绝符号链接、硬链接和不稳定文件。按文件身份合并别名，读取时再次核实身份。所有普通链接均按类型和本轮文件时间筛选，写入方式不影响收集条件。读取时按单件上限和剩余额度限制字节数，超额后继续检查后续文件。Full 模式允许外部普通文件绝对路径。工作区外的一次 Shell 写入审批不构成持续归档许可。
+[文件读取](src/file-checkpoint-configuration.ts)使用固定目录句柄和严格读取，核对当前授权和文件名，拒绝符号链接、硬链接和不稳定文件。按文件身份合并别名，读取时再次核实身份。所有普通链接均按类型和本轮文件时间筛选，写入方式不影响收集条件。读取时按单件上限和剩余额度限制字节数，超额后继续检查后续文件。Full 模式允许外部普通文件绝对路径。工作区外的一次 Shell 写入审批不构成持续归档许可。
 
 [Shell 恢复回归](test/isolated/shell-recovery.test.ts)核对部分写入、原进程停止及单次补权。[父子任务回归](test/isolated/shell-configuration.permissions.cases.ts)核对并发同名输出、取消、重开和主会话引用归属。
 

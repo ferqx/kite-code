@@ -6,7 +6,6 @@ import type { AuthorizationRequest, ToolDefinition, ToolResult } from '../extens
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
-import { protectedReadPath } from '../permissions/file-path-hazards';
 import { AgentError, type Json } from '../storage/types';
 import type { FileSnapshot } from './files';
 import {
@@ -32,7 +31,7 @@ function codeOf(error: unknown) {
 const readableText = (selected: { path: string; actual: string }) =>
   isEngineeringTextPath(selected.path) && isEngineeringTextPath(selected.actual);
 
-/** Resolve missing suffixes through existing ancestors before checking protected scopes.
+/** Resolve missing suffixes through existing ancestors for stable identity checks.
  * A dangling link is not proof that the requested ordinary target is absent.
  */
 async function resolvedTarget(path: string): Promise<{ actual: string; exists: boolean }> {
@@ -52,23 +51,12 @@ async function resolvedTarget(path: string): Promise<{ actual: string; exists: b
 }
 
 /** Shared exact-path classification; this performs no content read or new authorization. */
-export async function externalReadTarget(
-  path: string,
-  workspace: string,
-  roots: readonly string[],
-  signal: AbortSignal,
-) {
+export async function externalReadTarget(path: string, workspace: string, signal: AbortSignal) {
   if (!isAbsolute(path)) return null;
   path = resolve(path);
   if (path.includes('\0')) throw new AgentError('file_path_invalid');
   if (within(path, workspace)) return null;
   const selected = await resolvedTarget(path);
-  for (const root of roots) {
-    const protectedRoot = resolve(root);
-    const actualRoot = (await resolvedTarget(protectedRoot)).actual;
-    if (within(path, protectedRoot) || within(selected.actual, actualRoot))
-      throw new AgentError('file_path_protected');
-  }
   signal.throwIfAborted();
   return { path, ...selected };
 }
@@ -81,7 +69,6 @@ export function withExternalFileReads(options: {
   workspaceRoot(
     request: Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>,
   ): Promise<string>;
-  protectedRoots(): readonly string[];
 }) {
   async function target(
     request: Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>,
@@ -96,7 +83,7 @@ export function withExternalFileReads(options: {
     )
       return null;
     const workspace = await options.workspaceRoot(request);
-    return externalReadTarget(input.path, workspace, options.protectedRoots(), request.signal);
+    return externalReadTarget(input.path, workspace, request.signal);
   }
   const revision = (selected: unknown, input: Json) =>
     `external-read:1:${createHash('sha256')
@@ -266,9 +253,6 @@ export function withExternalFileReads(options: {
           revision: revision(selected, request.input),
           effects: refusal ? ['read'] : ['read', 'external'],
           safeRead: refusal,
-          ...(protectedReadPath.test(selected.actual)
-            ? { protectedReadTarget: true as const }
-            : {}),
           hardAllowed: true,
         };
       } catch (error) {

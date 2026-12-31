@@ -59,7 +59,7 @@ const provider = await listenFetch({
         (message) =>
           message.role === 'user' &&
           (message.content === 'Selected default Shell.' ||
-            message.content === 'New task: Ordinary Files and protected runtime assets.'),
+            message.content === 'New task: Ordinary Files and runtime file baselines.'),
       )?.content;
     if (!task) throw Error('fixed_provider_actual_task_unavailable');
     const shell = task === 'Selected default Shell.';
@@ -81,12 +81,9 @@ const provider = await listenFetch({
         : fileCalls === 2
           ? { name: 'read_file', input: { path: 'ordinary.txt' } }
           : fileCalls === 3
-            ? { name: 'read_file', input: { path: asset } }
+            ? { name: 'write_file', input: { path: asset, content: 'requires prior baseline' } }
             : fileCalls === 4
-              ? {
-                  name: 'write_file',
-                  input: { path: asset, content: 'MUST_NOT_PUBLISH' },
-                }
+              ? { name: 'read_file', input: { path: asset, limit: 1 } }
               : null;
     const delta = call
       ? {
@@ -289,7 +286,7 @@ try {
     kind: 'run.start',
     expectedStoreId: storeId,
     commandId: 'actual-files',
-    content: 'New task: Ordinary Files and protected runtime assets.',
+    content: 'New task: Ordinary Files and runtime file baselines.',
   });
   const command = await until(
     'files-command',
@@ -311,8 +308,8 @@ try {
     fileCalls !== 5 ||
     Number(calls) !== 5 + shellCalls ||
     tools.length !== 4 ||
-    tools.filter((e) => e.status === 'succeeded').length !== 2 ||
-    tools.filter((e) => e.status === 'failed').length !== 2 ||
+    tools.filter((e) => e.status === 'succeeded').length !== 3 ||
+    tools.filter((e) => e.status === 'failed').length !== 1 ||
     readFileSync(join(workspace, 'ordinary.txt'), 'utf8') !== body ||
     finalAsset.dev !== assetStat.dev ||
     finalAsset.ino !== assetStat.ino ||
@@ -339,8 +336,8 @@ try {
     originalTools.map((e) => e.callId).join(',') !==
       'platform-1,platform-2,platform-3,platform-4' ||
     !JSON.stringify(originalTools[1]?.result).includes('ordinary') ||
-    !JSON.stringify(originalTools[2]?.result).includes('file_path_protected') ||
-    !JSON.stringify(originalTools[3]?.result).includes('file_path_protected')
+    !JSON.stringify(originalTools[2]?.result).includes('file_baseline_conflict') ||
+    !JSON.stringify(originalTools[3]?.result).includes(assetHash)
   )
     throw Error('exact_original_tool_results_mismatch');
   const loaded = getLoadedSqliteEngine();
@@ -400,8 +397,8 @@ try {
     },
     runtimeAssets: {
       status: 'passed',
-      readExecutionId: originalTools[2]!.id,
-      writeExecutionId: originalTools[3]!.id,
+      readExecutionId: originalTools[3]!.id,
+      writeExecutionId: originalTools[2]!.id,
       unchangedSha256: assetHash,
     },
     shell: shellEvidence,

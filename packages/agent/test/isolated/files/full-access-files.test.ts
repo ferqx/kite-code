@@ -60,13 +60,11 @@ function fixture(
   const reads = withExternalFileReads({
     tools: original,
     workspaceRoot: async () => workspace,
-    protectedRoots: () => [protectedRoot],
   });
   const api = withFullAccessFiles({
     ...options,
     tools: reads.tools,
     workspaceRoot: async () => workspace,
-    protectedRoots: () => [protectedRoot],
   });
   let id = 0;
   const request = (toolId: string, input: Json): AuthorizationRequest => ({
@@ -289,13 +287,13 @@ test('every accepted parent/child policy must remain trusted and match the origi
   }
 });
 
-test('protected roots and symlink mutation never fall back to an unprotected writer; old symlink reads remain readable', async () => {
+test('directory names do not affect external writes, symlink mutation still fails and reads remain readable', async () => {
   const f = fixture();
   try {
     const ordinary = join(f.external, 'ordinary.txt'),
       link = join(f.external, 'link.txt'),
       privatePath = join(f.protectedRoot, 'secret.txt'),
-      privateLink = join(f.external, 'private-link');
+      privateLink = join(f.external, 'private-link.txt');
     writeFileSync(ordinary, 'ordinary');
     writeFileSync(privatePath, 'private');
     symlinkSync(ordinary, link);
@@ -306,8 +304,12 @@ test('protected roots and symlink mutation never fall back to an unprotected wri
           f.request('files.write', { path, base: null, content: 'never' }),
           { mode: 'full' },
         ),
-      ).toMatchObject({ hardAllowed: false, denialReason: 'file_path_protected' });
-      expect((await f.execute('files.read', { path })).outcome).toBe('failed');
+      ).toMatchObject(
+        path === privatePath
+          ? { hardAllowed: true, effects: ['external'] }
+          : { hardAllowed: false, denialReason: 'file_symlink' },
+      );
+      expect((await f.execute('files.read', { path })).outcome).toBe('succeeded');
     }
     expect(
       await f.api.describeRequest(
@@ -500,7 +502,7 @@ test('a native close fault remains unknown with a safe snapshot failure code', (
     const root=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'kite-full-close-'))), workspace=join(root,'workspace'), external=join(root,'external');
     fs.mkdirSync(workspace);fs.mkdirSync(external);
     const native=createWorkspaceFiles({root:workspace}), path=join(external,'report.txt');
-    const api=withFullAccessFiles({tools:createFileTools(native),workspaceRoot:async()=>workspace,protectedRoots:()=>[]});
+    const api=withFullAccessFiles({tools:createFileTools(native),workspaceRoot:async()=>workspace});
     const input={path,base:null,content:'published'}, signal=new AbortController().signal;
     const request={kind:'tool',sessionId:'s',runId:'r',executionId:'write',definitionId:'files.write',definitionVersion:'3',input,signal};
     try {
@@ -581,7 +583,7 @@ test('external file grant offers match only the verified file slot, without exec
       write?.scopeDigest,
     );
     expect(await offers('files.write', join(f.external, 'missing-parent', 'file.txt'))).toEqual([]);
-    expect(await offers('files.write', join(f.protectedRoot, 'protected.txt'))).toEqual([]);
+    expect(await offers('files.write', join(f.protectedRoot, 'other.txt'))).toHaveLength(1);
     const request = f.request('files.write', { path });
     const permissions = createPermissionPolicy({
       readPolicy: () => ({

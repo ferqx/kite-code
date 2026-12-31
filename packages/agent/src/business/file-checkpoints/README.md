@@ -1,6 +1,6 @@
 # Files mutation checkpoint business leaf
 
-`@kite-ai/agent/files` 的 `createFileCheckpointing` 显式选择原 Workspace、有限 `maxBytes`、可信 `protectedPaths` 和三个可信读取 callback，创建 `builtin.files@1` Extension，复用当前 `files.read`、`files.write`、`files.edit` 的 Tool IDs/version。它替换同一装配里的旧 Files Extension，不能重复注册同名 namespace/Tool 或在冷恢复中替换原 manifest 实现。普通 `createFileTools(files)` 未注入 capture 时行为保持。
+`@kite-ai/agent/files` 的 `createFileCheckpointing` 显式选择原 Workspace、有限 `maxBytes` 和三个可信读取 callback，创建 `builtin.files@1` Extension，复用当前 `files.read`、`files.write`、`files.edit` 的 Tool IDs/version。它替换同一装配里的旧 Files Extension，不能重复注册同名 namespace/Tool 或在冷恢复中替换原 manifest 实现。普通 `createFileTools(files)` 未注入 capture 时行为保持。
 
 当前实现包括 Files capture、完整 Artifact、原 namespace records、只读列表/详情/预览、独立 code-only restore Action与跨 Fork 的封存业务时间线。默认 Service 和 Web只读消费者已有实际资格；CLI/TUI/Native 开发路径已有三种范围的持久两步骤 caller 和各自真实窗口；正式入口与完整 Native 发行安装继续按对应 owner 核验。code-only不修改 context selection、不发 Model或Shell，不引入Git broker或整个目录snapshot。
 
@@ -16,9 +16,9 @@
 
 leaf 再核原 Tool 的 Session/Run/Store、`files.write@2|3`／`files.edit@2`、attempt/inputDigest 与活跃原 Run。dispatching/running 可捕获，planned 不可。每个 first/last/pending Source 保存实际 Tool/Run/definition/version/attempt/inputDigest 和原 Model ID/full input hash。context signal 和 namespace writer 继续核 owner/祖先，不扩大权限。
 
-写入、编辑和恢复都不再申请工作区锁。同一模型批次对同路径按顺序执行，不同路径可并行。[同一组](capture-group.ts)按序写检查点元数据，最后一项结算才解除 pending。跨批次和跨会话不保证互斥，文件基线、版本冲突和最终事务检查继续生效。未知效果保持 unknown。可信 protectedPaths 由宿主指定。
+写入、编辑和恢复都不再申请工作区锁。同一模型批次对同路径按顺序执行，不同路径可并行。[同一组](capture-group.ts)按序写检查点元数据，最后一项结算才解除 pending。跨批次和跨会话不保证互斥，文件基线、版本冲突和最终事务检查继续生效。未知效果保持 unknown。
 
-宿主另可传 `protectReads:true`，使普通 read/list/search/glob 与所有 mutation 共享准确 protected scope。默认 Service 用 canonical profile/协调路径、用户配置父目录和真实 loader 选择开启它；全局 `~/.kite-code/kite-code.jsonc` 即使位于当前 Workspace 内，也不能经 Files read 或 mutation 暴露/修改。纯 metadata 注册不读取 Runtime 或打开 Files FD。可信 scope 每次独立解析当前原 Workspace 并在完成或错误时关闭；不以猜测的 runtime 父目录误封任意 custom bundle 旁的整个项目。
+文件检查点只绑定会话的实际工作区和根目录身份。Agent 不按目录名、Profile 或运行文件位置排除文件。纯元数据注册不读取 Runtime 或打开文件句柄。每次操作独立核对当前工作区，结束后释放句柄。恢复仍需独立授权并检查当前内容和原记录。
 
 ## 原字节和 journal
 

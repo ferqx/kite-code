@@ -57,8 +57,6 @@ export function createDefaultProcessConfiguration(options: {
   systemSkills?: import('./system-skills').SystemSkills;
   /** Trusted local source. Embedded hosts with a custom user file opt in explicitly. */
   localCodex?: ReturnType<typeof createCodexLocalSource> | false;
-  /** Verified host runtime closure deny paths; never supplied by JSONC, Model or public API. */
-  runtimeAssets?: readonly string[];
   registryRuntime?: RegistryRuntime;
   hostConfiguration?: Json;
   /** Trusted packaged clients select everyday tools; embedded hosts keep explicit selection. */
