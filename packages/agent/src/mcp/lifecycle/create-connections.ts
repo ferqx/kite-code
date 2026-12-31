@@ -696,6 +696,18 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       await assertFresh();
       return { ...found, details: { discovery: found.details! } };
     }
+    const liveConnectionIds = auth
+      ? [...dispatchScopeLeaves(auth, 'permission_grant_changed')]
+          .map((leaf) => object(leaf.data.capability).mcpLiveConnectionId)
+          .filter((id): id is string => typeof id === 'string')
+      : [];
+    const liveConnectionId = liveConnectionIds[0];
+    if (liveConnectionIds.some((id) => id !== liveConnectionId))
+      return {
+        outcome: 'failed',
+        content: 'mcp_connection_unavailable',
+        details: { adapterAttempted: false },
+      };
     let renewal: Renewal | undefined;
     if (object(input).key === undefined) {
       const intentKey = `connection-intent/${request.serverId}`;
@@ -859,7 +871,15 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
     }
     try {
       const modelInput = object(raw).key === undefined;
-      const result = await connectCore(request, context, ticket, undefined, modelInput, renewal);
+      const result = await connectCore(
+        request,
+        context,
+        ticket,
+        undefined,
+        modelInput,
+        renewal,
+        liveConnectionId,
+      );
       ticket.completed = result.outcome === 'succeeded';
       if (!modelInput) return result;
       const connected = mcpReferenceResult(result, 'connection', context.executionId, {
@@ -976,6 +996,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
     replacement?: { server: Server; source?: McpScopedSourceResolution },
     currentGeneration = false,
     renewal?: Renewal,
+    liveConnectionId?: string,
   ): Promise<ToolResult> {
     if (registryState.closed || (!port && !options.scopedSources))
       return {
@@ -1080,6 +1101,16 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       return {
         outcome: 'failed',
         content: 'mcp_source_stale',
+        details: { adapterAttempted: false },
+      };
+    // Authorization to observe a previously approved live owner cannot open a new transport.
+    if (
+      liveConnectionId &&
+      (!entry || entry.executionId !== liveConnectionId || !entry.ref || renewal)
+    )
+      return {
+        outcome: 'failed',
+        content: 'mcp_connection_unavailable',
         details: { adapterAttempted: false },
       };
     if (renewal) {

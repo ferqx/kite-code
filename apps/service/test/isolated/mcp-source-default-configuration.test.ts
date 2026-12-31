@@ -32,6 +32,11 @@ import { createAgentPluginStore, resolveMarketplaceApp } from '../../src/agent-p
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { registerWarmStdioTests } from './mcp-warm-stdio.cases';
+
+export type WarmStdioFixture = typeof fixture;
+export type WarmStdioApproveOpening = typeof approveOpening;
+export type WarmStdioUntil = typeof until;
 
 type ToolCall = { name: string; input: Json } | null;
 async function until<T>(read: () => Promise<T | null>) {
@@ -221,6 +226,12 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
       let call: ToolCall = null;
       if (workId.startsWith('mention-')) {
+        call = null;
+      } else if (workId === 'warm-connect' && actualStep === 0) {
+        const id = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
+        expect(id).toBeDefined();
+        call = { name: 'search_tools', input: { type: 'resource', server_id: id! } };
+      } else if (workId === 'warm-connect') {
         call = null;
       } else if (workId === 'plugin-filter') {
         if (actualStep === 0)
@@ -509,10 +520,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       return (await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {}))[0]!
         .payload;
     },
-    async submit(id = 'connect', content = id) {
+    async submit(id = 'connect', content = id, sessionId = 's') {
       workId = id;
       step = 0;
-      return client.startRun('s', {
+      return client.startRun(sessionId, {
         expectedStoreId,
         commandId: id,
         kind: 'run.start',
@@ -1689,6 +1700,8 @@ test('one exact approved dynamic source connection reaches its single original S
     await f.close();
   }
 }, 25000);
+
+registerWarmStdioTests(fixture, approveOpening, until);
 
 test('a source changed after the parent approval never inherits or starts the old connection', async () => {
   const f = await fixture({

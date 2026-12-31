@@ -73,6 +73,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Trusted common read ceiling and local denial key. Neither is a grant. */
   readonly mcpReadScope?: string;
   readonly mcpEffectProof?: string;
+  /** Exact current same-session connection; never authorizes opening a transport. */
+  readonly mcpLiveConnectionId?: string;
   readonly mcpBorrowProof?: {
     readonly grantId: string;
     readonly sessionId: string;
@@ -234,6 +236,14 @@ function validDescription(description: CapabilityDescription) {
             description.requiresApproval === true) &&
             ['browser.click', 'browser.control'].includes(description.definitionId))) &&
         /^[a-f0-9]{64}$/.test(description.mcpEffectProof))) &&
+    (description.mcpLiveConnectionId === undefined ||
+      (description.kind === 'tool' &&
+        description.definitionId === 'mcp.connect' &&
+        description.definitionVersion === '1' &&
+        description.safeRead &&
+        description.effects.length === 1 &&
+        description.effects[0] === 'read' &&
+        text(description.mcpLiveConnectionId))) &&
     (description.mcpBorrowProof === undefined ||
       (((!!description.mcpRegistration && !!description.untrustedMcpTool) ||
         (!description.mcpRegistration &&
@@ -447,6 +457,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.internalRecordOnly ?? null,
           ...(description.mcpRegistration ? [description.mcpRegistration] : []),
           ...(description.mcpReadScope ? ['mcp-read', description.mcpReadScope] : []),
+          ...(description.mcpLiveConnectionId ? ['mcp-live', description.mcpLiveConnectionId] : []),
           ...(description.mcpBorrowProof
             ? ['mcp-borrow', canonicalJson(description.mcpBorrowProof)]
             : []),
@@ -841,6 +852,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                   ...(description.mcpReadScope ? { mcpReadScope: description.mcpReadScope } : {}),
                   ...(description.mcpEffectProof
                     ? { mcpEffectProof: description.mcpEffectProof }
+                    : {}),
+                  ...(description.mcpLiveConnectionId
+                    ? { mcpLiveConnectionId: description.mcpLiveConnectionId }
                     : {}),
                   ...(description.mcpBorrowProof
                     ? { mcpBorrowProof: { ...description.mcpBorrowProof } }

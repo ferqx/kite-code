@@ -33,6 +33,7 @@ export function createLifecycle(
     live,
     confirmPublication,
     wireFresh,
+    credentialFailure,
     tickets,
     starting,
     admitted,
@@ -44,6 +45,40 @@ export function createLifecycle(
   return {
     extension,
     reserveManagedPublication,
+    async readLiveConnection(
+      target: {
+        storeId: string;
+        sessionId: string;
+        serverId: string;
+        configDigest: string;
+        captureDigest: string;
+      },
+      signal: AbortSignal,
+    ) {
+      const entry = live.get(scopeKey(target.storeId, target.sessionId, target.serverId));
+      if (
+        !entry?.source ||
+        !entry.ref ||
+        !entry.scope ||
+        entry.terminal ||
+        entry.stopRequested ||
+        entry.server.configDigest !== target.configDigest ||
+        (entry.source.snapshotDigest ?? entry.source.captureDigest) !== target.captureDigest ||
+        !entry.adapter?.getCatalogue().available
+      )
+        return;
+      try {
+        await confirmPublication(entry);
+        wireFresh(entry);
+        entry.source.assertFresh({ signal });
+        if (credentialFailure(entry)) return;
+        signal.throwIfAborted();
+        return entry.executionId;
+      } catch {
+        signal.throwIfAborted();
+        return;
+      }
+    },
     async borrowSearch(
       target: {
         parentId: string;

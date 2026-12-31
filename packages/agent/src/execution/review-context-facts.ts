@@ -77,6 +77,7 @@ export function reviewContextFacts(
   const modes = new Set<Json>();
   const trust = new Set<Json>();
   const scopes = new Map<string, Json>();
+  let registeredMcpTarget = false;
   if (decision.snapshot) {
     try {
       for (const { namespace, data } of dispatchScopeLeaves(
@@ -88,6 +89,19 @@ export function reviewContextFacts(
         if (typeof data.workspaceTrust === 'boolean') trust.add(data.workspaceTrust);
         const capability = data.capability;
         if (capability && typeof capability === 'object' && !Array.isArray(capability)) {
+          // The host creates mcpRegistration only from the exact published
+          // catalogue and connection identity. Expose that verified routing fact,
+          // not any transport ID, remote assertion of behavior, or grant.
+          if (
+            tool?.source === 'mcp_service' &&
+            capability.kind === request.kind &&
+            capability.definitionId === request.definitionId &&
+            capability.definitionVersion === request.definitionVersion &&
+            capability.hardAllowed === true &&
+            typeof capability.mcpRegistration === 'string' &&
+            /^[a-f0-9]{64}$/.test(capability.mcpRegistration)
+          )
+            registeredMcpTarget = true;
           const scope = capability.executionScope;
           if (scope && typeof scope === 'object' && !Array.isArray(scope))
             scopes.set(JSON.stringify(scope), scope);
@@ -95,6 +109,7 @@ export function reviewContextFacts(
       }
     } catch {
       // No inferred permission or process guarantee from an unfamiliar snapshot.
+      registeredMcpTarget = false;
     }
   }
   const environment = reviewArguments({
@@ -119,6 +134,18 @@ export function reviewContextFacts(
           ...(metadata.withheldArgumentCount
             ? { withheldToolMetadataCount: metadata.withheldArgumentCount }
             : {}),
+        }
+      : {}),
+    ...(registeredMcpTarget && tool
+      ? {
+          registeredMcpTarget: {
+            source: 'host_selected_catalogue',
+            evidenceKind: 'trusted_host_observation',
+            definitionId: tool.id,
+            definitionVersion: tool.version,
+            catalogueRegistrationVerified: true,
+            connectionBindingVerified: true,
+          },
         }
       : {}),
     environment: environment.toolArguments,
