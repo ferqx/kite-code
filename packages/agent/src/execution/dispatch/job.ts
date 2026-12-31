@@ -366,6 +366,7 @@ export async function performJob(
               rootWorkCommandId: scope.command.rootWorkCommandId,
               resourcesHeldByAncestor: scope.resourcesHeldByAncestor,
               checkFreshness: scope.checkFreshness,
+              reviewDetails: this.interactionScope(scope, existing.id).reviewDetails,
               confirmRecovery: (binding, request, verify) =>
                 this.interactions.confirmShellRecovery(
                   this.interactionScope(scope, existing.id),

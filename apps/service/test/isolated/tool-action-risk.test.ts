@@ -564,7 +564,7 @@ test('ordinary operations stay direct and registered exemptions cannot hide disc
   ).toMatchObject({ domain: 'delegation', floor: 'low' });
 });
 
-test('real Auto review is visible while pending and refuses repeated attempts without revealing the body or dispatching', async () => {
+test('real Auto review is visible while pending and refuses repeated attempts without revealing the protected body or dispatching', async () => {
   const arrived = Promise.withResolvers<void>(),
     release = Promise.withResolvers<void>();
   const f = await fixture({
@@ -576,7 +576,9 @@ test('real Auto review is visible while pending and refuses repeated attempts wi
       return release.promise;
     },
     program: (_body, step, _actor, p) =>
-      step < 2 ? { name: 'write_file', input: { path: p.target, content: 'do-not-export' } } : null,
+      step < 2
+        ? { name: 'write_file', input: { path: p.target, content: 'internal only: do-not-export' } }
+        : null,
   });
   try {
     const done = f.run();
@@ -595,6 +597,17 @@ test('real Auto review is visible while pending and refuses repeated attempts wi
     expect(writes[1]?.authorization?.check?.reason).toBe('action_review_repeated');
     expect(writes.every((w) => !w.authorization?.dispatched)).toBeTrue();
     expect(f.reviewRequests()).toBe(1);
+    const review = JSON.parse(String(f.reviewInputs[0]?.messages.at(-1)?.content));
+    expect(review.toolDefinition).toMatchObject({
+      id: 'files.write',
+      description: expect.any(String),
+      inputSchema: { type: 'object', properties: { content: { type: 'string' } } },
+    });
+    expect(review.environment).toMatchObject({
+      platform: process.platform,
+      projectRoot: f.workspace,
+      permissionModes: ['auto'],
+    });
     expect(JSON.stringify(f.reviewInputs)).not.toContain('do-not-export');
     expect(existsSync(f.target)).toBeFalse();
   } finally {

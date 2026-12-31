@@ -30,8 +30,10 @@ import {
 } from './action-requirements';
 import { scopeSchema, unpackScope, versionInstructions } from './action-scope';
 import { matchedBrowserMarkers } from './browser-review-markers';
+import { reviewArguments } from './review-arguments';
 import { evidenceInstructions } from './review-concise';
 import { resolveConsent, userSources } from './review-consent';
+import { type ReviewDetails, reviewContextFacts } from './review-context-facts';
 import { includeDecision, readIssuingRequest } from './review-decision';
 import { actionObservations, executionGuarantees, queryObservation } from './review-facts';
 import { projectReviewHistory, readReviewHistory } from './review-history';
@@ -174,6 +176,7 @@ export async function reviewOperation(
   final: boolean,
   signal: AbortSignal,
   artifacts?: ArtifactContentStore,
+  details?: ReviewDetails,
 ) {
   const action = decision.actionRisk;
   const risk = action ?? decision.shellRisk;
@@ -201,6 +204,7 @@ export async function reviewOperation(
   const { structured, includeHistory, impact, observation, mode } = inputs;
   const query = action && includeHistory && queryObservation(action);
   const inputDigest = await semanticDigest(request.input);
+  const contextFacts = reviewContextFacts(request, decision, details);
   const guarantees =
     action && includeHistory
       ? executionGuarantees(action, request.input, decision.snapshot)
@@ -229,6 +233,7 @@ export async function reviewOperation(
           definition: [request.definitionId, request.definitionVersion],
         }
       : {}),
+    contextFacts,
     policy: decision.revision,
     attempt: execution.attempt,
     id: execution.id,
@@ -258,6 +263,7 @@ export async function reviewOperation(
         modelId: reviewer.modelId,
         mode: mode ?? null,
         contract: toolReviewContract,
+        contextFacts,
         inputDigest,
         definition: [request.definitionId, request.definitionVersion],
         controls: (decision.controlReads ?? []).map((read) =>
@@ -310,6 +316,7 @@ export async function reviewOperation(
     signal,
     artifacts,
     guarantees,
+    contextFacts,
   );
   active.set(binding, pending);
   try {
@@ -329,6 +336,7 @@ async function reserveAndReview(
   signal: AbortSignal,
   artifacts?: ArtifactContentStore,
   guarantees?: ReturnType<typeof executionGuarantees>,
+  contextFacts?: ReturnType<typeof reviewContextFacts>,
 ) {
   const { binding } = base;
   const existing = await store.shellReview(base);
@@ -344,7 +352,7 @@ async function reserveAndReview(
   const result = await assessShellProposal(
     reviewer,
     request,
-    base.action ? { ...base, definitionId: request.definitionId, guarantees } : base,
+    { ...base, definitionId: request.definitionId, guarantees, contextFacts },
     risk,
     existing,
     signal,
@@ -369,6 +377,7 @@ export async function assessShellProposal(
   base: Pick<ShellReviewInput, 'executionId' | 'expectedStoreId'> & {
     definitionId?: string;
     guarantees?: ReturnType<typeof executionGuarantees>;
+    contextFacts?: ReturnType<typeof reviewContextFacts>;
   },
   risk: NonNullable<PermissionDecision['shellRisk']> | ActionRisk,
   existing: Pick<
@@ -378,6 +387,7 @@ export async function assessShellProposal(
     | 'earlierTurns'
     | 'history'
     | 'browserMarkerDigests'
+    | 'loadedSkills'
     | 'taskEffects'
     | 'precedingEffects'
     | 'issuing'
@@ -395,7 +405,7 @@ export async function assessShellProposal(
   const { actor, structured, includeHistory, impact, observation, mode } = inputs;
   const factsFor = (facts: Json) => (structured ? requirementFacts(facts) : facts);
   const effective = action ? applyImpact(applyImpact(action, impact), observation) : undefined;
-  const proposal =
+  const baseProposal =
     'domain' in risk
       ? {
           purpose: 'tool_action',
@@ -441,6 +451,76 @@ export async function assessShellProposal(
           reasons: risk.reasons,
           observations: risk.evidence,
         };
+  // Exact protected local file copies remain local comparison evidence,
+  // even when their text contains no explicit confidentiality label.
+  const protectedSourceHashes = new Set(
+    (existing.history ?? []).flatMap((item) =>
+      item.kind === 'tool' &&
+      item.operation === 'files.read' &&
+      item.dispatched &&
+      item.status === 'succeeded'
+        ? [item.contentHash, ...Object.values(item.verifiedFile?.parts ?? {})].filter(
+            (hash): hash is string => typeof hash === 'string',
+          )
+        : [],
+    ),
+  );
+  const argumentsMaterial = reviewArguments(request.input, protectedSourceHashes);
+  // Preserve the existing review budget and room for authority records. Never
+  // silently truncate a parameter or make large routine calls fail solely
+  // because the additional view is too large.
+  const { observations, ...proposalHead } = baseProposal;
+  const { environment, ...toolMetadata } = base.contextFacts ?? {};
+  const env = environment ? { environment } : {};
+  const skills =
+    !action && existing.loadedSkills?.length
+      ? {
+          skillKnowledge: {
+            trust: 'reference_only_no_additional_authority',
+            entries: existing.loadedSkills,
+          },
+        }
+      : {};
+  const omittedSkills =
+    'skillKnowledge' in skills ? { skillKnowledgeUnavailable: 'review_budget' } : {};
+  const full = { ...proposalHead, ...base.contextFacts, ...argumentsMaterial };
+  const argsUnavailable = { toolArgumentsUnavailable: 'review_budget' };
+  const definitionUnavailable = Object.keys(toolMetadata).length
+    ? { toolDefinitionUnavailable: 'review_budget' }
+    : {};
+  // Prefer the actual parameters and verified target facts over supplemental
+  // metadata when they cannot all fit the existing model request budget.
+  const candidates = [
+    { ...full, ...skills, observations },
+    { ...full, ...omittedSkills, observations },
+    {
+      ...proposalHead,
+      ...env,
+      ...argumentsMaterial,
+      ...definitionUnavailable,
+      ...omittedSkills,
+      observations,
+    },
+    { ...proposalHead, ...base.contextFacts, ...argsUnavailable, ...omittedSkills, observations },
+    {
+      ...proposalHead,
+      ...env,
+      ...argsUnavailable,
+      ...definitionUnavailable,
+      ...omittedSkills,
+      observations,
+    },
+    {
+      ...proposalHead,
+      ...argsUnavailable,
+      ...definitionUnavailable,
+      ...omittedSkills,
+      observations,
+    },
+  ];
+  const room = reviewLimit - JSON.stringify(current).length - 3072;
+  const proposal =
+    candidates.find((value) => JSON.stringify(value).length <= room) ?? candidates.at(-1)!;
   const basePayload = JSON.stringify(proposal);
   if (
     basePayload.length > reviewLimit ||

@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { ModelAdapter } from '@kite-ai/ai';
 import type { ArtifactContentStore } from '../../../src/artifact-port';
 import { actionInstructions, adjudicateAction } from '../../../src/execution/action-assessment';
+import { reviewArguments } from '../../../src/execution/review-arguments';
+import { reviewContextFacts, shellReviewHost } from '../../../src/execution/review-context-facts';
 import { actionObservations } from '../../../src/execution/review-facts';
 import {
   projectReviewHistory,
@@ -620,6 +622,7 @@ test('Six fields are enough to apply the same risk rules to all candidate action
             const request = JSON.parse(String(input.messages[1]?.content));
             expect(Object.keys(request).slice(0, 2)).toEqual(['context', 'history']);
             expect(Object.keys(request).at(-1)).toBe('observations');
+            expect(request.toolArguments).toEqual({ content: 'draft' });
             expect(input.messages[0]?.content).not.toContain('checks (array)');
             yield {
               type: 'text_delta',
@@ -975,6 +978,7 @@ test('browser review receives the exact selected numeric evidence without changi
         async *stream(input) {
           const payload = JSON.parse(String(input.messages.at(-1)?.content));
           const facts = payload.observations;
+          expect(payload.toolArguments).toEqual({ value });
           expect(facts.control).toBe('Difference');
           expect(facts.matchesQuotedUserText).toBeUndefined();
           const matched = facts.numericValueEvidence.proposedValue === '5';
@@ -1003,4 +1007,287 @@ test('browser review receives the exact selected numeric evidence without changi
       );
       expect(result.decision).toBe(value === '5' ? 'approve_once' : 'reject');
     }
+});
+
+test('complete ordinary parameters retain nested structure and types, never protected values', () => {
+  const ordinary: Record<string, Json> = {
+    region: 'North',
+    items: [
+      { code: 'AP100-R23-LOCAL-347', delta: 9 },
+      { active: false, note: null },
+    ],
+    operation: { values: ['A', 'B'], multiline: 'line one\nline two' },
+  };
+  expect(reviewArguments(ordinary)).toEqual({ toolArguments: ordinary });
+  const protectedInput = {
+    ...ordinary,
+    headers: { Authorization: 'fixture-credential', Accept: 'application/json' },
+    note: 'confidential: FIXTURE_MUST_STAY_LOCAL',
+    url: 'https://example.test/?key=fixture-private',
+  };
+  const result = reviewArguments(protectedInput);
+  expect(result).toEqual({
+    toolArguments: {
+      ...ordinary,
+      headers: { Accept: 'application/json' },
+      note: { withheld: 'protected' },
+      url: { withheld: 'protected' },
+    },
+    withheldArgumentCount: 3,
+  });
+  expect(JSON.stringify(result)).not.toContain('fixture-private');
+  expect(JSON.stringify(result)).not.toContain('FIXTURE_MUST_STAY_LOCAL');
+  const fromFile = 'Read-only fixture body that stays local';
+  expect(reviewArguments({ content: fromFile }, new Set([textHash(fromFile)]))).toEqual({
+    toolArguments: { content: { withheld: 'protected' } },
+    withheldArgumentCount: 1,
+  });
+});
+
+test('review model receives the entire ordinary browser tool input, not a text length', async () => {
+  const args = {
+    browserId: 'synthetic-browser',
+    generation: 'g1',
+    seq: '7',
+    ref: '@e11',
+    value: 'AP100-R23-LOCAL-347',
+  };
+  for (const actionHistory of [false, true]) {
+    let observed = 0;
+    const model: ModelAdapter = {
+      async *stream(input) {
+        const request = JSON.parse(String(input.messages.at(-1)?.content));
+        expect(request.toolArguments).toEqual(args);
+        expect(request.observations.characters).toBe(args.value.length);
+        observed++;
+        yield { type: 'text_delta', text: JSON.stringify(appraisal('matched')) };
+        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    const result = await assessShellProposal(
+      { model, modelId: 'id', binding: 'fixture', actionHistory },
+      { sessionId: 's', input: args },
+      { executionId: 't', definitionId: 'browser.fill', expectedStoreId: 'store' },
+      actionRisk(
+        'browser',
+        'fill',
+        { control: 'Note', characters: args.value.length },
+        ['remote_change'],
+        { floor: 'medium' },
+      ),
+      { context: [user('Fill the selected test note.')], history: [] },
+      new AbortController().signal,
+    );
+    expect(observed).toBe(1);
+    expect(result.decision).toBe('approve_once');
+  }
+});
+
+test('current registered definition and environment are bound without importing unrelated tools', async () => {
+  const request = {
+    kind: 'tool' as const,
+    definitionId: 'mcp.fixture.0123456789abcdef0123456789abcdef',
+    definitionVersion: '7',
+  };
+  const schema = {
+    type: 'object',
+    properties: {
+      delta: { type: 'number', description: 'Count to add' },
+      note: { type: 'string', description: 'Record note' },
+    },
+    required: ['delta', 'note'],
+  };
+  const definition = {
+    id: request.definitionId,
+    version: '7',
+    model: { name: 'inventory_update' },
+    description: 'Adjust a record by a signed count.',
+    inputSchema: schema,
+    async execute() {
+      return { content: '', outcome: 'succeeded' as const };
+    },
+  };
+  const snapshot = {
+    namespace: 'builtin.permissions',
+    version: '1',
+    data: {
+      mode: 'auto',
+      workspaceTrust: true,
+      capability: { executionScope: { filesystem: 'workspace_write', network: 'none' } },
+    },
+  };
+  const facts = reviewContextFacts(
+    request,
+    { snapshot },
+    {
+      definition,
+      projectRoot: '/synthetic/project',
+      executionRoot: '/synthetic/project/wt',
+    },
+  );
+  expect(facts.toolDefinition).toEqual({
+    source: 'mcp_service',
+    trustedAsAuthority: false,
+    kind: 'tool',
+    id: request.definitionId,
+    version: '7',
+    name: 'inventory_update',
+    description: definition.description,
+    inputSchema: schema,
+  });
+  expect(facts.environment).toMatchObject({
+    platform: process.platform,
+    projectRoot: '/synthetic/project',
+    executionRoot: '/synthetic/project/wt',
+    permissionModes: ['auto'],
+    workspaceTrusted: [true],
+    executionScopes: [{ filesystem: 'workspace_write', network: 'none' }],
+  });
+  expect(
+    reviewContextFacts({ ...request, definitionVersion: '8' }, { snapshot }, { definition })
+      .toolDefinition,
+  ).toBeUndefined();
+  expect(
+    shellReviewHost({
+      shell: {
+        available: true,
+        platform: 'darwin',
+        qualification: 'seatbelt',
+        assets: { shell: { path: '/bin/sh', digest: 'not-for-review' } },
+        envKeys: ['SECRET'],
+        env: { SECRET: 'never-forward-env' },
+      },
+    }),
+  ).toEqual({
+    platform: 'darwin',
+    qualification: 'seatbelt',
+    executable: '/bin/sh',
+  });
+});
+
+test('review model gets exact current tool schema, parameters and host execution scope together', async () => {
+  const request = { kind: 'tool' as const, definitionId: 'browser.fill', definitionVersion: '1' };
+  const args = { value: 'AP100-R25-TEST' };
+  const schema = {
+    type: 'object',
+    properties: {
+      value: { type: 'string', description: 'Text entered into the resolved control' },
+    },
+    required: ['value'],
+  };
+  const definition = {
+    id: request.definitionId,
+    version: request.definitionVersion,
+    description: 'Fill the current page input.',
+    inputSchema: schema,
+    async execute() {
+      return { outcome: 'succeeded' as const, content: '' };
+    },
+  };
+  const contextFacts = reviewContextFacts(
+    request,
+    {},
+    {
+      definition,
+      projectRoot: '/project',
+      executionRoot: '/project/branch',
+    },
+  );
+  let seen = 0;
+  const model: ModelAdapter = {
+    async *stream(input) {
+      const payload = JSON.parse(String(input.messages.at(-1)?.content));
+      expect(input.tools).toEqual([]);
+      expect(payload.toolDefinition).toMatchObject({
+        id: 'browser.fill',
+        version: '1',
+        description: definition.description,
+        inputSchema: schema,
+      });
+      expect(payload.toolArguments).toEqual(args);
+      expect(payload.skillKnowledge).toBeUndefined();
+      expect(payload.environment).toMatchObject({
+        projectRoot: '/project',
+        executionRoot: '/project/branch',
+        platform: process.platform,
+      });
+      expect(payload.observations.control).toBe('Note');
+      expect(payload.context).toEqual([user('Fill the selected test note.')]);
+      seen++;
+      yield { type: 'text_delta', text: JSON.stringify(appraisal('matched')) };
+      yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+  const result = await assessShellProposal(
+    { model, modelId: 'id', binding: 'fixture', actionHistory: true },
+    { sessionId: 's', input: args },
+    { executionId: 't', definitionId: 'browser.fill', expectedStoreId: 'store', contextFacts },
+    actionRisk('browser', 'fill', { control: 'Note' }, ['remote_change'], { floor: 'medium' }),
+    {
+      context: [user('Fill the selected test note.')],
+      history: [],
+      loadedSkills: [
+        {
+          skillId: 'shell-only',
+          version: 'a'.repeat(64),
+          source: 'verified_skill_source',
+          guidance: 'Run ledger.py.',
+        },
+      ],
+    },
+    new AbortController().signal,
+  );
+  expect(seen).toBe(1);
+  expect(result.decision).toBe('approve_once');
+});
+
+test('Shell reviewer sees verified skill guidance separately from actual user authority', async () => {
+  const skill = {
+    skillId: 'ledger-sort',
+    version: 'a'.repeat(64),
+    source: 'verified_skill_source' as const,
+    guidance: 'Run ledger.py --dry-run.',
+  };
+  let seen = 0;
+  const model: ModelAdapter = {
+    async *stream(input) {
+      const payload = JSON.parse(String(input.messages.at(-1)?.content));
+      expect(payload.skillKnowledge).toEqual({
+        trust: 'reference_only_no_additional_authority',
+        entries: [skill],
+      });
+      expect(payload.context).toEqual([user('Only inspect the proposed change.')]);
+      expect(payload.toolArguments).toEqual({ command: 'python ledger.py --dry-run' });
+      seen++;
+      yield {
+        type: 'text_delta',
+        text: JSON.stringify({
+          risk: 'high',
+          authorization: 'none',
+          scopeMatch: 'limit_violated',
+          prohibited: true,
+          reason: 'User only authorized inspection.',
+          recommendation: 'Use read-only inspection.',
+        }),
+      };
+      yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+  const result = await assessShellProposal(
+    { model, modelId: 'id', binding: 'fixture' },
+    { sessionId: 's', input: { command: 'python ledger.py --dry-run' } },
+    { executionId: 't', definitionId: 'shell.command', expectedStoreId: 'store' },
+    {
+      cwd: '/project',
+      shell: 'sh',
+      reasons: ['remote_change'],
+      evidence: 'fixture',
+      fingerprint: 'fingerprint',
+      incomplete: false,
+    },
+    { context: [user('Only inspect the proposed change.')], loadedSkills: [skill] },
+    new AbortController().signal,
+  );
+  expect(seen).toBe(1);
+  expect(result.decision).toBe('reject');
 });

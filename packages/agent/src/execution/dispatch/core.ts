@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type {
   AuthorizationRequest,
   JobDefinition,
@@ -18,6 +19,7 @@ import {
 import { AuthorizationRefreshRequired } from '../authorization-refresh';
 import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
 import { type ExecutionResources, Semaphore } from '../resources';
+import { shellReviewHost } from '../review-context-facts';
 import { independentRead } from '../tool-dispatch-admission';
 import * as actionOps from './action';
 import {
@@ -59,6 +61,31 @@ export class UnifiedExecution {
   interactionScope(scope: ToolScope, executionId: string) {
     return {
       artifacts: this.options.artifacts,
+      reviewDetails: async (request: AuthorizationRequest) => {
+        const definition = this.options.reviewDefinition?.(scope, request);
+        let project: string | undefined;
+        try {
+          project = (await this.options.store.getWorkspace(scope.workspaceId))?.rootUri;
+        } catch {
+          // Optional reviewer evidence must not alter the existing dispatch policy.
+        }
+        const root = scope.bindings?.executionRoot?.effectiveRootUri ?? project;
+        const path = (uri?: string) => {
+          try {
+            return uri?.startsWith('file:') ? fileURLToPath(uri) : undefined;
+          } catch {
+            return undefined;
+          }
+        };
+        return {
+          definition,
+          projectRoot: path(project),
+          executionRoot: path(root),
+          ...(request.definitionId === 'shell.command'
+            ? { shellHost: shellReviewHost(scope.bindings?.capabilitySnapshot) }
+            : {}),
+        };
+      },
       expectedStoreId: identity(scope).originStoreId,
       owner: scope.owner,
       executionId,

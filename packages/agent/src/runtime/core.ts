@@ -314,6 +314,16 @@ export class AgentRuntime {
     }
     this.execution = new UnifiedExecution({
       store: options.store,
+      reviewDefinition: (scope, request) =>
+        request.kind === 'tool'
+          ? (scope.bindings?.tools ?? this.tools).get(request.definitionId)
+          : request.kind === 'job'
+            ? scope.bindings
+              ? scope.bindings.jobs.get(request.definitionId)
+              : this.extensions
+                  .flatMap((extension) => extension.jobs ?? [])
+                  .find((job) => job.id === request.definitionId)
+            : undefined,
       dispatchAdmission: (signal) =>
         this.shutdownCancellation?.then(() => {
           signal.throwIfAborted();

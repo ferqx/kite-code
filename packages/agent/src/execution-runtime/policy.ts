@@ -1,3 +1,4 @@
+import { type ReviewDetails, reviewContextFacts } from '../execution/review-context-facts';
 import { recoveryInstructions } from '../execution/shell-assessment';
 import { assessShellProposal } from '../execution/shell-review';
 import { selectionInstructions } from '../execution/shell-review-context';
@@ -25,6 +26,7 @@ interface PolicyContext {
   rootWorkCommandId: AuthorizationRequest['rootWorkCommandId'];
   resourcesHeldByAncestor?: boolean;
   checkFreshness?: () => Promise<void>;
+  reviewDetails?: (request: AuthorizationRequest) => Promise<ReviewDetails>;
   admit: () => Promise<void>;
 }
 
@@ -90,6 +92,7 @@ export async function reviewRecovery(
   };
   try {
     const { wider, reads } = await check();
+    const contextFacts = reviewContextFacts(request, wider, await scope.reviewDetails?.(request));
     const risk = wider.shellRisk ??
       host.risk ?? {
         cwd: host.cwd,
@@ -105,6 +108,7 @@ export async function reviewRecovery(
       attempt: job.attempt,
       reviewer: reviewer.binding,
       model: reviewer.modelId,
+      contextFacts,
       instructions: recoveryInstructions,
       selectionInstructions,
       proposal,
@@ -129,7 +133,7 @@ export async function reviewRecovery(
     const decision = await assessShellProposal(
       reviewer,
       request,
-      base,
+      { ...base, contextFacts },
       risk,
       evidence,
       signal,

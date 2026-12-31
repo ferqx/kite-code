@@ -266,6 +266,10 @@ export function identity(scope: ToolScope) {
       };
 }
 export interface ExecutionOptions {
+  reviewDefinition?: (
+    scope: ToolScope,
+    request: AuthorizationRequest,
+  ) => ToolDefinition | JobDefinition | undefined;
   artifacts?: ArtifactContentStore;
   toolBehaviors?: readonly TrustedToolBehavior[];
   prepareExecutionConfirmation?: (

@@ -39,6 +39,7 @@ import {
   AuthorizationRefreshRequired,
   modeControlsChanged,
 } from './authorization-refresh';
+import type { ReviewDetails } from './review-context-facts';
 import { shellRefusal } from './shell-assessment';
 import { reviewOperation } from './shell-review';
 import {
@@ -144,6 +145,7 @@ export type AdmissionPhase =
   | 'reviewReturned';
 export interface InteractionScope {
   artifacts?: import('../artifact-port').ArtifactContentStore;
+  reviewDetails?: (request: AuthorizationRequest) => Promise<ReviewDetails>;
   onAdmissionPhase?: (phase: AdmissionPhase) => void;
   /** Direct reads validate context at dispatch. Other decisions validate before review too. */
   onDirectRead?: () => void;
@@ -718,6 +720,7 @@ export class InteractionGate {
             !!scope.final,
             signal,
             scope.artifacts,
+            await scope.reviewDetails?.(request),
           ),
           this.policyChanged({ ...scope, signal }, { ...request, signal }, decision, cursor),
         ]);

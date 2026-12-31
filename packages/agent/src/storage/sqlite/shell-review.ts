@@ -21,6 +21,7 @@ import {
   reviewAnswers,
   reviewText,
 } from './shell-review-history';
+import { skillReviewContext } from './skill-review-context';
 import { precedingEffects, taskEffects } from './task-authorization';
 
 const object = (v: Json | undefined) =>
@@ -104,6 +105,12 @@ function scope(
     answers.set(String(row.id), delivery.answer);
   }
   const pageEvidence = browserReviewObservation(db, job);
+  let skillEvidence: ReturnType<typeof skillReviewContext>;
+  try {
+    skillEvidence = skillReviewContext(db, job);
+  } catch {
+    // Optional skill knowledge cannot itself block an otherwise valid review.
+  }
   const digest = hash([
     rows.map((r) => [String(r.id), String(r.request_digest), Boolean(r.cancelled)]),
     authority.authorityDigest,
@@ -111,6 +118,7 @@ function scope(
     description ?? null,
     earlier.digest,
     ...(pageEvidence ? [pageEvidence.witness] : []),
+    ...(skillEvidence ? [skillEvidence.witness] : []),
   ]);
   const context: Json[] = [];
   const origins: string[] = [];
@@ -182,6 +190,7 @@ function scope(
     earlierTurns: earlier.turns,
     history: evidence?.items,
     browserMarkerDigests: pageEvidence?.digests,
+    loadedSkills: skillEvidence?.skills,
     taskEffects: effects?.counts,
     precedingEffects: previous?.counts,
   };
@@ -238,6 +247,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       earlierTurns,
       history,
       browserMarkerDigests,
+      loadedSkills,
       issuing,
       queryEpoch,
       taskEffects: counts,
@@ -343,6 +353,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         context,
         ...(history?.length ? { history } : {}),
         ...(browserMarkerDigests?.length ? { browserMarkerDigests } : {}),
+        ...(loadedSkills?.length ? { loadedSkills } : {}),
         ...(issuing ? { issuing } : {}),
         ...(counts ? { taskEffects: counts } : {}),
         ...(previous ? { precedingEffects: previous } : {}),

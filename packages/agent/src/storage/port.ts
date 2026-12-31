@@ -239,7 +239,17 @@ export type ActionEffectCounts = {
   unresolved: number;
   otherSessions: number;
 };
+export type ReviewSkill = {
+  skillId: string;
+  version: string;
+  resource?: string;
+  source: 'selected_skill_receipt' | 'verified_skill_source';
+  guidance?: string;
+  guidanceExcerpt?: { startLine: number; endLine: number };
+};
+
 export type ShellReviewRecord = {
+  loadedSkills?: ReviewSkill[];
   issuing?: import('../execution/review-decision').IssuingRequest;
   taskEffects?: ActionEffectCounts;
   precedingEffects?: ActionEffectCounts;
