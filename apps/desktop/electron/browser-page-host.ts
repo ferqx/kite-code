@@ -6,10 +6,11 @@ import {
   BrowserPageLease,
   type BrowserPageScope,
 } from './browser-lease';
+import { BrowserNavigationLoadError } from './browser-navigation';
 import { nativeText } from './native-copy';
 
 export interface BrowserPageFailure {
-  readonly kind: 'not_dispatched' | 'read_failed' | 'effect_unknown';
+  readonly kind: 'not_dispatched' | 'read_failed' | 'effect_unknown' | 'navigation_failed';
   readonly op: string;
   readonly leaseId?: string;
   readonly method?: string;
@@ -1381,6 +1382,17 @@ export class NativeBrowserPageHost {
       } catch (cause) {
         if (dispatched) {
           done(false);
+          // Only the exact Main-owned navigation's bound load-failure proof may
+          // distinguish a definite page load failure from lost confirmation.
+          if (
+            cause instanceof BrowserNavigationLoadError &&
+            !page.blockedNavigation &&
+            current() &&
+            !signal?.aborted
+          ) {
+            boundary.kind = 'navigation_failed';
+            throw hostError(cause.message);
+          }
           const error = hostError(
             page.blockedNavigation ?? 'browser_page_navigation_outcome_unknown',
           );

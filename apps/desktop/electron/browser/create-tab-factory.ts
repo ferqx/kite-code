@@ -419,6 +419,18 @@ export function createTabFactory(
             signal,
             current,
             actualUrl: () => contents.getURL(),
+            async confirmMainFrame(frameId) {
+              const epoch = documentEpoch;
+              const tree = (await contents.debugger.sendCommand('Page.getFrameTree')) as {
+                frameTree?: { frame?: { id?: string } };
+              };
+              return (
+                current() &&
+                !signal?.aborted &&
+                epoch === documentEpoch &&
+                tree?.frameTree?.frame?.id === frameId
+              );
+            },
             dispatch: () => {
               if (!current()) throw Error('browser_page_navigation_stale');
               signal?.throwIfAborted();

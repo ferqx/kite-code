@@ -170,6 +170,13 @@ export function scriptFailure(result: ToolResult): ToolResult {
     content: JSON.stringify({
       error,
       actionExecuted,
+      ...(result.outcome === 'failed' &&
+      [
+        'browser_page_navigation_connection_refused',
+        'browser_page_navigation_name_not_resolved',
+      ].includes(error)
+        ? { navigationDispatched: true }
+        : {}),
       recoverable: !!recovery,
       ...scriptInputReceipt(details && Array.isArray(details.operations) ? details.operations : []),
       ...(released ? { released: true } : {}),

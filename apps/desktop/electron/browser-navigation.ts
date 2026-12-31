@@ -1,3 +1,15 @@
+const confirmedLoadCodes = {
+  'net::ERR_CONNECTION_REFUSED': 'browser_page_navigation_connection_refused',
+  'net::ERR_NAME_NOT_RESOLVED': 'browser_page_navigation_name_not_resolved',
+} as const;
+
+/** Main-owned proof of a definite page load failure, not proof of no network effects. */
+export class BrowserNavigationLoadError extends Error {
+  constructor(code: (typeof confirmedLoadCodes)[keyof typeof confirmedLoadCodes]) {
+    super(code);
+  }
+}
+
 type NavigationReply = { frameId: string; loaderId?: string; errorText?: string };
 type NavigationOperation = {
   url: string;
@@ -6,6 +18,8 @@ type NavigationOperation = {
   signal?: AbortSignal;
   current(): boolean;
   actualUrl(): string;
+  /** Check only the frame from a direct, explicit CDP failure receipt. */
+  confirmMainFrame?(frameId: string): Promise<boolean>;
   /** Installed as the active owner before this single dispatch is invoked. */
   dispatch(): Promise<unknown>;
 };
@@ -20,13 +34,15 @@ export function createBrowserNavigation() {
     inPage: boolean;
     reply?: NavigationReply;
     dispatching: boolean;
+    invalidated?: boolean;
     failure?: { cause: unknown };
     finish(): void;
   };
   let disposed = false;
   let active: Pending | undefined;
-  const fail = (cause = Error('browser_page_navigation_stale')) => {
+  const fail = (cause = Error('browser_page_navigation_stale'), stopped = false) => {
     if (!active) return;
+    if (!stopped) active.invalidated = true;
     active.failure ??= { cause };
     active.finish();
   };
@@ -61,7 +77,7 @@ export function createBrowserNavigation() {
     },
     stopped(epoch: number) {
       if (active && active.epoch === epoch && active.ready !== epoch)
-        fail(Error('browser_page_navigation_not_ready'));
+        fail(Error('browser_page_navigation_not_ready'), true);
     },
     check,
     cancel: fail,
@@ -76,6 +92,7 @@ export function createBrowserNavigation() {
       if (active) return Promise.reject(Error('browser_page_navigation_busy'));
       return new Promise<void>((resolve, reject) => {
         const abort = () => {
+          pending.invalidated = true;
           pending.failure ??= { cause: input.signal?.reason };
           pending.finish();
         };
@@ -122,9 +139,48 @@ export function createBrowserNavigation() {
           // Keep the raw dispatch in flight even after cancellation. A late CDP
           // acknowledgement may settle its resources, but can never become success.
           Promise.resolve(input.dispatch()).then(
-            (value) => {
+            async (value) => {
+              const reply = value as NavigationReply | undefined;
+              const code =
+                reply &&
+                typeof reply === 'object' &&
+                !Array.isArray(reply) &&
+                typeof reply.errorText === 'string' &&
+                Object.hasOwn(confirmedLoadCodes, reply.errorText)
+                  ? confirmedLoadCodes[reply.errorText as keyof typeof confirmedLoadCodes]
+                  : undefined;
+              const epoch = pending.epoch;
+              // Confirm the root frame only on an explicit, allowlisted network error.
+              // A missing/malformed receipt, stale frame, or lost ownership stays unknown.
+              let mainFrame = false;
+              if (
+                code &&
+                typeof reply?.frameId === 'string' &&
+                reply.frameId &&
+                (reply.loaderId === undefined ||
+                  (typeof reply.loaderId === 'string' && !!reply.loaderId)) &&
+                !pending.invalidated &&
+                epoch <= input.epoch + 1 &&
+                input.current() &&
+                !input.signal?.aborted
+              ) {
+                try {
+                  mainFrame = (await input.confirmMainFrame?.(reply.frameId)) === true;
+                } catch {
+                  // A failed observation cannot prove the failed navigation.
+                }
+              }
               pending.dispatching = false;
               if (
+                code &&
+                mainFrame &&
+                !pending.invalidated &&
+                pending.epoch === epoch &&
+                input.current() &&
+                !input.signal?.aborted
+              ) {
+                pending.failure = { cause: new BrowserNavigationLoadError(code) };
+              } else if (
                 !value ||
                 typeof value !== 'object' ||
                 Array.isArray(value) ||

@@ -875,6 +875,34 @@ export function registerNavigationTests() {
     expect(fixture.fake.requests).toHaveLength(before);
   });
 
+  for (const trusted of [true, false])
+    test(`startup load failure requires a trusted transport proof: ${trusted}`, async () => {
+      const code = 'browser_page_navigation_connection_refused';
+      const fixture = await started({
+        request: async (command): Promise<Json> => {
+          if (command.action === 'navigate') throw new BrowserTransportError(code, true, trusted);
+          return { success: true, data: {} };
+        },
+      });
+      const iterator = fixture.controller.job.observe(fixture.handle)[Symbol.asyncIterator]();
+      await iterator.next();
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'terminal',
+        supervision: 'ended',
+        result: {
+          outcome: trusted ? 'failed' : 'outcome_unknown',
+          details: {
+            code: trusted ? code : 'browser_startup_outcome_unknown',
+            startup: { phase: 'navigation', cause: code, dispatched: true },
+          },
+        },
+      });
+      expect(fixture.fake.requests.filter((value) => value.action === 'navigate')).toHaveLength(1);
+      expect(fixture.fake.closes).toBe(1);
+      await fixture.controller.job.dispose(fixture.handle);
+      cleanups.pop();
+    });
+
   test('startup navigation lost response remains outcome_unknown even when process cleanup is confirmed', async () => {
     const fixture = await started({
       request: async (command): Promise<Json> => {

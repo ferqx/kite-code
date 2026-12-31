@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { NativeBrowserTransport } from '@kite-ai/agent/browser';
+import { BrowserNavigationLoadError } from '../../../desktop/electron/browser-navigation';
 import { listenBrowserPageHost } from '../../../desktop/electron/browser-page-channel';
 import { NativeBrowserPageHost } from '../../../desktop/electron/browser-page-host';
 import {
@@ -805,6 +806,7 @@ test('the real Main HTTP host and Service driver retain one original page throug
   ]);
   const dispatched: string[] = [];
   let pageChangeBeforeDispatch: 'redirect' | 'reload' | undefined;
+  let failedLoad = false;
   const add = (id: string) =>
     host.add({
       id,
@@ -821,6 +823,8 @@ test('the real Main HTTP host and Service driver retain one original page throug
         }
         beforeDispatch();
         dispatched.push(id);
+        if (failedLoad)
+          throw new BrowserNavigationLoadError('browser_page_navigation_connection_refused');
         pages.get(id)!.url = url;
         pages.get(id)!.title = 'Actual original result';
         host.navigate(id);
@@ -924,6 +928,24 @@ test('the real Main HTTP host and Service driver retain one original page throug
       ),
     ).resolves.toMatchObject({ success: true, data: { url: 'https://owned.test/result' } });
     expect(dispatched).toEqual(['original', 'original']);
+    // Exercise the actual Main HTTP channel's bound failure receipt, not a
+    // hand-crafted Service response, while retaining the earlier page effects.
+    failedLoad = true;
+    await expect(
+      transport.request(
+        {
+          action: 'navigate',
+          url: 'https://owned.test/not-loaded',
+          waitUntil: 'domcontentloaded',
+        },
+        owner.signal,
+      ),
+    ).rejects.toMatchObject({
+      message: 'browser_page_navigation_connection_refused',
+      dispatched: true,
+      navigationFailed: true,
+    });
+    expect(dispatched).toEqual(['original', 'original', 'original']);
     expect(await transport.close()).toEqual({ confirmed: true });
     await transport.dispose();
     expect(transport.releasedSharedPage!()).toEqual({
@@ -1054,3 +1076,46 @@ test('an early daemon reply cannot finish an input paused by a second page confi
     await server.stop(true);
   }
 }, 10000);
+
+for (const scenario of ['paired', 'foreign-lease', 'wrong-op', 'wrong-code'] as const)
+  test(`explicit owned navigation failure proof: ${scenario}`, async () => {
+    const fixture = ownedDriverFixture();
+    fixture.setReply(async (operation) => {
+      if (operation !== 'navigate') return { ...fixture.state };
+      return Response.json(
+        {
+          ok: false,
+          error:
+            scenario === 'wrong-code'
+              ? 'browser_page_navigation_outcome_unknown'
+              : 'browser_page_navigation_connection_refused',
+          failure: {
+            kind: 'navigation_failed',
+            op: scenario === 'wrong-op' ? 'pageState' : 'navigate',
+            leaseId: scenario === 'foreign-lease' ? 'foreign' : 'owned-lease',
+          },
+        },
+        { status: 400 },
+      );
+    });
+    try {
+      await fixture.transport.ready;
+      await fixture.transport.request({ action: 'launch' }, fixture.owner.signal);
+      const result = await fixture.transport
+        .request(
+          {
+            action: 'navigate',
+            url: 'https://owned.test/start',
+            waitUntil: 'domcontentloaded',
+          },
+          fixture.owner.signal,
+        )
+        .catch((error: unknown) => error);
+      expect(result).toMatchObject({ dispatched: true, navigationFailed: scenario === 'paired' });
+      if (scenario === 'paired')
+        expect(result).toMatchObject({ message: 'browser_page_navigation_connection_refused' });
+      expect(fixture.requests.filter((row) => row.op === 'navigate')).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });

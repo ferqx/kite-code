@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { BrowserNavigationLoadError } from '../../electron/browser-navigation';
 import {
   type BrowserPagePort,
   BrowserPagePreflightError,
@@ -1675,4 +1676,23 @@ test('script text waiting follows only the current navigation and publishes tran
   await poll();
   expect(state().waitingForText).toBeUndefined();
   expect(published).toEqual([true, false]);
+});
+
+test('Main binds an explicit navigation load failure to the original dispatched lease', async () => {
+  const f = await activeFixture();
+  f.port.navigate = async (url, _signal, beforeDispatch) => {
+    beforeDispatch();
+    f.calls.push({ method: 'Page.navigate', params: { url } });
+    throw new BrowserNavigationLoadError('browser_page_navigation_connection_refused');
+  };
+  const request = { op: 'navigate', leaseId: f.lease.leaseId, url: 'https://example.test/' };
+  const result = await f.host.request(request).catch((error: unknown) => error);
+  expect(result).toMatchObject({ message: 'browser_page_navigation_connection_refused' });
+  expect(serializeBrowserPageFailure(result, request)).toEqual({
+    op: request.op,
+    leaseId: request.leaseId,
+    kind: 'navigation_failed',
+  });
+  expect(serializeBrowserPageFailure(result, { ...request, leaseId: 'another' })).toBeUndefined();
+  expect(f.calls).toHaveLength(1);
 });

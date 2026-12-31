@@ -988,3 +988,20 @@ test('a link click carries a historical destination hint without doing another a
     scriptInputReceipt([{ definitionId: 'browser.click', outcome: 'succeeded', linkNavigation }]),
   ).toEqual({ confirmedInputs: ['click'], lastLinkNavigation: linkNavigation });
 });
+
+test('confirmed load failure retains navigation dispatch without allowing replay', () => {
+  const content = JSON.parse(
+    scriptFailure({
+      outcome: 'failed',
+      content: 'browser_page_navigation_connection_refused',
+      details: { operations: [{ definitionId: 'browser.open', outcome: 'succeeded' }] },
+    }).content,
+  );
+  expect(content).toMatchObject({
+    error: 'browser_page_navigation_connection_refused',
+    navigationDispatched: true,
+    recoverable: false,
+    replayAllowed: false,
+    operations: [['browser.open', 'accepted']],
+  });
+});

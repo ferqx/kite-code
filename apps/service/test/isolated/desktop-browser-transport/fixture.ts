@@ -20,13 +20,6 @@ mock.module('@kite-ai/agent/browser', () => ({
   nativeBrowserUnavailableReason() {
     throw Error('unexpected_script_driver');
   },
-  BrowserTransportError: class extends Error {
-    readonly dispatched: boolean;
-    constructor(message: string, dispatched: boolean) {
-      super(message);
-      this.dispatched = dispatched;
-    }
-  },
   createNativeBrowserTransport(options: NativeBrowserTransportOptions) {
     innerOptions.push(options);
     const end = deferred<{ confirmed: boolean }>();

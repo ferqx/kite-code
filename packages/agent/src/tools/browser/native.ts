@@ -106,10 +106,12 @@ export interface NativeBrowserTransport {
 }
 export class BrowserTransportError extends Error {
   readonly dispatched: boolean;
-  constructor(code: string, dispatched: boolean) {
+  readonly navigationFailed: boolean;
+  constructor(code: string, dispatched: boolean, navigationFailed = false) {
     super(code);
     this.name = 'BrowserTransportError';
     this.dispatched = dispatched;
+    this.navigationFailed = navigationFailed;
   }
 }
 const retained = new Set<object>();

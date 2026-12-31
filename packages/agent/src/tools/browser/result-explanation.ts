@@ -145,6 +145,10 @@ const explanations: Readonly<Record<string, string>> = {
     'The original page changed before this batch navigation could start. No navigation was sent by this attempt.',
   browser_page_navigation_busy:
     'The original page still has a navigation being settled. This attempt did not send another navigation. Do not repeat the earlier action or start a replacement page; use its original result and report any unresolved state.',
+  browser_page_navigation_connection_refused:
+    'Chromium confirmed that this page failed to load because the connection was refused. The navigation was sent; this does not establish that no network effects occurred. Do not automatically replay the original navigation or any earlier action.',
+  browser_page_navigation_name_not_resolved:
+    'Chromium confirmed that this page failed to load because the host name could not be resolved. The navigation was sent; this does not establish that no network effects occurred. Do not automatically replay the original navigation or any earlier action.',
   browser_page_navigation_outcome_unknown:
     'The browser did not confirm completion of the original navigation. The page may already have loaded or redirected, and stopping the waiter does not undo that effect. Preserve the unknown result and inspect the accurate original page through the normal recovery path; do not replay the navigation.',
   browser_snapshot_failed:

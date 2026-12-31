@@ -56,7 +56,12 @@ const startupAdmissionErrors = new Set([
   'page_request_invalid',
   'browser_page_capacity',
 ]);
+const knownNavigationLoadFailures = new Set([
+  'browser_page_navigation_connection_refused',
+  'browser_page_navigation_name_not_resolved',
+]);
 const startupErrors = new Set([
+  ...knownNavigationLoadFailures,
   ...startupAdmissionErrors,
   'browser_startup_failed',
   'browser_page_existing_mismatch',
@@ -69,7 +74,19 @@ function closedStartupFailure(view: BrowserView | undefined, target: BrowserTarg
     view.state === 'unavailable' &&
     view.error &&
     startupErrors.has(view.error)
-    ? failed(view.error)
+    ? knownNavigationLoadFailures.has(view.error)
+      ? ({
+          ...failed(view.error),
+          details: {
+            code: view.error,
+            startup: {
+              phase: 'navigation',
+              cause: view.error,
+              dispatched: true,
+            },
+          },
+        } as ToolResult)
+      : failed(view.error)
     : undefined;
 }
 const unknown = (code: string, cause?: string): ToolResult => ({
@@ -973,6 +990,25 @@ export function createBrowserController(options: {
               state.view.error = state.startupFailure;
               terminal(state, failed(state.startupFailure), true);
             }
+          } else if (
+            navigationIssued &&
+            !navigationAcknowledged &&
+            error instanceof BrowserTransportError &&
+            error.dispatched &&
+            error.navigationFailed &&
+            knownNavigationLoadFailures.has(error.message) &&
+            !state.abort.signal.aborted &&
+            !context.signal.aborted &&
+            !state.stopping
+          ) {
+            state.startupFailure = error.message;
+            state.startupDiagnostic = {
+              phase: 'navigation',
+              cause: error.message,
+              dispatched: true,
+            };
+            state.view.error = state.startupFailure;
+            void stop(state);
           } else if (
             navigationIssued &&
             !navigationAcknowledged &&

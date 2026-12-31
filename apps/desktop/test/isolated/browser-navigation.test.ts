@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { createBrowserNavigation } from '../../electron/browser-navigation';
+import {
+  BrowserNavigationLoadError,
+  createBrowserNavigation,
+} from '../../electron/browser-navigation';
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (cause: unknown) => void;
@@ -191,3 +194,64 @@ test('a prior owner drains before another navigation can register', async () => 
   await second;
   expect(f.calls()).toBe(1);
 });
+
+test('only direct known CDP network errors with exact main-frame proof are definite load failures', async () => {
+  for (const [raw, expected] of [
+    ['net::ERR_CONNECTION_REFUSED', 'browser_page_navigation_connection_refused'],
+    ['net::ERR_NAME_NOT_RESOLVED', 'browser_page_navigation_name_not_resolved'],
+  ]) {
+    const f = fixture();
+    const result = f.navigation
+      .run({ ...f.input, confirmMainFrame: async (id) => id === 'main' })
+      .catch((error: unknown) => error);
+    f.navigation.start(5);
+    f.navigation.stopped(5);
+    f.ack.resolve({ frameId: 'main', loaderId: 'loader', errorText: raw });
+    expect(await result).toBeInstanceOf(BrowserNavigationLoadError);
+    expect(await result).toMatchObject({ message: expected });
+    expect(f.calls()).toBe(1);
+  }
+});
+
+for (const mode of [
+  'foreign',
+  'stale',
+  'abort',
+  'cancel',
+  'timeout',
+  'malformed',
+  'unknown',
+  'verification-lost',
+  'prototype',
+]) {
+  test(`known navigation failure cannot be minted from ${mode}`, async () => {
+    const f = fixture();
+    const result = f.navigation
+      .run({
+        ...f.input,
+        confirmMainFrame: async (id) => {
+          if (mode === 'verification-lost') throw Error('connection lost');
+          if (mode === 'stale') f.navigation.start(6);
+          return id === 'main';
+        },
+      })
+      .catch((error: unknown) => error);
+    f.navigation.start(5);
+    if (mode === 'abort') f.abort.abort();
+    if (mode === 'cancel') f.navigation.cancel();
+    f.ack.resolve({
+      frameId: mode === 'foreign' ? 'subframe' : mode === 'malformed' ? '' : 'main',
+      errorText:
+        mode === 'timeout'
+          ? 'net::ERR_TIMED_OUT'
+          : mode === 'unknown'
+            ? 'net::ERR_ABORTED'
+            : mode === 'prototype'
+              ? 'constructor'
+              : 'net::ERR_CONNECTION_REFUSED',
+    });
+    expect(await result).toBeInstanceOf(Error);
+    expect(await result).not.toBeInstanceOf(BrowserNavigationLoadError);
+    expect(f.calls()).toBe(1);
+  });
+}

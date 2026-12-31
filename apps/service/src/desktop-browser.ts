@@ -122,11 +122,11 @@ function confirmsDestroyedPage(value: unknown, lease: Lease) {
     proof.incarnation === lease.incarnation
   );
 }
-type FailureKind = 'not_dispatched' | 'read_failed' | 'effect_unknown';
+type FailureKind = 'not_dispatched' | 'read_failed' | 'effect_unknown' | 'navigation_failed';
 class DesktopBrowserRequestError extends BrowserTransportError {
   readonly kind: FailureKind;
   constructor(code: string, kind: FailureKind) {
-    super(code, kind !== 'not_dispatched');
+    super(code, kind !== 'not_dispatched', kind === 'navigation_failed');
     this.kind = kind;
   }
 }
@@ -140,7 +140,15 @@ function pairedFailure(reply: Record<string, unknown>, input: Record<string, unk
   if (
     Object.keys(value).sort().join(',') !== fields.sort().join(',') ||
     typeof value.kind !== 'string' ||
-    !['not_dispatched', 'read_failed', 'effect_unknown'].includes(value.kind) ||
+    !['not_dispatched', 'read_failed', 'effect_unknown', 'navigation_failed'].includes(
+      value.kind,
+    ) ||
+    (value.kind === 'navigation_failed' &&
+      (input.op !== 'navigate' ||
+        ![
+          'browser_page_navigation_connection_refused',
+          'browser_page_navigation_name_not_resolved',
+        ].includes(String(reply.error)))) ||
     value.op !== input.op ||
     value.leaseId !== input.leaseId ||
     value.method !== (input.op === 'cdp' ? input.method : undefined) ||
@@ -393,7 +401,15 @@ export function createDesktopBrowserTransport(
             current.failure.kind === 'effect_unknown',
         );
       }
-      if (rejected) throw cause;
+      if (rejected) {
+        if (
+          cause instanceof DesktopBrowserRequestError &&
+          cause.kind === 'navigation_failed' &&
+          (current.pending !== 0 || current.possibleEffects !== 1)
+        )
+          throw new BrowserTransportError('browser_page_navigation_outcome_unknown', true);
+        throw cause;
+      }
       return value as T;
     } finally {
       if (nativeCommand === current) nativeCommand = undefined;
@@ -427,6 +443,12 @@ export function createDesktopBrowserTransport(
         error.kind === 'not_dispatched'
       )
         evidence.possibleEffects--;
+      if (
+        error instanceof DesktopBrowserRequestError &&
+        error.kind === 'navigation_failed' &&
+        (requestSignal.aborted || !available())
+      )
+        throw new BrowserTransportError('browser_page_navigation_outcome_unknown', true);
       if (error instanceof BrowserTransportError) throw error;
       throw new BrowserTransportError('browser_native_connection_failed', true);
     }
