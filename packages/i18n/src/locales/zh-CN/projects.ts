@@ -336,7 +336,7 @@ export default {
   'waitingForSubagentResults': '正在等待子 Agent 结果',
   'youStoppedThis': '你已停止',
   'viewPreviousReply': '查看上一段任务回复',
-  'conversationProjectionThinking': '正在思考…',
+  'conversationProjectionThinking': '正在思考',
   'duration': '用时',
   'conversationProjectionDuration': ' · 用时 ',
   'conversationProjectionTurnActivity': '本轮处理过程',

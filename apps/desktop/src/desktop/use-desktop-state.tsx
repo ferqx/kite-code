@@ -881,6 +881,7 @@ export function useDesktopState(
     commandId: string;
     scope: string;
     generation: number;
+    continuation?: { runId: string; contextSelectionId: string };
   }>();
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&

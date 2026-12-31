@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { NativeSelection } from '../src/native-bridge';
+import type { NativeResult, NativeSelection } from '../src/native-bridge';
 import {
+  nativeContinuationAcceptedPhase,
+  nativeContinuationIntent,
+  nativeContinuationTarget,
   nativeInputErrorText,
   nativePlanReviewAwaitingAnswer,
   nativeTextIntent,
@@ -291,5 +294,76 @@ test('typed first-send credential and model failures provide distinct recovery a
   );
   expect(nativeInputErrorText('unknown', 'credential_unavailable')).toBe(
     '发送结果尚未确认，稍后将自动核对原提交。',
+  );
+});
+
+test('empty Send only targets the latest stopped root task in the exact selected context', () => {
+  const run = {
+    id: 'stopped',
+    sessionId: 's',
+    originStoreId: 'store',
+    contextSelectionId: 'selected',
+    isActive: false,
+    status: 'cancelled',
+    reason: 'cancel_requested',
+  };
+  const selection = {
+    storeId: 'store',
+    session: { id: 's', contextSelectionId: 'selected' },
+    runs: [run],
+  } as unknown as NativeSelection;
+  expect(nativeContinuationTarget(selection)).toEqual({
+    runId: 'stopped',
+    contextSelectionId: 'selected',
+  });
+  const continuation = nativeContinuationTarget(selection)!;
+  expect(
+    nativeContinuationIntent(selection, 'continue', continuation, {
+      modelId: 'chosen',
+      reasoningEffort: 'medium',
+    }),
+  ).toEqual({
+    kind: 'run.start',
+    expectedStoreId: 'store',
+    commandId: 'continue',
+    content: '',
+    continuation,
+    modelId: 'chosen',
+    reasoningEffort: 'medium',
+  });
+  expect(nativeContinuationAcceptedPhase({ phase: 'terminal' } as NativeResult)).toBe('terminal');
+  expect(() =>
+    nativeContinuationAcceptedPhase({
+      phase: 'failed',
+      error: 'input_target_changed',
+    } as unknown as NativeResult),
+  ).toThrow('input_target_changed');
+  for (const changed of [
+    { ...run, reason: 'service_shutdown' },
+    { ...run, status: 'interrupted', reason: 'owner_lost' },
+  ]) {
+    expect(
+      nativeContinuationTarget({ ...selection, runs: [changed] } as unknown as NativeSelection)
+        ?.runId,
+    ).toBe('stopped');
+  }
+  for (const invalid of [
+    { ...selection, runs: [] },
+    { ...selection, viewLoading: true },
+    { ...selection, runs: [{ ...run, status: 'completed' }] },
+    { ...selection, runs: [{ ...run, status: 'failed' }] },
+    { ...selection, runs: [{ ...run, isActive: true }] },
+    { ...selection, runs: [{ ...run, contextSelectionId: 'old' }] },
+    { ...selection, runs: [{ ...run, reason: 'child_deadline_exceeded' }] },
+    { ...selection, runs: [run, { ...run, id: 'newer', status: 'completed' }] },
+  ]) {
+    expect(nativeContinuationTarget(invalid as unknown as NativeSelection)).toBeUndefined();
+  }
+  expect(nativeTextIntent(selection, 'new', 'new explicit request')).toMatchObject({
+    kind: 'run.start',
+    content: 'new explicit request',
+  });
+  expect(nativeTextIntent(selection, 'new', 'new explicit request')).not.toHaveProperty(
+    'continuation',
   );
 });

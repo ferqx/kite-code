@@ -344,7 +344,7 @@ export default {
   'waitingForSubagentResults': '하위 에이전트 결과 대기 중',
   'youStoppedThis': '직접 중지함',
   'viewPreviousReply': '이전 작업 답변 보기',
-  'conversationProjectionThinking': '생각 중…',
+  'conversationProjectionThinking': '생각 중',
   'duration': '소요 시간',
   'conversationProjectionDuration': ' · 소요 시간 ',
   'conversationProjectionTurnActivity': '턴 활동',

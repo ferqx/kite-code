@@ -176,6 +176,7 @@ export function useTranscript(
     firstInputConfirmed,
     firstReply,
     preparingReplyId,
+    pendingContinuationRunId,
     preparationWorktrees,
     pendingEdit,
     editCommandId,
@@ -731,7 +732,18 @@ export function useTranscript(
   function visibleTurnActivity(): SessionPageProps['turnActivity'] {
     if (acceptedEditMessageId) return;
     if (firstReply) return firstReply.turnActivity;
-    if (preparingReplyId)
+    if (pendingContinuationRunId && selection && !transcript.turnActivity)
+      return {
+        turnId: JSON.stringify([
+          'native-run',
+          selection.storeId,
+          selection.session.id,
+          pendingContinuationRunId,
+        ]),
+        status: 'preparing',
+        responsePhase: 'resuming',
+      };
+    if (preparingReplyId && !pendingContinuationRunId)
       return {
         turnId: transcript.turnActivity?.turnId ?? preparingReplyId,
         presentationKey: preparingReplyId,

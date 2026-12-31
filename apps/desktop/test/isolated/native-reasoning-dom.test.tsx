@@ -139,7 +139,7 @@ for (const mode of ['inline', 'artifact'] as const)
       expect(host.querySelector('.message.assistant')).toBeNull();
       expect(host.querySelector('.model-output-message')).toBeNull();
       expect(host.querySelectorAll('.response-status')).toHaveLength(1);
-      expect(host.querySelector('.response-status')?.textContent).toBe('正在思考…');
+      expect(host.querySelector('.response-status')?.textContent).toBe('正在思考');
       expect(host.querySelector('.agent-turn-summary')).toBeNull();
       expect(host.textContent).not.toContain('查看完整回复');
       expect(reads).toBe(0);

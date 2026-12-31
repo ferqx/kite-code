@@ -289,6 +289,11 @@
     display: block;
   }
 
+  & > .response-status {
+    display: block;
+    line-height: var(--conversation-line-height);
+  }
+
   /* The turn or its open process segment supplies the space around each row. */
   & > .conversation-trace,
   & .agent-turn-body > .tool-activity,
@@ -296,7 +301,15 @@
     margin-block: 0;
   }
 
-  & > * + :is(.agent-turn-body, .conversation-trace, .browser-task, .conversation-turn-notice) {
+  &
+    > *
+    + :is(
+      .agent-turn-body,
+      .conversation-trace,
+      .browser-task,
+      .conversation-turn-notice,
+      .response-status
+    ) {
     margin-block-start: var(--conversation-block-gap);
   }
 }

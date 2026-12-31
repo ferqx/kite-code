@@ -168,7 +168,7 @@ test('confirmed thinking can appear before content and the running summary owns 
   inspect([user, thinking], { turnId: 'run', status: 'running' }, (document) => {
     const responses = document.querySelectorAll('.response-status');
     expect(responses).toHaveLength(1);
-    expect(responses[0]?.textContent).toBe('正在思考…');
+    expect(responses[0]?.textContent).toBe('正在思考');
     expect(responses[0]?.closest('.agent-turn')?.lastElementChild).toBe(responses[0]);
     expect(document.querySelector('.agent-turn-summary')).toBeNull();
     expect(document.body.textContent).not.toContain('PRIVATE_REASONING');
@@ -292,7 +292,7 @@ test('the process stays expanded through model, tool and wait phases and remains
     await render([user, thinking]);
     const response = host.querySelector('.response-status')!;
     expect(response).not.toBeNull();
-    expect(response.textContent).toBe('正在思考…');
+    expect(response.textContent).toBe('正在思考');
     expect(response.closest('.agent-turn')?.firstElementChild).toBe(response);
     expect(host.querySelector('.agent-turn-summary')).toBeNull();
     await render([user, assistant('first')]);
@@ -309,7 +309,7 @@ test('the process stays expanded through model, tool and wait phases and remains
     await act(async () => (host.querySelector('.agent-turn-summary') as HTMLElement).click());
     locked();
     await render([user, assistant('first', true), thinking]);
-    expect(host.querySelector('.response-status')?.textContent).toBe('正在思考…');
+    expect(host.querySelector('.response-status')?.textContent).toBe('正在思考');
     locked();
     expect(host.textContent).not.toContain('PRIVATE_REASONING');
     await render([

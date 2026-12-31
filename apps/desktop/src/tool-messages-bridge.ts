@@ -415,6 +415,7 @@ export type NativeRunFact = Pick<
       | 'rootWorkCommandId'
       | 'rootWorkSeq'
       | 'agentContinuationOf'
+      | 'continuedFromRunId'
       | 'conversationTurnId'
       | 'compressionReset'
       | 'transcriptExcluded'
@@ -620,6 +621,7 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     originStoreId,
     originCommandId,
     agentContinuationOf,
+    continuedFromRunId,
     conversationTurnId,
     compressionReset,
     transcriptExcluded,
@@ -640,6 +642,7 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
       rootWorkSeq: run.rootWorkSeq,
     }),
     ...(agentContinuationOf ? { agentContinuationOf } : {}),
+    ...(continuedFromRunId ? { continuedFromRunId } : {}),
     ...(conversationTurnId ? { conversationTurnId } : {}),
     ...(compressionReset ? { compressionReset } : {}),
     ...(transcriptExcluded ? { transcriptExcluded } : {}),

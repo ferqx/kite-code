@@ -1220,6 +1220,7 @@ export const schemas = {
     commandId: id,
     kind: z.literal('run.start'),
     content: additionalInputContent,
+    continuation: z.strictObject({ runId: id, contextSelectionId: id }).optional(),
     images: inputImages.optional(),
     files: inputFiles.optional(),
     modelId: z.string().max(256).optional(),

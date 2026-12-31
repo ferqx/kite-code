@@ -141,6 +141,8 @@ export const schemas = {
     transcriptExcluded: z.literal(true).optional(),
     carrierExecutionId: id.optional(),
     agentContinuationOf: id.optional(),
+    continuedFromRunId: id.optional(),
+    contextSelectionId: id.optional(),
     conversationTurnId: id.optional(),
     rootWorkCommandId: id.optional(),
     rootWorkSeq: sequence.optional(),

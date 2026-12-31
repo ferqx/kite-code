@@ -724,6 +724,13 @@ export function desktopTranscript({
     for (const run of observed.values()) {
       if (
         run.originStoreId === storeId &&
+        run.continuedFromRunId &&
+        run.continuedFromRunId !== run.id
+      ) {
+        continuationByRun.set(run.id, identity(run.continuedFromRunId));
+      }
+      if (
+        run.originStoreId === storeId &&
         run.agentContinuationOf &&
         run.agentContinuationOf !== run.id
       ) {
@@ -1546,7 +1553,13 @@ export function desktopTranscript({
           ? run.originCommandId
           : undefined,
       turnId,
-      ...(continuation ? { turnContinuationOf: continuation, agentReportContinuation: true } : {}),
+      ...(continuation
+        ? {
+            turnContinuationOf: continuation,
+            ...(run.continuedFromRunId ? { userRunContinuation: true as const } : {}),
+            ...(run.agentContinuationOf ? { agentReportContinuation: true as const } : {}),
+          }
+        : {}),
       ...(conversationTurnId !== undefined ? { conversationTurnId } : {}),
       role: 'system',
       systemKind: 'turn_timing',
@@ -1680,6 +1693,18 @@ export function desktopTranscript({
           : (conversationTurnByRun.get(runId) ?? runId),
     },
   );
+  const resuming =
+    !!active?.continuedFromRunId &&
+    active.status === 'running' &&
+    !modeled.some(
+      (row) =>
+        row.turnId === identity(active.id) &&
+        !row.tracePending &&
+        (row.role === 'thinking' ||
+          row.role === 'tool' ||
+          (row.role === 'assistant' &&
+            (!!row.text.trim() || row.hasOutputBody || row.hasAttachments))),
+    );
   return {
     messages: modeled.filter(
       (model) =>
@@ -1695,9 +1720,13 @@ export function desktopTranscript({
       ? {
           turnActivity: {
             turnId: identity(active.id),
-            ...(reconnecting ? { responsePhase: 'reconnecting' as const } : {}),
+            ...(reconnecting
+              ? { responsePhase: 'reconnecting' as const }
+              : resuming
+                ? { responsePhase: 'resuming' as const }
+                : {}),
             ...(compressing && active.id === compressionRun.id ? { hideRunningStatus: true } : {}),
-            ...(traceTurns && continuationByRun.has(active.id)
+            ...(traceTurns && !active.continuedFromRunId && continuationByRun.has(active.id)
               ? { automaticAgentSummary: true as const }
               : {}),
             ...(turnsWaitingForOpening.has(identity(active.id))

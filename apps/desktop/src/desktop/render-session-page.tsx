@@ -20,6 +20,7 @@ import type { NativeResult } from '../native-bridge';
 import { NativeDiagnostic } from '../native-diagnostics';
 import { NativeExtensions } from '../native-extensions';
 import { NativeFilePreviewStatus } from '../native-file-preview-status';
+import { nativeContinuationTarget } from '../native-input';
 import { NativeToast } from '../native-message';
 import { readNativeReasoning } from '../native-model-output';
 import { NativeModelPicker } from '../native-model-picker';
@@ -1619,6 +1620,7 @@ export function renderSessionPage(
                   onRemoveImage: (id) => imageDrafts.removeIds([id]),
                   onChange: changeDraft,
                   onSend: sendInput,
+                  canContinue: !!nativeContinuationTarget(selection),
                   onCompact:
                     selection.canReadContext && !selection.viewLoading
                       ? () =>

@@ -350,7 +350,7 @@ export default {
   'waitingForSubagentResults': 'サブエージェントの結果待ち',
   'youStoppedThis': '停止しました',
   'viewPreviousReply': '前のタスクの返信を表示',
-  'conversationProjectionThinking': '思考中…',
+  'conversationProjectionThinking': '思考中',
   'duration': '所要時間',
   'conversationProjectionDuration': ' · 所要時間 ',
   'conversationProjectionTurnActivity': 'ターンの処理',

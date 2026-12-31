@@ -1,6 +1,10 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { indexBrowserTasks } from '../browser-task-groups';
-import { isPlanReviewDocument } from '../ConversationTrace';
+import {
+  isComputerTraceStep,
+  isImageGenerationTool,
+  isPlanReviewDocument,
+} from '../ConversationTrace';
 import type { Message } from '../types';
 import {
   agentSummaryTurnLabel,
@@ -22,7 +26,13 @@ export function useConversationRows(
   structure: ReturnType<typeof useConversationIndex>,
   browserTurnIds: string,
 ) {
-  const { traceTurns, openingInputIds, missingEarlierHistory } = state;
+  const {
+    traceTurns,
+    openingInputIds,
+    missingEarlierHistory,
+    deferredTools,
+    pendingTraceToolTurns,
+  } = state;
   const renderMessage = !!state.renderMessage,
     renderToolActivity = !!state.renderToolActivity;
   const prior = useRef<typeof state.messages | undefined>(undefined);
@@ -456,7 +466,16 @@ export function useConversationRows(
     // describes their current owner, while each Run keeps its own disclosure.
     const sharedTurnSummaries = new Map<
       string,
-      { showHeader: boolean; summary?: SharedTurnSummary }
+      {
+        showHeader: boolean;
+        summary?: SharedTurnSummary;
+        userProcess?: {
+          key: string;
+          ongoing: boolean;
+          unsuccessful: boolean;
+          collapsible: boolean;
+        };
+      }
     >();
     for (const visibleEntry of visibleEntries) {
       // An automatic summary keeps its own process and timer.
@@ -472,6 +491,40 @@ export function useConversationRows(
           : undefined;
       const timing = timingByTurn.get(runId);
       const terminal = terminalByTurn.get(runId)?.turnTerminalStatus;
+      // A user-triggered continuation is a physical Run boundary, not a new
+      // conversational process. Keep the old receipts and stop boundary, but
+      // use one disclosure and one active-time counter for the contiguous chain.
+      const userContinuation = sections
+        .slice(1)
+        .every((section) => timingByTurn.get(section.turnId!)?.userRunContinuation);
+      const userProcess = userContinuation
+        ? {
+            key: `turn:${sections[0]!.turnId}:complete`,
+            ongoing: isOngoingTurn(current),
+            unsuccessful:
+              terminal === 'failed' || terminal === 'cancelled' || terminal === 'aborted',
+            collapsible: sections.some(
+              (section) =>
+                (section.intermediateReply &&
+                  terminalByTurn.get(section.turnId!)?.turnTerminalStatus === 'cancelled' &&
+                  !terminalByTurn.get(section.turnId!)?.suppressStopNotice &&
+                  !browserTasks.has(section.turnId!)) ||
+                deferredTools?.turns.has(section.turnId!) ||
+                pendingTraceToolTurns?.has(section.turnId!) ||
+                section.groups.some(
+                  ([message]) =>
+                    !!message &&
+                    !structural(message) &&
+                    !message.tracePending &&
+                    (message.role !== 'assistant' || message.interruptedReplyInActivity === true) &&
+                    message.systemKind !== 'model_connection' &&
+                    !isImageGenerationTool(message) &&
+                    !isComputerTraceStep(message) &&
+                    !browserOwner.has(message.id),
+                ),
+            ),
+          }
+        : undefined;
       let summary: SharedTurnSummary | undefined;
       if (!terminal && current && !current.executionUnconfirmed) {
         if (
@@ -513,12 +566,31 @@ export function useConversationRows(
         )
           summary = { kind: 'elapsed', duration };
       }
+      if (userProcess && summary?.kind === 'running' && summary.startedAtMs !== undefined) {
+        // Exclude the time spent stopped, while preserving elapsed active work.
+        let priorDuration = 0;
+        for (const id of new Set(sections.slice(0, -1).map((section) => section.turnId!))) {
+          if (id === runId) continue;
+          const times = timingByTurn.get(id);
+          const interval = turnElapsedMilliseconds(times?.turnStartedAtMs, times?.turnFinishedAtMs);
+          if (interval === undefined) {
+            priorDuration = 0;
+            break;
+          }
+          priorDuration += interval;
+        }
+        summary = { ...summary, startedAtMs: summary.startedAtMs - priorDuration };
+      }
       // Keep live summary progress with the new reply; elapsed history keeps
       // one header for the whole visible chain.
       const header =
         current?.automaticAgentSummary && summary?.kind !== 'elapsed' ? last : sections[0];
       for (const section of sections)
-        sharedTurnSummaries.set(section.key, { showHeader: section === header, summary });
+        sharedTurnSummaries.set(section.key, {
+          showHeader: section === header,
+          summary,
+          userProcess,
+        });
     }
     return {
       browserTasks,
@@ -554,5 +626,7 @@ export function useConversationRows(
     renderToolActivity,
     openingInputIds,
     missingEarlierHistory,
+    deferredTools,
+    pendingTraceToolTurns,
   ]);
 }

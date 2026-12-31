@@ -121,7 +121,7 @@ try {
       assert.ok((await page.locator('.shell-result').textContent())?.includes('已停止'));
       assert.equal(await page.locator('.shell-activity [data-status="error"]').count(), 0);
       await page.evaluate(() => window.thinkFixture());
-      assert.equal(await response.textContent(), '正在思考…');
+      assert.equal(await response.textContent(), '正在思考');
       assert.equal(
         await summary!.evaluate(
           (node) =>

@@ -51,6 +51,8 @@ export interface Message {
   readonly conversationTurnId?: string | null;
   /** Verified predecessor for a continuation presented within the same chain. */
   readonly turnContinuationOf?: string;
+  /** An explicit empty-input continuation of a stopped Run shares its process disclosure. */
+  readonly userRunContinuation?: true;
   /** This chain link represents automatic Agent result intake. */
   readonly agentReportContinuation?: true;
   /** Host-confirmed input in an existing Turn. */
@@ -391,7 +393,7 @@ export interface TurnActivity {
   readonly agentWaitInGroup?: boolean;
   /** Original submission identity, shared with the confirmed Turn's timing marker. */
   readonly presentationKey?: string;
-  readonly responsePhase?: 'preparing' | 'thinking' | 'reconnecting';
+  readonly responsePhase?: 'preparing' | 'thinking' | 'reconnecting' | 'resuming';
   readonly unavailable?: boolean;
   /** Suppresses live activity without changing the persisted Turn status. */
   readonly executionUnconfirmed?: boolean;

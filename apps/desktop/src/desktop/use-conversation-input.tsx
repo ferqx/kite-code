@@ -18,6 +18,9 @@ import { manualCompressionFailure } from '../native-compression-status';
 import {
   isNativeAskUserQuestion,
   nativeAskUserInSelection,
+  nativeContinuationAcceptedPhase,
+  nativeContinuationIntent,
+  nativeContinuationTarget,
   nativeInputErrorText,
   nativeTextIntent,
 } from '../native-input';
@@ -288,7 +291,42 @@ export function useConversationInput(
       );
       return;
     }
-    if (!submittedText.trim() && !images.length && !files.length) return;
+    if (!submittedText.trim() && !images.length && !files.length) {
+      const continuation =
+        !noteBatch.entries.length &&
+        !noteBatch.references?.length &&
+        !noteDocument.outputFiles?.length &&
+        !noteDocument.references?.length
+          ? nativeContinuationTarget(selection)
+          : undefined;
+      if (!continuation || !nextModelReady) return;
+      void writeInput(async () => {
+        const commandId = crypto.randomUUID();
+        const sessionId = selection.session.id;
+        setReplyPreparation({
+          commandId,
+          scope: draftKey,
+          generation: state?.generation ?? 0,
+          continuation,
+        });
+        const modelChoice =
+          resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice : undefined;
+        try {
+          const value = await bridge.request({
+            method: 'submit',
+            generation: state?.generation ?? 0,
+            sessionId,
+            intent: nativeContinuationIntent(selection, commandId, continuation, modelChoice),
+          });
+          if (nativeContinuationAcceptedPhase(value) === 'terminal')
+            setReplyPreparation((reply) => (reply?.commandId === commandId ? undefined : reply));
+        } catch (error) {
+          setReplyPreparation((reply) => (reply?.commandId === commandId ? undefined : reply));
+          throw error;
+        }
+      });
+      return;
+    }
     if (
       images.some((image) => image.loading || image.error) ||
       files.some((file) => file.error) ||
@@ -1699,6 +1737,11 @@ export function useConversationInput(
       ? ordinaryReplyId
       : undefined;
   const pendingReplyId = pendingFirstReply ?? pendingOrdinaryReply;
+  const pendingContinuationRunId =
+    pendingOrdinaryReply &&
+    replyPreparation?.continuation?.contextSelectionId === selection?.session.contextSelectionId
+      ? replyPreparation?.continuation?.runId
+      : undefined;
   const toolPresentation = useRef(new NativeToolPresentation());
   const creationHistory = useRef(new NativeAgentCreationHistory());
   const creationBatches = useMemo(
@@ -1925,6 +1968,7 @@ export function useConversationInput(
     firstWorktreeVisible,
     canCompose,
     pendingReplyId,
+    pendingContinuationRunId,
     preparingReplyId:
       pendingFirstReply && displayedFirstReply.current === firstInputIdentity
         ? undefined
@@ -1936,7 +1980,7 @@ export function useConversationInput(
     hasPendingRootInteraction,
     showingToolApproval,
     cancelCurrentRunDisabled,
-    sendLoading,
+    sendLoading: sendLoading || !!pendingContinuationRunId,
     sendInput,
     messageForEstimate,
     cancelCurrentRunBusinessDisabled,

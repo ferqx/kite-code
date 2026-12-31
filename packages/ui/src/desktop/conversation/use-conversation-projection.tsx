@@ -61,6 +61,14 @@ import { useConversationIndex } from './use-conversation-index';
 import { useConversationRows } from './use-conversation-rows';
 import type { useConversationState } from './use-conversation-state';
 
+function ResponseStatus({ label }: { label: string }) {
+  return (
+    <small className="response-status" role="status">
+      <span className="inline-block motion-safe:shimmer shimmer-duration-1500">{label}</span>
+    </small>
+  );
+}
+
 function userMessagePopRef(message: Message, lastInput: RefObject<string | undefined>) {
   // Worktree preparation has its own status and omits the delivery label on the local echo.
   const sending =
@@ -526,6 +534,13 @@ export function useConversationProjection(
       // temporary observation failure is not a terminal fact. Only the last
       // entry for an exact Turn carries its indicator, outside process collapse.
       const lastTurnEntry = entry === lastEntryByTurn.get(entry.turnId);
+      const resuming =
+        lastTurnEntry &&
+        turnActivity?.turnId === entry.turnId &&
+        turnActivity.responsePhase === 'resuming' &&
+        !turnActivity.unavailable &&
+        !turnActivity.executionUnconfirmed &&
+        (turnActivity.status === 'preparing' || turnActivity.status === 'running');
       const responding =
         lastTurnEntry &&
         !terminalStatus &&
@@ -655,6 +670,8 @@ export function useConversationProjection(
         const showElapsed = lastTurnEntry && ended && (!sealed || finishedDuration !== undefined);
         const shared = sharedTurnSummaries.get(entry.key);
         const sharedHeader = shared?.showHeader ? shared.summary : undefined;
+        const sharedProcess = shared?.userProcess;
+        const disclosureKey = sharedProcess?.key ?? turnKey;
         const showOwnElapsed = !shared && showElapsed && !entry.continuation;
         const showRunning =
           sharedHeader?.kind === 'running' ||
@@ -898,18 +915,31 @@ export function useConversationProjection(
               : waitingNotice
                 ? uiText(waitingNotice)
                 : undefined;
+        // Once a stopped Run has actually been continued, its stop notice is
+        // historical process content, not a terminal notice of the logical Turn.
+        const historicalStopNotice =
+          !!sharedProcess && entry.intermediateReply && waitingNotice === 'youStoppedThis';
+        if (historicalStopNotice && !segments.at(-1)?.collapsible)
+          segments.push({ start: blocks.length, blocks: [], collapsible: true });
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
           (sealed || showElapsed || retainProcess) &&
           segments.some((segment) => segment.collapsible);
-        const canToggleProcess = hasProcess && !unsuccessful;
+        const canToggleProcess = sharedProcess
+          ? !!shared?.showHeader && sharedProcess.collapsible && !sharedProcess.unsuccessful
+          : hasProcess && !unsuccessful;
         const pendingChildren = blocks.some(
           (block) => Array.isArray(block) && block[0]?.agentWorkPending,
         );
-        const open =
-          unsuccessful ||
-          (expanded[turnKey] ?? (pendingChildren || (previousProcess?.open ?? ongoing)));
+        const open = sharedProcess
+          ? sharedProcess.unsuccessful ||
+            (expanded[disclosureKey] ??
+              (sharedProcess.ongoing ||
+                committedTraceProcesses.current.get(disclosureKey)?.open ||
+                false))
+          : unsuccessful ||
+            (expanded[turnKey] ?? (pendingChildren || (previousProcess?.open ?? ongoing)));
         if (!agentSummaryContinuation && lastTurnEntry) {
           if (showElapsed || retainProcess)
             traceProcesses.set(turnKey, {
@@ -1209,22 +1239,23 @@ export function useConversationProjection(
         // is no process or reply to put under an elapsed-time heading.
         const emptyInterruption =
           unsuccessful && !sharedHeader && !turnsWithOutput.has(entry.turnId);
-        const process = emptyInterruption ? null : canToggleProcess ? (
-          <TurnSummary
-            label={processLabel}
-            open={open}
-            contentIds={segments
-              .filter((segment) => segment.collapsible)
-              .map(({ start }) => processId(start))
-              .join(' ')}
-          >
-            {statusContent}
-          </TurnSummary>
-        ) : hasProcess || sharedHeader || showOwnElapsed || showRunning || holdReplyHeader ? (
-          <div key={turnKey} className="agent-turn-summary agent-turn-summary-static">
-            {statusContent}
-          </div>
-        ) : null;
+        const process =
+          (sharedProcess && !shared?.showHeader) || emptyInterruption ? null : canToggleProcess ? (
+            <TurnSummary
+              label={processLabel}
+              open={open}
+              contentIds={segments
+                .filter((segment) => segment.collapsible)
+                .map(({ start }) => processId(start))
+                .join(' ')}
+            >
+              {statusContent}
+            </TurnSummary>
+          ) : hasProcess || sharedHeader || showOwnElapsed || showRunning || holdReplyHeader ? (
+            <div key={turnKey} className="agent-turn-summary agent-turn-summary-static">
+              {statusContent}
+            </div>
+          ) : null;
         const longTurn =
           windowHistory &&
           !focusMessage &&
@@ -1238,7 +1269,20 @@ export function useConversationProjection(
             const renderSection = () =>
               collapsible && traceLayoutPending
                 ? null
-                : section.map((block, index) => renderBlock(block, start + index));
+                : [
+                    ...section.map((block, index) => renderBlock(block, start + index)),
+                    ...(historicalStopNotice && segmentIndex === segments.length - 1
+                      ? [
+                          <small
+                            key="historical-stop"
+                            className="conversation-turn-notice"
+                            role="status"
+                          >
+                            {separateWaitingLabel}
+                          </small>,
+                        ]
+                      : []),
+                  ];
             const first = section[0];
             const head = Array.isArray(first) ? first[0] : undefined;
             const distant = longTurn && segmentIndex < segments.length - 28;
@@ -1310,8 +1354,10 @@ export function useConversationProjection(
           content: (
             <ConversationTraceSegment
               key={entry.key}
-              open={hasProcess && open}
-              onOpenChange={canToggleProcess ? (next) => onTraceToggle(turnKey, next) : undefined}
+              open={(hasProcess || canToggleProcess) && open}
+              onOpenChange={
+                canToggleProcess ? (next) => onTraceToggle(disclosureKey, next) : undefined
+              }
               className={cn('conversation-trace-turn', hasProcess && 'agent-turn-process')}
               data-conversation-entry-key={
                 preserveReadingAnchor && entry.anchorWithinTurn ? entry.key : undefined
@@ -1324,12 +1370,15 @@ export function useConversationProjection(
               tabIndex={chainLinkTarget ? -1 : undefined}
               data-instant-open={
                 (hasProcess &&
-                  (unsuccessful ||
-                    ((retainProcess || pendingChildren) && expanded[turnKey] === undefined))) ||
+                  (sharedProcess
+                    ? sharedProcess.unsuccessful ||
+                      (sharedProcess.ongoing && expanded[disclosureKey] === undefined)
+                    : unsuccessful ||
+                      ((retainProcess || pendingChildren) && expanded[turnKey] === undefined))) ||
                 undefined
               }
               data-restored-expanded={
-                (hasProcess && restoredExpanded.current.has(turnKey)) || undefined
+                (hasProcess && restoredExpanded.current.has(disclosureKey)) || undefined
               }
             >
               {previousEntryKey && (
@@ -1347,7 +1396,8 @@ export function useConversationProjection(
               {content}
               {!finalGroup && turnOutputs}
               {!finalGroup && turnDiff}
-              {separateWaitingLabel && !waitingInSummary && (
+              {resuming && <ResponseStatus label={uiText('conversationProjectionThinking')} />}
+              {separateWaitingLabel && !waitingInSummary && !historicalStopNotice && (
                 <small className="conversation-turn-notice" role="status">
                   {separateWaitingLabel}
                 </small>
@@ -1361,15 +1411,17 @@ export function useConversationProjection(
           ),
         };
       }
-      const liveNote = responding
-        ? ((activity?.agentWaitInGroup ? undefined : agentWaitLabel) ??
-          (active && thinking && !runningTool && (!activity || activity.status === 'running')
-            ? uiText('conversationProjectionThinking')
-            : waitingForContent
-              ? (preparationLabel ??
-                (activity?.responsePhase === 'preparing' ? uiText('preparingReply') : undefined))
-              : undefined))
-        : undefined;
+      const liveNote = resuming
+        ? uiText('conversationProjectionThinking')
+        : responding
+          ? ((activity?.agentWaitInGroup ? undefined : agentWaitLabel) ??
+            (active && thinking && !runningTool && (!activity || activity.status === 'running')
+              ? uiText('conversationProjectionThinking')
+              : waitingForContent
+                ? (preparationLabel ??
+                  (activity?.responsePhase === 'preparing' ? uiText('preparingReply') : undefined))
+                : undefined))
+          : undefined;
       const stateLabel = !lastTurnEntry
         ? undefined
         : diagnostics &&
@@ -1510,13 +1562,7 @@ export function useConversationProjection(
             )}
             {!finalGroup && turnOutputs}
             {!finalGroup && turnDiff}
-            {liveNote && (
-              <small className="response-status" role="status">
-                <span className="inline-block motion-safe:shimmer shimmer-duration-1500">
-                  {liveNote}
-                </span>
-              </small>
-            )}
+            {liveNote && <ResponseStatus label={liveNote} />}
           </section>
         ),
       };
@@ -1560,6 +1606,8 @@ export function useConversationProjection(
       const timing = turnId ? timingByTurn.get(turnId) : undefined;
       const keys = new Set<string>([`trace-turn:${entry.key}`]);
       if (turnId) keys.add(`turn:${turnId}:complete`);
+      const sharedDisclosure = sharedTurnSummaries.get(entry.key)?.userProcess;
+      if (sharedDisclosure) keys.add(sharedDisclosure.key);
       const related = rows.flatMap((row) =>
         row.role === 'tool' ? (children.get(row.id.slice(5)) ?? []) : [],
       );

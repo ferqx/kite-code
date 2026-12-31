@@ -2,7 +2,7 @@ import { ClientError, type Command, type Interaction, type Run } from '@kite-ai/
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
 import type { InputRequest } from './input';
-import type { NativeSelection } from './native-bridge';
+import type { NativeResult, NativeSelection } from './native-bridge';
 import type { NativeModelChoice } from './native-model-picker';
 
 function pendingRootInteraction(card: Interaction, selection: NativeSelection) {
@@ -195,6 +195,60 @@ export function nativeInputErrorText(
   if (verifiedFirstInputRetry)
     return displayText('activity', 'sessionCreatedFirstInputNotSentRetryHere');
   return displayText('activity', 'sendFailedCheckModelAndRuntime');
+}
+
+/** Empty input has one exact target; ordinary new conversations never use it. */
+export function nativeContinuationTarget(selection: NativeSelection) {
+  if (
+    selection.viewLoading ||
+    selection.permissionUnavailable ||
+    selection.runs.some((run) => run.isActive)
+  )
+    return undefined;
+  const run = selection.runs.at(-1);
+  if (
+    !run ||
+    run.sessionId !== selection.session.id ||
+    run.originStoreId !== selection.storeId ||
+    run.contextSelectionId !== selection.session.contextSelectionId ||
+    run.transcriptExcluded ||
+    run.compressionReset ||
+    run.agentContinuationOf ||
+    run.carrierExecutionId ||
+    !(
+      run.status === 'interrupted' ||
+      (run.status === 'cancelled' &&
+        ['cancel_requested', 'service_shutdown'].includes(run.reason ?? ''))
+    )
+  )
+    return undefined;
+  return { runId: run.id, contextSelectionId: selection.session.contextSelectionId };
+}
+
+/** Preserve the exact stopped Run selected before the asynchronous submit. */
+export function nativeContinuationIntent(
+  selection: NativeSelection,
+  commandId: string,
+  continuation: NonNullable<ReturnType<typeof nativeContinuationTarget>>,
+  modelChoice?: NativeModelChoice,
+): InputRequest {
+  return {
+    kind: 'run.start',
+    expectedStoreId: selection.storeId,
+    commandId,
+    content: '',
+    continuation,
+    ...(modelChoice?.modelId ? { modelId: modelChoice.modelId } : {}),
+    ...(modelChoice?.reasoningEffort ? { reasoningEffort: modelChoice.reasoningEffort } : {}),
+  };
+}
+
+export function nativeContinuationAcceptedPhase(value: NativeResult) {
+  if (!value || !('phase' in value) || !['accepted', 'applied', 'terminal'].includes(value.phase))
+    throw Error(
+      value && 'error' in value && typeof value.error === 'string' ? value.error : 'input_rejected',
+    );
+  return value.phase;
 }
 
 /** Freeze the click's observed Run and selection; subsequent refresh cannot retarget it. */

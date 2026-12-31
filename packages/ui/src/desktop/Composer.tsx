@@ -149,6 +149,8 @@ export interface ComposerProps {
   referenceFileIds?: ReadonlySet<string>;
   /** Explicit prepared context is input even when the text editor is empty. */
   contextHasInput?: boolean;
+  /** An exact stopped task may be continued by clicking Send on an empty composer. */
+  canContinue?: boolean;
   planActive?: boolean;
   onPlanChange?: (active: boolean) => void;
   options?: ReactNode;
@@ -865,7 +867,8 @@ export function Composer(incoming: ComposerProps) {
     (!!props.draft.trim() ||
       !!props.images?.length ||
       !!props.files?.length ||
-      !!props.contextHasInput);
+      !!props.contextHasInput ||
+      !!props.canContinue);
   const canSend = !!props.onSend && !props.sendDisabled && inputReady;
   const queuedEnter = useRef<{ scope: string; text: string } | undefined>(undefined);
   const queueScope =
@@ -874,6 +877,7 @@ export function Composer(incoming: ComposerProps) {
     !props.images?.length &&
     !props.files?.length &&
     !props.contextHasInput &&
+    props.draft.trim() &&
     !props.referenceComments?.length &&
     !props.draft.trimStart().startsWith('/')
       ? props.readGate?.queueScope
@@ -1275,6 +1279,13 @@ export function Composer(incoming: ComposerProps) {
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
           referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
           onSend={(text) => {
+            if (
+              !text.trim() &&
+              !props.images?.length &&
+              !props.files?.length &&
+              !props.contextHasInput
+            )
+              return;
             if (queueScope && props.readGate?.send && props.draft === text) {
               queuedEnter.current = { scope: queueScope, text };
               return;

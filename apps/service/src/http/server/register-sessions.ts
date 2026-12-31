@@ -825,6 +825,7 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
             request: {
               kind: request.kind,
               content: request.content,
+              ...(request.continuation === undefined ? {} : { continuation: request.continuation }),
               ...(request.edit === undefined ? {} : { edit: request.edit }),
               ...(request.images === undefined ? {} : { images: request.images }),
               ...(request.files === undefined ? {} : { files: request.files }),

@@ -352,7 +352,7 @@ export default {
   'waitingForSubagentResults': 'Waiting for subagent results',
   'youStoppedThis': 'You stopped this',
   'viewPreviousReply': 'View previous reply',
-  'conversationProjectionThinking': 'Thinking…',
+  'conversationProjectionThinking': 'Thinking',
   'duration': 'Duration',
   'conversationProjectionDuration': ' · Duration ',
   'conversationProjectionTurnActivity': 'Turn activity',

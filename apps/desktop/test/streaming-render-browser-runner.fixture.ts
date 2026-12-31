@@ -605,7 +605,7 @@ try {
     await page.screenshot({ path: path.join(artifact, `${label}-automatic-complete.png`) });
     await page.evaluate(() => window.renderPerformanceFixture.firstReply('thinking'));
     await page.waitForFunction(
-      () => document.querySelector('.response-status')?.textContent === '正在思考…',
+      () => document.querySelector('.response-status')?.textContent === '正在思考',
     );
     await page.waitForTimeout(150);
     const firstReply = await page.evaluate(async () => {
