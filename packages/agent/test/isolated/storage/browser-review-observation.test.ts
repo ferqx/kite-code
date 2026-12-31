@@ -8,6 +8,7 @@ import { actionRisk } from '../../../src/permissions/action-risk';
 import { browserReviewObservation } from '../../../src/storage/sqlite/browser-review-observation';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import { hash, type Row } from '../../../src/storage/sqlite/operations/contracts';
+import { intentText } from '../../../src/storage/sqlite/request-bodies';
 import type { Json } from '../../../src/storage/types';
 
 const marker = 'AP100-R20-LOCAL-814';
@@ -27,7 +28,7 @@ const targetArgs = {
   ref: '@e6',
   value: '5',
 };
-function fixture() {
+function fixture(compactParent = false) {
   const sql = new Database(':memory:');
   sql.exec(`CREATE TABLE execution(
     id TEXT PRIMARY KEY, kind TEXT, adapter_id TEXT, definition_version TEXT,
@@ -35,8 +36,10 @@ function fixture() {
     origin_store_id TEXT, root_work_command_id TEXT, root_work_seq INTEGER,
     root_session_id TEXT, owner_generation INTEGER, run_id TEXT, parent_execution_id TEXT,
     step_id TEXT, intent_json TEXT, decision_source_json TEXT, dispatch_authorization_json TEXT,
-    completed_cursor INTEGER, result_revision INTEGER, result_json TEXT)`);
-  const db = new SqliteOperations(sql, true);
+    completed_cursor INTEGER, result_revision INTEGER, result_json TEXT);
+    CREATE TABLE history_body(digest TEXT PRIMARY KEY,raw_bytes INTEGER,content BLOB);
+    CREATE TABLE request_link(execution_id TEXT, digest TEXT)`);
+  const db = new SqliteOperations(sql, true, false, compactParent);
   const shared = {
     kind: 'tool',
     definition_version: '1',
@@ -94,14 +97,17 @@ function fixture() {
     elements: [{ ref: '@e6', role: 'textbox', name: 'Difference' }],
     snapshot: `- document "Review"\n  - statictext "${marker}"\n  - statictext "OTHER-777"\n  - statictext "FORGED-888"\n  - statictext "PROPOSAL-999"\n  - textbox "Difference" [ref=e6]`,
   };
-  insert(
-    row(
-      'parent',
-      'browser.execute',
-      { code: 'return arbitrary' },
-      { state: 'running', run_id: 'run' },
-    ),
-  );
+  const parentInput = {
+    code: compactParent ? 'return arbitrary ' + 'x'.repeat(3000) : 'return arbitrary',
+  };
+  const parent = row('parent', 'browser.execute', parentInput, {
+    // commitDispatch persists Tool state=dispatching. markRunning is Job-only;
+    // the enclosing Tool stays dispatching while nested native Tools run.
+    state: 'dispatching',
+    run_id: 'run',
+  });
+  if (compactParent) parent.intent_json = intentText(db, 'parent', parentInput, 'browser.execute');
+  insert(parent);
   insert(
     row(
       'snapshot',
@@ -154,7 +160,15 @@ for (const invalid of [
   "UPDATE execution SET dispatch_authorization_json=json_set(dispatch_authorization_json,'$.snapshot.data.capability.approvalExempt','foreign') WHERE id='snapshot'",
   "UPDATE execution SET result_json=json_set(result_json,'$.details.seq','7') WHERE id='snapshot'",
   "UPDATE execution SET result_json=json_set(result_json,'$.details.snapshot','- statictext \"FORGED-888\"') WHERE id='snapshot'",
+  "UPDATE execution SET state='planned' WHERE id='parent'",
+  "UPDATE execution SET state='succeeded' WHERE id='parent'",
   "UPDATE execution SET state='failed' WHERE id='parent'",
+  "UPDATE execution SET state='cancelled' WHERE id='parent'",
+  "UPDATE execution SET state='outcome_unknown' WHERE id='parent'",
+  "UPDATE execution SET dispatched=0 WHERE id='parent'",
+  "UPDATE execution SET cancel_requested=1 WHERE id='parent'",
+  "UPDATE execution SET owner_generation=3 WHERE id='parent'",
+  "UPDATE execution SET dispatch_authorization_json=json_set(dispatch_authorization_json,'$.inputDigest','wrong') WHERE id='parent'",
 ])
   test('reject non-current or unbound native observation: ' + invalid, () => {
     const f = fixture();
@@ -165,6 +179,35 @@ for (const invalid of [
       f.sql.close();
     }
   });
+
+test('a running Tool with verified dispatch remains eligible', () => {
+  const f = fixture();
+  try {
+    f.db.run("UPDATE execution SET state='running' WHERE id='parent'");
+    expect(browserReviewObservation(f.db, f.target)?.digests).toHaveLength(4);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test('a dispatched Tool with compacted input resolves its exact bound owner and digest', () => {
+  const f = fixture(true);
+  try {
+    expect(f.sql.query("SELECT intent_json FROM execution WHERE id='parent'").get()).toEqual({
+      intent_json: expect.stringContaining('"$kiteRequest"'),
+    });
+    expect(
+      matchedBrowserMarkers(browserReviewObservation(f.db, f.target)?.digests, context)?.matches,
+    ).toEqual([{ marker, userSource: 'context[0]' }]);
+    f.db.run("UPDATE request_link SET execution_id='foreign' WHERE execution_id='parent'");
+    expect(browserReviewObservation(f.db, f.target)).toBeUndefined();
+    f.db.run("UPDATE request_link SET execution_id='parent' WHERE execution_id='foreign'");
+    f.db.run('UPDATE history_body SET content=zeroblob(length(content))');
+    expect(browserReviewObservation(f.db, f.target)).toBeUndefined();
+  } finally {
+    f.sql.close();
+  }
+});
 
 test('review payload gets only verified marker and preserves ordinary scope decisions', async () => {
   const f = fixture();

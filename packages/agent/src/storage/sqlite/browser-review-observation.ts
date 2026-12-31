@@ -59,9 +59,10 @@ export function browserReviewObservation(db: SqliteOperations, target: Row) {
       typeof operation.ref !== 'string'
     )
       return;
+    // Tools stay dispatching after commitDispatch; markRunning is Job-only.
     const parent = db.row(
       `SELECT * FROM execution WHERE id=? AND kind='tool' AND adapter_id='browser.execute'
-       AND definition_version='1' AND state='running' AND dispatched=1 AND cancel_requested=0
+       AND definition_version='1' AND state IN ('dispatching','running') AND dispatched=1 AND cancel_requested=0
        AND session_id=? AND origin_store_id=? AND root_work_command_id=? AND root_work_seq=?
        AND root_session_id=? AND owner_generation=? AND run_id IS NOT NULL`,
       target.parent_execution_id,
