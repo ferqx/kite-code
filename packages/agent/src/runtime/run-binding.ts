@@ -36,6 +36,8 @@ export async function runLifecycleActions(
   // Pair both business hooks on explicit input. Internal child.start/job.report
   // Runs have observations, but cannot recursively dispatch lifecycle Actions.
   if (origin.kind !== 'run.start' && origin.kind !== 'input.follow_up') return;
+  if (origin.kind === 'run.start' && (origin.request as { continuation?: unknown }).continuation)
+    return;
   if (this.isRetiredInputProcessing(origin, run ?? undefined)) return;
   for (const extension of this.extensions) {
     const prepare = extension.lifecycle?.[hook];

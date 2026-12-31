@@ -221,14 +221,21 @@ for (const mode of [
         expect(lowTrust.toolCallId).toBeUndefined();
         expect(lowTrust.content).toContain('<execution_result trust="untrusted"');
       } else {
-        expect(terminal).toHaveLength(1);
-        expect(terminal[0]).toMatchObject({
-          sessionId: 's',
-          runId: run.id,
-          toolCallId: 'original-call',
-          sourceIds: ['original-tool'],
+        // The cancellation is known in the Execution ledger, not a fabricated model receipt.
+        expect(terminal).toHaveLength(0);
+        expect(await store.getExecution('original-tool')).toMatchObject({
+          status: 'cancelled',
+          result: { code: 'recovery_cancelled_unstarted' },
         });
-        expect(terminal[0]!.content).toContain('recovery_cancelled_unstarted');
+      }
+      if (mode === 'cancelled' || mode === 'unknown' || mode === 'unknown_runtime') {
+        const selected = await store.getModelContext({ expectedStoreId, sessionId: 's' });
+        expect(
+          selected.messages.some((message) => message.toolCalls?.length || message.toolCallId),
+        ).toBe(false);
+        expect(
+          selected.messages.some((message) => message.content.includes('outcome_unknown')),
+        ).toBe(mode !== 'cancelled');
       }
       const committed = (await store.getMetadata()).lastChangeCursor;
       expect(await store.recoverSession(recovery)).toEqual(report);
@@ -251,8 +258,18 @@ for (const mode of [
         const runtime = createRuntime({
           store,
           model: {
-            async *stream() {
+            async *stream(request) {
               modelCalls++;
+              if (mode === 'unknown') {
+                expect(
+                  request.messages.some(
+                    (message) => message.toolCalls?.length || message.toolCallId,
+                  ),
+                ).toBe(false);
+                expect(
+                  request.messages.some((message) => message.content.includes('outcome_unknown')),
+                ).toBe(true);
+              }
               yield { type: 'text_delta', text: 'New explicit input completed' };
             },
           },

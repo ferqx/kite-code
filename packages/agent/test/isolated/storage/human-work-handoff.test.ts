@@ -2,8 +2,11 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createFixedModel } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { grantDigest } from '../../../src/permission-grants';
+import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
 
@@ -15,7 +18,7 @@ async function fixture() {
   await store.createWorkspace({
     expectedStoreId,
     id: 'w',
-    rootUri: 'file:///fixture',
+    rootUri: pathToFileURL(dataRoot).href,
     name: 'fixture',
   });
   await store.createSession({ ...scope, commandId: 'create', workspaceId: 'w', title: 's' });
@@ -71,6 +74,7 @@ async function fixture() {
       freshness: { checked: true, source },
     });
   return {
+    dataRoot,
     store,
     database,
     scope,
@@ -206,3 +210,172 @@ test('explicit run stop preserves a confirmed file batch denial on every origina
     await f.close();
   }
 });
+
+for (const mode of ['unstarted', 'partial', 'complete'] as const)
+  test(`system interruption retains only committed model-step history: ${mode}`, async () => {
+    const f = await fixture();
+    try {
+      const source = { kind: 'model_request', requestId: 'model' };
+      await f.plan('model', 'model', source);
+      await f.dispatch('model', source);
+      const calls = ['first', 'second', 'third'].map((id) => ({
+        id,
+        name: 'fixture.effect',
+        arguments: '{}',
+      }));
+      await f.store.finishExecution({
+        ...f.owned,
+        executionId: 'model',
+        status: 'succeeded',
+        result: { content: 'UNCOMMITTED MODEL STEP', toolCalls: calls },
+        message: {
+          role: 'assistant',
+          content: 'UNCOMMITTED MODEL STEP',
+          toolCalls: calls,
+          sourceIds: ['model'],
+        },
+      });
+      if (mode !== 'unstarted') {
+        const completed = mode === 'complete' ? calls : calls.slice(0, 1);
+        for (const call of completed) {
+          await f.plan(call.id);
+          await f.dispatch(call.id);
+          await f.store.finishExecution({
+            ...f.owned,
+            executionId: call.id,
+            status: 'succeeded',
+            result: { outcome: 'succeeded', content: 'COMMITTED EFFECT ' + call.id },
+            message: {
+              role: 'tool',
+              content: 'COMMITTED EFFECT ' + call.id,
+              toolCallId: call.id,
+              sourceIds: [call.id],
+            },
+          });
+        }
+      }
+      if (mode !== 'complete') await f.plan('second');
+      await f.store.cancelCommand({
+        ...f.scope,
+        commandId: 'system-shutdown',
+        targetCommandId: 'A',
+      });
+      const [history] = await f.store.readStoppedModelHistory({ ...f.scope, runId: f.run.id });
+      expect(history?.executionId).toBe('model');
+      await f.store.finishRun({
+        ...f.owned,
+        runId: f.run.id,
+        status: 'cancelled',
+        reason: 'service_shutdown',
+        requirements: [],
+        stoppedModelOutput: { ...history!, calls: calls.map(({ id, name }) => ({ id, name })) },
+      });
+      const terminal = await f.store.getRun(f.run.id);
+      expect(terminal).toMatchObject({
+        status: 'cancelled',
+        reason: 'service_shutdown',
+        isActive: false,
+      });
+      const raw = await f.store.listMessages('s');
+      const context = (
+        await f.store.getModelContext({ expectedStoreId: f.scope.expectedStoreId, sessionId: 's' })
+      ).messages;
+      expect(raw.filter((m) => m.role === 'tool')).toHaveLength(
+        mode === 'complete' ? 3 : mode === 'partial' ? 1 : 0,
+      );
+      expect((await f.store.getExecution('third')) !== null).toBe(mode === 'complete');
+      expect(context.some((m) => m.content.includes('UNCOMMITTED MODEL STEP'))).toBe(
+        mode === 'complete',
+      );
+      expect(context.filter((m) => m.role === 'tool')).toHaveLength(mode === 'complete' ? 3 : 0);
+      expect(context.some((m) => m.content.includes('COMMITTED EFFECT first'))).toBe(
+        mode !== 'unstarted',
+      );
+      if (mode === 'partial')
+        expect(await f.store.getExecution('first')).toMatchObject({
+          status: 'succeeded',
+          result: { outcome: 'succeeded', content: 'COMMITTED EFFECT first' },
+        });
+      // Read the same projection through cold Store, fork and actual next Model
+      // dispatch. The original provider protocol must not reappear in either Run.
+      if (mode !== 'complete') {
+        expect(await f.store.releaseSessionOwner(f.owner)).toBe(true);
+        const cold = await openSqliteStore({ dataRoot: f.dataRoot, profile: 'test' });
+        const finish = {
+          type: 'finish',
+          reason: 'stop',
+          usage: { inputTokens: 1, outputTokens: 1 },
+        } as const;
+        const model = createFixedModel([
+          [{ type: 'text_delta', text: 'Continued' }, finish],
+          [{ type: 'text_delta', text: 'Fork continued' }, finish],
+        ]);
+        const runtime = createRuntime({
+          store: cold,
+          model,
+          modelId: 'fixed',
+          permissions: {
+            async authorize() {
+              return { allowed: true, revision: '1' };
+            },
+          },
+        });
+        try {
+          expect(
+            (
+              await cold.getModelContext({
+                expectedStoreId: f.scope.expectedStoreId,
+                sessionId: 's',
+              })
+            ).messages,
+          ).toEqual(context);
+          expect(
+            (
+              await cold.getExpandedContext({
+                expectedStoreId: f.scope.expectedStoreId,
+                sessionId: 's',
+              })
+            ).messages,
+          ).toEqual(context);
+          await runtime.forkSession({
+            expectedStoreId: f.scope.expectedStoreId,
+            sourceSessionId: 's',
+            expectedContextSelectionId: (await cold.getSession('s'))!.contextSelectionId,
+            newSessionId: 'fork',
+            commandId: 'fork-command',
+            subjectId: 'user',
+            title: 'fork',
+          });
+          for (const sessionId of ['s', 'fork']) {
+            const commandId = 'next-' + sessionId;
+            await runtime.submitCommand({
+              expectedStoreId: f.scope.expectedStoreId,
+              sessionId,
+              subjectId: 'user',
+              commandId,
+              request: { kind: 'run.start', content: 'Continue without repeating the prior work.' },
+            });
+            await runtime.waitForCommand(commandId, { timeoutMs: 10000 });
+            expect(
+              (await cold.getView(sessionId)).runs.find((run) => run.originCommandId === commandId)
+                ?.status,
+            ).toBe('completed');
+          }
+          expect(model.requests).toHaveLength(2);
+          for (const request of model.requests) {
+            expect(request.messages.some((m) => m.toolCalls?.length || m.toolCallId)).toBe(false);
+            expect(request.messages.some((m) => m.content.includes('UNCOMMITTED MODEL STEP'))).toBe(
+              false,
+            );
+            expect(
+              request.messages.filter((m) => m.content.includes('COMMITTED EFFECT first')),
+            ).toHaveLength(mode === 'partial' ? 1 : 0);
+          }
+        } finally {
+          await runtime.close();
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  });

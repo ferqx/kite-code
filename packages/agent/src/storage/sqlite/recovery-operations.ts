@@ -3,8 +3,13 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json, type RecoveryReport } from '../types';
 import { closeOutstandingAsyncQuestions } from './async-questions';
-import { recordStoppedTools } from './cancel-operations';
+import { recordStoppedTools, userStopCommand } from './cancel-operations';
 import { uncertainFileEditBatches } from './file-edit-batch-recovery';
+import {
+  markRolledBackModelStep,
+  modelStepTools,
+  uncommittedModelStep,
+} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import {
   activeRecoveryExecutions,
@@ -93,6 +98,14 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
     }
     const { histories, stoppedBatches } = partitionRecoveryHistory(db, input.sessionId, executions);
     const stoppedByModel = validateStoppedModelProofs(stoppedBatches, input.stoppedModelProofs);
+    const rollbackModels = runs.flatMap(({ id }) => {
+      if (userStopCommand(db, String(id))) return [];
+      const model = uncommittedModelStep(db, String(id));
+      return model ? [model] : [];
+    });
+    const rollbackToolIds = new Set(
+      rollbackModels.flatMap((model) => modelStepTools(db, model).map((tool) => String(tool.id))),
+    );
     if (input.toolHistoryProofs !== undefined) {
       const proofs = input.toolHistoryProofs;
       if (
@@ -167,7 +180,7 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
         execution.id,
       );
       const history = histories.find((history) => history.executionId === execution.id);
-      if (history || batch)
+      if ((history || batch) && !rollbackToolIds.has(String(execution.id)))
         db.appendMessage(
           String(execution.session_id),
           String(execution.run_id),
@@ -211,6 +224,8 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
     for (const batch of stoppedByModel.values())
       for (const id of recordStoppedTools(db, input.expectedStoreId, batch, input.commandId))
         recoveredDenials.add(id);
+    for (const model of rollbackModels)
+      markRolledBackModelStep(db, model, modelStepTools(db, model));
     report.cancelledExecutionIds = report.cancelledExecutionIds.filter(
       (id) => !recoveredDenials.has(id),
     );

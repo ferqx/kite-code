@@ -13,6 +13,7 @@ import {
   authorizationUserEvidence,
 } from './authorization-check-user-evidence';
 import { executionAuthorizationObservation } from './authorization-review';
+import { continuationAuthorization } from './continuation-authorization';
 import type { SqliteOperations } from './operations';
 import { shellAuthority } from './shell-authority';
 
@@ -152,6 +153,18 @@ export function authorizationTaskContext(
   if (!sessions.length || sessions.at(-1)!.id !== target.root_session_id)
     throw new AgentError('authorization_check_unverifiable');
   const sessionIds = sessions.map((entry) => String(entry.id));
+  const rootCommand = db.row('SELECT * FROM command WHERE id=?', target.root_work_command_id!);
+  const continuation = rootCommand ? continuationAuthorization(db, rootCommand) : undefined;
+  const taskWorks = canonicalJson([
+    [String(target.root_work_command_id), String(target.root_work_seq)],
+    ...(continuation?.priorWork ?? []),
+  ]);
+  const workScope = continuation
+    ? `EXISTS(SELECT 1 FROM json_each(?) w WHERE json_extract(w.value,'$[0]')=e.root_work_command_id AND CAST(json_extract(w.value,'$[1]') AS INTEGER)=e.root_work_seq)`
+    : 'e.root_work_command_id=? AND e.root_work_seq=?';
+  const workArgs = continuation
+    ? [taskWorks]
+    : [target.root_work_command_id!, target.root_work_seq!];
   const rows = db.rows(
     `SELECT * FROM command WHERE origin_store_id=? AND root_work_command_id=? AND root_work_seq=? AND subject_id=? AND status='applied' AND cancelled=0 AND session_id IN (${sessionIds.map(() => '?').join(',')}) AND kind IN ('run.start','child.start','input.follow_up','input.steer','agent.queued_input') ORDER BY session_id,seq`,
     target.origin_store_id!,
@@ -224,7 +237,16 @@ export function authorizationTaskContext(
       continue;
     }
     const input = command.kind === 'child.start' ? request.input : request;
-    const content = typeof input === 'string' ? input : object(input)?.content;
+    // A continuation button accepts the exact preceding human intent without a
+    // fabricated user message. The new physical work id retains its own approvals.
+    const continuing =
+      command.id === target.root_work_command_id && request.continuation !== undefined;
+    if (continuing && !continuation) continue;
+    const content = continuing
+      ? continuation!.inputs.map((item) => item.content).join('\n')
+      : typeof input === 'string'
+        ? input
+        : object(input)?.content;
     if (typeof content !== 'string') continue;
     taskInputs.push({
       commandId: String(command.id),
@@ -232,6 +254,14 @@ export function authorizationTaskContext(
       runId: String(run.id),
       sequence: String(command.seq),
       kind: String(command.kind),
+      ...(continuing
+        ? {
+            continuedUserInputs: continuation!.inputs.map(({ commandId, sequence }) => ({
+              commandId,
+              sequence,
+            })),
+          }
+        : {}),
       source,
       recipientRelation:
         command.session_id === target.session_id
@@ -272,13 +302,13 @@ export function authorizationTaskContext(
     !shellReview && checkRequest !== undefined && usesMarkdownAuthorizationInput(checkRequest);
   const history =
     shellReview && complete
-      ? authorizationConversation(db, current, true)
+      ? authorizationConversation(db, current, true, continuation)
       : markdown &&
           complete &&
           authorizationCheckContexts(checkRequest).every(
             (context) => object(context.task)?.availability === 'available',
           )
-        ? authorizationConversation(db, current)
+        ? authorizationConversation(db, current, false, continuation)
         : null;
   const manifest = ownRun ? parse(ownRun.config_json) : undefined;
   const snapshot = object(manifest?.snapshot);
@@ -334,10 +364,9 @@ export function authorizationTaskContext(
     guidance.digest === createHash('sha256').update(guidance.content).digest('hex');
   const refusals: Json[] = [];
   for (const row of db.rows(
-    `SELECT * FROM execution WHERE origin_store_id=? AND root_work_command_id=? AND root_work_seq=? AND id<>? AND state='failed' AND session_id IN (${sessionIds.map(() => '?').join(',')}) ORDER BY session_id,rowid`,
+    `SELECT e.* FROM execution e WHERE e.origin_store_id=? AND ${workScope} AND e.id<>? AND e.state='failed' AND e.session_id IN (${sessionIds.map(() => '?').join(',')}) ORDER BY e.session_id,e.rowid`,
     target.origin_store_id!,
-    target.root_work_command_id!,
-    target.root_work_seq!,
+    ...workArgs,
     target.id!,
     ...sessionIds,
   )) {
@@ -365,10 +394,9 @@ export function authorizationTaskContext(
   const sameOperation =
     operationKey && !markdown
       ? db.rows(
-          `SELECT e.* FROM execution e WHERE e.origin_store_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND e.id<>? AND e.dispatched=1 AND e.kind IN ('tool','job') AND e.session_id IN (${sessionIds.map(() => '?').join(',')}) AND (EXISTS (SELECT 1 FROM execution c JOIN command p ON p.id=c.origin_command_id WHERE c.parent_execution_id=e.id AND p.kind='authorization.check' AND json_extract(p.request_json,'$.input.operationKey')=?) OR EXISTS (SELECT 1 FROM command p WHERE p.id=json_extract(e.dispatch_authorization_json,'$.policyEvidenceId') AND p.kind='authorization.policy' AND json_extract(p.request_json,'$.input.operationKey')=?)) ORDER BY e.rowid`,
+          `SELECT e.* FROM execution e WHERE e.origin_store_id=? AND ${workScope} AND e.id<>? AND e.dispatched=1 AND e.kind IN ('tool','job') AND e.session_id IN (${sessionIds.map(() => '?').join(',')}) AND (EXISTS (SELECT 1 FROM execution c JOIN command p ON p.id=c.origin_command_id WHERE c.parent_execution_id=e.id AND p.kind='authorization.check' AND json_extract(p.request_json,'$.input.operationKey')=?) OR EXISTS (SELECT 1 FROM command p WHERE p.id=json_extract(e.dispatch_authorization_json,'$.policyEvidenceId') AND p.kind='authorization.policy' AND json_extract(p.request_json,'$.input.operationKey')=?)) ORDER BY e.rowid`,
           target.origin_store_id!,
-          target.root_work_command_id!,
-          target.root_work_seq!,
+          ...workArgs,
           target.id!,
           ...sessionIds,
           operationKey,
@@ -458,7 +486,7 @@ export function authorizationTaskContext(
       : markdown
         ? { conversation }
         : complete
-          ? authorizationUserEvidence(db, current)
+          ? authorizationUserEvidence(db, current, continuation)
           : {}),
     refusals: boundedRefusals?.records ?? refusals,
     ...(visibleReads.length ? { recordedReads: visibleReads } : {}),

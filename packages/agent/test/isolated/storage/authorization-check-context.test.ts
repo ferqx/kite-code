@@ -1524,3 +1524,120 @@ test('review keeps older matching CLI usage and asset evidence ahead of unrelate
   expect(selected.slice(-2)).toEqual([file, help]);
   expect(rankShellEvidence(records, '')).toEqual(records);
 });
+
+test('an accepted empty continuation recovers only its exact original human authorization', async () => {
+  const { temporaryDirectory } = await import('../../../../../tests/fixtures/test-filesystem');
+  const { rmSync } = await import('node:fs');
+  const { openSqliteStore } = await import('../../../src/sqlite');
+  const directory = temporaryDirectory('kite-continuation-authorization-');
+  const store = await openSqliteStore({ dataRoot: directory, profile: 'test' });
+  let database: Database | undefined;
+  try {
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    const scope = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    await store.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      rootUri: pathToFileURL(directory).href,
+      name: 'w',
+    });
+    await store.createSession({ ...scope, commandId: 'create', workspaceId: 'w', title: 's' });
+    const owner = (await store.acquireSessionOwner('s', 'fixture'))!;
+    await store.acceptCommand({
+      ...scope,
+      commandId: 'original',
+      request: { kind: 'run.start', content: 'Inspect the original file only; do not write.' },
+    });
+    const run = await store.startRun({
+      expectedStoreId,
+      owner,
+      commandId: 'original',
+      configuration: { modelId: 'fixed' },
+    });
+    // System cancellation has a different reason but the same original human request.
+    await store.cancelCommand({ ...scope, commandId: 'stop', targetCommandId: 'original' });
+    await store.finishRun({
+      expectedStoreId,
+      owner,
+      runId: run.id,
+      status: 'cancelled',
+      reason: 'service_shutdown',
+      requirements: [],
+    });
+    const selection = (await store.getSession('s'))!.contextSelectionId;
+    await store.acceptCommand({
+      ...scope,
+      commandId: 'continue',
+      request: {
+        kind: 'run.start',
+        content: '',
+        continuation: { runId: run.id, contextSelectionId: selection },
+      },
+    });
+    const next = await store.startRun({
+      expectedStoreId,
+      owner,
+      commandId: 'continue',
+      configuration: { modelId: 'fixed' },
+    });
+    await store.planExecution({
+      expectedStoreId,
+      owner,
+      executionId: 'next-tool',
+      sessionId: 's',
+      runId: next.id,
+      originCommandId: 'continue',
+      stepId: 'step',
+      callId: 'call',
+      kind: 'tool',
+      definitionId: 'shell.execute',
+      definitionVersion: '1',
+      input: { command: 'cat file.txt' },
+      decisionSource: { kind: 'model_decision', modelExecutionId: 'model' },
+    });
+    expect(next.rootWorkCommandId).toBe('continue');
+    expect((await store.listMessages('s')).filter((m) => m.role === 'user')).toHaveLength(1);
+    database = new Database(join(directory, 'test', 'core.db'));
+    const operations = new SqliteOperations(database, true);
+    const read = () =>
+      authorizationTaskContext(
+        operations,
+        operations.row("SELECT * FROM execution WHERE id='next-tool'")!,
+      ) as Record<string, Json>;
+    expect(read()).toMatchObject({
+      availability: 'available',
+      taskInputs: [
+        {
+          commandId: 'continue',
+          runId: next.id,
+          source: 'user',
+          content: 'Inspect the original file only; do not write.',
+          continuedUserInputs: [{ commandId: 'original' }],
+        },
+      ],
+    });
+    // A corrupted predecessor cannot silently make the empty command authoritative.
+    database.run("UPDATE command SET request_digest='changed' WHERE id='original'");
+    expect(read()).toMatchObject({ availability: 'unknown', reason: 'task_input_unverifiable' });
+    database.close();
+    database = undefined;
+    await store.finishExecution({
+      expectedStoreId,
+      owner,
+      executionId: 'next-tool',
+      status: 'cancelled',
+      result: { content: 'fixture cleanup' },
+    });
+    await store.finishRun({
+      expectedStoreId,
+      owner,
+      runId: next.id,
+      status: 'cancelled',
+      requirements: [],
+    });
+  } finally {
+    database?.close();
+    await store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

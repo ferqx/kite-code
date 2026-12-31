@@ -1,7 +1,12 @@
 import type { AcceptCommandInput } from '../port';
 import { matchesReconciledResult, reconciledToolHistoryText } from '../recovery-history';
 import { AgentError } from '../types';
-import { recordStoppedTools } from './cancel-operations';
+import { recordStoppedTools, userStopCommand } from './cancel-operations';
+import {
+  markRolledBackModelStep,
+  modelStepTools,
+  uncommittedModelStep,
+} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import { readReconciledInputHistory, validateStoppedModelProofs } from './recovery-history';
 import { withReconciledFrontier } from './session-reconciliation';
@@ -18,10 +23,25 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
   const root = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
   if (!admission || root?.owner_instance !== null)
     throw new AgentError('session_recovery_required');
-  const { histories, stoppedBatches } = withReconciledFrontier(
+  const { histories, stoppedBatches, rollbackModels } = withReconciledFrontier(
     db,
     { ...input, expectedOwnerGeneration: admission.expectedOwnerGeneration },
-    () => readReconciledInputHistory(db, input),
+    () => ({
+      ...readReconciledInputHistory(db, input),
+      rollbackModels: db
+        .rows(
+          'SELECT r.id FROM run r JOIN session s ON s.id=r.session_id WHERE s.root_id=? AND r.is_active=1',
+          input.sessionId,
+        )
+        .flatMap(({ id }) => {
+          if (userStopCommand(db, String(id))) return [];
+          const model = uncommittedModelStep(db, String(id));
+          return model ? [model] : [];
+        }),
+    }),
+  );
+  const rollbackToolIds = new Set(
+    rollbackModels.flatMap((model) => modelStepTools(db, model).map((tool) => String(tool.id))),
   );
   const proofs = admission.toolHistoryProofs;
   if (
@@ -49,18 +69,20 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
       result.reconciliationCommandId !== saved.command_id
     )
       throw new AgentError('session_recovery_required');
-    db.appendMessage(
-      history.sessionId,
-      history.runId,
-      {
-        content: reconciledToolHistoryText(tool.state, result),
-        toolCallId: history.callId,
-        sourceIds: [history.executionId],
-      },
-      'tool',
-    );
+    if (!rollbackToolIds.has(history.executionId))
+      db.appendMessage(
+        history.sessionId,
+        history.runId,
+        {
+          content: reconciledToolHistoryText(tool.state, result),
+          toolCallId: history.callId,
+          sourceIds: [history.executionId],
+        },
+        'tool',
+      );
   }
   for (const batch of stoppedByModel.values())
     recordStoppedTools(db, input.expectedStoreId, batch, String(saved.command_id));
+  for (const model of rollbackModels) markRolledBackModelStep(db, model, modelStepTools(db, model));
   db.run('DELETE FROM session_reconciliation WHERE root_session_id=?', input.sessionId);
 }

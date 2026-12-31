@@ -333,7 +333,7 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
                   AND ${
                     visibleInputs.args.length
                       ? `(
-                    (origin.kind NOT IN ('run.start','input.follow_up') AND ${visibleRuns.sql})
+                    ((origin.kind NOT IN ('run.start','input.follow_up') OR json_type(origin.request_json,'$.continuation')='object') AND ${visibleRuns.sql})
                     OR (origin.kind IN ('run.start','input.follow_up') AND EXISTS (
                       SELECT 1 FROM message m WHERE m.run_id=run.id AND m.session_id=run.session_id
                         AND m.role='user' AND ${visibleInputs.sql}

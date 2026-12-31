@@ -29,7 +29,12 @@ import {
 import { readForkRecordSources } from '../fork-record-sources';
 import { verifyHostControlDispatch, verifyHostControlReads } from '../host-control-dispatch';
 import { readHumanWorkEligibility, readHumanWorkState } from '../human-work-control';
-import { applyInput, assertInputBoundary, listPendingInputs } from '../input-operations';
+import {
+  applyInput,
+  assertInputBoundary,
+  assertRunContinuation,
+  listPendingInputs,
+} from '../input-operations';
 import { callInteraction, verifyInteractionDispatch } from '../interaction-operations';
 import { callJobReconciliation } from '../job-reconcile-operations';
 import {
@@ -209,6 +214,25 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         )
           throw new AgentError('input_order_conflict');
         const request = parse(command.request_json) as Record<string, Json>;
+        const predecessor =
+          command.kind === 'run.start' && request.continuation !== undefined
+            ? assertRunContinuation(
+                this,
+                {
+                  sessionId: String(command.session_id),
+                  subjectId: String(command.subject_id),
+                  expectedStoreId: input.expectedStoreId,
+                  commandId: input.commandId,
+                },
+                request as unknown as Extract<
+                  import('../../types').CommandRequest,
+                  { kind: 'run.start' }
+                >,
+              )
+            : undefined;
+        const conversationTurnId = predecessor
+          ? (this.runState(predecessor).conversationTurnId ?? String(predecessor.id))
+          : undefined;
         const edit =
           command.kind === 'run.start'
             ? (request.edit as Parameters<typeof applyMessageEdit>[2] | undefined)
@@ -240,10 +264,16 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         );
         this.run(
           "UPDATE command SET status='applied',receipt_json=? WHERE id=?",
-          canonicalJson({ runId: id }),
+          canonicalJson({
+            runId: id,
+            ...(predecessor ? { previousRunId: String(predecessor.id), conversationTurnId } : {}),
+          }),
           input.commandId,
         );
-        if (!['context.compress', 'context.compression.reset'].includes(String(command.kind))) {
+        if (
+          !predecessor &&
+          !['context.compress', 'context.compression.reset'].includes(String(command.kind))
+        ) {
           const sessionId = String(command.session_id);
           const userMessage = {
             content: request.content ?? '',

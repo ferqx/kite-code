@@ -19,6 +19,11 @@ import {
 } from './context-lineage';
 import { decimal, filter, has, selected } from './context-ranges';
 import { readInputProofPage } from './input-proof-page';
+import {
+  modelStepContext,
+  modelStepContextMessage,
+  unrolledModelStep,
+} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
 import { type ReadPlan, runReadPlan } from './read-plan';
@@ -346,7 +351,7 @@ export function pairBoundary(
     t = filter(selection, 'tool.seq');
   if (
     db.row(
-      `SELECT assistant.id FROM message assistant, json_each(json_extract(assistant.source_json,'$.toolCalls')) call WHERE assistant.session_id=? AND assistant.seq<=? AND ${a.sql} AND ${historyOnlyCompression('assistant')} AND assistant.role='assistant' AND NOT EXISTS(SELECT 1 FROM message tool WHERE tool.session_id=assistant.session_id AND tool.role='tool' AND json_extract(tool.source_json,'$.toolCallId')=json_extract(call.value,'$.id') AND tool.seq>assistant.seq AND tool.seq<=? AND ${t.sql}) LIMIT 1`,
+      `SELECT assistant.id FROM message assistant, json_each(json_extract(assistant.source_json,'$.toolCalls')) call WHERE assistant.session_id=? AND assistant.seq<=? AND ${a.sql} AND ${historyOnlyCompression('assistant')} AND ${unrolledModelStep('assistant')} AND assistant.role='assistant' AND NOT EXISTS(SELECT 1 FROM message tool WHERE tool.session_id=assistant.session_id AND tool.role='tool' AND ${unrolledModelStep('tool')} AND json_extract(tool.source_json,'$.toolCallId')=json_extract(call.value,'$.id') AND tool.seq>assistant.seq AND tool.seq<=? AND ${t.sql}) LIMIT 1`,
       id,
       boundary,
       ...a.args,
@@ -362,14 +367,14 @@ export function pairBoundary(
     db.row(
       `SELECT assistant.id FROM message assistant
        WHERE assistant.session_id=? AND assistant.seq<=? AND ${a.sql}
-         AND ${historyOnlyCompression('assistant')} AND assistant.role='assistant'
+         AND ${historyOnlyCompression('assistant')} AND ${unrolledModelStep('assistant')} AND assistant.role='assistant'
          AND COALESCE(json_extract(assistant.source_json,'$.modelOutput.toolCallCount'),0)>0
          AND json_extract(assistant.source_json,'$.modelOutput.toolCallCount')<>(
            SELECT COUNT(DISTINCT execution.call_id)
            FROM message tool
            CROSS JOIN json_each(json_extract(tool.source_json,'$.sourceIds')) source
            CROSS JOIN execution
-           WHERE tool.session_id=assistant.session_id AND tool.role='tool'
+           WHERE tool.session_id=assistant.session_id AND tool.role='tool' AND ${unrolledModelStep('tool')}
              AND tool.seq>assistant.seq AND tool.seq<=? AND ${t.sql}
              AND execution.id=source.value AND execution.kind='tool'
              AND json_extract(execution.decision_source_json,'$.modelExecutionId')
@@ -870,7 +875,7 @@ export function callContextSelection(
       const mf = filter(selected(db, current), 'seq');
       return db
         .rows(
-          `SELECT id,seq FROM message WHERE session_id=? AND seq>=? AND seq<=? AND role='tool' AND status='complete' AND ${mf.sql} ORDER BY seq DESC LIMIT 16`,
+          `SELECT id,seq FROM message WHERE session_id=? AND seq>=? AND seq<=? AND role='tool' AND status='complete' AND ${modelStepContext()} AND ${mf.sql} ORDER BY seq DESC LIMIT 16`,
           i.sessionId,
           lo,
           hi,
@@ -1274,7 +1279,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
       sf = filter(selection, 'seq');
     if (method === 'getExpandedContext') {
       const unsupported = db.row(
-        `SELECT message.fork_source_message_id FROM message WHERE message.session_id=? AND message.seq>? AND message.seq<=? AND message.status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND message.seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} AND (NOT EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND part.ordinal=0) OR EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND (part.kind<>'text' OR part.content_version<>1 OR part.ordinal<>0))) LIMIT 1`,
+        `SELECT message.fork_source_message_id FROM message WHERE message.session_id=? AND message.seq>? AND message.seq<=? AND message.status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelStepContext()} AND message.seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} AND (NOT EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND part.ordinal=0) OR EXISTS(SELECT 1 FROM message_part part WHERE part.message_id=message.id AND (part.kind<>'text' OR part.content_version<>1 OR part.ordinal<>0))) LIMIT 1`,
         input.sessionId,
         after,
         upper,
@@ -1312,7 +1317,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
       : '';
     const inputsOnly = modelContext && input.workingInputsOnly;
     const messageRows = yield* db.batch(
-      `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? ${inputsOnly ? "AND role='user'" : ''} AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
+      `SELECT message.*${modelContentCheck}, CASE WHEN json_extract(message.source_json,'$.modelStepRollback.version')=1 THEN json_extract(message.source_json,'$.modelStepRollback.summary') END AS model_step_summary FROM message WHERE session_id=? ${inputsOnly ? "AND role='user'" : ''} AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelStepContext()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
       input.sessionId,
 
       after,
@@ -1358,7 +1363,7 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
         throw new AgentError(
           row.fork_source_message_id ? 'fork_content_unsupported' : 'context_content_unsupported',
         );
-      const value = db.message(row),
+      const value = modelStepContextMessage(db, row),
         size = Buffer.byteLength(JSON.stringify(value));
       if (size > byteLimit) throw new AgentError('context_item_too_large');
       if (bytes + size > byteLimit) {

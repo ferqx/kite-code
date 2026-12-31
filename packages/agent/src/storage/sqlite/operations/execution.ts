@@ -139,7 +139,7 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
               throw new AgentError('image_observation_incomplete');
           }
         }
-        if (
+        const cancelledModelTool =
           input.cancelledBeforeAdapter &&
           execution.kind === 'tool' &&
           execution.run_id !== null &&
@@ -150,9 +150,21 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           (status === 'cancelled' || status === 'failed') &&
           result &&
           typeof result === 'object' &&
-          !Array.isArray(result) &&
-          userStopCommand(this, String(execution.run_id))
-        ) {
+          !Array.isArray(result);
+        const userStop = cancelledModelTool && userStopCommand(this, String(execution.run_id));
+        const details = cancelledModelTool ? (result as Record<string, Json>).details : undefined;
+        const rollbackUndispatchedShutdown =
+          cancelledModelTool &&
+          !userStop &&
+          status === 'cancelled' &&
+          execution.dispatched === 0n &&
+          details &&
+          typeof details === 'object' &&
+          !Array.isArray(details) &&
+          details.code === 'service_shutdown' &&
+          details.dispatchCommitted === false &&
+          details.adapterAttempted === false;
+        if (userStop && result && typeof result === 'object' && !Array.isArray(result) && message) {
           const settlement = undispatchedToolSettlement(
             this,
             USER_STOPPED_UNDISPATCHED_TOOL,
@@ -168,6 +180,10 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
             },
           };
           message = { ...message, content: settlement.content };
+        } else if (rollbackUndispatchedShutdown) {
+          // Keep the real execution settlement but do not manufacture protocol
+          // output for an untouched call on host shutdown.
+          message = undefined;
         }
         if (execution.child_session_id !== null && status !== 'outcome_unknown') {
           // The carrier cannot turn an attached unknown effect into a known Run failure.
@@ -449,17 +465,18 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
             canonicalJson(result),
             member.id,
           );
-          this.appendMessage(
-            member.sessionId,
-            member.runId,
-            {
-              role: 'tool',
-              content: result.content,
-              toolCallId: member.callId,
-              sourceIds: [member.id],
-            },
-            'tool',
-          );
+          if (!rollbackUndispatchedShutdown)
+            this.appendMessage(
+              member.sessionId,
+              member.runId,
+              {
+                role: 'tool',
+                content: result.content,
+                toolCallId: member.callId,
+                sourceIds: [member.id],
+              },
+              'tool',
+            );
           this.event(member.sessionId, member.id, 'execution.finished');
           this.run(
             'UPDATE execution SET completed_cursor=(SELECT last_change_cursor FROM storage_meta WHERE singleton=1) WHERE id=?',

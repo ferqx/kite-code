@@ -268,7 +268,7 @@ for (const mode of [
   'direct_auto_steer_sealed',
   'direct_auto_steer_followup',
 ] as const)
-  test(`actual SIGKILL ${mode} Model output interrupt preserves original call history for same Session SDK followup`, async () => {
+  test(`actual SIGKILL ${mode} model step rollback preserves only execution facts for same Session SDK followup`, async () => {
     const directory = mkdtempSync(join(tmpdir(), 'kite-history-followup-'));
     const bodies: {
       messages: {
@@ -397,7 +397,7 @@ for (const mode of [
       }
       const histories = await store.readRecoveryToolHistory(input);
       // Explicit interruption observes only Tool results it can safely write.
-      // The attempted case pairs the unknown result only for the new input.
+      // The attempted case retains its uncertain Execution, without a fabricated Tool result.
       expect(histories).toHaveLength(attempted ? 0 : 1);
       if (!attempted) expect(histories[0]!.modelOutput !== null).toBe(mode.endsWith('sealed'));
       const originalRunId = (await store.getExecution(ready.executionId))!.runId!;
@@ -517,9 +517,22 @@ for (const mode of [
         const receipts = (await store.listMessages('s')).filter(
           (message) => message.role === 'tool' && message.sourceIds?.includes(ready.executionId),
         );
-        expect(receipts).toHaveLength(1);
-        if (attempted)
-          expect(JSON.parse(receipts[0]!.content)).toMatchObject({ outcome: 'outcome_unknown' });
+        expect(receipts).toHaveLength(0);
+        for (const body of bodies.slice(1)) {
+          expect(
+            body.messages
+              .flatMap((m) => m.tool_calls ?? [])
+              .some((call) => call.id === 'original-call'),
+          ).toBe(false);
+          expect(body.messages.some((m) => m.tool_call_id === 'original-call')).toBe(false);
+          expect(
+            body.messages.some(
+              (m) =>
+                m.content?.includes('interrupted_step_effects') &&
+                m.content.includes('outcome_unknown'),
+            ),
+          ).toBe(attempted);
+        }
         const cursor = (await store.getMetadata()).lastChangeCursor;
         const providerCount = bodies.length;
         expect(await runtime.submitCommand(nextInput)).toEqual(command);
@@ -630,14 +643,19 @@ for (const mode of [
         rootWorkCommandId: 'next',
       });
       expect(bodies).toHaveLength(3);
-      const oldCall = bodies[1]!.messages.find((message) => message.role === 'assistant')!;
-      expect(JSON.parse(oldCall.tool_calls![0]!.function.arguments)).toEqual({ value: original });
-      expect(bodies[1]!.messages.find((message) => message.role === 'tool')).toMatchObject({
-        tool_call_id: 'original-call',
-      });
-      expect(bodies[1]!.messages.find((message) => message.role === 'tool')!.content).toContain(
-        'recovery_cancelled_unstarted',
+      expect(
+        bodies[1]!.messages
+          .flatMap((message) => message.tool_calls ?? [])
+          .some((call) => call.id === 'original-call'),
+      ).toBe(false);
+      expect(bodies[1]!.messages.some((message) => message.tool_call_id === 'original-call')).toBe(
+        false,
       );
+      expect(
+        bodies[1]!.messages.some((message) =>
+          message.content?.includes('recovery_cancelled_unstarted'),
+        ),
+      ).toBe(false);
       expect(readFileSync(join(directory, 'effects'), 'utf8')).toBe('followup\n');
       expect((await store.getExecution(ready.executionId))?.status).toBe('cancelled');
     } finally {

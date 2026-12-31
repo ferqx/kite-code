@@ -5,7 +5,9 @@ import { originalCompressionInput } from './compression-inputs';
 import { historyOnlyCompression } from './compression-operations';
 import { messageOriginRow } from './context-lineage';
 import { selected as contextSelection, filter } from './context-ranges';
+import type { continuationAuthorization } from './continuation-authorization';
 import { verifyModelOutput } from './model-output';
+import { modelStepContext } from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import { acceptedQuestions } from './shell-authority';
 
@@ -149,7 +151,12 @@ function selectedShellResults(
 }
 
 /** Freeze visible conversation at the issuing Model's output, outside its compressed input window. */
-export function authorizationConversation(db: SqliteOperations, target: Row, recentOnly = false) {
+export function authorizationConversation(
+  db: SqliteOperations,
+  target: Row,
+  recentOnly = false,
+  continuation?: ReturnType<typeof continuationAuthorization>,
+) {
   const issuing = selectedSources(db, target);
   if (!issuing) return null;
   const { model } = issuing;
@@ -174,6 +181,7 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
   const rootSessions = new Set([String(model.root_session_id)]);
   const rows = db.rows(
     `SELECT m.*,json_extract(reply.result_json,'$.finishReason') AS finish_reason,
+         CASE WHEN json_extract(m.source_json,'$.modelStepRollback.version')=1 THEN json_extract(m.source_json,'$.modelStepRollback.summary') END AS step_summary,
          CASE WHEN origin_run.is_active=0 THEN origin_run.status END AS input_run_status,
          origin_run.root_work_command_id AS input_work_id
        FROM message m
@@ -187,7 +195,7 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
          AND reply.id=json_extract(m.source_json,'$.sourceIds[0]')
          AND json_array_length(m.source_json,'$.sourceIds')=1
        WHERE m.session_id=? AND m.seq<=? AND m.role IN ('user','assistant','tool')
-       AND m.status IN ('complete','incomplete') AND ${sql} AND ${historyOnlyCompression('m')}
+       AND m.status IN ('complete','incomplete') AND ${sql} AND ${historyOnlyCompression('m')} AND (m.role='tool' OR ${modelStepContext('m')})
        ORDER BY m.seq DESC ${recentOnly ? 'LIMIT 65' : ''}`,
     model.origin_store_id!,
     model.origin_store_id!,
@@ -213,6 +221,9 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
       const proof = originalCompressionInput(db, row, subjectId);
       if (!proof) return null;
       if (!source.content) continue;
+      const continued = continuation?.inputs.some(
+        ({ commandId }) => Array.isArray(source.sourceIds) && source.sourceIds[0] === commandId,
+      );
       entries.push({
         sequence,
         material: {
@@ -222,7 +233,7 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
                 authorization: 'context_only',
                 workRelation: row.fork_source_message_id
                   ? 'inherited'
-                  : row.input_work_id === model.root_work_command_id
+                  : row.input_work_id === model.root_work_command_id || continued
                     ? 'current'
                     : 'prior',
               }
@@ -232,11 +243,19 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
             : session.parent_id
               ? 'delegation'
               : 'user',
-          ...(['interrupted', 'cancelled', 'failed'].includes(String(row.input_run_status))
+          ...(!continued &&
+          ['interrupted', 'cancelled', 'failed'].includes(String(row.input_run_status))
             ? { historicalRunStatus: String(row.input_run_status) }
             : {}),
           content: source.content,
         },
+      });
+      continue;
+    }
+    if (typeof row.step_summary === 'string') {
+      entries.push({
+        sequence,
+        material: { messageId: String(row.id), role: 'assistant', content: row.step_summary },
       });
       continue;
     }
@@ -335,7 +354,11 @@ export function authorizationQuestionAnswers(db: SqliteOperations, target: Row):
   return selected ? acceptedQuestions(db, selected.model, selected.sources) : [];
 }
 
-export function authorizationUserEvidence(db: SqliteOperations, target: Row): Record<string, Json> {
+export function authorizationUserEvidence(
+  db: SqliteOperations,
+  target: Row,
+  continuation?: ReturnType<typeof continuationAuthorization>,
+): Record<string, Json> {
   const selected = selectedSources(db, target);
   if (!selected) return {};
   const { model, sources } = selected;
@@ -354,6 +377,7 @@ export function authorizationUserEvidence(db: SqliteOperations, target: Row): Re
     model.root_work_seq!,
     sources,
   )) {
+    if (continuation?.inputs.some(({ commandId }) => commandId === row.command_id)) continue;
     const provenance = originalCompressionInput(db, row, String(model.subject_id));
     if (!provenance) continue;
     const content = object(parse(row.source_json))?.content;

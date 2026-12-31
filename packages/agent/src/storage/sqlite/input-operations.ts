@@ -14,6 +14,7 @@ import {
   applySessionQuestionReply,
   isSessionQuestionReplyCommand,
 } from './async-questions';
+import { userStopCommand } from './cancel-operations';
 import { filter, selected } from './context-ranges';
 import { publishedSessionCreation } from './directory';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -109,6 +110,61 @@ export function assertFirstInputAdmission(
   if (!origin) throw new AgentError('session_not_found');
 }
 
+/** A continuation can only target the current, settled task, never an active recovery frontier. */
+export function assertRunContinuation(
+  db: SqliteOperations,
+  input: Pick<AcceptCommandInput, 'sessionId' | 'subjectId' | 'expectedStoreId' | 'commandId'>,
+  value: Extract<AcceptCommandInput['request'], { kind: 'run.start' }>,
+): Row {
+  const continuation = value.continuation;
+  if (
+    !continuation ||
+    Object.keys(continuation).sort().join(',') !== 'contextSelectionId,runId' ||
+    typeof continuation.runId !== 'string' ||
+    typeof continuation.contextSelectionId !== 'string' ||
+    value.content !== '' ||
+    value.images !== undefined ||
+    value.files !== undefined ||
+    value.edit !== undefined ||
+    value.extensionInputs !== undefined ||
+    value.selectedSkills !== undefined
+  )
+    throw new AgentError('invalid_input_request');
+  const current = selection(db, input.sessionId, continuation.contextSelectionId);
+  const prior = db.row(
+    `SELECT r.*, c.subject_id, c.kind AS origin_kind, c.seq AS origin_seq
+      FROM run r JOIN command c ON c.id=r.origin_command_id
+      WHERE r.session_id=? ORDER BY r.rowid DESC LIMIT 1`,
+    input.sessionId,
+  );
+  if (
+    !prior ||
+    prior.id !== continuation.runId ||
+    prior.origin_store_id !== input.expectedStoreId ||
+    prior.subject_id !== input.subjectId ||
+    prior.context_selection_id !== current.context_selection_id ||
+    prior.is_active ||
+    !['run.start', 'input.follow_up'].includes(String(prior.origin_kind)) ||
+    !(
+      (prior.status === 'cancelled' &&
+        (prior.reason === 'service_shutdown' ||
+          (prior.reason === 'cancel_requested' && userStopCommand(db, String(prior.id))))) ||
+      prior.status === 'interrupted'
+    ) ||
+    db.row('SELECT id FROM run WHERE session_id=? AND is_active=1', input.sessionId) ||
+    db.row(
+      `SELECT id FROM command WHERE session_id=? AND id<>?
+          AND kind IN ('run.start','input.follow_up') AND seq>?
+          AND status IN ('accepted','applied') AND cancelled=0 LIMIT 1`,
+      input.sessionId,
+      input.commandId,
+      prior.origin_seq!,
+    )
+  )
+    throw new AgentError('input_target_changed');
+  return prior;
+}
+
 export function validateInputAdmission(
   db: SqliteOperations,
   input: AcceptCommandInput,
@@ -198,6 +254,7 @@ export function validateInputRequest(
           'selectedSkills',
           'extensionInputs',
           'edit',
+          'continuation',
         ].includes(key),
     ) ||
       typeof value.content !== 'string' ||
@@ -259,6 +316,7 @@ export function validateInputRequest(
       input.sessionId,
     );
     if (creator?.subject_id !== input.subjectId) throw new AgentError('permission_denied');
+    if (value.continuation !== undefined) assertRunContinuation(db, input, value);
   }
   if (value.kind !== 'input.steer' && value.kind !== 'input.follow_up') return null;
   const keys =

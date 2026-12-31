@@ -128,6 +128,7 @@ export type CommandRequest =
   | {
       kind: 'run.start';
       content: string;
+      continuation?: { runId: string; contextSelectionId: string };
       images?: readonly InputImage[];
       files?: readonly InputFileReference[];
       modelId?: string;
@@ -343,6 +344,7 @@ export interface RunRecord {
   carrierExecutionId?: string;
   /** Original dispatch Run for a verified Agent completion continuation. */
   agentContinuationOf?: string;
+  continuedFromRunId?: string;
   /** User Turn that owns an automatic Agent summary. The summary retains its actual Run ID. */
   conversationTurnId?: string;
   /** Actual immutable selection captured by the original Run activation transaction. */
@@ -534,6 +536,8 @@ export interface MessageContent {
   sourceIds?: string[];
 }
 export interface MessageRecord extends MessageContent {
+  /** Internal selected-context projection of a rolled-back model step, never ordinary conversation history. */
+  modelStepProjection?: true;
   /** Display-only delivery proof for the original asynchronous answer. */
   answerDeliveryKind?: 'input.steer' | 'input.follow_up';
   /** UTF-8 length of the persisted inline thinking prefix while the Model is streaming. */

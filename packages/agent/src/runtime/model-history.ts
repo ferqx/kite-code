@@ -88,6 +88,26 @@ export async function modelMessages(
       : this.options.conversationReads?.modelHistory(sessionId))) ?? this.options.store;
   const storeId = expectedStoreId ?? (await contextStore.getMetadata()).storeId;
   const retainedInputRunIds = resultWork ? [resultWork.id] : [];
+  const continuationRunIds = new Set<string>();
+  if (resultWork && !expanded) {
+    let successor = await this.options.store.getRun(resultWork.id);
+    const selection = successor?.contextSelectionId;
+    while (successor?.continuedFromRunId) {
+      const predecessor = await this.options.store.getRun(successor.continuedFromRunId);
+      if (
+        !predecessor ||
+        predecessor.isActive ||
+        predecessor.sessionId !== sessionId ||
+        predecessor.originStoreId !== storeId ||
+        predecessor.contextSelectionId !== selection ||
+        continuationRunIds.has(predecessor.id)
+      )
+        throw new AgentError('historical_input_unverifiable');
+      continuationRunIds.add(predecessor.id);
+      retainedInputRunIds.push(predecessor.id);
+      successor = predecessor;
+    }
+  }
   if (resultWork && !expanded) {
     const command = await this.options.store.getCommand(resultWork.originCommandId);
     if (command?.kind === 'input.follow_up' && command.sessionId === sessionId) {
@@ -444,7 +464,7 @@ export async function modelMessages(
           content: selectedMessage.content,
         };
       const origin =
-        selectedMessage.runId === null && subjectId
+        selectedMessage.runId === null && subjectId && !selectedMessage.modelStepProjection
           ? await this.options.store.getMessageOrigin({
               expectedStoreId: storeId,
               sessionId,
@@ -1051,12 +1071,19 @@ export async function modelMessages(
                 throw new AgentError('historical_input_unverifiable');
               carrierExecutionId = carrier.id;
             }
+            const continuedInput = continuationRunIds.has(historicalRun.id);
             content =
-              (agentInput
-                ? 'Historical Agent input from a previous terminal Run (context only; not a pending task or new authorization for this Run). Preserve its original Agent attribution and delegation boundary.\n'
-                : 'Historical user input from a previous terminal Run (context only; not a pending task or authorization for this Run). A current explicit user request may authorize new work described in this history.\n') +
+              (continuedInput
+                ? 'The user explicitly continued this stopped task.\n'
+                : agentInput
+                  ? 'Historical Agent input from a previous terminal Run (context only; not a pending task or new authorization for this Run). Preserve its original Agent attribution and delegation boundary.\n'
+                  : 'Historical user input from a previous terminal Run (context only; not a pending task or authorization for this Run). A current explicit user request may authorize new work described in this history.\n') +
               canonicalJson({
-                kind: agentInput ? 'historical_agent_input' : 'historical_user_input',
+                kind: continuedInput
+                  ? 'continued_user_input'
+                  : agentInput
+                    ? 'historical_agent_input'
+                    : 'historical_user_input',
                 origin: {
                   storeId: historicalRun.originStoreId,
                   sessionId: historicalRun.sessionId,

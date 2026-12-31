@@ -42,6 +42,11 @@ import {
 import { retireCancelledJobApprovals } from '../interaction-operations';
 import { childReportCarrier } from '../job-report-operations';
 import {
+  markRolledBackModelStep,
+  modelStepTools,
+  uncommittedModelStep,
+} from '../model-step-rollback';
+import {
   canCommitFinalFiles,
   outputCollectionWorkSequence,
   registerFinalFiles,
@@ -923,7 +928,23 @@ export class SqliteOperations {
           )?.agent_report_position
         : row.agent_report_position;
     const report = parse(reportPosition) as Record<string, Json> | null;
+    const continuation = this.row(
+      `SELECT receipt_json FROM command WHERE id=? AND kind='run.start'
+        AND json_type(request_json,'$.continuation')='object' AND status='applied'`,
+      row.origin_command_id!,
+    );
+    const continuationReceipt = continuation
+      ? (parse(continuation.receipt_json) as Record<string, Json>)
+      : null;
     return {
+      ...(typeof continuationReceipt?.previousRunId === 'string' &&
+      typeof continuationReceipt.conversationTurnId === 'string' &&
+      continuationReceipt.runId === row.id
+        ? {
+            continuedFromRunId: continuationReceipt.previousRunId,
+            conversationTurnId: continuationReceipt.conversationTurnId,
+          }
+        : {}),
       ...(typeof report?.agentContinuationOf === 'string'
         ? { agentContinuationOf: report.agentContinuationOf }
         : {}),
@@ -1397,6 +1418,12 @@ export class SqliteOperations {
           throw new AgentError('recovery_tool_history_changed');
         recordStoppedTools(this, input.expectedStoreId, input.stoppedModelOutput);
       }
+    }
+    // The same terminal boundary applies to a system interruption or failure
+    // that reaches settlement before a cancellation receipt was committed.
+    if (status !== 'completed' && !userStopped) {
+      const model = uncommittedModelStep(this, input.runId);
+      if (model) markRolledBackModelStep(this, model, modelStepTools(this, model));
     }
     if (input.status === 'completed') {
       if (Object.hasOwn(input, 'inputHandoffCommandId'))

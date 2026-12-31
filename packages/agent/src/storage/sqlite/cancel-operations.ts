@@ -6,6 +6,11 @@ import type { StoppedModelProof } from '../recovery-history';
 import { AgentError, type Json, USER_STOPPED_UNDISPATCHED_TOOL } from '../types';
 import { savedApprovalDenial } from './interaction-operations';
 import { verifyModelOutput } from './model-output';
+import {
+  markRolledBackModelStep,
+  modelStepTools,
+  uncommittedModelStep,
+} from './model-step-rollback';
 import type { SqliteOperations } from './operations';
 import { cancelOutputCollectionCommand, outputCollectionWorkSequence } from './output-collection';
 
@@ -139,6 +144,10 @@ export function recordStoppedTools(
   const existing = new Map(executions.map((row) => [String(row.call_id), row]));
   if (existing.size !== executions.length || [...existing.keys()].some((id) => !callIds.has(id)))
     throw new AgentError('recovery_tool_history_unverifiable');
+  // A system interruption does not manufacture missing calls or result messages. Preserve
+  // the whole step only when all calls have actual, settled receipts.
+  const rollback =
+    !userStopCommand(db, batch.runId) && uncommittedModelStep(db, batch.runId)?.id === model.id;
   const stoppedContent = userStopCommand(db, batch.runId)
     ? USER_STOPPED_UNDISPATCHED_TOOL
     : '上一轮已停止，此工具未执行';
@@ -171,6 +180,7 @@ export function recordStoppedTools(
   const stoppedAt = Date.now();
   for (const call of batch.calls) {
     const tool = existing.get(call.id);
+    if (rollback && !tool) continue;
     const id = tool ? String(tool.id) : randomUUID();
     if (tool) {
       if (
@@ -216,18 +226,26 @@ export function recordStoppedTools(
         result?.code === 'recovery_outcome_unknown' &&
         result.recoveryCommandId === recoveryCommandId
       ) {
-        db.appendMessage(
-          batch.sessionId,
-          batch.runId,
-          {
-            content: canonicalJson(result),
-            toolCallId: call.id,
-            sourceIds: [id],
-          },
-          'tool',
-        );
+        if (!rollback)
+          db.appendMessage(
+            batch.sessionId,
+            batch.runId,
+            {
+              content: canonicalJson(result),
+              toolCallId: call.id,
+              sourceIds: [id],
+            },
+            'tool',
+          );
         continue;
       }
+      if (
+        rollback &&
+        tool.state === 'cancelled' &&
+        tool.dispatched === 0n &&
+        !savedApprovalDenial(db, tool)
+      )
+        continue;
       if (tool.dispatched !== 0n || (tool.state !== 'planned' && !reconciled))
         throw new AgentError('recovery_tool_history_unverifiable');
     }
@@ -267,12 +285,13 @@ export function recordStoppedTools(
         stoppedAt,
         canonicalJson(result),
       );
-    db.appendMessage(
-      batch.sessionId,
-      batch.runId,
-      { content: result.content, toolCallId: call.id, sourceIds: [id] },
-      'tool',
-    );
+    if (!rollback)
+      db.appendMessage(
+        batch.sessionId,
+        batch.runId,
+        { content: result.content, toolCallId: call.id, sourceIds: [id] },
+        'tool',
+      );
     if (tool?.state !== 'cancelled' || result.outcome === 'failed') {
       db.event(batch.sessionId, id, 'execution.finished');
       db.run(
@@ -281,6 +300,7 @@ export function recordStoppedTools(
       );
     }
   }
+  if (rollback) markRolledBackModelStep(db, model, modelStepTools(db, model));
   return recoveredDenials;
 }
 
@@ -359,7 +379,7 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
       runSeed(String(run.id));
     for (const execution of rows(
       db,
-      'SELECT id FROM execution WHERE origin_command_id=? AND session_id=?',
+      "SELECT id FROM execution e WHERE origin_command_id=? AND session_id=? AND (state IN ('planned','dispatching','running','outcome_unknown') OR EXISTS(SELECT 1 FROM execution child WHERE child.parent_execution_id=e.id AND child.cancel_with_parent=1)) ORDER BY id",
       input.targetCommandId,
       input.sessionId,
     ))

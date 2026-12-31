@@ -26,6 +26,8 @@ For root Session pages in `getModelContext` and `getExpandedContext`, [input evi
 
 Runtime 的 `modelMessages` 另在新 Model 请求内说明当前 Store／Session 其他 interrupted／cancelled／failed Run 的人类输入已属历史，不由旧输入本身取得新轮次授权。该投影核准确原 Message／Command／Run 的主体、Session 和 origin Store，不改本轮输入、原正文、Source、附件或 SQL seq；旧终态不证明副作用未发生或可以重试。原已封存 Model intent 和完整输入检查保持不变，新增说明随本次 Model 请求冻结；它不是扩展 ContextSource，也不声称由扩展来源 freshness 自动覆盖。Fork 的 `runId:null` 及外 origin Store 恢复历史保持已封存读取语义，不能用来源 Run 后来 resume／cancel 的状态改写。真实 SQLite 回归见[中断历史输入](../../../../test/isolated/context/interrupted-history.test.ts)。
 
+系统中断、失败和放弃遗留 owner 恢复时，[Model Step 回退](../model-step-rollback.ts)在原结算事务内复用 Message 元数据，原始正文、Execution 与真实审批不变；未完整提交的 assistant/tool 协议组退出选区，存在真实执行事实时在原 assistant 序号提供一份紧凑结果投影。没有真实事实的组不再补造未执行消息。完整 Step、精确 resume 及人工停止合同保持；选区、压缩重建、Fork 读同一投影，不改数据库结构。
+
 一次 Model 历史重建复用同一原 Command 的读取，助手回复仍逐条核实原执行和封存正文。每次重建独立读取，进入下一页或处理下一条消息前检查取消信号。子 Agent 截止时，剩余历史扫描可随信号退出，终态仍等待原取消事务结算。
 
 `listPendingJobResults` is a pure read using actual execution.finished cursors persisted as execution.completed_cursor in the same terminal transaction. Pending delivery remains authoritative when disposable notification rows are trimmed; listing does not depend on their continued existence. It returns at most 100 lean terminal pending references for the exact delivery target Session. Freeze upperCursor at highWaterCursor and advance afterCursor by completion facts, never execution IDs; a lower ID completing later remains visible at the next checkpoint. snapshotCursor reports the read's actual Store high water. Wrong Store, invalid INT64 cursor or cursor ahead of committed history rejects without writes. Consumption remains a separate owner transaction, so concurrent consumers must check its final receipt.
