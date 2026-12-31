@@ -20,7 +20,7 @@ import { AuthorizationRefreshRequired } from '../authorization-refresh';
 import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
 import { type ExecutionResources, Semaphore } from '../resources';
 import { shellReviewHost } from '../review-context-facts';
-import { independentRead } from '../tool-dispatch-admission';
+import { independentExternalMutation, independentRead } from '../tool-dispatch-admission';
 import * as actionOps from './action';
 import {
   ConditionSnapshotChangedError,
@@ -682,9 +682,17 @@ export class UnifiedExecution {
           ? scope.toolAdmission.read
           : undefined;
       directRead?.authorized();
-      // Every call admitted for review ahead of effects must cross the original
-      // ordered effect boundary, independent of which authorization receipt it got.
-      const effectWait = directRead ? undefined : reviewAdmission;
+      // The native file dependency fence is sufficient for an exact external
+      // mutation. It already waits on predecessors of the same target, related
+      // paths and the preceding non-file fence. Other effects retain model-order
+      // admission. Final authorization and resource ownership are unchanged.
+      const effectWait = directRead
+        ? undefined
+        : reviewAdmission &&
+            !('run' in scope && scope.fileEditBatch) &&
+            independentExternalMutation(decision, definitionId, definitionVersion)
+          ? reviewAdmission.review
+          : reviewAdmission;
       onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;
       let releaseResources: (() => void) | undefined;

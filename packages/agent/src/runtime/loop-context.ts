@@ -276,6 +276,7 @@ export function createLoopContext(
             cancel,
             fileOrder?.readiness,
             reads,
+            fileOrder?.observeCreation,
           )
         : undefined;
       liveRun.toolAdmission = current;

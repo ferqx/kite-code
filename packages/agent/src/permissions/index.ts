@@ -64,6 +64,10 @@ export interface CapabilityDescription extends CapabilityIdentity {
     stamp: string;
     file?: { device: string; inode: string };
     workspacePath?: string;
+    /** The native external target has an existing exact immediate parent. */
+    nativeImmediateParent?: true;
+    /** Existing native prepare observed this first missing directory slot. */
+    nativeCreationProbe?: { path: string; parent: { device: string; inode: string } };
     backup?: import('./action-risk').ActionRisk['fileBackup'];
   };
   /** Private identity of already frozen native read; never itself a grant. */
@@ -848,6 +852,12 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.mutationEvidence?.nativeImmediateParent
+                    ? { nativeImmediateParent: true }
+                    : {}),
+                  ...(description.mutationEvidence?.nativeCreationProbe
+                    ? { nativeCreationProbe: description.mutationEvidence.nativeCreationProbe }
+                    : {}),
                   ...(description.mcpRegistration
                     ? { mcpRegistration: description.mcpRegistration }
                     : {}),

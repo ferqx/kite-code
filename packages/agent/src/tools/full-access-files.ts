@@ -568,6 +568,19 @@ export function withFullAccessFiles(options: {
               mutationEvidence: {
                 bytes: selected.binding.file?.bytes ?? null,
                 stamp: selected.stamp,
+                ...(selected.binding.parent
+                  ? selected.anchor === dirname(selected.path)
+                    ? { nativeImmediateParent: true as const }
+                    : {
+                        nativeCreationProbe: {
+                          path: selected.binding.probe,
+                          parent: {
+                            device: selected.binding.parent.device,
+                            inode: selected.binding.parent.inode,
+                          },
+                        },
+                      }
+                  : {}),
                 ...(selected.binding.file
                   ? {
                       file: {

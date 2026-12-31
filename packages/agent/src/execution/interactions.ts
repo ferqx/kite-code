@@ -46,6 +46,7 @@ import {
   canCommitShellRead,
   independentManualApproval,
   independentRead,
+  nativeCreationProbes,
   type ToolDispatchAdmission,
 } from './tool-dispatch-admission';
 
@@ -640,6 +641,7 @@ export class InteractionGate {
     const admissionRevision = scope.readAdmission?.read?.revision;
     const cursor = (await this.store.getMetadata()).lastChangeCursor;
     scope.onAdmissionPhase?.('policyStarted');
+    let creation = scope.previousPolicy ? undefined : scope.readAdmission?.observeCreation?.();
     let decision = await this.currentDecision(request);
     scope.onAdmissionPhase?.('policyReturned');
     scope.signal.throwIfAborted();
@@ -650,6 +652,32 @@ export class InteractionGate {
       throw new AuthorizationRefreshRequired();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
+    // Before any initial approval/review, wait only for earlier mutations
+    // which can create this exact missing ancestor. Observe the normal fresh
+    // policy after completion; no old approval is rebound.
+    if (!execution.interactionBinding && creation) {
+      const seen = new Set<string>();
+      while (creation) {
+        const pending = nativeCreationProbes(
+          decision,
+          request.definitionId,
+          request.definitionVersion,
+        ).flatMap((probe) => {
+          if (seen.has(probe)) return [];
+          const dependency = creation!(probe, scope.signal);
+          if (!dependency) return [];
+          seen.add(probe);
+          return [dependency];
+        });
+        if (!pending.length) break;
+        await Promise.all(pending);
+        await scope.checkpoint?.();
+        await scope.checkFreshness?.();
+        creation = scope.readAdmission?.observeCreation?.();
+        decision = await this.currentDecision(request);
+        scope.signal.throwIfAborted();
+      }
+    }
     const manualAhead =
       !!scope.readAdmission?.review &&
       !execution.interactionBinding &&

@@ -179,8 +179,13 @@ test('changing Auto to manual while approved effects wait invalidates old approv
     },
     decision: 'approve',
   });
+  let releaseLock: (() => void) | undefined;
   try {
     mkdirSync(dir(f));
+    releaseLock = await f.locks.acquire(
+      { workspaceId: 'w', key: 'files.mutation' },
+      new AbortController().signal,
+    );
     const run = f.run();
     const timer = setTimeout(() => entered.reject(Error('review count ' + seen.size)), 7000);
     try {
@@ -213,6 +218,7 @@ test('changing Auto to manual while approved effects wait invalidates old approv
       ifRevision: mode.revision,
       ifDefaultRevision: mode.defaultRevision,
     });
+    releaseLock?.();
     head.resolve();
     await run;
     const writes = (await f.store.listExecutions('s')).filter(
@@ -233,6 +239,7 @@ test('changing Auto to manual while approved effects wait invalidates old approv
     }
     for (const name of names) expect(existsSync(join(dir(f), name))).toBe(false);
   } finally {
+    releaseLock?.();
     head.resolve();
     await f.close();
   }
@@ -285,7 +292,9 @@ test('exact manual approval cancellation retires one file and permits an indepen
     ]);
     expect(seen.size).toBe(2);
     expect(existsSync(firstPath(f))).toBe(false);
-    expect(existsSync(secondPath(f))).toBe(false);
+    const limit = Date.now() + 3000;
+    while (!existsSync(secondPath(f)) && Date.now() < limit) await Bun.sleep(10);
+    expect(readFileSync(secondPath(f), 'utf8')).toBe('allowed once');
     await f.runtime.cancelExecution({
       expectedStoreId: f.storeId,
       sessionId: 's',
@@ -350,8 +359,14 @@ for (const approveBeforeCancel of [false, true])
       },
       decision: 'approve',
     });
+    let releaseLock: (() => void) | undefined;
     try {
       mkdirSync(join(f.root, 'external'));
+      if (approveBeforeCancel)
+        releaseLock = await f.locks.acquire(
+          { workspaceId: 'w', key: 'files.mutation' },
+          new AbortController().signal,
+        );
       const run = f.run();
       const timer = setTimeout(
         () => all.reject(Error('native approval overlap ' + seen.size)),
@@ -401,7 +416,20 @@ for (const approveBeforeCancel of [false, true])
         await Bun.sleep(10);
       expect((await f.store.getExecution(cancelled!.id))?.status).toBe('cancelled');
       for (const name of names) expect(existsSync(target(f, name))).toBe(false);
+      releaseLock?.();
       gate.resolve();
+      const settleLimit = Date.now() + 3500;
+      while (
+        Date.now() < settleLimit &&
+        names
+          .slice(1)
+          .filter((n) => n !== 'record-2.txt')
+          .some((n) => !existsSync(target(f, n)))
+      )
+        await Bun.sleep(10);
+      for (const name of names.slice(1).filter((n) => n !== 'record-2.txt'))
+        expect(readFileSync(target(f, name), 'utf8')).toBe(name + '\n');
+      expect(existsSync(target(f, 'record-0.txt'))).toBe(false);
       head.resolve();
       await run;
       const writes = (await f.store.listExecutions('s')).filter(
@@ -418,6 +446,7 @@ for (const approveBeforeCancel of [false, true])
       }
       expect(seen.size).toBe(16);
     } finally {
+      releaseLock?.();
       gate.resolve();
       head.resolve();
       await f.close();

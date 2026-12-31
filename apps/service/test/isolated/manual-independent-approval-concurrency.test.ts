@@ -1,12 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InteractionRecord } from '@kite-ai/agent/storage';
 import { readApprovalOptions } from '@kite-ai/client';
 import { fixture, type Paths } from './full-external-files.fixture';
 
-test('ten independent native manual approvals are pending and answered in reverse without crossing effects', async () => {
+test('ten independent native manual approvals execute exact effects in reverse without unnecessary blocking', async () => {
   const names = Array.from({ length: 10 }, (_, i) => 'group-' + i);
   const target = (paths: Paths, name: string) => join(paths.root, 'external', name, 'result.txt');
   const observed = new Map<string, InteractionRecord>();
@@ -81,7 +81,13 @@ test('ten independent native manual approvals are pending and answered in revers
           expectedRevision: card.revision,
           answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
         });
-        if (i > 0) for (const name of names) expect(existsSync(target(f, name))).toBe(false);
+        const limit = Date.now() + 3000;
+        while (!existsSync(target(f, names[i]!)) && Date.now() < limit) await Bun.sleep(10);
+        for (let j = 0; j < names.length; j++) {
+          const path = target(f, names[j]!);
+          if (j < i) expect(existsSync(path)).toBe(false);
+          else expect(readFileSync(path, 'utf8')).toBe(names[j] + '\n');
+        }
       }
       await run;
       const afterRows = (await f.store.listExecutions('s')).filter(
@@ -203,7 +209,7 @@ for (const scopeGrant of [false, true])
     }
   }, 30000);
 
-for (const action of ['deny', 'cancel', 'revoke'] as const)
+for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
   test(`independent manual later card accepted before first, ${action}`, async () => {
     const target = (paths: Paths, name: string) => join(paths.root, 'external', name + '.txt');
     const cards = new Map<string, InteractionRecord>();
@@ -225,8 +231,14 @@ for (const action of ['deny', 'cancel', 'revoke'] as const)
       },
     });
     let run: Promise<unknown> | undefined;
+    let releaseLock: (() => void) | undefined;
     try {
       mkdirSync(join(f.root, 'external'));
+      if (action === 'revoke' || action === 'identity')
+        releaseLock = await f.locks.acquire(
+          { workspaceId: 'w', key: 'files.mutation' },
+          new AbortController().signal,
+        );
       run = f.run();
       const timer = setTimeout(() => all.reject(Error('missing two manual cards')), 7000);
       try {
@@ -263,8 +275,41 @@ for (const action of ['deny', 'cancel', 'revoke'] as const)
         db.close();
       }
       expect(existsSync(target(f, 'first'))).toBe(false);
-      expect(existsSync(target(f, 'second'))).toBe(false);
-      if (action === 'deny')
+      let before = false;
+      if (action === 'deny' || action === 'cancel') {
+        const limit = Date.now() + 2500;
+        while (
+          Date.now() < limit &&
+          (await f.store.getExecution(second.id))?.status !== 'succeeded'
+        )
+          await Bun.sleep(10);
+        const actual = await f.store.listExecutions('s');
+        before =
+          existsSync(target(f, 'second')) &&
+          readFileSync(target(f, 'second'), 'utf8') === 'second\n' &&
+          actual.find((row) => row.id === second.id)?.authorization?.dispatched === true;
+        console.log(
+          'B before A resolved',
+          before,
+          actual.map((r) => [r.callId, r.status, r.authorization?.dispatched]),
+        );
+        expect(actual.find((row) => row.id === first.id)?.authorization?.dispatched).toBe(false);
+        expect(
+          (
+            await f.store.getInteraction({
+              expectedStoreId: f.storeId,
+              sessionId: firstCard.presentationSessionId,
+              interactionId: firstCard.id,
+            })
+          )?.state,
+        ).toBe('pending');
+      }
+      if (action === 'identity') {
+        renameSync(join(f.root, 'external'), join(f.root, 'external-original'));
+        mkdirSync(join(f.root, 'external'));
+        writeFileSync(join(f.root, 'external', 'keep.txt'), 'new-parent');
+      }
+      if (action === 'deny' || action === 'identity')
         await f.runtime.answerInteraction({
           ...shared,
           commandId: 'first-deny',
@@ -292,6 +337,7 @@ for (const action of ['deny', 'cancel', 'revoke'] as const)
           externalReadScopeDigest: trust.externalReadScopeDigest,
         });
       }
+      releaseLock?.();
       await run;
       expect(cards.size).toBe(2);
       const after = (await f.store.listExecutions('s')).filter(
@@ -300,16 +346,22 @@ for (const action of ['deny', 'cancel', 'revoke'] as const)
       expect(after).toHaveLength(2);
       expect(after.find((row) => row.id === first.id)?.authorization?.dispatched).toBe(false);
       expect(existsSync(target(f, 'first'))).toBe(false);
-      if (action === 'revoke') {
+      if (action === 'revoke' || action === 'identity') {
         expect(after.find((row) => row.id === second.id)?.authorization?.dispatched).toBe(false);
         expect(existsSync(target(f, 'second'))).toBe(false);
+        if (action === 'identity') {
+          expect(readFileSync(join(f.root, 'external', 'keep.txt'), 'utf8')).toBe('new-parent');
+          expect(existsSync(join(f.root, 'external-original', 'second.txt'))).toBe(false);
+        }
       } else {
         expect(after.find((row) => row.id === second.id)?.status).toBe('succeeded');
         expect(after.find((row) => row.id === second.id)?.authorization?.dispatched).toBe(true);
         expect(readFileSync(target(f, 'second'), 'utf8')).toBe('second\n');
       }
       expect(f.reviewRequests()).toBe(0);
+      if (action === 'deny' || action === 'cancel') expect(before).toBe(true);
     } finally {
+      releaseLock?.();
       if (run) void run.catch(() => {});
       await f.close();
     }

@@ -177,3 +177,57 @@ test('exact cancelled mutation propagates only to its existing dependency edges'
   order.complete('parent');
   expect(await order.waits.get('descendant')).toBe(true);
 });
+
+test('creation probe waits only earlier descendant mutation, not read or independent prefix', async () => {
+  const order = fileCallOrder(
+    [
+      call('read', 'read', 'new/read.txt'),
+      call('a', 'write', 'new/left/a.txt'),
+      call('other', 'write', 'different/right.txt'),
+      call('b', 'write', 'new/right/b.txt'),
+      call('later', 'write', 'new/later/c.txt'),
+    ],
+    bindings(),
+  )!;
+  expect(order.observeCreation('a')?.('new')).toBeUndefined();
+  expect(order.observeCreation('other')?.('different')).toBeUndefined();
+  expect(order.observeCreation('b')?.('new/right')).toBeUndefined();
+  const during = order.observeCreation('b')!;
+  const b = during('new')!;
+  expect(b).toBeDefined();
+  let finished = false;
+  const barrier = b.then(() => {
+    finished = true;
+  });
+  await Promise.resolve();
+  expect(finished).toBe(false);
+  // Retired A had no effect. B’s own fresh create remains legitimate and no
+  // read sibling or later mutation can block its initial approval.
+  order.retire('a');
+  order.complete('a');
+  await barrier;
+  expect(finished).toBe(true);
+  expect(during('new')).toBeDefined(); // completion during observation still refreshes
+  expect(order.observeCreation('b')?.('new')).toBeUndefined();
+});
+
+test('earlier edits and overwrites cannot create a missing sibling directory', () => {
+  const overwrite = {
+    ...call('overwrite', 'write', 'new/old.txt'),
+    arguments: JSON.stringify({ path: 'new/old.txt', baseRef: 'retained' }),
+  };
+  const internal = {
+    ...call('internal', 'write', 'new/old2.txt'),
+    arguments: JSON.stringify({ path: 'new/old2.txt', base: { hash: 'x' } }),
+  };
+  const order = fileCallOrder(
+    [
+      call('edit', 'edit', 'new/old3.txt'),
+      overwrite,
+      internal,
+      call('new', 'write', 'new/right/new.txt'),
+    ],
+    bindings(),
+  )!;
+  expect(order.observeCreation('new')?.('new')).toBeUndefined();
+});

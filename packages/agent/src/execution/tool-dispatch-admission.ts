@@ -15,6 +15,10 @@ export interface ToolDispatchAdmission {
   wait(signal?: AbortSignal): Promise<void>;
   /** Independent file reviews may enter after their segment fence, before ordered dispatch. */
   review?: { wait(signal?: AbortSignal): Promise<void> };
+  /** Wait on earlier mutations of a host-observed missing creation slot, if any. */
+  observeCreation?():
+    | ((probe: string, signal?: AbortSignal) => Promise<void> | undefined)
+    | undefined;
   read?: { wait(): Promise<void>; authorized(): void; readonly revision: number };
   dispatched(): void;
   settled(
@@ -59,6 +63,95 @@ export function independentManualApproval(decision: PermissionDecision) {
   } catch {
     return false;
   }
+}
+
+// A native external mutation's revision commits the exact target and parent
+// identity; the existing immediate parent rules out implicit parent creation.
+// It is not a model path hint. Publication still checks the same
+// native binding, baseline, and final authorization. Other effects retain the
+// original admission order.
+function exactExternalMutationCapabilities(
+  decision: PermissionDecision,
+  id: string,
+  version: string,
+) {
+  if (
+    !decision.snapshot ||
+    !((id === 'files.write' && version === '3') || (id === 'files.edit' && version === '2'))
+  )
+    return;
+  try {
+    const leaves = [...dispatchScopeLeaves(decision.snapshot, 'invalid_external_mutation_proof')];
+    if (!leaves.length) return;
+    const capabilities = [];
+    for (const leaf of leaves) {
+      const c = leaf.data.capability;
+      if (
+        leaf.namespace !== 'builtin.permissions' ||
+        leaf.data.workspaceTrust !== true ||
+        !c ||
+        typeof c !== 'object' ||
+        Array.isArray(c) ||
+        c.kind !== 'tool' ||
+        c.definitionId !== id ||
+        c.definitionVersion !== version ||
+        c.hardAllowed !== true ||
+        !Array.isArray(c.effects) ||
+        c.effects.length !== 1 ||
+        c.effects[0] !== 'external' ||
+        typeof c.revision !== 'string' ||
+        !/^full-file:1:[a-f0-9]{64}$/.test(c.revision)
+      )
+        return;
+      capabilities.push(c);
+    }
+    return capabilities;
+  } catch {
+    return;
+  }
+}
+
+export function independentExternalMutation(
+  decision: AcceptedAuthorization,
+  id: string,
+  version: string,
+) {
+  return (
+    decision.allowed &&
+    !decision.executionConfirmation &&
+    exactExternalMutationCapabilities(decision, id, version)?.every(
+      (c) => c.nativeImmediateParent === true,
+    ) === true
+  );
+}
+
+// Each trusted native leaf may observe a different first missing slot when
+// an earlier creator finishes during the permission intersection. These are
+// scheduling facts only: wait on matching prior creators and refresh the
+// complete policy, never use one leaf to authorize another.
+export function nativeCreationProbes(decision: PermissionDecision, id: string, version: string) {
+  const capabilities = exactExternalMutationCapabilities(decision, id, version);
+  if (!capabilities) return [];
+  const paths = new Set<string>();
+  for (const c of capabilities) {
+    const probe = c.nativeCreationProbe;
+    if (
+      c.nativeImmediateParent ||
+      !probe ||
+      typeof probe !== 'object' ||
+      Array.isArray(probe) ||
+      typeof probe.path !== 'string' ||
+      !probe.path ||
+      !probe.parent ||
+      typeof probe.parent !== 'object' ||
+      Array.isArray(probe.parent) ||
+      typeof probe.parent.device !== 'string' ||
+      typeof probe.parent.inode !== 'string'
+    )
+      continue;
+    paths.add(probe.path);
+  }
+  return [...paths];
 }
 
 export function independentRead(
@@ -131,6 +224,7 @@ export function createToolDispatchBatch(
   cancel: (reason: unknown) => void,
   files?: ReadonlyMap<string, Promise<void> | undefined>,
   reads?: ReadonlySet<string>,
+  observeCreation?: (id: string) => ((probe: string) => Promise<void> | undefined) | undefined,
 ) {
   const releases: (() => void)[] = [];
   let previous = Promise.resolve();
@@ -210,6 +304,18 @@ export function createToolDispatchBatch(
     admissions.set(id, {
       wait: (attempt) => wait(predecessor, attempt),
       ...(reviewReady ? { review: { wait: (attempt) => wait(reviewReady, attempt) } } : {}),
+      ...(file && observeCreation
+        ? {
+            observeCreation() {
+              const observed = observeCreation(id);
+              if (!observed) return;
+              return (probe: string, attempt?: AbortSignal) => {
+                const pending = observed(probe);
+                return pending ? wait(pending, attempt) : undefined;
+              };
+            },
+          }
+        : {}),
       ...(parallel
         ? {
             read: {

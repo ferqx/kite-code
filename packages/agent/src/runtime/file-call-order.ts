@@ -14,11 +14,41 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
   const tails = new Map<string, Promise<boolean>>();
   // Keep exact lexical paths and aggregate descendant tails separately. A
   // lookup touches only this path's ancestors, not every other file in a batch.
-  type PathTails = { all?: Promise<boolean>; mutations?: Promise<boolean> };
+  type PathTails = {
+    all?: Promise<boolean>;
+    mutations?: Promise<boolean>;
+    creators?: Promise<boolean>;
+  };
   const pathTails = new Map<string, PathTails>();
   const descendants = new Map<string, PathTails>();
   const combine = (prior: Promise<boolean> | undefined, current: Promise<boolean>) =>
     prior ? Promise.all([prior, current]).then(([a, b]) => a || b) : current;
+  // A native write can also create a missing ancestor. Capture prior-only
+  // mutation completion at each ancestor before inserting this call. Later
+  // native prepare supplies the actual missing probe, not an input path hint.
+  type CreationPredecessor = { ready: boolean; completed: Promise<void> };
+  const creation = new Map<string, Map<string, CreationPredecessor>>();
+  const completion = new WeakMap<Promise<boolean>, CreationPredecessor>();
+  const predecessor = (pending: Promise<boolean>) => {
+    let value = completion.get(pending);
+    if (!value) {
+      const gate = {
+        ready: false,
+        completed: pending.then(() => {
+          gate.ready = true;
+        }),
+      };
+      value = gate;
+      completion.set(pending, gate);
+    }
+    return value;
+  };
+  const normalize = (path: string) => {
+    const absolute = root ? resolve(root, path) : resolve(path);
+    return process.platform === 'darwin' || process.platform === 'win32'
+      ? absolute.normalize('NFC').toUpperCase().toLowerCase()
+      : absolute;
+  };
   const waits = new Map<string, Promise<boolean>>();
   const exactRetirements = new Set<string>();
   const releases = new Map<string, () => void>();
@@ -35,13 +65,20 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
       continue;
     let key: string;
     let normalized: string;
+    let creator = false;
     try {
-      const path = JSON.parse(call.arguments)?.path;
+      const input = JSON.parse(call.arguments);
+      const path = input?.path;
       if (typeof path !== 'string' || !path) continue;
       key = queueKey?.(root, path) ?? (root ? resolve(root, path) : path);
-      normalized = root ? resolve(root, path) : resolve(path);
-      if (process.platform === 'darwin' || process.platform === 'win32')
-        normalized = normalized.normalize('NFC').toUpperCase().toLowerCase();
+      normalized = normalize(path);
+      // Only native create writes without a retained baseline can create
+      // missing parent directories. Edits and explicit overwrites cannot.
+      creator =
+        call.name === 'files.write' &&
+        definition.version === '3' &&
+        !Object.hasOwn(input, 'base') &&
+        !Object.hasOwn(input, 'baseRef');
     } catch {
       continue;
     }
@@ -54,6 +91,14 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
       current = parent, parent = dirname(current)
     )
       parents.push(parent);
+    if (mutating) {
+      const priorProbes = new Map<string, CreationPredecessor>();
+      for (const parent of parents) {
+        const pending = descendants.get(parent)?.creators;
+        if (pending) priorProbes.set(parent, predecessor(pending));
+      }
+      if (priorProbes.size) creation.set(call.id, priorProbes);
+    }
     const related = new Set<Promise<boolean>>();
     const add = (pending?: Promise<boolean>) => {
       if (pending) related.add(pending);
@@ -79,6 +124,7 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
       descendants.set(parent, {
         all: combine(prior?.all, done.promise),
         mutations: mutating ? combine(prior?.mutations, done.promise) : prior?.mutations,
+        creators: creator ? combine(prior?.creators, done.promise) : prior?.creators,
       });
     }
     // A restored or coalesced call can settle early. Never let its successor overtake the predecessor.
@@ -93,6 +139,16 @@ export function fileCallOrder(calls: readonly ToolCall[], bindings: ScopedBindin
   }
   return {
     readiness: new Map([...releases.keys()].map((id) => [id, waits.get(id)?.then(() => {})])),
+    observeCreation(id: string) {
+      const prior = creation.get(id);
+      if (!prior) return;
+      // Capture the unresolved prior-only slots before the asynchronous
+      // native policy observation. Completion during that observation still
+      // requires a fresh decision; completion before it does not.
+      const pending = new Map([...prior].filter(([, gate]) => !gate.ready));
+      if (!pending.size) return;
+      return (probe: string) => pending.get(normalize(probe))?.completed;
+    },
     retire: (id: string) => exactRetirements.add(id),
     waits,
     mutationBatch: (id: string) => (mutations.size > 1 && mutations.has(id) ? batch : undefined),
