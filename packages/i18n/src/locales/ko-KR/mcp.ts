@@ -65,7 +65,9 @@ export default {
   'workspaceMcpReviewSource': '소스 검토',
   'workspaceMcpReviewSourceNamed': '{0}의 소스 검토',
   'workspaceMcpReviewRequestFailed':
-    '{0}의 소스 검토를 요청하지 못했습니다. MCP를 다시 열고 시도하세요.',
+    '{0}의 소스 검토 요청을 확인하지 못했습니다. MCP를 다시 불러오세요.',
+  'workspaceMcpReviewInOtherChat':
+    '다른 채팅에서 소스 검토가 대기 중입니다. 원래 채팅에서 처리한 후 MCP를 다시 불러오세요.',
   'approvalSourcePersonal': '개인 설정',
   'approvalSourceWorkspace': '작업 공간 설정',
   'approvalSourceBuiltIn': '기본 제공 연결',

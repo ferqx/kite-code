@@ -1663,3 +1663,62 @@ test('a failed app handshake stops the timer, keeps input and retries on the cor
     },
   );
 });
+
+test('workspace review recovery only reloads the directory until a fresh review is chosen', () => {
+  let reads = 0;
+  return settingsFixture(
+    async ({ render, doc, send, button, closes }) => {
+      await render('a', 'session-a');
+      await press(settingsTab(doc, 'MCP'));
+      expect(doc.body.textContent).toContain('无法读取 MCP 配置');
+      await press(button('重试读取 MCP'));
+      expect(doc.body.textContent).toContain('另一会话有待处理的来源审查');
+      expect(button('返回会话')).toBeUndefined();
+      await press(button('重试读取 MCP'));
+      expect(doc.body.textContent).toContain('操作结果待确认');
+      expect(button('审查 second 的来源')).toBeUndefined();
+      await press(button('重试读取 MCP'));
+      expect(doc.body.textContent).not.toContain('操作结果待确认');
+      expect(button('返回会话')).toBeDefined();
+      expect(button('审查 second 的来源')).toBeUndefined();
+      await press(button('重试读取 MCP'));
+      expect(button('返回会话')).toBeUndefined();
+      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toHaveLength(0);
+      await press(button('审查 second 的来源'));
+      expect(closes()).toBe(1);
+      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toEqual([
+        {
+          method: 'settings.workspaceMcp.review',
+          expectedStoreId: 'store',
+          generation: 1,
+          sessionId: 'session-a',
+          workspaceId: 'a',
+          reviewId: '253ee853-40d4-49d5-a38b-944505eabaef',
+        },
+      ]);
+    },
+    async (request) => {
+      if (request.method === 'settings.workspaceMcp.read') {
+        const { method: _method, ...directoryScope } = request;
+        reads++;
+        if (reads === 1) throw Error('directory_unavailable');
+        const reviewStatus = (['other_session', 'unknown', 'pending'] as const)[reads - 2];
+        return {
+          kind: 'settings.workspaceMcp.directory',
+          directoryScope,
+          ...(reviewStatus ? { reviewStatus } : {}),
+          sources: [
+            {
+              name: 'second',
+              state: 'needs_approval',
+              ...(reads === 5 ? { reviewId: '253ee853-40d4-49d5-a38b-944505eabaef' } : {}),
+            },
+          ],
+        };
+      }
+      if (request.method === 'settings.workspaceMcp.review')
+        return { kind: 'settings.workspaceMcp.reviewRequested' };
+      return undefined;
+    },
+  );
+});

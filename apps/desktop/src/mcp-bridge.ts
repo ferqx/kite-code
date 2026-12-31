@@ -188,6 +188,7 @@ export type NativeWorkspaceMcpReview = {
 export type NativeWorkspaceMcpDirectory = {
   directoryScope: Omit<NativeWorkspaceMcpRequest, 'method'>;
   kind: 'settings.workspaceMcp.directory';
+  reviewStatus?: 'pending' | 'other_session' | 'unknown';
   sources: readonly {
     name: string;
     state: 'configured' | 'needs_approval' | 'disabled' | 'unavailable';

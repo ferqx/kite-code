@@ -67,7 +67,9 @@ export default {
   'workspaceMcpReviewSource': 'ソースを確認',
   'workspaceMcpReviewSourceNamed': '{0} のソースを確認',
   'workspaceMcpReviewRequestFailed':
-    '{0} のソース確認を要求できませんでした。MCP を開き直してください。',
+    '{0} のソース確認リクエストの結果が不明です。MCP を再読み込みしてください。',
+  'workspaceMcpReviewInOtherChat':
+    '別のチャットに未対応のソース確認があります。元のチャットで対応した後、MCP を再読み込みしてください。',
   'approvalSourcePersonal': '個人設定',
   'approvalSourceWorkspace': 'ワークスペース設定',
   'approvalSourceBuiltIn': '組み込み接続',
