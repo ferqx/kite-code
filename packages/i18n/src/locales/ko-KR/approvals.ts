@@ -138,6 +138,8 @@ export default {
   'siteConsentQuestion': 'Kite가 {0}에 접근하도록 허용할까요?',
   'allowAllWebsites': '모든 웹사이트 허용',
   'allowWebsiteOnce': '한 번 허용',
+  'stopPendingOperation': '이 작업 중지',
+  'stopPendingOperationUnknown': '중지 결과 알 수 없음',
   'allowThisWebsite': '이 웹사이트 접근 허용',
   'websiteSessionNote': '웹사이트 접근 권한은 이 채팅에서만 유효합니다.',
   'searchConsent': 'Kite가 다음 내용을 검색하도록 허용할까요?',

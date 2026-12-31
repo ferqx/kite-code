@@ -140,6 +140,8 @@ export default {
   'siteConsentQuestion': 'Allow Kite to access {0}?',
   'allowAllWebsites': 'Allow all websites',
   'allowWebsiteOnce': 'Allow once',
+  'stopPendingOperation': 'Stop this operation',
+  'stopPendingOperationUnknown': 'Stop result unknown',
   'allowThisWebsite': 'Allow access to this site',
   'websiteSessionNote': 'Website permissions apply only to this chat.',
   'searchConsent': 'Allow Kite to search for this query?',

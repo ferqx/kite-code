@@ -8,6 +8,7 @@ import {
   verifyNativeConversationWindow,
 } from '../conversation-window';
 import { nativePlanWriteFile } from '../tool-message-fact';
+import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import { commandsWithoutWorkspace } from './contracts';
 import type { NativeCaller } from './core';
 import { previewUploadId } from './reference-inputs';
@@ -557,6 +558,37 @@ export async function invokeMessages(
       };
       break;
     case 'caller.prepare': {
+      if (request.intent.kind === 'execution.cancel') {
+        const { intent, sessionId } = request;
+        const snapshot = this.writableScope(sessionId);
+        const card = snapshot.interactions.find(
+          (candidate) =>
+            candidate.executionId === intent.executionId &&
+            candidate.presentationSessionId === sessionId &&
+            candidate.originStoreId === intent.expectedStoreId &&
+            candidate.state === 'pending' &&
+            isOrdinaryNativeApproval(candidate),
+        );
+        if (card) {
+          const selection = this.selection;
+          const verify = () => {
+            this.assertGeneration(request.generation);
+            if (
+              this.selected !== sessionId ||
+              this.selection !== selection ||
+              this.client.serverInfo?.storeId !== intent.expectedStoreId
+            )
+              throw new ClientError('native_selection_changed');
+          };
+          const row = await this.requireCaller().prepareApprovalStop(
+            card,
+            intent.commandId,
+            verify,
+          );
+          result = this.callerMetadata(row);
+          break;
+        }
+      }
       if (request.intent.kind === 'command.cancel' && !this.controller.snapshot) {
         // A routine refresh drops the writable snapshot temporarily. The retained
         // selection only identifies the candidate. Verify its live Run before saving.

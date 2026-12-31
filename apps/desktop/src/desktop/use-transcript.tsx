@@ -62,6 +62,7 @@ import { useNativeTurnNotifications } from '../native-turn-notifications';
 import { insertWorktreePreparation } from '../native-worktree-preparation';
 import { referenceCopyText } from '../reference-history';
 import type { NativeToolMessageFact } from '../tool-messages-bridge';
+import { nativeApprovalCancellation } from './native-approval-cancellation';
 import { type InteractionDraft, savedNativeInput } from './shared';
 import type { useConversationInput } from './use-conversation-input';
 import type { useConversationSummary } from './use-conversation-summary';
@@ -879,6 +880,20 @@ export function useTranscript(
         row.interaction.id === interaction.id &&
         row.interaction.revision === interaction.revision,
     );
+    const approvalCancellation = nativeApprovalCancellation({
+      callerSubmissions: state.callerSubmissions,
+      interaction,
+      storeId: selection.storeId,
+      sessionId: selection.session.id,
+      generation: answerGeneration,
+      current: () =>
+        generation.current === answerGeneration &&
+        viewIntent.current === answerView &&
+        selected.current === selection.session.id,
+      bridge,
+      showOperationMessage,
+      refresh,
+    });
     const currentSubmission = state?.interactionSubmissions.find(
       (row) => questionDraftKey(row.interaction) === draftKey,
     );
@@ -962,6 +977,7 @@ export function useTranscript(
               historyState.phase !== 'complete' ||
               !!directory?.unavailable
             }
+            {...approvalCancellation}
             onAnswer={
               props.onAnswer
                 ? async (card, answer) => {
