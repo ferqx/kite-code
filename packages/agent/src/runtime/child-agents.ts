@@ -19,6 +19,7 @@ import { semanticDigestBytes } from '../model-body/digest';
 import type { LocalImageSource } from '../model-body/image-delivery';
 import { approvalOptions, intersectGrantOffers, sameCapability } from '../permission-grants';
 import { autoCheckOptions } from '../permissions/auto-check';
+import { cloneFileDecision } from '../permissions/dispatch-scope';
 import { sealWorktreeDecision } from '../permissions/worktree-authorization';
 import {
   AgentError,
@@ -87,7 +88,13 @@ export function childPermissions(
           input: freeze(structuredClone(request.input)),
         });
         originalDecisions.push(decision);
-        decisions.push(freeze(structuredClone(decision)));
+        decisions.push(
+          freeze(
+            request.kind === 'tool' && request.definitionId.startsWith('files.')
+              ? cloneFileDecision(decision)
+              : structuredClone(decision),
+          ),
+        );
       }
       const controlReads: NonNullable<PermissionDecision['controlReads']>[number][] = [];
       let controlError: string | undefined;

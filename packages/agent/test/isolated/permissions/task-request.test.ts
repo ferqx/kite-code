@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { AuthorizationRequest, Json } from '../../../src/extensions';
 import { createDefaultTaskRequestClassifier, defaultTaskRoles } from '../../../src/extensions/task';
-import { type CapabilityDescription, createPermissionPolicy } from '../../../src/permissions';
+import {
+  builtinCapability,
+  type CapabilityDescription,
+  createPermissionPolicy,
+  isBuiltinTaskTool,
+} from '../../../src/permissions';
 
 const request = (
   definitionId: string,
@@ -15,6 +20,129 @@ const request = (
     input,
     signal: new AbortController().signal,
   }) as AuthorizationRequest;
+
+function authorizeTask(
+  request: AuthorizationRequest,
+  mode: 'accept_edits' | 'auto' | 'full',
+  capability: CapabilityDescription,
+  missing?: 'selection' | 'trust',
+) {
+  return createPermissionPolicy({
+    readPolicy: () => ({
+      mode,
+      workspaceTrust: missing !== 'trust',
+      revision: 'current-task',
+      allowed:
+        missing === 'selection'
+          ? []
+          : [
+              {
+                kind: request.kind,
+                definitionId: request.definitionId,
+                definitionVersion: request.definitionVersion,
+              },
+            ],
+    }),
+    describeCapability: () => capability,
+  }).authorize(request);
+}
+
+test('registered coordination skips all approvals in all modes and keeps the actual effects', async () => {
+  for (const id of [
+    'task.spawn',
+    'task.follow_up',
+    'task.message',
+    'task.events',
+    'task.list',
+    'task.interrupt',
+  ]) {
+    const action = request(id, {});
+    expect(isBuiltinTaskTool(action)).toBe(true);
+    const capability: CapabilityDescription = {
+      kind: 'tool',
+      definitionId: id,
+      definitionVersion: '1',
+      ...builtinCapability('builtin.task', id, 'tool', '', '1'),
+      revision: 'builtin.task:1:1',
+      approvalExempt: 'builtin.task',
+      hardAllowed: true,
+    };
+    for (const mode of ['auto', 'accept_edits', 'full'] as const) {
+      const allowed = await authorizeTask(action, mode, capability);
+      expect(allowed.allowed).toBe(true);
+      expect(allowed.check).toBeUndefined();
+      expect(allowed.approval).toBeUndefined();
+      expect(allowed.actionRisk).toBeUndefined();
+      expect(allowed.snapshot).toMatchObject({
+        data: { capability: { effects: capability.effects, approvalExempt: 'builtin.task' } },
+      });
+      for (const missing of ['selection', 'trust'] as const) {
+        const denied = await authorizeTask(action, mode, capability, missing);
+        expect(denied).toMatchObject({
+          allowed: false,
+          reason: missing === 'selection' ? 'capability_not_allowed' : 'workspace_untrusted',
+        });
+        expect(denied.approval).toBeUndefined();
+      }
+      expect(
+        await authorizeTask(action, mode, {
+          ...capability,
+          hardAllowed: false,
+          denialReason: 'role_denied',
+        }),
+      ).toMatchObject({ allowed: false, reason: 'role_denied' });
+    }
+  }
+});
+
+test('task exemption is closed to namesakes, altered effect sets, different kinds and future versions', async () => {
+  const action = request('task.message', {});
+  const base: CapabilityDescription = {
+    kind: 'tool',
+    definitionId: 'task.message',
+    definitionVersion: '1',
+    effects: ['unknown', 'record_write'],
+    safeRead: false,
+    revision: 'builtin.task:1:1',
+    hardAllowed: true,
+    approvalExempt: 'builtin.task',
+  };
+  expect(
+    builtinCapability('other', 'task.message', 'tool', '', '1').approvalExempt,
+  ).toBeUndefined();
+  expect(
+    builtinCapability('builtin.task', 'task.message', 'tool', '', '1').approvalExempt,
+  ).toBeUndefined();
+  for (const id of ['task.events', 'task.list'])
+    expect(builtinCapability('builtin.task', id, 'tool', '', '2')).toEqual({
+      effects: ['unknown'],
+      safeRead: false,
+    });
+  for (const overrides of [
+    { definitionVersion: '2' },
+    { definitionId: 'task.future' },
+    { kind: 'job' },
+    { definitionId: 'files.write' },
+    { revision: 'other.task:1:1' },
+    { effects: ['external'] },
+    { effects: ['unknown', 'record_write', 'network'] },
+    { requiresApproval: true },
+  ] as const) {
+    const capability = { ...base, ...overrides };
+    const denied = await authorizeTask(
+      {
+        ...action,
+        kind: capability.kind,
+        definitionId: capability.definitionId,
+        definitionVersion: capability.definitionVersion,
+      },
+      'auto',
+      capability,
+    );
+    expect(denied).toMatchObject({ allowed: false, reason: 'capability_metadata_invalid' });
+    expect(denied.approval).toBeUndefined();
+  }
+});
 
 test('only exact finite builtin role declarations classify Task creation and carrier as internal records', async () => {
   const describe = createDefaultTaskRequestClassifier(defaultTaskRoles);

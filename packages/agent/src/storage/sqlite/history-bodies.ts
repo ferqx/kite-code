@@ -25,8 +25,8 @@ export function saveBytes(db: Database, bytes: Buffer) {
   }
   return digest;
 }
-type Body = { digest: string; raw_bytes: number | bigint; content: Uint8Array };
-function decode(row: Body) {
+export type HistoryBody = { digest: string; raw_bytes: number | bigint; content: Uint8Array };
+function decode(row: HistoryBody) {
   const size = Number(row.raw_bytes);
   if (!Number.isSafeInteger(size) || size < 2048 || size > maximum || row.content.length > size)
     throw new AgentError('history_body_invalid');
@@ -70,7 +70,7 @@ export function restoreEvidence(db: Database, cursor: string, fields: unknown, m
   try {
     if (!Array.isArray(fields) || !fields.length) throw Error();
     const rows = db
-      .query<Body, [string]>(
+      .query<HistoryBody, [string]>(
         'SELECT b.* FROM history_link l JOIN history_body b USING(digest) WHERE l.cursor=? ORDER BY l.id',
       )
       .all(cursor);
@@ -120,7 +120,7 @@ export function restoreChildFields(db: Database, row: Row) {
       throw new AgentError('history_body_invalid');
     if (ownerId !== owner || digest !== $kiteChild || !configuration) {
       const body = db
-        .query<Body, [string, string]>(
+        .query<HistoryBody, [string, string]>(
           'SELECT b.* FROM history_link l JOIN history_body b USING(digest) WHERE l.command_id=? AND b.digest=?',
         )
         .get(owner, $kiteChild);
@@ -146,14 +146,14 @@ export function readLinkedBody(
   column: 'command_id' | 'execution_id',
   owner: string,
   digest: string,
-) {
-  const row = db
-    .query<Body, [string, string]>(
+  row = db
+    .query<HistoryBody, [string, string]>(
       'SELECT b.* FROM request_link l JOIN history_body b USING(digest) WHERE l.' +
         column +
         '=? AND b.digest=?',
     )
-    .get(owner, digest);
-  if (!row) throw new AgentError('history_body_invalid');
+    .get(owner, digest),
+) {
+  if (!row || row.digest !== digest) throw new AgentError('history_body_invalid');
   return JSON.parse(decode(row).toString('utf8')) as Json;
 }

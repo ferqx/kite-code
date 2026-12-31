@@ -3,9 +3,197 @@ import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalJson } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
+import { hash } from '../../../src/storage/sqlite/operations/contracts';
 import type { AuditRow } from '../../../src/storage/sqlite/recovery-audit-validation';
+import { intentText } from '../../../src/storage/sqlite/request-bodies';
 import { auditFixture, trackedAudit } from './run-resume-audit-fixture';
+
+test('settled approvals use one work-scoped answer scan and each requires its own exact proof', async () => {
+  const count = 256;
+  const f = await auditFixture(count);
+  const writer = trackedAudit(f.path, false, true);
+  const { db } = writer;
+  try {
+    const answer = { kind: 'approval', decision: 'deny' };
+    const request = {
+      title: 'Original',
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: '允许一次', details: [] } },
+      ],
+    };
+    const largeInput = { content: 'x'.repeat(4096) };
+    const result = {
+      outcome: 'failed',
+      content: 'approval_denied',
+      details: { code: 'approval_denied', dispatchCommitted: false, adapterAttempted: false },
+    };
+    const save = (index: number, id = index) => {
+      const interactionId = `history-${id}`;
+      const request = { kind: 'interaction.answer', interactionId, expectedRevision: '1', answer };
+      db.run(
+        `INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,
+          receipt_json,origin_store_id,root_work_command_id,root_work_seq)
+         SELECT ?,session_id,?,'interaction.answer','owner',?,?,'applied',?,origin_store_id,root_work_command_id,root_work_seq
+         FROM run WHERE id=?`,
+        [
+          `answer-${index}`,
+          index + 100,
+          hash(request),
+          canonicalJson(request),
+          canonicalJson({
+            interactionId,
+            decisionRevision: '2',
+            outcome: 'answer_saved',
+            cancelled: false,
+          }),
+          f.input.runId,
+        ],
+      );
+    };
+    writer.operations.tx(() => {
+      db.run(
+        `UPDATE execution SET kind='tool',state='failed',dispatched=0,dispatch_authorization_json=NULL,
+           interaction_binding_json=json_object('decisionRevision',NULL,'interactionId',id),
+           intent_json='{}',result_json=? WHERE id LIKE 'history-%'`,
+        [canonicalJson(result)],
+      );
+      const insert = db.query(
+        `INSERT INTO interaction(id,origin_store_id,subject_id,session_id,run_id,execution_id,attempt,
+           presentation_session_id,ancestry_json,kind,definition_id,definition_version,input_digest,
+           policy_revision,required_refs_json,source_json,request_digest,request_json,answer_json,revision,state)
+         SELECT id,origin_store_id,'owner',session_id,run_id,id,attempt,session_id,'["s"]','approval',
+           adapter_id,definition_version,?,'fixed','[]',decision_source_json,?,?,?,2,'answered'
+         FROM execution WHERE id=?`,
+      );
+      for (let index = 0; index < count; index++) {
+        const executionId = `history-${index}`;
+        const input = index % 2 ? { ...largeInput, index } : {};
+        const inputDigest = hash(input);
+        db.run('UPDATE execution SET intent_json=? WHERE id=?', [
+          intentText(writer.operations, executionId, input),
+          executionId,
+        ]);
+        const requestDigest = hash({
+          executionId,
+          attempt: 1,
+          kind: 'approval',
+          definitionId: 'fixed',
+          definitionVersion: '1',
+          inputDigest,
+          policyRevision: 'fixed',
+          requiredRefs: [],
+          source: { kind: 'fixed' },
+          request,
+        });
+        insert.run(
+          inputDigest,
+          requestDigest,
+          canonicalJson(request),
+          canonicalJson(answer),
+          executionId,
+        );
+        save(index);
+      }
+      save(count, 0);
+    });
+    expect(writer.queries.filter((sql) => sql.includes("'interaction.answer'"))).toHaveLength(0);
+    // A recorded issue must still bind its row. Determine its disposition from
+    // the same live facts even when every row carries a failure annotation.
+    const annotate = (fields: string) =>
+      db.exec(`BEGIN;
+      UPDATE recovery_audit_writer SET writing=1;
+      UPDATE recovery_audit_record SET ${fields} WHERE kind='interaction';
+      UPDATE recovery_audit_writer SET writing=0;
+      COMMIT;`);
+    const reader = trackedAudit(f.path);
+    try {
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      const scans = reader.queries.filter((sql) => sql.includes("'interaction.answer'"));
+      expect(scans).toHaveLength(1);
+      const plan = db
+        .query(`EXPLAIN QUERY PLAN ${scans[0]}`)
+        .all(f.input.expectedStoreId, 'work', 's', 2, 'owner');
+      expect(JSON.stringify(plan)).toContain('command_work_authority');
+      expect(JSON.stringify(plan)).not.toContain('USE TEMP B-TREE');
+      const cards = reader.queries.filter(
+        (sql) => sql.includes('FROM interaction i') && sql.includes('JOIN execution e'),
+      );
+      expect(cards).toHaveLength(1);
+      expect(
+        JSON.stringify(db.query(`EXPLAIN QUERY PLAN ${cards[0]}`).all(f.input.runId)),
+      ).not.toContain('USE TEMP B-TREE');
+      expect(db.query('SELECT count(*) AS n FROM request_link').get()).toEqual({ n: count / 2 });
+      expect(reader.queries.length).toBeLessThan(count / 2);
+      const link = db.query<{ digest: string }, [string]>(
+        'SELECT digest FROM request_link WHERE execution_id=?',
+      );
+      const original = link.get('history-1')!;
+      const replace = db.query("UPDATE request_link SET digest=? WHERE execution_id='history-1'");
+      replace.run(link.get('history-3')!.digest);
+      expect(() => reader.verify(f.input)).toThrow('history_body_invalid');
+      replace.run(original.digest);
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      const reject = () =>
+        expect(() => reader.verify(f.input)).toThrow('run_resume_checkpoint_unavailable');
+      // Even a clean certificate over the current row cannot prove that the
+      // original request matches the decision made before the row changed.
+      writer.operations.tx(() =>
+        db.run("UPDATE interaction SET request_json='null' WHERE id='history-1'"),
+      );
+      reject();
+      writer.operations.tx(() =>
+        db.run("UPDATE interaction SET request_json=? WHERE id='history-1'", [
+          canonicalJson(request),
+        ]),
+      );
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      annotate("issue='run_resume_checkpoint_unavailable'");
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      for (const change of [
+        'DELETE FROM command',
+        "UPDATE command SET subject_id='other'",
+        'UPDATE command SET root_work_seq=root_work_seq+1',
+        "UPDATE command SET request_digest='wrong'",
+        "UPDATE command SET request_json='{}'",
+        "UPDATE command SET receipt_json='{}'",
+      ]) {
+        db.run(`${change} WHERE id='answer-1'`);
+        reject();
+        db.run("DELETE FROM command WHERE id='answer-1'");
+        save(1);
+      }
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      annotate("issue='operation_unverifiable'");
+      expect(() => reader.verify(f.input)).toThrow('operation_unverifiable');
+      annotate("issue='run_resume_checkpoint_unavailable'");
+      db.run("UPDATE interaction SET request_json='null' WHERE id='history-1'");
+      reject();
+      db.run("UPDATE interaction SET request_json=? WHERE id='history-1'", [
+        canonicalJson(request),
+      ]);
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      annotate("row_digest='wrong'");
+      reject();
+      // Recertifying interaction rows cannot hide damage to another ledger.
+      writer.operations.tx(() => {
+        db.run("UPDATE interaction SET request_json=request_json WHERE kind='approval'");
+        db.run("DELETE FROM command WHERE id='answer-1'");
+      });
+      reject();
+      save(1);
+      expect(reader.verify(f.input).interactions).toEqual([]);
+      writer.operations.tx(() => db.run("DELETE FROM interaction WHERE id='history-1'"));
+      reject();
+    } finally {
+      reader.close();
+    }
+  } finally {
+    writer.close();
+    f.close();
+  }
+}, 15000);
 
 for (const phase of ['before', 'after'])
   test(`SIGKILL ${phase} COMMIT keeps business and certificate atomic`, async () => {

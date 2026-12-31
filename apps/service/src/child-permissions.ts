@@ -1,12 +1,6 @@
 import { type AgentRuntime, readExecutionToolOwner } from '@kite-ai/agent';
-import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
-import {
-  type CapabilityDescription,
-  credential,
-  type PermissionPolicySnapshot,
-  restrictedReviewText,
-  sensitive,
-} from '@kite-ai/agent/permissions';
+import type { AuthorizationRequest } from '@kite-ai/agent/extensions';
+import type { CapabilityDescription, PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 
 function startsShell(request: AuthorizationRequest) {
   return (
@@ -130,242 +124,62 @@ export function childTaskCapability(
   return capability;
 }
 
-// The native directory is an observation, not consent. Only expose the
-// selected, exact original list receipt for the parent issuing this action.
-export async function reviewAgentDirectory(
+/** A registered role can also be started by a custom operation. Only extend
+ * the coordination exemption to work actually dispatched by builtin Task. */
+export async function isTaskCarrier(
   runtime: AgentRuntime | undefined,
   request: AuthorizationRequest,
   subjectId: string,
-): Promise<Record<string, Json> | undefined> {
-  const object = (value: Json): Record<string, Json> =>
-    value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const input = object(request.input);
+) {
+  if (!runtime || request.kind !== 'job') return false;
+  const job = await runtime.getExecution(request.executionId);
   if (
-    !runtime ||
-    !request.runId ||
-    request.kind !== 'tool' ||
-    request.definitionVersion !== '1' ||
-    !['task.follow_up', 'task.message'].includes(request.definitionId) ||
-    typeof input.agentId !== 'string' ||
-    !/^a[1-9]\d{0,18}$/.test(input.agentId)
+    job?.kind !== 'job' ||
+    job.definitionId !== request.definitionId ||
+    job.definitionVersion !== request.definitionVersion ||
+    job.sessionId !== request.sessionId ||
+    !job.childSessionId ||
+    !job.childConfiguration ||
+    job.definitionId !== `agent/${job.childConfiguration.id}` ||
+    job.definitionVersion !== job.childConfiguration.version ||
+    !job.parentExecutionId
   )
-    return;
-  try {
-    const target = await runtime.getExecution(request.executionId);
-    if (
-      !target ||
-      target.kind !== 'tool' ||
-      target.definitionId !== request.definitionId ||
-      target.definitionVersion !== '1' ||
-      target.sessionId !== request.sessionId ||
-      target.runId !== request.runId ||
-      object(target.input).agentId !== input.agentId
-    )
-      return;
-    const modelId = object(target.decisionSource).modelExecutionId;
-    const owner = await runtime.getCommand(target.originCommandId);
-    if (
-      typeof modelId !== 'string' ||
-      owner?.subjectId !== subjectId ||
-      owner.originStoreId !== target.originStoreId ||
-      owner.sessionId !== target.sessionId
-    )
-      return;
-    const model = await runtime.getExecution(modelId);
-    if (
-      !model ||
-      model.kind !== 'model' ||
-      model.status !== 'succeeded' ||
-      model.runId !== target.runId ||
-      model.sessionId !== target.sessionId ||
-      model.originStoreId !== target.originStoreId ||
-      model.originCommandId !== target.originCommandId ||
-      model.stepId !== target.stepId ||
-      model.rootWorkCommandId !== target.rootWorkCommandId ||
-      model.rootWorkSeq !== target.rootWorkSeq
-    )
-      return;
-    const sources = object(model.decisionSource).sourceIds;
-    if (!Array.isArray(sources)) return;
-    const state = await runtime.getSessionState(request.sessionId);
-    const candidates = new Set(
-      state.executions
-        .filter(
-          (row) =>
-            row.kind === 'tool' && row.definitionId === 'task.list' && row.runId === target.runId,
-        )
-        .map((row) => row.id),
-    );
-    const selected = [...sources]
-      .reverse()
-      .find((id) => typeof id === 'string' && candidates.has(id));
-    if (typeof selected !== 'string') return;
-    const list = await runtime.getExecution(selected);
-    if (
-      !list ||
-      list.kind !== 'tool' ||
-      list.definitionId !== 'task.list' ||
-      list.definitionVersion !== '1' ||
-      list.status !== 'succeeded' ||
-      !list.authorization?.dispatched ||
-      list.resultRevision !== '1' ||
-      list.cancelRequestedAt !== null ||
-      list.runId !== target.runId ||
-      list.sessionId !== target.sessionId ||
-      list.originStoreId !== target.originStoreId ||
-      list.rootWorkCommandId !== target.rootWorkCommandId ||
-      list.rootWorkSeq !== target.rootWorkSeq ||
-      list.originCommandId !== target.originCommandId ||
-      (await readExecutionToolOwner(runtime, list)) !== 'builtin.task'
-    )
-      return;
-    const result = object(list.result);
-    const details = object(result.details ?? null);
-    if (result.outcome !== 'succeeded' || !Array.isArray(details.items)) return;
-    const rows = details.items.map(object);
-    const matching = rows.filter((row) => row.target === input.agentId);
-    if (matching.length !== 1) return;
-    // Bounded metadata only; prioritize the exact requested stable target.
-    const chosen = [matching[0]!, ...rows.filter((row) => row.target !== input.agentId)].slice(
-      0,
-      20,
-    );
-    const items: Json[] = [];
-    for (const row of chosen) {
-      request.signal.throwIfAborted();
-      if (
-        typeof row.agent_id !== 'string' ||
-        typeof row.target !== 'string' ||
-        !/^a[1-9]\d{0,18}$/.test(row.target) ||
-        typeof row.state !== 'string' ||
-        !['queued', 'running', 'waiting', 'idle'].includes(row.state)
-      )
-        return;
-      const child = await runtime.getSession(row.agent_id);
-      if (!child || child.parentSessionId !== target.sessionId || child.deletedAt !== null) return;
-      const name = row.task_name;
-      items.push({
-        target: row.target,
-        state: row.state,
-        ...(typeof name === 'string' &&
-        name.length <= 128 &&
-        ![...name].some((character) => character.charCodeAt(0) < 32) &&
-        !restrictedReviewText(name)
-          ? { taskName: name }
-          : {}),
-        ...(['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(
-          String(row.last_outcome),
-        )
-          ? { lastOutcome: row.last_outcome! }
-          : {}),
-      });
-    }
-    return {
-      sourceExecutionId: list.id,
-      target: input.agentId,
-      items,
-      complete: details.next_cursor === null && chosen.length === rows.length,
-      trustedAsAuthority: false,
-    };
-  } catch {
-    request.signal.throwIfAborted();
-    return;
-  }
-}
-
-// This bypasses only the second request to delegate material already given to
-// an exact child in the same work. Executing the instruction still requires
-// the ordinary role, tool, planning, and live parent policy decisions.
-export async function sameWorkFollowUp(
-  runtime: AgentRuntime | undefined,
-  request: AuthorizationRequest,
-  subjectId: string,
-): Promise<Partial<CapabilityDescription> | undefined> {
-  const value = request.input;
+    return false;
+  const command = await runtime.getCommand(job.originCommandId);
+  const operation = command?.request;
   if (
-    !runtime ||
-    !request.runId ||
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).sort().join(',') !== 'agentId,content' ||
-    typeof value.agentId !== 'string' ||
-    !/^a[1-9]\d{0,18}$/.test(value.agentId) ||
-    typeof value.content !== 'string' ||
-    !value.content.trim() ||
-    sensitive(value.content) ||
-    credential.test(value.content)
+    command?.kind !== 'operation.agent' ||
+    command.status !== 'applied' ||
+    command.subjectId !== subjectId ||
+    command.sessionId !== job.sessionId ||
+    command.originStoreId !== job.originStoreId ||
+    command.rootWorkCommandId !== job.rootWorkCommandId ||
+    command.rootWorkSeq !== job.rootWorkSeq ||
+    !operation ||
+    typeof operation !== 'object' ||
+    Array.isArray(operation) ||
+    operation.kind !== 'operation.agent' ||
+    operation.extensionId !== 'builtin.task' ||
+    operation.definitionId !== job.definitionId ||
+    operation.definitionVersion !== job.definitionVersion ||
+    operation.configurationId !== job.childConfiguration.id ||
+    operation.parentExecutionId !== job.parentExecutionId
   )
-    return;
-  const source = await runtime.getExecution(request.executionId);
-  if (
-    !source ||
-    source.runId !== request.runId ||
-    source.sessionId !== request.sessionId ||
-    source.definitionId !== 'task.follow_up' ||
-    source.cancelRequestedAt !== null
-  )
-    return;
-  // Use public state only to locate candidates. Verify the original dispatch,
-  // command and stable target against the Store before using a candidate.
-  const state = await runtime.getSessionState(request.sessionId);
-  for (const row of state.executions) {
-    if (
-      !row.childSessionId ||
-      row.rootWorkCommandId !== source.rootWorkCommandId ||
-      row.rootWorkSeq !== source.rootWorkSeq
-    )
-      continue;
-    request.signal.throwIfAborted();
-    const carrier = await runtime.getExecution(row.id);
-    if (
-      !carrier?.parentExecutionId ||
-      carrier.sessionId !== request.sessionId ||
-      carrier.originStoreId !== source.originStoreId ||
-      carrier.childSessionId !== row.childSessionId ||
-      carrier.rootWorkCommandId !== source.rootWorkCommandId ||
-      carrier.rootWorkSeq !== source.rootWorkSeq ||
-      carrier.cancelRequestedAt !== null ||
-      (carrier.status !== 'running' && carrier.status !== 'succeeded') ||
-      carrier.definitionVersion !== '1' ||
-      (carrier.definitionId !== 'agent/explore' && carrier.definitionId !== 'agent/general')
-    )
-      continue;
-    const created = await runtime.getCommand(carrier.originCommandId);
-    if (
-      created?.kind !== 'operation.agent' ||
-      created.originStoreId !== source.originStoreId ||
-      created.sessionId !== source.sessionId ||
-      created.subjectId !== subjectId ||
-      created.rootWorkCommandId !== source.rootWorkCommandId ||
-      created.rootWorkSeq !== source.rootWorkSeq ||
-      created.cancelRequestedAt !== null ||
-      `a${created.seq}` !== value.agentId
-    )
-      continue;
-    const original = await runtime.getExecution(carrier.parentExecutionId);
-    if (
-      original?.kind !== 'tool' ||
-      original.definitionId !== 'task.spawn' ||
-      original.definitionVersion !== '1' ||
-      original.runId !== request.runId ||
-      original.sessionId !== source.sessionId ||
-      original.originStoreId !== source.originStoreId ||
-      original.status !== 'succeeded' ||
-      !original.authorization?.dispatched ||
-      !original.input ||
-      typeof original.input !== 'object' ||
-      Array.isArray(original.input) ||
-      typeof original.input.prompt !== 'string' ||
-      original.input.prompt !== value.content
-    )
-      continue;
-    return {
-      effects: ['record_write'],
-      internalRecordOnly: true,
-      safeRead: false,
-      revision: `builtin.task.same-work:${carrier.id}`,
-    };
-  }
-  return undefined;
+    return false;
+  const source = await runtime.getExecution(job.parentExecutionId);
+  return (
+    source?.kind === 'tool' &&
+    source.sessionId === job.sessionId &&
+    source.originStoreId === job.originStoreId &&
+    source.rootWorkCommandId === job.rootWorkCommandId &&
+    source.rootWorkSeq === job.rootWorkSeq &&
+    source.definitionVersion === '1' &&
+    // A confirmed message addressed to a running child can need a successor
+    // if the child finished before the send committed. The Store seals that wake.
+    (source.definitionId === 'task.spawn' ||
+      source.definitionId === 'task.follow_up' ||
+      (source.definitionId === 'task.message' && source.status === 'succeeded')) &&
+    source.authorization?.dispatched === true &&
+    (await readExecutionToolOwner(runtime, source)) === 'builtin.task'
+  );
 }

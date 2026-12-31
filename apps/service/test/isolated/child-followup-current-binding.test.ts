@@ -157,7 +157,7 @@ test(
       },
     };
     const diagnostics: string[] = [];
-    const approvals = historyReview(true);
+    const approvals = historyReview(false);
     const runtime = createRuntime({
       ...host,
       store,
@@ -409,14 +409,9 @@ test(
       expect(spawn).toMatchObject({ status: 'succeeded', authorization: { dispatched: true } });
       expect(spawn?.authorization?.check).toBeUndefined();
       expect(spawn?.authorization?.human).toBeUndefined();
-      expect(approvals.inputs.map(({ operation }) => operation)).toEqual([
-        'task.follow_up',
-        'task.follow_up',
-        'task.follow_up',
-        'task.message',
-      ]);
+      expect(approvals.inputs).toEqual([]);
       // Force a real Service-bound send to settle after its original child.
-      // The successor consumes the approved envelope with the reduced catalogue.
+      // The successor consumes the saved envelope with the reduced catalogue.
       const queue = store.queueAgentMessage.bind(store);
       store.queueAgentMessage = async (input) => {
         const row = await queue(input);
@@ -448,10 +443,31 @@ test(
         expect(tools).not.toContain('read_file');
         expect(tools).not.toContain('write_file');
       }
-      expect(approvals.inputs.slice(4).map(({ operation }) => operation)).toEqual([
+      expect(approvals.inputs).toEqual([]);
+      const coordination = [
+        ...(await store.listExecutions('root')),
+        ...(await store.listExecutions(childId)),
+      ].filter((row) => ['task.follow_up', 'task.message'].includes(row.definitionId));
+      expect(coordination.map((row) => row.definitionId).sort()).toEqual([
+        'task.follow_up',
+        'task.follow_up',
+        'task.follow_up',
         'task.follow_up',
         'task.message',
+        'task.message',
       ]);
+      expect(
+        coordination
+          .filter((row) => row.definitionId === 'task.message')
+          .map((row) => row.sessionId)
+          .sort(),
+      ).toEqual(['root', childId].sort());
+      for (const row of coordination) {
+        expect(row.status).toBe('succeeded');
+        expect(row.authorization?.dispatched).toBe(true);
+        expect(row.authorization?.check).toBeUndefined();
+        expect(row.authorization?.human).toBeUndefined();
+      }
       expect(diagnostics).toEqual([]);
     } finally {
       ready.resolve();

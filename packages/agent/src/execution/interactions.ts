@@ -47,6 +47,7 @@ import {
   independentManualApproval,
   independentRead,
   nativeCreationProbes,
+  nativeFileTarget,
   type ToolDispatchAdmission,
 } from './tool-dispatch-admission';
 
@@ -307,6 +308,21 @@ export class InteractionGate {
     const original = interaction.request as {
       approvalControlReads?: PermissionDecision['controlReads'];
     };
+    // Revocation can win either the resource watcher or the final policy
+    // read. An accepted file approval must report the same control failure.
+    if (
+      interaction.state === 'answered' &&
+      ['files.read', 'files.write', 'files.edit'].includes(interaction.definitionId) &&
+      original.approvalControlReads?.some(
+        (old) =>
+          old.kind === 'workspace.trust' &&
+          decision.controlReads?.some(
+            (read) =>
+              read.kind === old.kind && read.scope === old.scope && read.revision !== old.revision,
+          ),
+      )
+    )
+      throw new AgentError('permission_control_changed');
     if (!modeControlsChanged(original.approvalControlReads, decision.controlReads))
       throw new AgentError('interaction_binding_changed');
     await this.store.invalidateAuthorizationCheck({
@@ -652,6 +668,22 @@ export class InteractionGate {
       throw new AuthorizationRefreshRequired();
     const execution = await this.store.readExecutionAdmission(scope.executionId);
     if (!execution) throw new AgentError('execution_not_found');
+    // The planner proved one native slot and baseline for all members. Bind
+    // that plan to the leader before its target can release independent calls.
+    const batch = scope.fileEditBatch;
+    if (
+      batch &&
+      (request.kind !== 'tool' ||
+        request.definitionId !== 'files.edit' ||
+        request.definitionVersion !== '2' ||
+        batch.members[0]?.id !== execution.callId ||
+        canonicalJson(batch.members[0].input) !== canonicalJson(request.input) ||
+        !source ||
+        typeof source !== 'object' ||
+        Array.isArray(source) ||
+        source.modelExecutionId !== batch.modelExecutionId)
+    )
+      throw new AgentError('interaction_binding_changed');
     // Before any initial approval/review, wait only for earlier mutations
     // which can create this exact missing ancestor. Observe the normal fresh
     // policy after completion; no old approval is rebound.
@@ -670,6 +702,10 @@ export class InteractionGate {
           return [dependency];
         });
         if (!pending.length) break;
+        // This call cannot dispatch until the shared creator settles. Other
+        // proven targets may proceed, but this observation must be refreshed.
+        if (nativeFileTarget(decision, request.definitionId, request.definitionVersion))
+          scope.readAdmission?.review?.waitingForCreation();
         await Promise.all(pending);
         await scope.checkpoint?.();
         await scope.checkFreshness?.();
@@ -678,19 +714,21 @@ export class InteractionGate {
         scope.signal.throwIfAborted();
       }
     }
-    const manualAhead =
-      !!scope.readAdmission?.review &&
-      !execution.interactionBinding &&
-      !scope.fileEditBatch &&
-      independentManualApproval(decision);
+    const review = scope.readAdmission?.review;
+    const manualAhead = !!review && independentManualApproval(decision);
+    const target =
+      review &&
+      !scope.executionConfirmation &&
+      (decision.allowed || decision.actionRisk || manualAhead)
+        ? nativeFileTarget(decision, request.definitionId, request.definitionVersion)
+        : undefined;
     if (
-      scope.readAdmission?.review &&
-      (decision.actionRisk || manualAhead) &&
-      !execution.interactionBinding
+      review &&
+      (target || (!execution.interactionBinding && (decision.actionRisk || manualAhead)))
     ) {
-      // Independent file evidence may be reviewed now. The dispatch gate still
-      // requires the original ordered admission and a fresh exact authorization.
-      await scope.readAdmission.review.wait(scope.signal);
+      // A file may enter its own review now. Effects still need matching
+      // evidence, resources, final authorization and a committed dispatch.
+      await review.wait(scope.signal);
     } else if (scope.readAdmission?.read) {
       if (
         !execution.interactionBinding &&
@@ -727,7 +765,7 @@ export class InteractionGate {
         : null);
     scope.signal.throwIfAborted();
     if (confirmation && deferFreshness) await scope.checkFreshness?.();
-    if (confirmation && manualAhead) {
+    if (confirmation && (manualAhead || target)) {
       // A confirmation has its own causal contract, not this ordinary
       // independent file approval. Fall back to its original ordered gate.
       await scope.readAdmission!.wait(scope.signal);
@@ -740,6 +778,7 @@ export class InteractionGate {
         source,
         decision,
       );
+    if (review && target) review.observe(target);
     const refuse = decision.actionRisk ? actionRefusal : shellRefusal;
     if (decision.shellRisk && execution.interactionBinding)
       throw publicDenial(refuse('shell_review_unavailable'), true);
@@ -860,20 +899,6 @@ export class InteractionGate {
     if (scope.final && !execution.interactionBinding)
       throw new AgentError('authorization_refresh_required');
     const inputDigest = await semanticDigest(request.input);
-    const batch = scope.fileEditBatch;
-    if (
-      batch &&
-      (request.kind !== 'tool' ||
-        request.definitionId !== 'files.edit' ||
-        request.definitionVersion !== '2' ||
-        batch.members[0]?.id !== execution.callId ||
-        canonicalJson(batch.members[0].input) !== canonicalJson(request.input) ||
-        !source ||
-        typeof source !== 'object' ||
-        Array.isArray(source) ||
-        source.modelExecutionId !== batch.modelExecutionId)
-    )
-      throw new AgentError('interaction_binding_changed');
     const batchRequest = batch ? fileEditBatchApproval(batch) : undefined;
     const approvalRequest = (): Json => ({
       policy: decision.approval!.request,

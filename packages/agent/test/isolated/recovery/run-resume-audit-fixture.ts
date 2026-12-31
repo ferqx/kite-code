@@ -176,7 +176,7 @@ export async function auditFixture(history = 4, failed = false, endedChildren = 
   };
 }
 
-export function trackedAudit(path: string, readonly = true) {
+export function trackedAudit(path: string, readonly = true, compact = false) {
   const db = new Database(path, { readonly });
   const queries: string[] = [];
   let rows = 0;
@@ -214,7 +214,7 @@ export function trackedAudit(path: string, readonly = true) {
       };
     },
   });
-  const operations = new SqliteOperations(tracked, readonly);
+  const operations = new SqliteOperations(tracked, readonly, false, compact);
   operations.releaseStatements();
   queries.length = 0;
   rows = 0;

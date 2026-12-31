@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { AgentError } from '../types';
 import type { SqliteOperations } from './operations';
+import { hash } from './operations/contracts';
 import {
   type AuditRow,
   assertHistoricalExecution,
-  assertHistoricalInteraction,
-  recoveryRecordDigest,
+  auditJsonRow,
 } from './recovery-audit-validation';
 
 type Kind = 'execution' | 'interaction';
@@ -16,6 +16,8 @@ type Change = {
   issue: string | null;
   frontier?: boolean;
 };
+
+const missingDigest = createHash('sha256').update('missing').digest('hex');
 
 /** Private transactional index, not a second ledger or a grant to replay effects. */
 export class RecoveryAudit {
@@ -76,9 +78,11 @@ export class RecoveryAudit {
         let issue: string | null = null;
         try {
           if (!row) throw new AgentError('run_resume_checkpoint_unavailable');
+          // Interaction eligibility depends on the current Execution and answer
+          // Command. Only the row itself is certified here. Resume checks both
+          // dependencies together in the same snapshot as the live frontier.
           if (kind === 'execution')
             assertHistoricalExecution(this.db, row, storeId, String(root?.root_id));
-          else assertHistoricalInteraction(this.db, row, run, storeId);
         } catch (error) {
           if (!(error instanceof AgentError) && !(error instanceof SyntaxError)) throw error;
           issue = error instanceof AgentError ? error.code : 'run_resume_checkpoint_unavailable';
@@ -158,15 +162,12 @@ export class RecoveryAudit {
             );
             continue;
           }
-          const digest = createHash('sha256')
-            .update(change.row ? recoveryRecordDigest(change.row) : 'missing')
-            .digest('hex');
           this.db.run(
             'INSERT INTO recovery_audit_record(run_id,kind,record_id,row_digest,issue) VALUES(?,?,?,?,?) ON CONFLICT(run_id,kind,record_id) DO UPDATE SET row_digest=excluded.row_digest,issue=excluded.issue',
             runId,
             change.kind,
             change.id,
-            digest,
+            change.row ? hash(auditJsonRow(change.row)) : missingDigest,
             change.issue,
           );
         }
@@ -200,12 +201,18 @@ export class RecoveryAudit {
       return null;
     for (const change of this.changed(run, storeId))
       if (change.issue) throw new AgentError(change.issue);
-    const oldIssue = this.db.row(
-      `SELECT a.issue FROM recovery_audit_record a WHERE a.run_id=? AND a.issue IS NOT NULL AND NOT EXISTS(
-        SELECT 1 FROM recovery_audit_change c WHERE c.run_id=a.run_id AND c.kind=a.kind AND c.record_id=a.record_id) LIMIT 1`,
+    // Only current interactions are rechecked in the same resume snapshot.
+    // A failure on any other record, including a missing row, is final.
+    const failure = this.db.row(
+      `SELECT a.issue FROM recovery_audit_record a
+       LEFT JOIN interaction i ON a.kind='interaction' AND i.id=a.record_id AND i.run_id=a.run_id
+         AND i.state IN ('pending','answered')
+       WHERE a.run_id=? AND a.issue IS NOT NULL AND i.id IS NULL AND NOT EXISTS(
+         SELECT 1 FROM recovery_audit_change c WHERE c.run_id=a.run_id AND c.kind=a.kind AND c.record_id=a.record_id)
+       LIMIT 1`,
       run.id!,
     );
-    if (oldIssue) throw new AgentError(String(oldIssue.issue));
+    if (failure) throw new AgentError(String(failure.issue));
     const pending = this.db.row(
       'SELECT MAX(seq) AS tip FROM recovery_audit_change WHERE run_id=?',
       run.id!,

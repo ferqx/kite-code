@@ -12,7 +12,7 @@ Status: implemented
 
 新的 bindingDigest 绑定协议版本、原 Run/selection 与准确单调序号。历史任一列变化均使旧申请失效；改回原字节不能倒退已提交序号。证明及已认证队列的普通直接 SQL 修改受守卫，外部业务 SQL 不因省略 change_event 逃过触发器。信任边界是原私人 Store/profile 和闭合 schema，不接收客户端/模型自报证明，也不承担对任意管理员改写数据库文件的认证。
 
-健康证明的冷读仅验证未认证增量、索引内的原资格问题及当前 frontier，末次 Model、live/unknown 执行和未决交互有对应索引。子任务闭包只从实际 live 工作和必要祖先发现；原 Command/Run/Store/subject/selection、完整来源 scope/hash、权限、配置、OS root 锁及最终 CAS 保持。未知 Tool/Job、历史缺失和跨 Run 移动不能被摘要变成成功。来源正文、实际 live 树和旧 continuation 的必要重建仍各自核验。
+健康证明在冷读时核实未认证增量、已记录的问题和当前待执行工作。交互是否有效还依赖当前执行和独立的答复命令。写事务记录交互的缺失、变化与行摘要，恢复在同一快照关联读取未决和已回答的交互及执行。行摘要能证明记录与认证时一致，重新认证也可能包含已损坏的申请，因此仍按原申请摘要和执行绑定验证审批。按原工作范围读取一次答复命令，按申请的答复摘要逐一核实决定和回执。重复命令不能替代另一张卡，已结算审批不能重新消费。子任务闭包只从实际 live 工作和必要祖先发现；原 Command/Run/Store/subject/selection、完整来源 scope/hash、权限、配置、OS root 锁及最终 CAS 保持。未知 Tool/Job、历史缺失和跨 Run 移动不能被摘要变成成功。来源正文、实际 live 树和旧 continuation 的必要重建仍各自核验。
 
 原 0001 历史在首次写入升级时完整认证一次，readonly/preflight 不迁移。缺证据、未知协议或 schema cookie 失效沿原完整 canonical 审计回退，不能把缺失证明当成完整认证。失效/旧来源证明退出增量认证并压实队列，未来普通事务不重复积压其旧变更。正常写入、WAL checkpoint、关闭和重开不使证明失效。增量分页每批200个 key，不保留全部正文或无界 native statements。
 
@@ -30,8 +30,8 @@ Status: implemented
 
 ## Consequences
 
-历史审计从每次首次恢复的线性读转移到受影响写入，健康冷读访问量由前沿/未认证增量决定，B-tree 仍有对数成本。付出额外索引/摘要空间和每次写入认证；首次升级、失效证明回退与真实来源/活动树仍有必要成本，不宣称任意损坏后常数恢复或实际持续数周。
+已结算执行的审计由受影响写入承担。健康冷读的工作量还取决于当前待处理的执行、未认证增量、交互及相关答复命令。答复核验只在本次读取中保留逐卡匹配所需的标识、修订和回执，不缓存申请或执行正文。证书有效时只对仍需呈现的卡排序。付出额外索引/摘要空间和每次写入认证；首次升级、失效证明回退与真实来源/活动树仍有必要成本，不宣称任意损坏后常数恢复或实际持续数周。
 
-[增量审计回归](../../../../packages/agent/test/isolated/recovery/run-resume-audit.test.ts)的受控 SQL 容量夹具从100到10000条历史，另配同等数量的已结束子任务，planned/running 前沿分别均返回18/22行 SQL结果，并核末次 Model/效果依赖/live 状态索引计划；时间只作本机测量，不代表 Provider 业务吞吐。所属子进程在证明写完的 COMMIT 前/后真实 SIGKILL，分别保共同回滚/提交；真实证明 SQL 故障回滚原激活与回执。坏正文/来源、缺失/移动、unknown、旧失败 Model 新效果、无事件变化与旧 CAS 均有反例。
+[增量审计回归](../../../../packages/agent/test/isolated/recovery/run-resume-audit.test.ts)的受控 SQL 容量夹具从100到10000条历史，另配同等数量的已结束子任务，在相同的 planned 或 running 边界下，两种规模返回相同行数，另核末次模型、效果依赖和活动状态的索引计划；时间只作本机测量，不代表 Provider 业务吞吐。所属子进程在证明写完的 COMMIT 前/后真实 SIGKILL，分别保共同回滚/提交；真实证明 SQL 故障回滚原激活与回执。坏正文/来源、缺失/移动、unknown、旧失败 Model 新效果、无事件变化与旧 CAS 均有反例。
 
 [升级](../../../../packages/agent/test/isolated/recovery/run-resume-audit-migration.test.ts)核原 schema/readonly 字节、一次认证及后续冷读、checksum与未知版本。[Windows 维护和实际包内 leaf](../../../../packages/agent/test/isolated/maintenance/windows.test.ts)核真实 Worker、两项构建资产、原来源的备份/新Store恢复及GC；其他平台/安装资格仍按原 owner 证据判断。[当前协议](../../../../packages/agent/src/storage/sqlite/run-resume.README.md)负责实现与限制。

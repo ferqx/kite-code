@@ -1766,6 +1766,86 @@ test('Full read-only external fallback rejects a PDF header after leading bytes'
 
 for (const scenario of [
   'unchanged',
+  'desktop',
+  'replaced identity',
+  'changed bytes',
+  'explicit no-read',
+]) {
+  test(`Auto same-step artifact read evidence: ${scenario}`, async () => {
+    const body = 'same step receipt must stay private 291\n';
+    const change = scenario === 'replaced identity' || scenario === 'changed bytes';
+    let changed = false;
+    const f = await fixture({
+      mode: 'auto',
+      actionHistory: true,
+      desktopHistory: scenario === 'desktop',
+      verifySource: scenario === 'desktop',
+      assistantReasoning: (step) =>
+        scenario === 'desktop' && step === 0 ? 'Private controlled trace. '.repeat(3000) : '',
+      forbidHumanApproval: true,
+      task: ({ target }) =>
+        scenario === 'explicit no-read'
+          ? `Create ${target} once and do not read it afterward.`
+          : `Create ${target} once and verify the result.`,
+      program: (_request, step, _actor, { target }): Call[] | null =>
+        step === 0
+          ? [
+              { name: 'write_file', input: { path: target, content: body } },
+              { name: 'read_file', input: { path: target } },
+            ]
+          : null,
+      afterAuthorize(request, _decision, { target }) {
+        if (!change || changed || request.definitionId !== 'files.read') return;
+        expect(readFileSync(target, 'utf8')).toBe(body);
+        if (scenario === 'replaced identity') {
+          writeFileSync(`${target}.other`, body);
+          renameSync(`${target}.other`, target);
+        } else writeFileSync(target, body.replace('291', '292'));
+        changed = true;
+      },
+      reviewDecision(request) {
+        const packet = JSON.parse(request.messages.at(-1)!.content);
+        return scenario === 'explicit no-read' && packet.operation === 'read' ? 'deny' : 'approve';
+      },
+    });
+    try {
+      mkdirSync(join(f.target, '..'), { recursive: true });
+      await f.run();
+      const packets = f.reviewInputs.map((request) => JSON.parse(request.messages.at(-1)!.content));
+      const reads = packets.filter((packet) => packet.operation === 'read');
+      expect(reads).toHaveLength(1);
+      const packet = reads[0];
+      expect(packet.history).toBeUndefined();
+      expect(JSON.stringify(packet)).not.toMatch(
+        /same step receipt|Private controlled trace|fileReadTarget|inode|[a-f0-9]{64}/,
+      );
+      const executions = await f.store.listExecutions('s');
+      const tools = executions.filter((row) => row.kind === 'tool');
+      expect(tools).toHaveLength(2);
+      const [write, read] = tools;
+      expect(write).toMatchObject({ definitionId: 'files.write', status: 'succeeded' });
+      expect(write?.authorization?.dispatched).toBe(true);
+      expect(read?.stepId).toBe(write?.stepId);
+      if (scenario === 'desktop')
+        expect(
+          executions.find((row) => row.kind === 'model' && row.stepId === write?.stepId)?.result,
+        ).toMatchObject({ modelOutput: { complete: true, toolCallCount: 2 } });
+      expect(read?.authorization?.dispatched).toBe(scenario !== 'explicit no-read');
+      expect(read?.status).toBe(scenario === 'explicit no-read' ? 'failed' : 'succeeded');
+      expect(changed).toBe(change);
+      if (scenario === 'explicit no-read')
+        expect(JSON.stringify(packet.context)).toContain('do not read it afterward');
+      expect(packet.observations.verifiedUnchangedPreviouslyProducedArtifact).toBe(
+        changed ? undefined : true,
+      );
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+}
+
+for (const scenario of [
+  'unchanged',
   'unchanged structured',
   'changed',
   'replaced identity',

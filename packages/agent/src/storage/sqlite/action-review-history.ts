@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { IssuingRequest } from '../../execution/review-decision';
 import {
   privateHistoryText,
+  type ReviewFileReceipt,
   type ReviewHistoryItem,
   safeFields,
   textHash,
@@ -11,6 +12,7 @@ import { canonicalJson } from '../../json';
 import type { Json } from '../types';
 import { selectedSources } from './authorization-check-user-evidence';
 import { filter, selected } from './context-ranges';
+import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyModelBody } from './model-body';
 import { matchesCompactModelToolCall, verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
@@ -259,52 +261,197 @@ function toolItem(
       }
     }
   }
-  // Keep only the metadata of a complete native inspection or publication.
-  // The source and the copy must each be tied to their own successful call.
-  const paths =
-    fileRoot && typeof args.path === 'string' ? filePaths(fileRoot, args.path) : undefined;
-  if (
-    paths &&
-    data.executionId === row.id &&
-    data.runId === row.run_id &&
-    typeof data.path === 'string' &&
-    data.path === paths.native &&
-    data.path === item.result.path &&
-    ((id === 'files.read' && item.contentHash) ||
-      (id === 'files.write' && typeof args.content === 'string'))
-  ) {
-    const baseline = object(data.baseline);
-    const content = id === 'files.read' ? data.content : args.content;
-    if (
-      baseline &&
-      typeof content === 'string' &&
-      typeof baseline.device === 'string' &&
-      typeof baseline.inode === 'string' &&
-      baseline.size === Buffer.byteLength(content) &&
-      baseline.hash === textHash(content)
-    ) {
-      const { hash, size, device, inode } = baseline;
-      const change = object(data.fileChange);
-      const created =
-        id === 'files.write' &&
-        row.definition_version === '3' &&
-        args.base === undefined &&
-        args.baseRef === undefined &&
-        change?.before === null &&
-        change.path === data.path &&
-        canonicalJson(change.after ?? null) === canonicalJson(baseline);
-      item.fileReceipt = {
-        path: data.path,
-        absolute: paths.absolute,
-        hash,
-        size,
-        device,
-        inode,
-        ...(created ? { created: true as const } : {}),
-      };
-    }
+  if (fileRoot && data.path === item.result.path) {
+    const receipt = nativeFileReceipt(row, args, data, fileRoot, item.contentHash);
+    if (receipt) item.fileReceipt = receipt;
   }
   return item;
+}
+
+// Keep only the metadata of a complete native inspection or publication.
+// The source and the copy must each be tied to their own successful call.
+function nativeFileReceipt(
+  row: Row,
+  args: Record<string, Json>,
+  data: Record<string, Json>,
+  fileRoot: string,
+  inspected?: string,
+): ReviewFileReceipt | undefined {
+  const id = row.adapter_id;
+  const paths = typeof args.path === 'string' ? filePaths(fileRoot, args.path) : undefined;
+  const baseline = object(data.baseline);
+  const content =
+    id === 'files.read' && inspected
+      ? data.content
+      : id === 'files.write'
+        ? args.content
+        : undefined;
+  if (
+    !paths ||
+    data.executionId !== row.id ||
+    data.runId !== row.run_id ||
+    data.path !== paths.native ||
+    !baseline ||
+    typeof content !== 'string' ||
+    typeof baseline.device !== 'string' ||
+    typeof baseline.inode !== 'string' ||
+    baseline.size !== Buffer.byteLength(content) ||
+    baseline.hash !== textHash(content)
+  )
+    return;
+  const { hash, size, device, inode } = baseline;
+  const change = object(data.fileChange);
+  const created =
+    id === 'files.write' &&
+    row.definition_version === '3' &&
+    args.base === undefined &&
+    args.baseRef === undefined &&
+    change?.before === null &&
+    change.path === data.path &&
+    canonicalJson(change.after ?? null) === canonicalJson(baseline);
+  return {
+    path: data.path,
+    absolute: paths.absolute,
+    hash,
+    size,
+    device,
+    inode,
+    ...(created ? { created: true as const } : {}),
+  };
+}
+
+// A sibling was not in the issuing Model's input. Its committed publication
+// can corroborate the frozen read, but must never become a history event.
+function precedingCreation(
+  db: SqliteOperations,
+  target: Row,
+  model: Row,
+  anchor: Row,
+  selection: ReturnType<typeof filter>,
+  scope: NonNullable<ReturnType<typeof fileScope>>,
+) {
+  if (
+    target.state !== 'planned' ||
+    target.dispatched ||
+    target.cancel_requested ||
+    target.definition_version !== '5' ||
+    object(json(target.decision_source_json))?.kind !== 'model_decision' ||
+    !model.dispatched ||
+    model.cancel_requested
+  )
+    return;
+  // Look up only this Step and path. Don't select an older creation through
+  // a later ambiguous mutation, or use arrival time to infer call order.
+  const rows = db.rows(
+    `SELECT e.*,m.id AS message_id,m.seq FROM execution e
+     JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id AND r.origin_store_id=e.origin_store_id
+       AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq
+       AND r.origin_command_id=e.origin_command_id
+     JOIN command c ON c.id=e.origin_command_id AND c.session_id=e.session_id
+       AND c.origin_store_id=e.origin_store_id AND c.subject_id=? AND c.cancelled=0
+     JOIN execution p ON p.id=? AND p.completed_cursor<e.completed_cursor
+     JOIN message a ON a.id=? AND json_type(a.source_json,'$.modelStepRollback') IS NULL
+       AND json_extract(a.source_json,'$.toolCalls') IS json_extract(p.result_json,'$.toolCalls')
+       AND json_extract(a.source_json,'$.modelOutput') IS json_extract(p.result_json,'$.modelOutput')
+     JOIN message m ON m.session_id=e.session_id AND m.run_id=e.run_id AND m.role='tool'
+       AND m.status='complete' AND m.fork_source_message_id IS NULL AND m.seq>? AND ${selection.sql}
+       AND json_type(m.source_json,'$.modelStepRollback') IS NULL
+       AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
+       AND json_extract(m.source_json,'$.toolCallId')=e.call_id
+       AND json_extract(m.source_json,'$.content')=json_extract(e.result_json,'$.content')
+       AND length(CAST(m.source_json AS BLOB))<=131072
+     WHERE e.run_id=? AND e.step_id=? AND e.session_id=? AND e.root_session_id=? AND e.origin_store_id=?
+       AND e.root_work_command_id=? AND e.root_work_seq=? AND e.origin_command_id=? AND e.kind='tool'
+       AND e.adapter_id IN ('files.write','files.edit') AND json_extract(e.intent_json,'$.path') IN (?,?)
+       AND e.completed_cursor<=(SELECT last_change_cursor FROM storage_meta WHERE singleton=1)
+       AND e.result_revision>0 AND e.cancel_requested_at IS NULL
+       AND length(CAST(e.intent_json AS BLOB))<=65536 LIMIT 2`,
+    model.subject_id!,
+    model.id!,
+    anchor.id!,
+    anchor.seq!,
+    ...selection.args,
+    model.run_id!,
+    model.step_id!,
+    model.session_id!,
+    model.root_session_id!,
+    model.origin_store_id!,
+    model.root_work_command_id!,
+    model.root_work_seq!,
+    model.origin_command_id!,
+    scope.native,
+    scope.absolute,
+  );
+  if (rows.length !== 1) return;
+  const write = rows[0]!;
+  const source = object(json(write.decision_source_json));
+  const args = object(json(write.intent_json));
+  const auth = object(json(write.dispatch_authorization_json));
+  const result = object(json(write.result_json));
+  const data = typeof result?.content === 'string' && object(json(result.content));
+  if (
+    write.adapter_id !== 'files.write' ||
+    write.definition_version !== '3' ||
+    !write.dispatched ||
+    write.cancel_requested ||
+    write.state !== 'succeeded' ||
+    result?.outcome !== 'succeeded' ||
+    result.modelContent !== undefined ||
+    source?.kind !== 'model_decision' ||
+    source.modelExecutionId !== model.id ||
+    auth?.authority !== 'host' ||
+    auth.allowed !== true ||
+    auth.definitionVersion !== write.definition_version ||
+    !args ||
+    auth.inputDigest !== hash(args) ||
+    !data
+  )
+    return;
+  const receipt = nativeFileReceipt(write, args, data, scope.directory);
+  if (!receipt?.created || receipt.absolute !== scope.absolute) return;
+  const output = object(json(model.result_json));
+  const calls = output?.modelOutput ? output.modelToolCalls : output?.toolCalls;
+  const bindings = object(json(model.decision_source_json))?.toolBindings;
+  if (!Array.isArray(calls) || !Array.isArray(bindings)) return;
+  const creation = calls.findIndex((call) => object(call)?.id === write.call_id);
+  const read = calls.findIndex((call) => object(call)?.id === target.call_id);
+  if (creation < 0 || creation >= read) return;
+  for (const tool of [write, target]) {
+    const binding = bindings.map(object).filter((b) => b?.id === tool.adapter_id);
+    if (
+      binding.length !== 1 ||
+      binding[0]?.extensionId !== 'builtin.files' ||
+      binding[0].version !== tool.definition_version
+    )
+      return;
+    try {
+      // Verifies unique original calls and arguments (including compact
+      // manifests), the retained execution root and its capability snapshot.
+      executionBehaviorManifest(db, tool);
+    } catch {
+      return;
+    }
+  }
+  return {
+    receipt,
+    witness: hash([
+      ...[
+        model.result_revision,
+        model.completed_cursor,
+        write.completed_cursor,
+        write.message_id,
+        write.seq,
+        write.id,
+        write.call_id,
+        write.attempt,
+        write.result_revision,
+        target.call_id,
+      ].map(String),
+      creation,
+      read,
+      receipt,
+    ]),
+  };
 }
 
 // The primary context and the supplemental events have different cutoffs.
@@ -365,6 +512,9 @@ export function actionReviewHistory(
   // implicitFileBaseline scans the issuing request newest-first. An omitted
   // or partial later receipt must not let an older full read stand in for it.
   const scope = fileScope(target);
+  const creation = scope?.read
+    ? precedingCreation(db, target, model, anchor, selection, scope)
+    : undefined;
   const baselineSource = scope
     ? db.row(
         `SELECT e.id FROM json_each(?) source JOIN execution e ON e.id=source.value
@@ -620,6 +770,7 @@ export function actionReviewHistory(
   return {
     items,
     decision,
+    precedingFileCreation: creation?.receipt,
     witness: hash([
       String(session.context_selection_id),
       String(model.id),
@@ -630,6 +781,7 @@ export function actionReviewHistory(
       gap,
       versions,
       items as unknown as Json,
+      ...(creation ? [creation.witness] : []),
       ...(decision ? [decision as unknown as Json] : []),
     ]),
   };

@@ -35,15 +35,66 @@ export function builtinToolEffect(
         : 'unknown';
 }
 
-/** Task capability effects are stable rules; host composition supplies actual registered tools. */
+// Keep selection order stable. New registrations require an explicit effect declaration.
+const taskEffects = new Map<string, readonly CapabilityEffect[]>([
+  ['task.spawn', ['unknown', 'record_write']],
+  ['task.message', ['unknown', 'record_write']],
+  ['task.follow_up', ['unknown', 'record_write']],
+  ['task.events', ['read']],
+  ['task.list', ['read']],
+  ['task.interrupt', ['unknown']],
+]);
+export const builtinTaskToolIds = Object.freeze([...taskEffects.keys()]);
+
 export function taskToolCapability(id: string): {
   effects: readonly CapabilityEffect[];
   safeRead: boolean;
 } {
-  if (['task.events', 'task.list'].includes(id)) return { effects: ['read'], safeRead: true };
-  if (['task.spawn', 'task.message', 'task.follow_up'].includes(id))
-    return { effects: ['unknown', 'record_write'], safeRead: false };
-  return { effects: ['unknown'], safeRead: false };
+  const effects = taskEffects.get(id) ?? ['unknown'];
+  return { effects: [...effects], safeRead: effects.length === 1 && effects[0] === 'read' };
+}
+
+/** Only the Task owner can attach this classification to a registered Tool. */
+export function isBuiltinTaskTool(
+  identity: Pick<CapabilityDescription, 'kind' | 'definitionId' | 'definitionVersion'>,
+) {
+  return (
+    identity.kind === 'tool' &&
+    identity.definitionVersion === '1' &&
+    taskEffects.has(identity.definitionId)
+  );
+}
+
+export function validTaskExemption(description: CapabilityDescription) {
+  if (
+    !isBuiltinTaskTool(description) ||
+    !(
+      description.revision === 'builtin.task:1:1' ||
+      (description.definitionId === 'task.spawn' &&
+        description.internalRecordOnly &&
+        /^builtin\.task\.internal:[a-f0-9]{64}$/.test(description.revision))
+    ) ||
+    description.requiresApproval ||
+    description.actionRisk ||
+    description.shellRisk ||
+    description.untrustedMcpTool ||
+    description.mcpRegistration ||
+    !Array.isArray(description.effects)
+  )
+    return false;
+  if (description.internalRecordOnly)
+    return (
+      ['task.spawn', 'task.message'].includes(description.definitionId) &&
+      !description.safeRead &&
+      description.effects.length === 1 &&
+      description.effects[0] === 'record_write'
+    );
+  const actual = taskToolCapability(description.definitionId);
+  return (
+    description.safeRead === actual.safeRead &&
+    description.effects.length === actual.effects.length &&
+    actual.effects.every((effect) => description.effects.includes(effect))
+  );
 }
 
 export function shellToolCapability(id: string): {
@@ -178,7 +229,8 @@ export function builtinCapability(
     return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
   if (extensionId === 'builtin.visualize' && toolId === 'visualize' && definitionVersion === '1')
     return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
-  if (extensionId === 'builtin.task') return taskToolCapability(toolId);
+  if (extensionId === 'builtin.task' && definitionVersion === '1')
+    return taskToolCapability(toolId);
   if (
     extensionId === imageGenerationExtensionId &&
     toolId === imageGenerationToolId &&

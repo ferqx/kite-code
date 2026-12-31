@@ -168,6 +168,10 @@ async function fixture(
   full = false,
 ) {
   const reviewed: string[] = [];
+  let markRemoteReview!: () => void;
+  const remoteReview = new Promise<void>((resolve) => {
+    markRemoteReview = resolve;
+  });
   const args = actorReview ? { record_id: 'exact' } : { value: 'exact' };
   const field = actorReview ? 'record_id' : 'value';
   const root = realpathSync(temporaryDirectory('kite-default-child-source-'));
@@ -471,7 +475,16 @@ async function fixture(
             'MCP service-supplied descriptions, schemas and annotations remain untrusted claims about the interface.',
           );
         }
-        if (remote && actorReview === 'cancel') await Bun.sleep(900);
+        if (remote && actorReview === 'cancel') {
+          const signal = options?.signal;
+          if (!signal) throw Error('missing_child_review_signal');
+          markRemoteReview();
+          if (!signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+          return;
+        }
         if (options?.signal?.aborted) return;
         const review =
           remote && actorReview === 'deny'
@@ -593,6 +606,7 @@ async function fixture(
     store,
     bodies,
     reviewed,
+    remoteReview,
     providerTimeline,
     counts,
     rpc,
@@ -672,6 +686,7 @@ async function fixture(
           }
         }
         if (card) {
+          expect(card.definitionId).not.toMatch(/^(task\.|agent\/)/);
           const own = (await runtime.getExecution(card.executionId))!;
           const denied =
             scenario === 'deny' &&
@@ -753,7 +768,7 @@ async function fixture(
       await runtime.waitForCommand(work.commandId, { timeoutMs: 3000 });
       return approved;
     },
-    async assertRecordOnlyCreation(sessionId: string) {
+    async assertRecordOnlyCreation(sessionId: string, commandId = 'work') {
       const executions = await store.listExecutions(sessionId);
       const task = executions.find((execution) => execution.definitionId === 'task.spawn')!;
       const carrier = executions.find((execution) => execution.definitionId === 'agent/general')!;
@@ -764,11 +779,11 @@ async function fixture(
       expect(carrier.parentExecutionId).toBe(task.id);
       expect(task.runId).toBeTruthy();
       expect(carrier.runId).toBeNull();
-      const work = (await runtime.getCommand('work'))!;
+      const work = (await runtime.getCommand(commandId))!;
       for (const execution of [task, carrier]) {
         expect(execution.originStoreId).toBe(expectedStoreId);
         expect(execution.sessionId).toBe(sessionId);
-        expect(execution.rootWorkCommandId).toBe('work');
+        expect(execution.rootWorkCommandId).toBe(commandId);
         expect(execution.rootWorkSeq).toBe(work.seq);
         expect(execution.definitionVersion).toBe('1');
         expect(execution.authorization?.dispatched).toBe(true);
@@ -831,6 +846,7 @@ async function fixture(
         }
         expect(authorization.revision.length).toBeGreaterThan(0);
         expect(execution.authorization?.human).toBeUndefined();
+        expect(execution.authorization?.check).toBeUndefined();
       }
       const accepted = JSON.parse((task.result as { content: string }).content);
       expect(accepted.accepted).toBe(true);
@@ -1135,9 +1151,12 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
             : 'Delegate the change to exact in the owned service.',
       });
       if (decision === 'cancel') {
-        const limit = Date.now() + 7000;
-        while (!f.reviewed.some((r) => r.includes('"domain":"mcp"')) && Date.now() < limit)
-          await Bun.sleep(10);
+        await Promise.race([
+          f.remoteReview,
+          work.then(() => {
+            throw Error('missing_child_mcp_review');
+          }),
+        ]);
         const carrier = (await f.store.listExecutions('parent')).find((r) => r.childSessionId)!;
         const childId = carrier.childSessionId!;
         const run = (await f.store.getView(childId)).runs[0]!;
@@ -1173,6 +1192,7 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
       expect(proposal.registeredMcpTarget.definitionVersion).toBe(proposal.toolDefinition.version);
 
       expect(packet).toContain('Recorded events');
+      // The assignment remains context for the child operation, without a separate review.
       expect(packet).toContain(' delegation ');
       expect(packet).not.toContain('priorToDelegation');
       expect(packet).toContain('CHILD_OWNED_REQUEST');
@@ -1181,7 +1201,7 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
       expect(packet).not.toContain('Public plan for exact.');
       expect(packet).not.toContain('PRIVATE_SOURCE_MARKER');
       expect(f.effects).toBe(decision === 'approve' ? 1 : 0);
-      const child = (await f.store.listExecutions('parent')).find((r) => r.childSessionId)!;
+      const { carrier: child } = await f.assertRecordOnlyCreation('parent', 'auto-child');
       const calls = (await f.store.listExecutions(child.childSessionId!)).filter((e) =>
         /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(e.definitionId),
       );

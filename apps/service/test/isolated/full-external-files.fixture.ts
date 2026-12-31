@@ -78,6 +78,7 @@ export async function fixture(options: {
   actionHistory?: boolean;
   verifySource?: boolean;
   beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
+  pauseFileRecheck?: boolean;
   afterAuthorize?: (
     request: AuthorizationRequest,
     decision: PermissionDecision,
@@ -453,6 +454,10 @@ export async function fixture(options: {
           },
         })
       : artifacts;
+  // Pause at the real final permission check without adding a production lock.
+  const release = Promise.withResolvers<void>();
+  const observed = new Set<string>();
+  let waiting = false;
   const runtime = createRuntime({
     ...host,
     async resolveRunConfiguration(input) {
@@ -461,15 +466,38 @@ export async function fixture(options: {
         binding.permissions.shellReviewer.actionHistory = options.actionHistory;
       if (options.verifySource && binding.permissions?.shellReviewer)
         binding.permissions.shellReviewer.evidenceDomains = ['files'];
-      if (options.afterAuthorize && binding.permissions) {
+      if ((options.afterAuthorize || options.pauseFileRecheck) && binding.permissions) {
         const permissions = binding.permissions;
         return {
           ...binding,
           permissions: {
             ...permissions,
             async authorize(request: AuthorizationRequest) {
+              if (
+                options.pauseFileRecheck &&
+                (request.definitionId === 'files.write' || request.definitionId === 'files.edit')
+              ) {
+                const { executionId, signal } = request;
+                if (observed.has(executionId)) {
+                  const binding = (await store.readExecutionAdmission(executionId))
+                    ?.interactionBinding;
+                  if (!binding || binding.decisionRevision) {
+                    waiting = true;
+                    const abort = () => release.resolve();
+                    signal.throwIfAborted();
+                    signal.addEventListener('abort', abort, { once: true });
+                    try {
+                      await release.promise;
+                      signal.throwIfAborted();
+                    } finally {
+                      signal.removeEventListener('abort', abort);
+                    }
+                  }
+                }
+                observed.add(executionId);
+              }
               const decision = await permissions.authorize(request);
-              await options.afterAuthorize!(request, decision, paths);
+              await options.afterAuthorize?.(request, decision, paths);
               return decision;
             },
           },
@@ -515,6 +543,8 @@ export async function fixture(options: {
     configurationPath,
     management,
     locks,
+    waitingForRecheck: () => waiting,
+    releaseRecheck: release.resolve,
     databasePath: profile.databasePath,
     profilePath: profile.profilePath,
     requests,
@@ -578,6 +608,7 @@ export async function fixture(options: {
       await completion;
     },
     async close() {
+      release.resolve();
       await runtime.close();
       await locks.close();
       await artifacts.close();

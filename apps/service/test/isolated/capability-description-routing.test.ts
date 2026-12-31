@@ -546,11 +546,13 @@ async function scenario(kind: string) {
         calls.length = 0;
         const normal = await ordinary!(task);
         expect(normal).toMatchObject({ effects: ['record_write'], internalRecordOnly: true });
+        if (task.kind === 'tool') expect(normal?.approvalExempt).toBe('builtin.task');
         expect(calls).toEqual(['task']);
         owner = 'none';
         calls.length = 0;
         const planned = await planning!(task);
         expect(planned?.internalRecordOnly).toBeUndefined();
+        expect(planned?.approvalExempt).toBeUndefined();
         expect(planned?.effects).not.toEqual(['record_write']);
         expect(calls).toEqual([]);
       }
@@ -559,6 +561,7 @@ async function scenario(kind: string) {
       expect(await ordinary!(mail)).toMatchObject({
         effects: ['record_write'],
         internalRecordOnly: true,
+        approvalExempt: 'builtin.task',
       });
       expect(calls).toEqual(['task']);
       const restrictedHost = createPolicy({
@@ -578,12 +581,16 @@ async function scenario(kind: string) {
       const plannedMail = await planning!(mail);
       expect(plannedMail).toMatchObject({ effects: ['unknown', 'record_write'] });
       expect(plannedMail?.internalRecordOnly).toBeUndefined();
+      expect(plannedMail?.approvalExempt).toBeUndefined();
       expect(await ordinary!(request('task.message', 'tool', 'future'))).toBeNull();
       expect(await ordinary!(request('task.message', 'job'))).toBeNull();
       owner = 'task';
       calls.length = 0;
       const follow = await ordinary!(request('task.follow_up'));
-      expect(follow).toMatchObject({ effects: ['unknown', 'record_write'] });
+      expect(follow).toMatchObject({
+        effects: ['unknown', 'record_write'],
+        approvalExempt: 'builtin.task',
+      });
       expect(follow?.internalRecordOnly).toBeUndefined();
       expect(calls).toEqual(['task']);
       owner = 'none';

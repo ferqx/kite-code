@@ -2,6 +2,8 @@
 
 [文件覆盖的副本比较](sqlite/action-review-history.ts)只使用本轮发起请求可见的内置文件执行。按原执行根与会话核对绝对参数和相对回执，取最近的有效隐式基线。完整读取、已确认写入和读回各自核对原路径、大小、内容摘要和文件身份。本轮有记录缺口时不提供副本证明。较早轮次的缺口仍按多轮审核处理。对外只提供[受限比较](../execution/file-write-evidence.ts)，不把本地摘要或文件身份交给审核模型。
 
+同一模型回复先新建文件再读取时，[宿主核验](sqlite/action-review-history.ts)单独检查原调用声明顺序、内置工具绑定和执行根。只有同一会话、工作、Run 和 Step 的写入在模型完成后实际派发成功，且完整原回执已在读审核前提交，才可用作当前观察。签发模型的可见历史保持原截止点。写入身份、顺序、结果版本和回执进入审核上下文摘要，结算和派发前复核。[本地比较](../execution/review-history.ts)核对冻结读取的绝对路径、设备、文件节点、长度和字节摘要，只向审核器提供已有的“原任务新建且未变”事实。读取仍独立审核，用户禁读限制继续生效。见[来源与失效测试](../../test/isolated/storage/file-creation-review.test.ts)和[写后读回归](../../../../apps/service/test/isolated/full-external-files.test.ts)。
+
 # Store 边界
 
 [审批预留](sqlite/shell-review.ts)以实际执行会话为历史边界。无运行标识的 Shell 作业通过绑定的工具取得运行。主会话继续按原查询读取。[同一会话的原始输入](sqlite/shell-review-history.ts)共用问答核验、排序、筛选及摘要。子会话沿已应用的续作和委派执行的前序关系同时回溯，只接受同主体、同上下文中已成功交付的前序。原始委派、排队补充和引导保持委派身份。仅核实过的用户回答按原交付位置入列，同一工作已包含的回答不重复。失效、取消、分支、复制或不完整的交付截断更早记录。只核验执行关系，不拼接父级旧对话。旧预留摘要不匹配时停止。见[跨轮证据测试](../../../../tests/isolated/unified-agent/approval-session.test.ts)。
@@ -431,7 +433,7 @@ Windows 原生私有 ACL 拒绝 `windows_path_security_denied` 在公开预检�
 
 只读预检和原申请回执查询先于恢复工厂。同 ID 已登记 accepted 或 applied 意图只返回原回执，不重新准备、派发或执行；同 ID 改变原 Run／epoch 等意图冲突。内部 `RunResumeInput.expectedOwnerGeneration` 做持久 epoch CAS，公开 HTTP 不接收客户端 generation，由 Service 查询原回执或当前 Session 推导。`before_model_dispatch`、`tool_calls`、`completion` checkpoint 封存当前 Run 读集摘要、原 selection 与初始化状态；Runtime 另核完整 Model 正文和原调用身份。
 
-恢复审计按当前前沿和未认证增量核对。Model 的持久 continuation 使用版本 2 的内联来源集合或版本 3 的增量归档，均保存准确派发失败计数。旧快照拒绝继续执行。
+恢复审计记录交互行的变化、缺失和摘要。恢复时在同一事务中关联读取未决和已回答的交互及其执行，按[原申请摘要和执行绑定](sqlite/run-resume.README.md#恢复协议)核实每张审批卡。按原任务一次读取答复命令，逐项核对主体、请求、摘要和回执。已结算的审批只证明原结果，不再次消费。Model 的持久 continuation 使用版本 2 的内联来源集合或版本 3 的增量归档，均保存准确派发失败计数。旧快照拒绝继续执行。
 
 begin 取得真实 root OS 锁并登记受限 RunResumeLease。Runtime 按实际 carrier/父 Run 顺序准备全部可信绑定、权限 ceiling 和 record read-set；最终 commit 核完整组摘要和配置后原子交接 planned/continuation frontier、child carrier 与原监督祖先的 generation。已知终态只改变监督所属 epoch，不改变状态、结果 revision、身份或 attempt；未闭合纯 Model 另保存失败结果。Host 先登记原操作，唯一 Loop 再继续；实际 Job 观察、槽位、取消与 Run binding lease 共用正常路径，子超期先结算。
 

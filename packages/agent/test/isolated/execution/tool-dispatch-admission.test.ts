@@ -6,15 +6,22 @@ import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesyste
 import { createRuntime } from '../../../src';
 import { UnifiedExecution } from '../../../src/execution/dispatch/core';
 import {
+  acceptedNativeFileTarget,
   canCommitShellRead,
   createToolDispatchBatch,
-  independentExternalMutation,
   independentRead,
   nativeCreationProbes,
 } from '../../../src/execution/tool-dispatch-admission';
 import type { ToolDefinition } from '../../../src/extensions';
+import { fileEditBatchPlans } from '../../../src/file-edit-batch-plan';
 import { createPermissionPolicy } from '../../../src/permissions';
+import {
+  type NativeFileObservation,
+  nativeFileObservations,
+} from '../../../src/permissions/dispatch-scope';
+import { intersectPermissionPolicies } from '../../../src/permissions/inheritance';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
+import { childPermissions } from '../../../src/runtime/child-agents';
 import { openSqliteStore } from '../../../src/sqlite';
 import { exactToolCancellation } from '../../../src/storage/tool-cancellation';
 import type { CommandRecord, Json } from '../../../src/storage/types';
@@ -708,6 +715,20 @@ test('read overlap requires exact unanimous read-only policy and no review', () 
   expect(independentRead({ ...decision, snapshot }, 'files.read', '5')).toBe(false);
 });
 
+function observeFile<T extends Record<string, Json>>(capability: T) {
+  if (typeof capability.nativeFileTarget === 'string')
+    nativeFileObservations.set(capability, {
+      stamp: capability.nativeFileTarget,
+      ...(capability.nativeImmediateParent === true ? { nativeImmediateParent: true } : {}),
+      ...(capability.nativeCreationProbe
+        ? {
+            nativeCreationProbe:
+              capability.nativeCreationProbe as NativeFileObservation['nativeCreationProbe'],
+          }
+        : {}),
+    });
+  return capability;
+}
 test('early effects require unanimous exact native external mutation proof, not a path or a review alone', () => {
   const capability = {
     kind: 'tool',
@@ -715,18 +736,21 @@ test('early effects require unanimous exact native external mutation proof, not 
     definitionVersion: '3',
     hardAllowed: true,
     nativeImmediateParent: true,
+    nativeFileTarget: 'e'.repeat(64),
     effects: ['external'],
     revision: 'full-file:1:' + 'a'.repeat(64),
   };
   const data = { mode: 'accept_edits', workspaceTrust: true, capability };
   const leaf = { namespace: 'builtin.permissions', version: '1', data };
   const decision = { allowed: true, revision: '1', snapshot: leaf };
-  expect(independentExternalMutation(decision, 'files.write', '3')).toBe(true);
-  expect(independentExternalMutation(decision, 'files.write', '999')).toBe(false);
-  expect(independentExternalMutation(decision, 'shell.execute', '1')).toBe(false);
-  expect(independentExternalMutation({ ...decision, allowed: false }, 'files.write', '3')).toBe(
-    false,
-  );
+  expect(acceptedNativeFileTarget(decision, 'files.write', '3')).toBeUndefined();
+  observeFile(capability);
+  expect(acceptedNativeFileTarget(decision, 'files.write', '3')).toBeDefined();
+  expect(acceptedNativeFileTarget(decision, 'files.write', '999')).toBeUndefined();
+  expect(acceptedNativeFileTarget(decision, 'shell.execute', '1')).toBeUndefined();
+  expect(
+    acceptedNativeFileTarget({ ...decision, allowed: false }, 'files.write', '3'),
+  ).toBeUndefined();
   for (const changed of [
     { ...data, workspaceTrust: false },
     { ...data, capability: { ...capability, revision: 'workspace' } },
@@ -735,12 +759,15 @@ test('early effects require unanimous exact native external mutation proof, not 
     { ...data, capability: { ...capability, nativeImmediateParent: false } },
   ])
     expect(
-      independentExternalMutation(
-        { ...decision, snapshot: { ...leaf, data: changed } },
+      acceptedNativeFileTarget(
+        {
+          ...decision,
+          snapshot: { ...leaf, data: { ...changed, capability: observeFile(changed.capability) } },
+        },
         'files.write',
         '3',
       ),
-    ).toBe(false);
+    ).toBeUndefined();
   const snapshot = {
     namespace: 'agent.permission-intersection',
     version: '1',
@@ -753,9 +780,20 @@ test('early effects require unanimous exact native external mutation proof, not 
       })),
     },
   };
-  expect(independentExternalMutation({ ...decision, snapshot }, 'files.write', '3')).toBe(true);
+  expect(acceptedNativeFileTarget({ ...decision, snapshot }, 'files.write', '3')).toBeDefined();
+  for (const changed of [
+    { ...capability, nativeFileTarget: '' },
+    { ...capability, nativeFileTarget: 'd'.repeat(64) },
+    { ...capability, revision: 'full-file:1:' + 'b'.repeat(64) },
+  ]) {
+    snapshot.data.policies[1]!.snapshot = {
+      ...leaf,
+      data: { ...data, capability: observeFile(changed) },
+    };
+    expect(acceptedNativeFileTarget({ ...decision, snapshot }, 'files.write', '3')).toBeUndefined();
+  }
   snapshot.data.policies[1]!.snapshot = { ...leaf, data: { ...data, workspaceTrust: false } };
-  expect(independentExternalMutation({ ...decision, snapshot }, 'files.write', '3')).toBe(false);
+  expect(acceptedNativeFileTarget({ ...decision, snapshot }, 'files.write', '3')).toBeUndefined();
 });
 
 test('missing creation probe is a trusted native leaf observation, not early dispatch permission', () => {
@@ -773,9 +811,9 @@ test('missing creation probe is a trusted native leaf observation, not early dis
   const decision = { allowed: false, revision: '1', snapshot: leaf, approval: { request: null } };
   expect(nativeCreationProbes(decision, 'files.write', '3')).toEqual(['/local/missing']);
   expect(nativeCreationProbes(decision, 'files.write', '999')).toEqual([]);
-  expect(independentExternalMutation({ ...decision, allowed: true }, 'files.write', '3')).toBe(
-    false,
-  );
+  expect(
+    acceptedNativeFileTarget({ ...decision, allowed: true }, 'files.write', '3'),
+  ).toBeUndefined();
   const snapshot = {
     namespace: 'agent.permission-intersection',
     version: '1',
@@ -808,8 +846,369 @@ test('missing creation probe is a trusted native leaf observation, not early dis
     '/local/missing',
   ]);
   expect(
-    independentExternalMutation({ ...decision, allowed: true, snapshot }, 'files.write', '3'),
-  ).toBe(false);
+    acceptedNativeFileTarget({ ...decision, allowed: true, snapshot }, 'files.write', '3'),
+  ).toBeUndefined();
+});
+
+test('an exact accepted native target requires a matching effect and creation slot in every permission leaf', () => {
+  const base = { kind: 'tool', hardAllowed: true, nativeFileTarget: 'a'.repeat(64) };
+  const read = {
+    ...base,
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    revision: 'builtin.files:1:5',
+    effects: ['read'],
+    safeRead: true,
+  };
+  const write = {
+    ...base,
+    definitionId: 'files.write',
+    definitionVersion: '3',
+    revision: 'builtin.files:1:3',
+    effects: ['workspace_write'],
+    autoReview: 'none',
+    nativeCreationProbe: { path: '/work/new', parent: { device: '4', inode: '11' } },
+  };
+  const proof = (
+    capability: typeof read | typeof write,
+    other: Record<string, Json> = capability,
+  ) => {
+    const policies = [capability, other].map((c, index) => ({
+      scope: index ? 'child' : 'parent',
+      allowed: true,
+      revision: 'current',
+      snapshot: {
+        namespace: 'builtin.permissions',
+        version: '1',
+        data: {
+          mode: index ? 'accept_edits' : 'auto',
+          workspaceTrust: true,
+          capability: observeFile(c),
+        },
+      },
+    }));
+    const decision = {
+      allowed: true,
+      revision: 'accepted',
+      snapshot: { namespace: 'agent.permission-intersection', version: '1', data: { policies } },
+    };
+    return acceptedNativeFileTarget(
+      decision,
+      capability.definitionId,
+      capability.definitionVersion,
+    );
+  };
+  expect(proof(read)).toBeDefined();
+  expect(
+    proof({
+      ...read,
+      effects: ['read', 'external'],
+      safeRead: false,
+      revision: 'external-read:1:' + 'd'.repeat(64),
+    }),
+  ).toBeDefined();
+  expect(proof(write)).toBeDefined();
+  expect(
+    proof({ ...write, effects: ['external'], revision: 'full-file:1:' + 'c'.repeat(64) }),
+  ).toBeDefined();
+  for (const altered of [
+    { ...read, safeRead: false },
+    { ...read, effects: ['read', 'process'] },
+    { ...read, revision: 'builtin.files:attachment' },
+    { ...read, nativeFileTarget: 'b'.repeat(64) },
+    { ...read, nativeFileTarget: null },
+  ])
+    expect(proof(read, altered)).toBeUndefined();
+  for (const altered of [
+    { ...write, autoReview: 'check' },
+    { ...write, nativeCreationProbe: null },
+    { ...write, nativeCreationProbe: { ...write.nativeCreationProbe, path: '/work/other' } },
+    {
+      ...write,
+      nativeCreationProbe: { ...write.nativeCreationProbe, parent: { device: '4', inode: '0' } },
+    },
+    {
+      ...write,
+      nativeCreationProbe: { ...write.nativeCreationProbe, parent: { device: '4', inode: '12' } },
+    },
+    { ...write, nativeImmediateParent: true },
+  ])
+    expect(proof(write, altered)).toBeUndefined();
+});
+
+test('live file observations survive the parent and child gate but do not change frozen approvals, revisions or grants', async () => {
+  const tool = { kind: 'tool' as const, definitionId: 'files.write', definitionVersion: '3' };
+  const request = {
+    ...tool,
+    sessionId: 'session',
+    runId: 'run',
+    executionId: 'write',
+    input: { path: 'new/local.txt', content: 'sample' },
+    signal: new AbortController().signal,
+  };
+  const policy = (stamp?: string) =>
+    createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'accept_edits',
+        workspaceTrust: true,
+        revision: 'original',
+        allowed: [tool],
+      }),
+      describeCapability: () => ({
+        ...tool,
+        revision: 'builtin.files:1:3',
+        safeRead: false,
+        hardAllowed: true,
+        effects: ['workspace_write'],
+        autoReview: 'none',
+        ...(stamp
+          ? {
+              nativeFileTarget: {
+                stamp,
+                nativeCreationProbe: { path: '/work/new', parent: { device: '3', inode: '7' } },
+              },
+            }
+          : {}),
+      }),
+    });
+  const fresh = policy('c'.repeat(64)),
+    old = policy();
+  const composed = [childPermissions, intersectPermissionPolicies];
+  for (const combine of composed) {
+    const before = await combine(old, policy()).authorize(request);
+    const after = await combine(fresh, policy('c'.repeat(64))).authorize(request);
+    expect(after.allowed).toBe(true);
+    expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+    expect(acceptedNativeFileTarget(after, 'files.write', '3')).toBeDefined();
+    expect(nativeCreationProbes(after, 'files.write', '3')).toEqual(['/work/new']);
+    expect(acceptedNativeFileTarget(structuredClone(after), 'files.write', '3')).toBeUndefined();
+    for (const ceiling of [
+      old,
+      policy('d'.repeat(64)),
+      {
+        async authorize() {
+          return { allowed: true, revision: 'missing-target' };
+        },
+      },
+    ]) {
+      const changed = await combine(fresh, ceiling).authorize(request);
+      expect(changed.allowed).toBe(true);
+      expect(acceptedNativeFileTarget(changed, 'files.write', '3')).toBeUndefined();
+    }
+  }
+});
+
+test('target admission waits for opaque calls and the preceding fence without acquiring a later approval dependency', async () => {
+  const control = new AbortController();
+  const aliasReady = Promise.withResolvers<void>();
+  const batch = createToolDispatchBatch(
+    ['fence', 'opaque', 'alias', 'later'],
+    control.signal,
+    (reason) => control.abort(reason),
+    new Map([
+      ['opaque', undefined],
+      ['alias', aliasReady.promise],
+      ['later', undefined],
+    ]),
+  );
+  try {
+    const later = batch.forCall('later')!.review!;
+    const log: string[] = [];
+    const done = later.targets.wait().then(() => log.push('later'));
+    later.observe('known');
+    batch.forCall('fence')!.dispatched();
+    await batch.forCall('opaque')!.wait();
+    batch.forCall('opaque')!.dispatched();
+    await Bun.sleep(1);
+    expect(log).toEqual([]);
+    batch.complete('opaque');
+    await done;
+    expect(log).toEqual(['later']);
+    aliasReady.resolve();
+    await batch.forCall('alias')!.wait();
+    batch.forCall('alias')!.dispatched();
+    await batch.forCall('later')!.wait();
+  } finally {
+    aliasReady.resolve();
+    batch.finish();
+  }
+});
+
+test('a grouped edit verifies the leader before releasing its live target and rechecks it at dispatch', async () => {
+  const inputs = ['first', 'second'].map((find) => ({ path: 'a.txt', find, replace: 'new' }));
+  const [plan] = await fileEditBatchPlans(
+    'model',
+    inputs.map((input) => ({
+      id: input.find,
+      name: 'files.edit',
+      arguments: JSON.stringify(input),
+    })),
+    async () => ({ slot: 'slot', baseline: 'baseline' }),
+  );
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['first'],
+    controller.signal,
+    (error) => controller.abort(error),
+    new Map([['first', undefined]]),
+  );
+  const admission = batch.forCall('first')!;
+  const tool = { kind: 'tool' as const, definitionId: 'files.edit', definitionVersion: '2' };
+  const capability = {
+    ...tool,
+    hardAllowed: true,
+    revision: 'builtin.files:1:2',
+    effects: ['workspace_write'],
+    autoReview: 'none',
+  };
+  const host = new UnifiedExecution({
+    store: {
+      getMetadata: async () => ({ lastChangeCursor: '0' }),
+      readExecutionAdmission: async () => ({ callId: 'first', interactionBinding: null }),
+    },
+    permissions: {
+      authorize: async () => ({
+        allowed: true,
+        revision: 'stable-policy',
+        snapshot: {
+          namespace: 'builtin.permissions',
+          version: '1',
+          data: { mode: 'full', workspaceTrust: true, capability },
+        },
+      }),
+    },
+  } as unknown as ConstructorParameters<typeof UnifiedExecution>[0]);
+  const scope = {
+    run: { id: 'r', sessionId: 's', originStoreId: 'store', requirements: [] },
+    signal: controller.signal,
+    fileEditBatch: plan,
+    toolAdmission: admission,
+  };
+  const authorize = (modelExecutionId: string, final = false) =>
+    host.authorize(
+      scope as unknown as Parameters<typeof host.authorize>[0],
+      {
+        ...tool,
+        sessionId: 's',
+        runId: 'r',
+        executionId: 'e',
+        input: inputs[0]!,
+        signal: scope.signal,
+      },
+      { modelExecutionId },
+      final,
+    );
+  try {
+    await authorize('model');
+    expect(admission.review!.releasedTarget).toBeUndefined();
+    nativeFileObservations.set(capability, { stamp: 'a'.repeat(64), nativeImmediateParent: true });
+    await expect(authorize('other')).rejects.toMatchObject({ code: 'interaction_binding_changed' });
+    expect(admission.review!.releasedTarget).toBeUndefined();
+    await authorize('model');
+    expect(admission.review!.releasedTarget).toBeDefined();
+    nativeFileObservations.set(capability, { stamp: 'b'.repeat(64), nativeImmediateParent: true });
+    await expect(authorize('model', true)).rejects.toMatchObject({
+      code: 'file_dispatch_scope_changed',
+    });
+  } finally {
+    batch.finish();
+  }
+});
+
+test('a workspace target replaced before final authorization cannot reach markDispatching', async () => {
+  const signal = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['pending', 'write'],
+    signal.signal,
+    (reason) => signal.abort(reason),
+    new Map([
+      ['pending', undefined],
+      ['write', undefined],
+    ]),
+  );
+  const phases: string[] = [];
+  let target = 'a'.repeat(64);
+  const permissions = {
+    async authorize() {
+      phases.push('authorize');
+      return {
+        allowed: true,
+        revision: 'stable-policy',
+        snapshot: {
+          namespace: 'builtin.permissions',
+          version: '1',
+          data: {
+            mode: 'auto',
+            workspaceTrust: true,
+            capability: observeFile({
+              kind: 'tool',
+              definitionId: 'files.write',
+              definitionVersion: '3',
+              hardAllowed: true,
+              revision: 'builtin.files:1:3',
+              effects: ['workspace_write'],
+              autoReview: 'none',
+              nativeImmediateParent: true,
+              nativeFileTarget: target,
+            }),
+          },
+        },
+      };
+    },
+  };
+  const host = new UnifiedExecution({
+    store: {
+      getMetadata: async () => ({ lastChangeCursor: '0' }),
+      getChanges: async () => ({ events: [] }),
+      readExecutionAdmission: async () => ({
+        id: 'write',
+        sessionId: 's',
+        interactionBinding: null,
+      }),
+      readRunRequirements: async () => [],
+      markDispatching: async () => {
+        phases.push('dispatched');
+      },
+    },
+    permissions,
+    resources: {
+      async acquire() {
+        phases.push('admitted');
+        target = 'b'.repeat(64);
+        return () => phases.push('released');
+      },
+    },
+  } as unknown as ConstructorParameters<typeof UnifiedExecution>[0]);
+  try {
+    batch.forCall('pending')!.review!.observe('unrelated');
+    const scope = {
+      run: {
+        id: 'run',
+        sessionId: 's',
+        originStoreId: 'store',
+        originCommandId: 'cmd',
+        requirements: [],
+      },
+      bindings: { permissions },
+      signal: signal.signal,
+      owner: {},
+      toolAdmission: batch.forCall('write'),
+    };
+    await expect(
+      host.acquireDispatch(
+        scope as unknown as Parameters<typeof host.acquireDispatch>[0],
+        'write',
+        'files.write',
+        '3',
+        { path: 'local.txt', content: 'data' },
+        null,
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'file_dispatch_scope_changed' });
+    expect(phases).toEqual(['authorize', 'admitted', 'authorize', 'released']);
+  } finally {
+    batch.finish();
+  }
 });
 
 function directShellDecision(): import('../../../src/execution/interactions').AcceptedAuthorization {

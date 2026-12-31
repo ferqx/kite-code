@@ -167,7 +167,6 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             content: 'Delegate the file copy once.',
           },
         });
-        const answered = new Set<string>();
         const deadline = Date.now() + 10000;
         let carrier: ExecutionRecord | undefined;
         for (;;) {
@@ -176,23 +175,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             sessionId: 's',
             state: 'pending',
           });
-          for (const card of cards.interactions) {
-            if (answered.has(card.id)) continue;
-            expect(card.kind).toBe('approval');
-            expect(['task.spawn', 'agent/explicit', 'agent/general', 'files.write']).toContain(
-              card.definitionId,
-            );
-            await runtime.answerInteraction({
-              expectedStoreId,
-              subjectId: 'owner',
-              commandId: `approve-${card.id}`,
-              presentationSessionId: 's',
-              interactionId: card.id,
-              expectedRevision: card.revision,
-              answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-            });
-            answered.add(card.id);
-          }
+          // The copy uses only ordinary files under the trusted workspace.
+          expect(cards.interactions).toEqual([]);
           carrier = (await store.listExecutions('s')).find((row) => row.childSessionId);
           if (
             carrier &&
@@ -208,9 +192,17 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         await runtime.waitForCommand(`child-start-${carrier.id}`, { timeoutMs: 10000 });
         expect(parentDirectories[0]).toContain('spawn_agent');
         expect(parentDirectories[0]).not.toContain('update_plan');
-        expect(assignments.inputs.map((r) => r.operation)).toEqual(
-          mode === 'auto' && explicit ? ['task.spawn'] : [],
-        );
+        expect(assignments.inputs).toEqual([]);
+        const spawn = (await store.listExecutions('s')).find(
+          (row) => row.definitionId === 'task.spawn',
+        )!;
+        expect(carrier.definitionId).toBe(explicit ? 'agent/explicit' : 'agent/general');
+        expect(carrier.parentExecutionId).toBe(spawn.id);
+        for (const row of [spawn, carrier]) {
+          expect(row.authorization?.dispatched).toBe(true);
+          expect(row.authorization?.human).toBeUndefined();
+          expect(row.authorization?.check).toBeUndefined();
+        }
         expect(childSelections).toHaveLength(1);
         // Preserve the internal frozen binding; the model catalogue and creation boundary narrow.
         expect(childSelections[0]).toContain('task.spawn');

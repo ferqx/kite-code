@@ -72,7 +72,11 @@ export function intersectPermissionPolicies(
         controlReads,
         snapshot:
           injected.snapshot === undefined
-            ? base.snapshot
+            ? // Preserve the original durable snapshot, without borrowing any
+              // private scheduling observation for a ceiling with no file proof.
+              request.kind === 'tool' && request.definitionId.startsWith('files.')
+              ? structuredClone(base.snapshot)
+              : base.snapshot
             : {
                 namespace: 'agent.permission-intersection',
                 version: '1',

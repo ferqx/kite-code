@@ -16,7 +16,8 @@ const isRemote = (id: string) => /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(id);
 
 // Expected independent business reviews, human business cards, and real MCP RPCs.
 const expected = {
-  same: [1, 0, 2],
+  // An unreviewed spawn supplies no prior approval for a different MCP caller.
+  same: [2, 0, 2],
   different: [2, 0, 2],
   clear: [2, 0, 2],
   deny: [0, 1, 0],
@@ -343,6 +344,7 @@ async function exercise(kind: Kind) {
       ).interactions.filter((c) => !answered.has(c.id));
       for (const card of pending) {
         const remoteCall = isRemote(card.definitionId);
+        expect(card.definitionId).not.toMatch(/^(task\.|agent\/)/);
         cards.push(card.definitionId);
         answered.add(card.id);
         await runtime.answerInteraction({
@@ -382,6 +384,7 @@ async function exercise(kind: Kind) {
     ).toHaveLength(calls);
     expect(wire.filter((m) => m === 'tools/call')).toHaveLength(calls);
     expect(reviews.filter((d) => d === 'mcp')).toHaveLength(votes);
+    expect(reviews).not.toContain('delegation');
     expect(inputs).toEqual(
       calls === 0
         ? []
@@ -391,7 +394,11 @@ async function exercise(kind: Kind) {
           ],
     );
     if (kind === 'same') {
-      expect(reviews.filter((d) => d === 'delegation')).toHaveLength(0);
+      expect(new Set(reads.map((row) => row.sessionId)).size).toBe(2);
+      for (const read of reads) {
+        expect(read.authorization?.check?.decision).toBe('approve_once');
+        expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
+      }
       expect(reads.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
       expect((await store.listPermissionGrants(base)).items).toHaveLength(0);
     }

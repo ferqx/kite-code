@@ -19,7 +19,8 @@ import { parseAccess } from '../shell-access';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
 import { supportsAction } from './action-risk';
-import { isBuiltinBrowserApprovalExempt } from './capabilities';
+import { isBuiltinBrowserApprovalExempt, validTaskExemption } from './capabilities';
+import { type NativeFileObservation, nativeFileObservations } from './dispatch-scope';
 import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
@@ -59,6 +60,8 @@ export interface PermissionPolicySnapshot {
 }
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
+  /** Scheduling identity only. Does not change policy revision, approval or grant scope. */
+  readonly nativeFileTarget?: NativeFileObservation;
   readonly mutationEvidence?: {
     bytes: number | null;
     stamp: string;
@@ -141,7 +144,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
   /** Default exemption for trusted builtins, applied after site and action constraints. */
-  readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation';
+  readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation' | 'builtin.task';
 }
 export interface AuthorizationCheckContext {
   /** Host contract: Core may project verified task inputs instead of the business Model window. */
@@ -372,6 +375,7 @@ function validDescription(description: CapabilityDescription) {
         /^[a-f0-9]{64}$/.test(description.grantBehavior.configurationDigest))) &&
     (description.denialReason === undefined || text(description.denialReason)) &&
     (description.approvalExempt === undefined ||
+      (description.approvalExempt === 'builtin.task' && validTaskExemption(description)) ||
       (description.approvalExempt === 'builtin.image-generation' &&
         description.kind === 'tool' &&
         description.definitionId === 'image.generate' &&
@@ -918,6 +922,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         },
       };
       snapshots.set(controlProof.snapshot, { policy, description });
+      if (description?.nativeFileTarget && controlProof.snapshot.data.capability)
+        nativeFileObservations.set(
+          controlProof.snapshot.data.capability,
+          structuredClone(description.nativeFileTarget),
+        );
       const grantOffers: GrantOffer[] = [];
       if (
         policy.workspaceTrust &&
@@ -1034,6 +1043,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       }
       if (
         description.approvalExempt === 'builtin.browser' ||
+        description.approvalExempt === 'builtin.task' ||
         description.approvalExempt === 'builtin.image-generation'
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
@@ -1207,9 +1217,11 @@ export {
 } from './after-turn';
 export {
   builtinCapability,
+  builtinTaskToolIds,
   builtinToolEffect,
   createMcpSourceCapabilityDescription,
   hostReadOnlyTool,
+  isBuiltinTaskTool,
   planningEffect,
   taskToolCapability,
 } from './capabilities';

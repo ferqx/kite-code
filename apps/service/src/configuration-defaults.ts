@@ -1,3 +1,4 @@
+import { builtinTaskToolIds } from '@kite-ai/agent/permissions';
 import { shellToolIds } from '@kite-ai/agent/permissions/shell';
 
 /** Minimal embedded-host defaults; registrations do not imply capability selection. */
@@ -39,16 +40,7 @@ export function ordinaryHostConfigurationDefaults(
         'web_fetch',
         ...(browserAllowed && unifiedBrowser ? ['browser.execute'] : []),
         ...(shellAvailable || (browserAllowed && unifiedBrowser) ? ['skills.load'] : []),
-        ...(taskAvailable
-          ? [
-              'task.spawn',
-              'task.message',
-              'task.follow_up',
-              'task.events',
-              'task.list',
-              'task.interrupt',
-            ]
-          : []),
+        ...(taskAvailable ? builtinTaskToolIds : []),
       ].map((id) => ({ id })),
     ],
   };

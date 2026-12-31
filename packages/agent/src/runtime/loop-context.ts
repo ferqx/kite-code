@@ -290,7 +290,10 @@ export function createLoopContext(
           : undefined;
       liveRun.toolAdmission = current;
       return {
-        complete: fileOrder?.complete,
+        complete: (id) => {
+          fileOrder?.complete(id);
+          current?.complete(id);
+        },
         settled: (callId, result, dispatched) => {
           const exact =
             restoredRetirements?.has(callId) && current?.forCall(callId)?.allowsExactRetirement;

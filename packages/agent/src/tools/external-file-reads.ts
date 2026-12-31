@@ -31,6 +31,20 @@ function codeOf(error: unknown) {
 const readableText = (selected: { path: string; actual: string }) =>
   isEngineeringTextPath(selected.path) && isEngineeringTextPath(selected.actual);
 
+/** Scheduling only. Ordinary read and grant rules don't require a unique link. */
+export async function uniqueNativeFileTarget(path: string) {
+  try {
+    const stat = await lstat(path, { bigint: true });
+    if (stat.isFile() && stat.nlink === 1n && stat.ino !== 0n)
+      return createHash('sha256')
+        .update(JSON.stringify([path, String(stat.dev), String(stat.ino)]))
+        .digest('hex');
+  } catch {
+    // An inconclusive observation keeps the original ordering.
+  }
+  return undefined;
+}
+
 /** Resolve missing suffixes through existing ancestors for stable identity checks.
  * A dangling link is not proof that the requested ordinary target is absent.
  */
@@ -248,8 +262,13 @@ export function withExternalFileReads(options: {
         const selected = await target(request, request.input);
         if (!selected) return null;
         const refusal = selected.exists && !readableText(selected);
+        const nativeFileTarget =
+          selected.exists && !refusal && selected.actual === selected.path
+            ? await uniqueNativeFileTarget(selected.path)
+            : undefined;
         return {
           ...identity,
+          ...(nativeFileTarget ? { nativeFileTarget: { stamp: nativeFileTarget } } : {}),
           revision: revision(selected, request.input),
           effects: refusal ? ['read'] : ['read', 'external'],
           safeRead: refusal,

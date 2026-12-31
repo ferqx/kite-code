@@ -401,6 +401,7 @@ export async function assessShellProposal(
     | 'description'
     | 'earlierTurns'
     | 'history'
+    | 'precedingFileCreation'
     | 'browserMarkerDigests'
     | 'loadedSkills'
     | 'taskEffects'
@@ -671,7 +672,8 @@ export async function assessShellProposal(
     const evidence =
       action && fileWriteEvidence(action, request.input, context, existing.history ?? []);
     const artifactVerification =
-      action && previouslyProducedArtifact(action, existing.history ?? []);
+      action &&
+      previouslyProducedArtifact(action, existing.history ?? [], existing.precedingFileCreation);
     const withArtifactVerification = <T extends Json | undefined>(observations: T): T =>
       artifactVerification &&
       observations &&

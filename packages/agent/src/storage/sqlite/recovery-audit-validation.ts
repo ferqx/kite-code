@@ -1,14 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import {
   contextRefreshCancellation,
   isOrdinaryContextRefreshRequest,
   matchesModelRequestIdentity,
 } from '../../model-request-identity';
-import { AgentError, type Json } from '../types';
+import { AgentError, type InteractionAnswer, type InteractionRecord, type Json } from '../types';
 import { validateAgentSource } from './agent-input-operations';
 import { isSettledAsyncQuestion } from './async-questions';
+import { assertApprovalRequest, interactionRecord } from './interaction-operations';
 import type { SqliteOperations } from './operations';
+import { hash } from './operations/contracts';
+import { restoreRequests } from './request-bodies';
+import { familyAnswerSources, familyCommandId } from './task-read-group';
 
 export type AuditRow = Record<string, string | number | bigint | null>;
 export const auditJsonRow = (row: AuditRow): Json =>
@@ -296,29 +300,227 @@ export function assertHistoricalExecution(
     throw new AgentError('run_resume_checkpoint_unavailable');
 }
 
-export function assertHistoricalInteraction(
-  db: SqliteOperations,
-  i: AuditRow,
-  run: AuditRow,
-  storeId: string,
-): void {
-  if (!['pending', 'answered'].includes(String(i.state))) return;
-  const original = db.row('SELECT subject_id FROM command WHERE id=?', run.origin_command_id!);
-  const e = db.row(
-    'SELECT * FROM execution WHERE id=? AND run_id=? AND session_id=?',
-    i.execution_id!,
-    run.id!,
-    run.session_id!,
-  );
+// An answer stays in the ledger after its Tool settles. It is historical
+// evidence, never a decision the resumed Tool can consume again.
+function settledToolApproval(i: AuditRow, e: AuditRow, answer: InteractionAnswer) {
   if (
-    (e?.state !== 'planned' && !isSettledAsyncQuestion(db, i, e)) ||
-    i.origin_store_id !== storeId ||
-    i.subject_id !== original?.subject_id ||
-    i.attempt !== e?.attempt
+    answer.kind !== 'approval' ||
+    e.kind !== 'tool' ||
+    !['succeeded', 'failed', 'cancelled'].includes(String(e.state))
   )
-    throw new AgentError('run_resume_checkpoint_unavailable');
+    return false;
+  const result = parse(e.result_json);
+  if (!result || result.outcome !== e.state) return false;
+  const accepted = i.accepted_decision_revision === i.revision;
+  if (e.dispatched) {
+    const dispatch = parse(e.dispatch_authorization_json);
+    if (
+      !accepted ||
+      answer.decision !== 'approve' ||
+      dispatch?.authority !== 'host' ||
+      dispatch.allowed !== true ||
+      dispatch.interactionId !== i.id ||
+      dispatch.decisionRevision !== String(i.revision) ||
+      dispatch.revision !== i.policy_revision ||
+      dispatch.definitionVersion !== i.definition_version ||
+      dispatch.inputDigest !== i.input_digest
+    )
+      return false;
+  } else {
+    // A denial terminates the Tool before acceptInteractionDecision. An
+    // approved Tool may also be cancelled while still waiting for a resource.
+    const details = result.details;
+    if (
+      e.dispatch_authorization_json !== null ||
+      !details ||
+      typeof details !== 'object' ||
+      Array.isArray(details) ||
+      details.dispatchCommitted !== false ||
+      details.adapterAttempted !== false
+    )
+      return false;
+    if (answer.decision === 'deny') {
+      if (e.state !== 'failed' || details.code !== 'approval_denied') return false;
+    } else if (!accepted || answer.decision !== 'approve' || e.state === 'succeeded') return false;
+  }
+  return true;
 }
 
-export function recoveryRecordDigest(row: AuditRow): string {
-  return canonicalJson(auditJsonRow(row));
+// Keep the interaction row intact for its certificate and the full audit.
+// Join only the execution fields needed for approvals and async questions.
+const executionColumns = [
+  'id',
+  'kind',
+  'state',
+  'session_id',
+  'root_session_id',
+  'run_id',
+  'origin_store_id',
+  'root_work_command_id',
+  'root_work_seq',
+  'attempt',
+  'adapter_id',
+  'definition_version',
+  'intent_json',
+  'decision_source_json',
+  'dispatched',
+  'result_json',
+  'interaction_binding_json',
+  'dispatch_authorization_json',
+  'cancel_requested',
+];
+type AnswerProof = {
+  receipt: string;
+  commandId: string | undefined;
+  onceId: string | undefined;
+  matched: boolean;
+};
+
+export function auditInteractions(
+  db: SqliteOperations,
+  run: AuditRow,
+  rootId: string,
+  subjectId: string,
+  fullAudit: Hash | null,
+  reconciledCards?: ReadonlyMap<string, string>,
+) {
+  const certified = !fullAudit;
+  const auditJoin = certified
+    ? `LEFT JOIN recovery_audit_record a ON a.run_id=i.run_id AND a.kind='interaction' AND a.record_id=i.id`
+    : '';
+  const interactions = db.db.query<Record<string, AuditRow[string] | Uint8Array>, [string]>(
+    `SELECT i.*, b.digest, b.raw_bytes, b.content, ${executionColumns.map((name) => `e.${name} AS e_${name}`).join(',')}
+       ${certified ? ', a.issue, a.row_digest' : ''}
+     FROM interaction i
+     LEFT JOIN execution e ON e.id=i.execution_id AND e.session_id=i.session_id AND e.run_id=i.run_id
+     LEFT JOIN request_link l ON l.execution_id=e.id AND i.kind='approval'
+     LEFT JOIN history_body b ON b.digest=l.digest
+     ${auditJoin}
+     WHERE i.run_id=? ${certified ? "AND i.state IN('pending','answered')" : 'ORDER BY i.id'}`,
+  );
+  (
+    interactions as typeof interactions & { safeIntegers(value: boolean): typeof interactions }
+  ).safeIntegers(true);
+  const active: InteractionRecord[] = [];
+  const required = new Map<string, AnswerProof>();
+  let first = true;
+  for (const { issue, row_digest, content, digest, raw_bytes, ...columns } of interactions.iterate(
+    String(run.id),
+  )) {
+    const i = columns as AuditRow;
+    const e: AuditRow = {};
+    for (const name of executionColumns) {
+      const field = `e_${name}`;
+      e[name] = i[field]!;
+      delete i[field];
+    }
+    if (fullAudit) {
+      if (!first) fullAudit.update(',');
+      first = false;
+      fullAudit.update(canonicalJson(auditJsonRow(i)));
+    }
+    if (i.state === 'cancelled') continue;
+    if (
+      !e.id ||
+      i.session_id !== run.session_id ||
+      i.presentation_session_id !== rootId ||
+      i.origin_store_id !== run.origin_store_id ||
+      e.origin_store_id !== run.origin_store_id ||
+      e.root_session_id !== rootId ||
+      e.root_work_command_id !== run.root_work_command_id ||
+      e.root_work_seq !== run.root_work_seq ||
+      i.subject_id !== subjectId ||
+      i.attempt !== e.attempt ||
+      (row_digest != null &&
+        (reconciledCards?.get(String(i.id)) ?? hash(auditJsonRow(i))) !== row_digest)
+    )
+      throw new AgentError('run_resume_checkpoint_unavailable');
+    const frontier = e.state === 'planned' || isSettledAsyncQuestion(db, i, e);
+    // A recorded failure cannot be used to resume a live interaction.
+    if (issue != null && (issue !== 'run_resume_checkpoint_unavailable' || frontier))
+      throw new AgentError(String(issue));
+    if (i.kind !== 'approval') {
+      if (!frontier) throw new AgentError('run_resume_checkpoint_unavailable');
+      if (i.accepted_decision_revision === null) active.push(interactionRecord(i));
+      continue;
+    }
+    restoreRequests(
+      db.db,
+      e,
+      content instanceof Uint8Array
+        ? { digest: String(digest), raw_bytes: Number(raw_bytes), content }
+        : null,
+    );
+    const { card, commandId, onceId } = assertApprovalRequest(i, e);
+    if (!frontier && (!card.answer || !settledToolApproval(i, e, card.answer)))
+      throw new AgentError('run_resume_checkpoint_unavailable');
+    if (card.answer) {
+      const request = hash({
+        kind: 'interaction.answer',
+        interactionId: card.id,
+        expectedRevision: String(BigInt(card.revision) - 1n),
+        answer: card.answer as unknown as Json,
+      });
+      required.set(request, {
+        commandId,
+        onceId,
+        matched: false,
+        receipt: canonicalJson({
+          interactionId: card.id,
+          decisionRevision: card.revision,
+          outcome: 'answer_saved',
+          cancelled: false,
+        }),
+      });
+    }
+    if (frontier && card.acceptedDecisionRevision === null) active.push(card);
+  }
+  if (required.size) assertAnswerCommands(db, run, rootId, subjectId, required);
+  if (certified) active.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return active;
+}
+
+function assertAnswerCommands(
+  db: SqliteOperations,
+  run: AuditRow,
+  rootId: string,
+  subjectId: string,
+  required: Map<string, AnswerProof>,
+) {
+  // Commands are outside the certificate. Match the original work
+  // once by digest. Retries cannot satisfy a different card's proof.
+  const answers = db.db.query<AuditRow, [string, string, string, bigint, string]>(
+    `SELECT id, request_digest, request_json, receipt_json FROM command
+     WHERE origin_store_id=? AND root_work_command_id=? AND session_id=? AND root_work_seq=?
+       AND subject_id=? AND kind='interaction.answer' AND status='applied' AND cancelled=0`,
+  );
+  let sources: string[] | undefined;
+  for (const row of answers.iterate(
+    String(run.origin_store_id),
+    String(run.root_work_command_id),
+    rootId,
+    BigInt(run.root_work_seq!),
+    subjectId,
+  )) {
+    const key = String(row.request_digest);
+    const proof = required.get(key);
+    if (
+      !proof ||
+      proof.receipt !== row.receipt_json ||
+      (proof.commandId && proof.commandId !== row.id) ||
+      createHash('sha256').update(String(row.request_json)).digest('hex') !== key
+    )
+      continue;
+    // Client IDs are opaque. Only an exact source marker + target match
+    // proves that a purported manual answer lost its grant reference.
+    const once = proof.onceId;
+    if (once && String(row.id).startsWith('family-')) {
+      sources ??= familyAnswerSources(db, String(run.origin_store_id), subjectId, rootId);
+      if (sources.some((source) => familyCommandId(source, once) === row.id))
+        throw new AgentError('run_resume_checkpoint_unavailable');
+    }
+    proof.matched = true;
+  }
+  for (const proof of required.values())
+    if (!proof.matched) throw new AgentError('run_resume_checkpoint_unavailable');
 }

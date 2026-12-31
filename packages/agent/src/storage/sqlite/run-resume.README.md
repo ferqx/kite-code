@@ -35,6 +35,8 @@ Desktop 配套 Service 启动后，按当前 Store 与主体分页核查仍活�
 
 ## 恢复协议
 
+[审批历史核验](recovery-audit-validation.ts)区分仍待处理的交互和已结束的工具。恢复按 Run 关联读取交互和执行。每张待批和已答卡都要按[创建时的字段](interaction-operations.ts)验证原申请摘要、尝试、输入、策略、必要引用和决策来源。桌面压缩的执行输入随原执行一起读取，先按[执行链接和正文摘要](request-bodies.ts)还原。状态核实暂时还原原卡时，审计记录与刚核实的已提交行摘要比对。批准后执行成功、明确失败或已取消时，另核派发证明。人工拒绝可能在接纳前就结算，须另核未派发、未进入适配器和原拒绝结果。按原任务索引一次读取答复命令，逐卡核实主体、请求摘要、完整请求和回执。重复答复只能证明同一张卡。已结算的审批不再进入等待集合。见[原回执与损坏反例](../../../test/isolated/recovery/run-resume-store.test.ts)和[混合压缩输入与查询计划](../../../test/isolated/recovery/run-resume-audit.test.ts)。
+
 只读预检核原身份、控制状态、事务恢复证明及当前可恢复 frontier。宿主取得同一 root OS 锁，增加唯一 generation，以受限准备 lease 保留执行权。Runtime 沿父到子核原 spawning Model 的完整工具目录及 capability snapshot，重建可信动态工具 ceiling、原配置、权限交集和 record read-set；全部成功后，最终事务核原组摘要、配置、选择、取消与 fence，才交给普通 owner。失败不部分交接或调用 Provider。
 
 子任务目录从实际 live carrier 和原 parent Execution 链闭合，只加载仍需监督的节点与必要祖先；不遍历已结束的全部子任务正文。准确 `child-start-{carrier}`、原 Command、root work、配置、reference 和 Session/Run 关系进入组摘要，不以最新 Session Run 或有限 View 猜关系。非所选任务的其他 live/unknown 工作仍阻止接管。
@@ -84,13 +86,13 @@ Host 在父 Loop 重入前把全部原操作登记到同一 operation 目录，�
 
 业务 Tool 的顶层 `stop_work` 控制不新增恢复扫描或 checkpoint：原成功结果、配对消息和准确 root work 的取消在同一最终事务提交，失败则整体回滚。原取消事务已经封存准确命令、受影响 Run 和 attached 传播；恢复沿这些持久取消事实结束原轮次，不准备新的 Model 或重跑 Tool。原 Tool 保持 succeeded，取消请求不冒充已停止、回滚或消除未知；detached 与后续新工作保持原边界。无 Run 的 Action、Job 结果和远端业务 JSON 不因此获得停止其他工作的能力。
 
-SQL 的[事务证明](recovery-audit.ts)由普通 Store 写事务维护。持久 trigger 登记每次 Execution/Interaction 的 OLD/NEW Run 与准确 key，包括无 change_event 的外部 SQL 和关闭递归 trigger 时的 REPLACE 身份冲突；failed Model 的效果依赖、原 Command/Session/child 身份及交互资格也会失效。业务提交前核验已结算历史的增量，保存完整行摘要和资格问题，并推进受保护的单调序号。活动 Execution 不重复保存正文摘要，恢复时独立完整检查当前前沿；活动写入同样推进序号，不能绕过最终 CAS。同一 WAL 事务提交或回滚业务与证明，不提前 ACK；没有相关变更的事务无需认证。正常压缩、checkpoint、关闭和重开不使已认证历史失效。原 Run 正式删除时派生证明及队列同事务清理，不改变删除准入或其他 ledger 记录。
+SQL 的[事务证明](recovery-audit.ts)由普通 Store 写事务维护。持久 trigger 登记每次 Execution/Interaction 的 OLD/NEW Run 与准确 key，包括无 change_event 的外部 SQL 和关闭递归 trigger 时的 REPLACE 身份冲突；failed Model 的效果依赖、原 Command/Session/child 身份及交互资格也会失效。业务提交前核验已结算执行的增量，保存完整行摘要和资格问题，并推进受保护的单调序号。交互的资格还依赖独立写入的答复命令。写事务记录交互行摘要和缺失的身份，恢复事务统一核验当前交互及其依赖。活动 Execution 不重复保存正文摘要，恢复时独立完整检查当前前沿；活动写入同样推进序号，不能绕过最终 CAS。同一 WAL 事务提交或回滚业务与证明，不提前 ACK；没有相关变更的事务无需认证。正常压缩、checkpoint、关闭和重开不使已认证历史失效。原 Run 正式删除时派生证明及队列同事务清理，不改变删除准入或其他 ledger 记录。
 
-冷读在同一只读事务核证明及尚未认证的增量，再按索引读取实际 live 前沿、最后 Model、未决 Interaction 和原子接管所需的真实任务树。未知 Tool/Job 始终按实际状态阻挡；删除或跨 Run 移走已登记身份留下不合格记录。原来源和 Model 大正文仍在准确作用域内完整核 scope/hash，证明不代替配置、审批、当前权限、原 generation、取消或最终 CAS。新的 bindingDigest 绑定版本、当前 Run/selection 及单调审计序号；历史任一列变化使旧申请失效，改回原字节也不倒退序号。连接内 data_version/total_changes 缓存只加速重复准备，不承担跨进程证明。
+冷读在同一只读事务核证明及尚未认证的增量，再按索引读取实际 live 前沿、最后 Model、待答或已答的交互和原子接管所需的真实任务树。记录过审计问题的交互必须与原行摘要相符，再由相同的交互核验决定是否可接续。未知 Tool/Job 始终按实际状态阻挡；删除或跨 Run 移走已登记身份留下不合格记录。原来源和 Model 大正文仍在准确作用域内完整核 scope/hash，证明不代替配置、审批、当前权限、原 generation、取消或最终 CAS。新的 bindingDigest 绑定版本、当前 Run/selection 及单调审计序号；历史任一列变化使旧申请失效，改回原字节也不倒退序号。连接内 data_version/total_changes 缓存只加速重复准备，不承担跨进程证明。
 
 证明的信任边界是原 private profile、闭合 SQL schema 与受控写事务。客户端或模型不能提交证明；证明写门只在认证事务内开启并在 COMMIT 前关闭。当前 baseline 自建库即包含证明与写门，不从旧迁移链补认证。缺证据、未知协议或 schema cookie 失效沿原完整 canonical 审计回退，不默认证为安全。失效/旧来源证明退出增量认证并压实队列，后续普通写入不会反复积压其旧历史；它们仍须完整审计，未知事实保留在原 ledger。
 
-健康证明的恢复审计成本由当前前沿和未认证增量决定，索引查找仍有 B-tree 对数成本；实际 live 树、当前完整来源和既有 continuation 格式重建保各自必要成本。没有清理原历史、重标身份、扩大重试或新增任务额度。失效证明的安全回退仍可能线性，不能据此宣称任意损坏下的固定恢复时延。
+健康证明的恢复审计成本由当前前沿、未认证增量与待核实的交互及答复决定，索引查找仍有 B-tree 对数成本；实际 live 树、当前完整来源和既有 continuation 格式重建保各自必要成本。没有清理原历史、重标身份、扩大重试或新增任务额度。失效证明的安全回退仍可能线性，不能据此宣称任意损坏下的固定恢复时延。
 
 steer 替代的 cancelled Model 还依赖后来保存的原 Command receipt／Message。恢复即使复用健康 Execution audit，也按原 Run 索引重验这些取消项的完整证明，避免只认证 Execution 本身而漏掉依赖损坏；这部分成本随实际被替代的 Model 数量增长，不另设累计次数门槛，也不把它们恢复为活动执行。
 
@@ -98,7 +100,7 @@ steer 替代的 cancelled Model 还依赖后来保存的原 Command receipt／Me
 
 [单 Run](../../../test/isolated/recovery/run-resume-runtime.test.ts)、[任务组](../../../test/isolated/recovery/run-resume-group-runtime.test.ts)及[连续强杀](../../../test/isolated/recovery/run-resume-repeated-runtime.test.ts)使用所属子进程真实 SIGKILL、实际 SQLite 和独立效果 ledger。任务组覆盖后台必需等待、前台 continuation、多个直接子 Agent、排队、激活前、已完成子、原审批、超期与配置冲突，以及直接子 Agent 的普通后台 Job 对配置 lease、新输入和清理所有权的保持；未知效果和组漂移另明确使用 SQL 故障注入。原 Run/Execution、结果与 deadline 断言分别判断，不把 accepted 当完成。
 
-[增量审计](../../../test/isolated/recovery/run-resume-audit.test.ts)在真实冷重开后比较 100 和 10000 条已认证 SQL 历史，另配同等数量的已结束子任务，两种规模在 planned 前沿均读取18行 SQL结果、running 前沿均22行，并核末次 Model/效果依赖/live 状态索引；这是受控 SQL 容量夹具，耗时只作本机测量，不冒充真实 Provider 工作或固定性能 SLA。它另用所属子进程实际 SIGKILL 卡在证明已写、COMMIT 前/后，核业务与证明共同回滚/提交；真实 SQL 证明失败回滚原 Run 激活与回执。历史坏正文、坏来源、删除/跨 Run、unknown、旧 failed Model 新效果、无通知变化和 CAS 均有反例。
+[增量审计](../../../test/isolated/recovery/run-resume-audit.test.ts)在真实冷重开后比较 100 和 10000 条已认证 SQL 历史，另配同等数量的已结束子任务，两种规模在相同的 planned 或 running 前沿读取的 SQL 结果行数相同，并核末次 Model、效果依赖与活动状态索引。另用 256 张已结算审批卡核对答复查询次数、索引选择、重复答复和缺失或损坏的证据。受控 SQL 容量夹具的耗时只作本机测量。它另用所属子进程实际 SIGKILL 卡在证明已写、COMMIT 前/后，核业务与证明共同回滚/提交；真实 SQL 证明失败回滚原 Run 激活与回执。历史坏正文、坏来源、删除/跨 Run、unknown、旧 failed Model 新效果、无通知变化和 CAS 均有反例。
 
 [格式回归](../../../test/isolated/recovery/run-resume-audit-migration.test.ts)核当前基线的 cold readonly 使用原已保存证明、原字节不变，以及旧 major、错误 checksum、未知迁移在 writer 准入前拒绝。[完整历史](../../../test/isolated/recovery/run-resume-history.test.ts)保全部原身份分页和未在 frontier 中的漂移；[Store](../../../test/isolated/recovery/run-resume-store.test.ts)保事务回滚、原审批及接管。[Windows 维护与包内 leaf](../../../test/isolated/maintenance/windows.test.ts)是对应平台的 Worker／资产／备份恢复和 GC 验证入口，本次未重新授予 Windows 平台资格。当前证据不代表实际持续数周、任意外部效果恢复、物理存储损坏认证或全部平台资格。
 

@@ -468,7 +468,7 @@ export function withReconciledFrontier<T>(
     subjectId: string;
     expectedOwnerGeneration?: string;
   },
-  read: () => T,
+  read: (reconciledCards?: ReadonlyMap<string, string>) => T,
   persist = false,
 ): T {
   const selected = db.row('SELECT root_id FROM session WHERE id=?', input.sessionId);
@@ -530,7 +530,9 @@ export function withReconciledFrontier<T>(
           ...columns.map((column) => row.original[column] ?? null),
           row.id,
         );
-    const result = read();
+    // Certificates describe the committed rows just verified above. Only
+    // the original state is overlaid for the duration of a resume.
+    const result = read(new Map(checkpoint.interactions.map(({ id, after }) => [id, after])));
     if (persist) db.run('DELETE FROM session_reconciliation WHERE root_session_id=?', rootId);
     else db.db.run('ROLLBACK TO original_reconciliation_frontier');
     db.db.run('RELEASE original_reconciliation_frontier');

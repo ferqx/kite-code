@@ -9,6 +9,17 @@ import { userSources } from './review-consent';
 import { actionObservations, proposedBodies } from './review-facts';
 import { privateValue } from './shell-assessment';
 
+/** Local comparison only. Neither file identity nor byte digest is reviewer material. */
+export type ReviewFileReceipt = {
+  path: string;
+  absolute: string;
+  hash: string;
+  size: number;
+  device: string;
+  inode: string;
+  created?: true;
+};
+
 // 'after' counts original authority records before this event. It is resolved
 // again after user-only selection, without editing or relabeling user messages.
 export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?: number } & (
@@ -21,15 +32,7 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
     }
   | {
       kind: 'tool';
-      fileReceipt?: {
-        path: string;
-        absolute: string;
-        hash: string;
-        size: number;
-        device: string;
-        inode: string;
-        created?: true;
-      };
+      fileReceipt?: ReviewFileReceipt;
       verifiedFile?: { file: string; body: string; parts: Record<string, string> };
       callTimeUnknown?: boolean;
       sameEffect?: boolean;
@@ -54,28 +57,31 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
 );
 
 /** Equality evidence about an already frozen read; never an authorization or grant. */
-export function previouslyProducedArtifact(risk: ActionRisk, items: readonly ReviewHistoryItem[]) {
+export function previouslyProducedArtifact(
+  risk: ActionRisk,
+  items: readonly ReviewHistoryItem[],
+  precedingFileCreation?: ReviewFileReceipt,
+) {
   const target =
     risk.domain === 'files' && risk.operation === 'read' ? risk.fileReadTarget : undefined;
   if (!target) return undefined;
-  const matched = items.some((item) => {
-    if (
-      item.kind !== 'tool' ||
-      item.operation !== 'files.write' ||
-      !item.dispatched ||
-      item.status !== 'succeeded'
-    )
-      return false;
-    const receipt = item.fileReceipt;
-    return (
-      receipt?.created === true &&
-      receipt.absolute === target.path &&
-      receipt.hash === target.hash &&
-      receipt.size === target.size &&
-      receipt.device === target.device &&
-      receipt.inode === target.inode
+  const matches = (receipt?: ReviewFileReceipt) =>
+    receipt?.created === true &&
+    receipt.absolute === target.path &&
+    receipt.hash === target.hash &&
+    receipt.size === target.size &&
+    receipt.device === target.device &&
+    receipt.inode === target.inode;
+  const matched =
+    matches(precedingFileCreation) ||
+    items.some(
+      (item) =>
+        item.kind === 'tool' &&
+        item.operation === 'files.write' &&
+        item.dispatched &&
+        item.status === 'succeeded' &&
+        matches(item.fileReceipt),
     );
-  });
   return matched
     ? ({
         verifiedUnchangedPreviouslyProducedArtifact: true,

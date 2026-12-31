@@ -149,25 +149,42 @@ export function createDefaultFileCheckpointConfiguration(options: {
     return { root, expectedRootIdentity: binding.identity! };
   }
 
-  async function workspaceMutationPolicy(request: AuthorizationRequest, command?: unknown) {
+  async function workspaceMutationPolicy(
+    request: AuthorizationRequest,
+    mode: PermissionPolicySnapshot['mode'],
+    command?: unknown,
+  ) {
+    const read = request.definitionId === 'files.read' && request.definitionVersion === '5';
     const write = request.definitionId === 'files.write' && request.definitionVersion === '3';
     const edit = request.definitionId === 'files.edit' && request.definitionVersion === '2';
     const input = object(request.input);
-    if (request.kind !== 'tool' || (!write && !edit) || typeof input?.path !== 'string')
+    if (request.kind !== 'tool' || (!read && !write && !edit) || typeof input?.path !== 'string')
       return null;
+    // Full only observes scheduling identity. The native adapter still
+    // reports path and precondition failures under its ordinary contract.
+    const review = read || mode === 'full' ? null : { autoReview: 'none' as const };
     const runtime = options.runtime();
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
     const native = createWorkspaceFiles(workspaceFileOptions(root, binding));
     try {
       const workspacePath = native.relativePath(input.path);
-      const identity = await native.inspectIdentity(workspacePath, true);
+      const identity = await native.inspectIdentity(workspacePath, !!review);
+      // Ordering depends on the physical slot. Content versions belong to
+      // risk review and the adapter's overwrite or exact-edit checks.
+      const stamp = createHash('sha256')
+        .update(JSON.stringify([binding, workspacePath, identity.parent, identity.file]))
+        .digest('hex');
+      if (read) return identity.file ? { nativeFileTarget: { stamp } } : null;
+      const nativeFileTarget = { stamp, nativeImmediateParent: true as const };
+      if (!review) return { nativeFileTarget };
       const backup =
         write && command
           ? await verifiedFileBackup(native, workspacePath, identity, command, request.signal)
           : undefined;
       request.signal.throwIfAborted();
       return {
-        autoReview: 'none' as const,
+        ...review,
+        nativeFileTarget,
         mutationEvidence: {
           bytes: identity.version?.size ?? null,
           ...(backup ? { backup } : {}),
@@ -183,10 +200,44 @@ export function createDefaultFileCheckpointConfiguration(options: {
         throw new AgentError('execution_root_changed');
       // ENOENT here is a missing parent under the verified no-follow chain.
       // Only the native create-only write can create that suffix at dispatch.
-      if (!(error instanceof AgentError)) return null;
-      if (['ENOTDIR', 'ELOOP', 'file_symlink'].includes(error.code))
+      if (read || !(error instanceof AgentError)) return null;
+      if (review && ['ENOTDIR', 'ELOOP', 'file_symlink'].includes(error.code))
         return { hardAllowed: false, denialReason: error.code };
-      return write && error.code === 'ENOENT' ? { autoReview: 'none' as const } : null;
+      if (
+        write &&
+        error.code === 'ENOENT' &&
+        !Object.hasOwn(input, 'base') &&
+        !Object.hasOwn(input, 'baseRef')
+      ) {
+        // Bind a create to its first missing slot beneath a verified directory.
+        // Inspect existing entries only. Creation still belongs to the adapter.
+        const workspacePath = native.relativePath(input.path);
+        const parts = workspacePath.split('/');
+        for (let remaining = 64; parts.length > 1 && remaining--; ) {
+          request.signal.throwIfAborted();
+          parts.pop();
+          const missing = parts.join('/');
+          try {
+            const observed = await native.inspectIdentity(missing);
+            if (observed.file) break;
+            const stamp = createHash('sha256')
+              .update(JSON.stringify([binding, workspacePath, missing, observed]))
+              .digest('hex');
+            return {
+              ...review,
+              nativeFileTarget: {
+                stamp,
+                nativeCreationProbe: { path: resolve(root, missing), parent: observed.parent },
+              },
+            };
+          } catch (failure) {
+            if (failure instanceof AgentError && failure.code === 'file_root_changed')
+              throw new AgentError('execution_root_changed');
+            if (!(failure instanceof AgentError) || failure.code !== 'ENOENT') break;
+          }
+        }
+      }
+      return write && error.code === 'ENOENT' ? review : null;
     } finally {
       await native.close();
     }

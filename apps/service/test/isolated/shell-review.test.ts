@@ -277,7 +277,19 @@ for (const scenario of [
           expect(records).toHaveLength(scenario === 'manual' ? 0 : 1);
           expect(
             db.query("SELECT state FROM shell_review WHERE action_domain='delegation'").all(),
-          ).toEqual(scenario === 'child' ? [{ state: 'approve_once' }] : []);
+          ).toEqual([]);
+          if (scenario === 'child') {
+            const spawn = (await f.store.listExecutions('s')).find(
+              (e) => e.definitionId === 'task.spawn',
+            );
+            expect(spawn).toMatchObject({
+              status: 'succeeded',
+              authorization: { dispatched: true },
+            });
+            expect(spawn?.authorization?.check).toBeUndefined();
+            expect(spawn?.authorization?.human).toBeUndefined();
+            expect(records[0]?.state).toBe('approve_once');
+          }
           if (scenario === 'cancel') expect(records[0]?.reason).toBe('shell_review_cancelled');
           expect(records.every((r) => r.ended_at > 0)).toBe(true);
         } finally {

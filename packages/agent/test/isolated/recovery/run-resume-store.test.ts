@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { semanticDigest } from '../../../src/json';
-import { grantDigest } from '../../../src/permission-grants';
+import { canonicalJson, semanticDigest } from '../../../src/json';
+import { approvalOptions, grantDigest, grantScopeDigest } from '../../../src/permission-grants';
 import { selectProfile } from '../../../src/profile';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
-import type { OwnerRef } from '../../../src/storage/types';
+import type { Json, OwnerRef } from '../../../src/storage/types';
 
 async function denied(p: Promise<unknown>, code: string) {
   const error = await p.catch((e) => e);
@@ -27,11 +27,23 @@ async function fixture(
     | 'completion'
     | 'length'
     | 'follow_up' = 'planned',
-  { keepOwner = false, dispatchTool = false } = {},
+  {
+    keepOwner = false,
+    dispatchTool = false,
+    peer = false,
+    compact = false,
+    definitionId = 'fixture.tool',
+    definitionVersion = '1',
+  } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'kite-run-resume-store-')),
     dataRoot = join(directory, 'data'),
-    profile = { dataRoot, profile: 'test' };
+    profile = {
+      dataRoot,
+      profile: 'test',
+      ...(compact ? { compactDesktopHistory: true as const, leanHistory: true as const } : {}),
+    };
+  const toolInput: Json = compact ? { body: 'stored separately'.repeat(256) } : {};
   let store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
@@ -127,6 +139,14 @@ async function fixture(
       freshness: { checked: true, source: { kind: 'fixed' } },
     });
   if (mode === 'tool' || mode === 'completion' || mode === 'length') {
+    const toolCalls =
+      mode === 'tool'
+        ? (peer ? ['call', 'peer'] : ['call']).map((id) => ({
+            id,
+            name: definitionId,
+            arguments: canonicalJson(toolInput),
+          }))
+        : [];
     await store.finishExecution({
       expectedStoreId,
       owner: originalOwner,
@@ -136,33 +156,33 @@ async function fixture(
         content: 'complete fixed result',
         reasoning: '',
         finishReason: mode === 'tool' ? 'tool_calls' : mode === 'length' ? 'length' : 'stop',
-        toolCalls: mode === 'tool' ? [{ id: 'call', name: 'fixture.tool', arguments: '{}' }] : [],
+        toolCalls,
       },
       ...(mode === 'tool'
         ? {
             message: {
               role: 'assistant' as const,
               content: 'complete fixed result',
-              toolCalls: [{ id: 'call', name: 'fixture.tool', arguments: '{}' }],
+              toolCalls,
               sourceIds: ['model'],
             },
           }
         : {}),
     });
-    if (mode === 'tool')
+    for (const call of toolCalls)
       await store.planExecution({
         expectedStoreId,
         owner: originalOwner,
         sessionId: 's',
         runId: run.id,
-        executionId: 'tool',
+        executionId: call.id === 'call' ? 'tool' : 'peer',
         originCommandId: 'work',
         stepId: 'step',
-        callId: 'call',
+        callId: call.id,
         kind: 'tool',
-        definitionId: 'fixture.tool',
-        definitionVersion: '1',
-        input: {},
+        definitionId,
+        definitionVersion,
+        input: toolInput,
         decisionSource: { kind: 'model_decision', modelExecutionId: 'model', sources: [] },
       });
   }
@@ -199,7 +219,7 @@ async function fixture(
         allowed: true,
         revision: 'fixed',
         definitionVersion: '1',
-        inputDigest: await semanticDigest({}),
+        inputDigest: await semanticDigest(toolInput),
       },
       requirements: [],
       freshness: {
@@ -226,6 +246,7 @@ async function fixture(
     profile,
     configuration,
     run,
+    toolInput,
     original,
     originalOwner,
     interaction,
@@ -517,6 +538,18 @@ test('faulted preparation and changed original selection atomically refuse resum
 test('planned approval resumes its exact pending authority without changing Interaction or attempt', async () => {
   const f = await fixture('approval');
   try {
+    f.db.run(
+      `UPDATE interaction SET answer_json='{"kind":"approval","decision":"deny"}' WHERE id='original-approval'`,
+    );
+    await denied(f.store.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+    f.db.run("UPDATE interaction SET answer_json=NULL WHERE id='original-approval'");
+    f.db.run(
+      "UPDATE interaction SET request_json=json_set(request_json,'$.description','replaced') WHERE id='original-approval'",
+    );
+    await denied(f.store.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+    f.db.run("UPDATE interaction SET request_json=? WHERE id='original-approval'", [
+      canonicalJson(f.interaction!.request),
+    ]);
     const state = await f.store.verifyRunResume(f.input);
     expect(state.run.status).toBe('waiting_interaction');
     const begun = await f.store.beginRunResume({
@@ -543,6 +576,264 @@ test('planned approval resumes its exact pending authority without changing Inte
     await f.close();
   }
 });
+
+const offers: [string, Json, 'exact' | 'once' | 'shared'][] = [
+  ['fixture.scope', { path: 'example.txt' }, 'exact'],
+  ['builtin.files.read-slot', { path: 'example.txt' }, 'once'],
+  ['builtin.files.read-slot', { path: 'example.txt' }, 'shared'],
+  ['builtin.browser.session', { origin: 'https://example.org' }, 'shared'],
+  [
+    'builtin.mcp.session-tool',
+    { registration: 'a'.repeat(64), boundary: 'b'.repeat(64), mcpReadProof: 'c'.repeat(64) },
+    'shared',
+  ],
+];
+for (const [contractId, scope, choice] of offers)
+  test(`recovery verifies the original ${contractId} offer before and after ${choice} approval`, async () => {
+    const mcp = contractId === 'builtin.mcp.session-tool';
+    const peer = choice === 'shared';
+    const definitionId = mcp ? `mcp.search.${'a'.repeat(32)}` : 'fixture.tool';
+    const definitionVersion = mcp ? 'd'.repeat(64) : '1';
+    const f = await fixture('tool', {
+      keepOwner: true,
+      peer,
+      definitionId,
+      definitionVersion,
+      compact: mcp,
+    });
+    try {
+      const capability = { kind: 'tool' as const, definitionId, definitionVersion };
+      const candidate = {
+        ruleId: mcp ? 'builtin.mcp.tool' : 'fixture',
+        contractId,
+        scope,
+        bindings: [capability],
+        presentation: { label: '允许后续执行', details: [] },
+      };
+      const options = approvalOptions([
+        {
+          ...candidate,
+          scopeDigest: grantScopeDigest(candidate),
+          policyBindings: [{ capability, reuseRevision: grantDigest('fixed') }],
+        },
+      ]);
+      const identity = {
+        expectedStoreId: f.input.expectedStoreId,
+        owner: f.originalOwner,
+        executionId: 'tool',
+        interactionId: 'original',
+        attempt: 1,
+        definitionId,
+        definitionVersion,
+        inputDigest: await semanticDigest(f.toolInput),
+        policyRevision: 'fixed',
+      };
+      const source = { kind: 'model_decision', modelExecutionId: 'model', sources: [] };
+      const request = {
+        ...identity,
+        kind: 'approval' as const,
+        requiredRefs: [],
+        source,
+        request: { options: options as unknown as Json },
+      };
+      const created = await f.store.requestInteraction(request);
+      const offered = (created.request as { options: { optionId: string }[] }).options;
+      expect(offered.at(-1)!.optionId).toMatch(choice === 'exact' ? /^scope-/ : /^family-/);
+      const optionId = choice === 'once' ? 'once' : offered.at(-1)!.optionId;
+      if (peer)
+        await f.store.requestInteraction({
+          ...request,
+          interactionId: 'derived',
+          executionId: 'peer',
+        });
+      expect((await f.store.verifyRunResume(f.input)).interactions).toContainEqual(created);
+      await f.store.answerInteraction({
+        expectedStoreId: identity.expectedStoreId,
+        // Client command IDs are opaque, even when their shape resembles a host-generated one.
+        commandId: choice === 'once' ? `family-${'a'.repeat(64)}` : 'answer',
+        presentationSessionId: 's',
+        subjectId: 'owner',
+        interactionId: identity.interactionId,
+        expectedRevision: '1',
+        answer: { kind: 'approval', decision: 'approve', optionId },
+      });
+      const accepted = await f.store.acceptInteractionDecision({
+        ...identity,
+        decisionRevision: '2',
+        requirements: [],
+        freshness: { checked: true, source },
+      });
+      await f.store.close();
+      const cold = await openSqliteStore(f.profile);
+      try {
+        const state = await cold.verifyRunResume(f.input);
+        expect(state.interactions!.map((card) => card.id)).toEqual(peer ? ['derived'] : []);
+        expect(state.executions.find((row) => row.id === 'tool')?.input).toEqual(f.toolInput);
+        f.db.run("UPDATE interaction SET answer_json=NULL WHERE id='original'");
+        await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+        f.db.run("UPDATE interaction SET answer_json=? WHERE id='original'", [
+          canonicalJson(accepted.answer as Json),
+        ]);
+        // Invalidate the certificate. A missing grant reference must also be
+        // detected from the original answer, even for an otherwise valid once option.
+        f.db.run('CREATE TABLE force_full_audit(id INTEGER)');
+        expect((await cold.verifyRunResume(f.input)).interactions).toEqual(state.interactions);
+        if (peer) {
+          const field = mcp ? 'mcpReadSource' : 'sessionGrantSource';
+          expect(state.interactions![0]!.request).toMatchObject({ [field]: 'original' });
+          f.db.run(
+            `UPDATE interaction SET request_json=json_set(request_json,'$.${field}','other') WHERE id='derived'`,
+          );
+          await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+          f.db.run(
+            `UPDATE interaction SET request_json=json_remove(request_json,'$.${field}') WHERE id='derived'`,
+          );
+          await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+        }
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const [decision, compact] of [
+  ['approve', false],
+  ['approve', true],
+  ['deny', false],
+] as const)
+  test(`a settled Tool's ${decision} answer requires its original records (compact=${compact})`, async () => {
+    const f = await fixture('tool', { keepOwner: true, compact });
+    try {
+      const write = {
+        expectedStoreId: f.input.expectedStoreId,
+        owner: f.originalOwner,
+        executionId: 'tool',
+      };
+      const identity = {
+        ...write,
+        interactionId: 'decision',
+        attempt: 1,
+        definitionId: 'fixture.tool',
+        definitionVersion: '1',
+        inputDigest: await semanticDigest(f.toolInput),
+        policyRevision: 'fixed',
+      };
+      const source = { kind: 'model_decision', modelExecutionId: 'model', sources: [] };
+      await f.store.requestInteraction({
+        ...identity,
+        kind: 'approval',
+        requiredRefs: [],
+        source,
+        request:
+          decision === 'deny'
+            ? { title: 'Original' }
+            : {
+                title: 'Original',
+                options: [
+                  { optionId: 'once', kind: 'once', presentation: { label: 'Once', details: [] } },
+                ],
+              },
+      });
+      await f.store.answerInteraction({
+        expectedStoreId: write.expectedStoreId,
+        commandId: 'answer',
+        presentationSessionId: 's',
+        subjectId: 'owner',
+        interactionId: identity.interactionId,
+        expectedRevision: '1',
+        answer:
+          decision === 'approve'
+            ? { kind: 'approval', decision, optionId: 'once' }
+            : { kind: 'approval', decision },
+      });
+      if (decision === 'approve') {
+        if (compact)
+          expect(
+            f.db.query("SELECT digest FROM request_link WHERE execution_id='tool'").get(),
+          ).toEqual({
+            digest: identity.inputDigest,
+          });
+        const checks = { requirements: [], freshness: { checked: true as const, source } };
+        await f.store.acceptInteractionDecision({ ...identity, ...checks, decisionRevision: '2' });
+        await f.store.markDispatching({
+          ...write,
+          ...checks,
+          authorization: {
+            allowed: true,
+            revision: 'fixed',
+            definitionVersion: '1',
+            inputDigest: identity.inputDigest,
+            interactionId: identity.interactionId,
+            decisionRevision: '2',
+          },
+        });
+        await f.store.finishExecution({
+          ...write,
+          status: 'succeeded',
+          result: { outcome: 'succeeded', content: 'only once' },
+        });
+      } else {
+        await f.store.finishExecution({
+          ...write,
+          status: 'failed',
+          result: {
+            outcome: 'failed',
+            content: 'approval_denied',
+            details: { code: 'approval_denied', dispatchCommitted: false, adapterAttempted: false },
+          },
+        });
+      }
+      await f.store.close();
+      const cold = await openSqliteStore(f.profile);
+      try {
+        const state = await cold.verifyRunResume(f.input);
+        expect(state.interactions).toEqual([]);
+        expect(state.executions.map((row) => row.id)).toEqual(['model']);
+        // Force the full audit as well. A row certificate must not be the
+        // only evidence that a settled answer still matches its request.
+        if (!compact) f.db.run('CREATE TABLE force_full_audit(id INTEGER)');
+        const changed =
+          decision === 'approve'
+            ? "UPDATE execution SET dispatch_authorization_json=json_set(dispatch_authorization_json,'$.decisionRevision','3') WHERE id='tool'"
+            : "UPDATE execution SET result_json=json_set(result_json,'$.details.adapterAttempted',json('true')) WHERE id='tool'";
+        f.db.run(
+          "UPDATE command SET receipt_json=json_set(receipt_json,'$.decisionRevision','3') WHERE id='answer'",
+        );
+        await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+        f.db.run(
+          "UPDATE command SET receipt_json=json_set(receipt_json,'$.decisionRevision','2') WHERE id='answer'",
+        );
+        expect((await cold.verifyRunResume(f.input)).interactions).toEqual([]);
+
+        const original = f.db
+          .query<Record<string, string>, []>("SELECT * FROM interaction WHERE id='decision'")
+          .get()!;
+        for (const [column, value] of [
+          ['input_digest', '0'.repeat(64)],
+          ['request_digest', '0'.repeat(64)],
+          ['request_json', '{"title":"Original","options":[]}'],
+          ['request_json', 'null'],
+          ['required_refs_json', '["missing"]'],
+          ['policy_revision', 'changed'],
+        ] as const) {
+          const update = `UPDATE interaction SET ${column}=? WHERE id='decision'`;
+          f.db.run(update, [value]);
+          await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+          f.db.run(update, [original[column]!]);
+          expect((await cold.verifyRunResume(f.input)).interactions).toEqual([]);
+        }
+
+        f.db.run(changed);
+        await denied(cold.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      await f.close();
+    }
+  });
 
 for (const mode of ['tool', 'completion', 'length'] as const)
   test(`complete original Model ${mode} checkpoint preserves successful result and only adopts pending attempt`, async () => {

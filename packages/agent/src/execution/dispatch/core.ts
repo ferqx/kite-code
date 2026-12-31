@@ -20,7 +20,7 @@ import { AuthorizationRefreshRequired } from '../authorization-refresh';
 import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
 import { type ExecutionResources, Semaphore } from '../resources';
 import { shellReviewHost } from '../review-context-facts';
-import { independentExternalMutation, independentRead } from '../tool-dispatch-admission';
+import { acceptedNativeFileTarget, independentRead } from '../tool-dispatch-admission';
 import * as actionOps from './action';
 import {
   ConditionSnapshotChangedError,
@@ -186,6 +186,7 @@ export class UnifiedExecution {
       : this.interactions;
     const previousPolicy = this.authorizationDecisions.get(request.executionId);
     const executionConfirmation = previousPolicy?.executionConfirmation;
+    const admission = request.kind === 'tool' && 'run' in scope ? scope.toolAdmission : undefined;
     const jobAdmission = request.kind === 'job' && !final;
     if (jobAdmission) this.jobAuthorizationTimes.set(request.executionId, null);
     return gate
@@ -195,12 +196,7 @@ export class UnifiedExecution {
           final,
           onDirectRead,
           onAdmissionPhase,
-          ...(!final &&
-          request.kind === 'tool' &&
-          'run' in scope &&
-          (scope.toolAdmission?.read || scope.toolAdmission?.review)
-            ? { readAdmission: scope.toolAdmission }
-            : {}),
+          ...(!final && (admission?.read || admission?.review) ? { readAdmission: admission } : {}),
           ...(executionConfirmation
             ? { executionConfirmation: { proof: executionConfirmation } }
             : this.options.prepareExecutionConfirmation
@@ -215,6 +211,15 @@ export class UnifiedExecution {
         source,
       )
       .then((decision) => {
+        // Once another call can pass, each approval, refresh and final
+        // authorization must independently confirm the same physical slot.
+        const released = admission?.review?.releasedTarget;
+        if (
+          released &&
+          acceptedNativeFileTarget(decision, request.definitionId, request.definitionVersion) !==
+            released
+        )
+          throw new AgentError('file_dispatch_scope_changed');
         this.authorizationDecisions.set(request.executionId, decision);
         return decision;
       })
@@ -680,16 +685,13 @@ export class UnifiedExecution {
           ? scope.toolAdmission.read
           : undefined;
       directRead?.authorized();
-      // The native file dependency fence is sufficient for an exact external
-      // mutation. It already waits on predecessors of the same target, related
-      // paths and the preceding non-file fence. Other effects retain model-order
-      // admission. Final authorization and resource ownership are unchanged.
-      const effectWait = directRead
-        ? undefined
-        : reviewAdmission &&
-            !('run' in scope && scope.fileEditBatch) &&
-            independentExternalMutation(decision, definitionId, definitionVersion)
-          ? reviewAdmission.review
+      const fileReview = reviewAdmission?.review;
+      // The target fence still waits for unclassified predecessors, path
+      // dependencies and earlier non-file tools. No resource is held here.
+      const effectWait = fileReview?.releasedTarget
+        ? fileReview.targets
+        : directRead
+          ? undefined
           : reviewAdmission;
       onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;

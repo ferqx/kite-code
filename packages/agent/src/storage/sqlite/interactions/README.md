@@ -8,6 +8,8 @@
 
 `answerInteraction` 仅接受准确 presentation 根、interactionId/revision 与原主体。公共 child 入口拒绝；一张子审批卡就是原 Interaction 的投影，没有第二个批准状态。expectedStoreId 在查重前核实。答案与 applied Command 回执和父/子事件同事务提交，同 ID/答案幂等，不同答案冲突。取消先提交时，迟到答案可保存为历史 cancelled 决定，但不能接纳或派发。答案回执仅表示 answer_saved。
 
+[恢复核验](../recovery-audit-validation.ts)与创建共用原申请摘要和执行绑定。[会话授权](../task-read-group.ts)按原执行和授权范围还原宿主展示前的选项。派生单次批准须匹配由来源卡和目标卡共同确定的命令。对声称由用户单次批准的卡，只有原会话的授权记录和完整命令身份都吻合时，才能判定派生来源缺失。客户端自定义命令名称本身不决定批准来源。
+
 Tool 或 Job 在 `planned` 且未派发时结算为取消，结算事务同时关闭原执行、尝试与输入绑定的未答审批，递增修订号并通知展示根。Shell Job 没有独立 Run ID，不能依赖父轮取消来关闭审批。写连接初始化时沿恢复索引核实旧库中已取消且从未派发的这类 Job，补齐遗漏的原审批取消。只读连接不修复数据。已答记录、其他执行及异步问题不受影响。
 
 权限变更已使原 Tool 以 `permission_control_changed` 结束，且已证明尚未派发、未进入 adapter 时，完成事务同时取消该 Tool 与 attempt 绑定的原待批 Interaction，增加其 revision 并通知原会话与展示根。原绑定有已保存答案或其他工具的待批卡时，各自保持原记录。

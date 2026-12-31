@@ -1,7 +1,37 @@
-import type { JobContext } from '../extensions';
+import type { JobContext, PermissionDecision } from '../extensions';
 import { AgentError, type Json } from '../storage/types';
 
 type Snapshot = NonNullable<NonNullable<JobContext['dispatchAuthorization']>['snapshot']>;
+
+/** Local observations are absent from policy digests, grants and persisted snapshots.
+ * Cold recovery must observe native identity again before using the scheduling shortcut.
+ */
+export type NativeFileObservation = {
+  stamp: string;
+  nativeImmediateParent?: true;
+  nativeCreationProbe?: { path: string; parent: { device: string; inode: string } };
+};
+export const nativeFileObservations = new WeakMap<object, NativeFileObservation>();
+
+/** The trusted parent/child combiner freezes a private copy of each live policy decision. */
+export function cloneFileDecision(decision: PermissionDecision) {
+  const copy = structuredClone(decision);
+  if (!decision.snapshot) return copy;
+  try {
+    const source = dispatchScopeLeaves(decision.snapshot, 'file_dispatch_scope_unavailable');
+    for (const leaf of dispatchScopeLeaves(copy.snapshot, 'file_dispatch_scope_unavailable')) {
+      const original = source.next().value?.data.capability;
+      const target = leaf.data.capability;
+      if (!original || typeof original !== 'object' || !target || typeof target !== 'object')
+        continue;
+      const observed = nativeFileObservations.get(original);
+      if (observed) nativeFileObservations.set(target, observed);
+    }
+  } catch {
+    // Keep the ordinary authorization path and its error handling for opaque policies.
+  }
+  return copy;
+}
 
 /** Visit the original accepted AND tree; individual leaves still belong to each adapter. */
 export function* dispatchScopeLeaves(

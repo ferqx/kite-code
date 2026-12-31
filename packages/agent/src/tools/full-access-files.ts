@@ -16,7 +16,7 @@ import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { filePathHazards } from '../permissions/file-path-hazards';
 import { AgentError, type Json } from '../storage/types';
 import type { PreparedToolExecution } from '../tool-behavior';
-import { withExternalFileReads } from './external-file-reads';
+import { uniqueNativeFileTarget, withExternalFileReads } from './external-file-reads';
 import { createWorkspaceFiles, type FileSnapshot, type WorkspaceFiles } from './files';
 import { isEngineeringTextPath, unsupportedFileRead } from './files/read-scope';
 import { fileReadRange } from './files/text-window';
@@ -297,6 +297,7 @@ export function withFullAccessFiles(options: {
       scope: string;
       missing: boolean;
       binding: string;
+      nativeFileTarget?: CapabilityDescription['nativeFileTarget'];
       fileReadTarget?: CapabilityDescription['fileReadTarget'];
     }
   >();
@@ -377,9 +378,12 @@ export function withFullAccessFiles(options: {
             hardAllowed: false,
             denialReason: 'file_preparation_changed',
           };
+    const { nativeFileTarget: _observed, ...live } = current;
     return {
-      ...current,
+      ...live,
       revision: prepared.revision,
+      // An Auto read dispatches its frozen snapshot, never a replacement at the live path.
+      ...(prepared.nativeFileTarget ? { nativeFileTarget: prepared.nativeFileTarget } : {}),
       ...(prepared.fileReadTarget ? { fileReadTarget: prepared.fileReadTarget } : {}),
       // A completed missing read exposes no bytes. Native policy still applies its
       // own hard gates; independent parent/child checkers are not rewritten.
@@ -428,6 +432,11 @@ export function withFullAccessFiles(options: {
       throw new AgentError('file_preparation_changed');
     const baseline = snapshot.value?.baseline;
     const metadata = {
+      ...(snapshot.value &&
+      initial.nativeFileTarget &&
+      initial.nativeFileTarget.stamp === after.nativeFileTarget?.stamp
+        ? { nativeFileTarget: initial.nativeFileTarget }
+        : {}),
       ...(baseline && {
         fileReadTarget: {
           path: snapshot.path,
@@ -605,9 +614,18 @@ export function withFullAccessFiles(options: {
       };
       try {
         const selected = await prepare(request, request.input);
+        const nativeFileTarget =
+          selected?.binding.parent &&
+          selected.binding.actual === selected.path &&
+          selected.binding.parent.inode !== '0'
+            ? selected.binding.file
+              ? await uniqueNativeFileTarget(selected.path)
+              : selected.revision.slice('full-file:1:'.length)
+            : undefined;
         return selected
           ? {
               ...base,
+              ...(nativeFileTarget ? { nativeFileTarget: { stamp: nativeFileTarget } } : {}),
               revision: selected.revision,
               hardAllowed: !selected.skill?.digest,
               ...(selected.skill

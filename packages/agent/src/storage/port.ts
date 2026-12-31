@@ -254,6 +254,8 @@ export type ShellReviewRecord = {
   taskEffects?: ActionEffectCounts;
   precedingEffects?: ActionEffectCounts;
   history?: import('../execution/review-history').ReviewHistoryItem[];
+  /** A completed sibling write observed after the issuing Model, outside its history. */
+  precedingFileCreation?: import('../execution/review-history').ReviewFileReceipt;
   /** Digests of bounded native static labels; raw page text never leaves the Store. */
   browserMarkerDigests?: string[];
   state: 'reserved' | 'pending' | 'approve_once' | 'reject' | 'ask_user' | 'failed';

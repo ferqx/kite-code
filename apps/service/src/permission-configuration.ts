@@ -22,6 +22,7 @@ import {
   createPermissionPolicy,
   credential,
   intersectPermissionPolicies,
+  isBuiltinTaskTool,
   type PermissionPolicyOptions,
   type PermissionPolicySnapshot,
   toolReviewContract,
@@ -38,12 +39,7 @@ import { createDefaultTaskRequestClassifier } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import type { createBrowserConfiguration } from './browser-configuration';
 import type { ChildRole } from './child-configuration';
-import {
-  childExecutionPolicy,
-  childTaskCapability,
-  reviewAgentDirectory,
-  sameWorkFollowUp,
-} from './child-permissions';
+import { childExecutionPolicy, childTaskCapability, isTaskCarrier } from './child-permissions';
 import type { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import type { createMcpConfiguration } from './mcp-configuration';
 import type { createMcpManagement } from './mcp-management';
@@ -867,18 +863,9 @@ export function createDefaultPermissionConfiguration(options: {
         description,
         refine,
       });
-    const refineTask: RefineCapability = (request, view, policy) => {
-      if (view !== 'ordinary') return;
-      if (
-        options.defaultTaskRoles &&
-        policy?.mode === 'accept_edits' &&
-        policy.workspaceTrust &&
-        request.kind === 'tool' &&
-        request.definitionId === 'task.follow_up' &&
-        request.definitionVersion === '1'
-      )
-        return sameWorkFollowUp(options.readRuntime(), request, command.subjectId);
-      return describeDefaultTask(request);
+    const refineTask: RefineCapability = (request, view) => {
+      if (view !== 'ordinary' || !isBuiltinTaskTool(request)) return;
+      return { ...describeDefaultTask(request), approvalExempt: 'builtin.task' };
     };
     async function withMcpConnectionReview(
       description: CapabilityDescription,
@@ -1122,7 +1109,14 @@ export function createDefaultPermissionConfiguration(options: {
           ...childCapability(role),
           ...(defaultAutoReview ? { autoReview: 'none' as const } : {}),
         },
-        refineTask,
+        async (request, view) => {
+          if (view !== 'ordinary') return;
+          const original = describeDefaultTask(request);
+          if (original) return original;
+          return (await isTaskCarrier(options.readRuntime(), request, command.subjectId))
+            ? { effects: ['record_write'], internalRecordOnly: true }
+            : undefined;
+        },
       );
       const candidate = models?.find((entry) => entry.id === role.modelId);
       if (
@@ -1195,17 +1189,19 @@ export function createDefaultPermissionConfiguration(options: {
                 policy,
                 toolReview && policy?.mode === 'auto',
               );
-              if (scoped) return scoped;
-              if (trusted && defaultAutoReview && policy?.workspaceTrust && policy.mode !== 'full')
-                return files.workspaceMutationPolicy(
-                  request,
-                  policy.mode === 'auto' && !input.childTask && !input.readOnlyTask
-                    ? command.request
-                    : undefined,
-                );
-              return null;
+              if (scoped || !trusted || !defaultAutoReview || !policy?.workspaceTrust)
+                return scoped;
+              return files.workspaceMutationPolicy(
+                request,
+                policy.mode,
+                policy.mode === 'auto' && !input.childTask && !input.readOnlyTask
+                  ? command.request
+                  : undefined,
+              );
             }
-          : extension === task.extension
+          : extension === task.extension &&
+              extension.id === 'builtin.task' &&
+              extension.version === '1'
             ? refineTask
             : undefined;
       for (const tool of extension.tools ?? []) {
@@ -1381,11 +1377,6 @@ export function createDefaultPermissionConfiguration(options: {
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
             inheritedSource: selectedMcp.reviewScope(request),
-            agentDirectory: await reviewAgentDirectory(
-              options.readRuntime(),
-              request,
-              command.subjectId,
-            ),
             catalogueTarget: await selectedMcp.reviewCatalogueTarget(
               request,
               command.originStoreId,

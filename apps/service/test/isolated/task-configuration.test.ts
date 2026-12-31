@@ -358,22 +358,6 @@ async function fixture(
       await runtime.waitForCommand(report.id, { timeoutMs: 7000 });
       return { carrier, report };
     },
-    async approve(definitionId: string, commandId: string) {
-      const card = await until(async () =>
-        (
-          await store.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' })
-        ).interactions.find((row) => row.definitionId === definitionId),
-      );
-      await runtime.answerInteraction({
-        ...base,
-        presentationSessionId: 's',
-        commandId,
-        interactionId: card.id,
-        expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
-      return card;
-    },
     async reopen(version: string) {
       await runtime.close();
       roleVersion = version;
@@ -825,29 +809,33 @@ test('a parent without the selected creation tool receives no child naming guida
   }
 }, 10000);
 
-test('Task Tool approval does not authorize its exact child carrier Job; both ordinary cards retain real effects and once-only dispatch', async () => {
+test('Task creation, its trusted carrier and directory lookup each dispatch once without approvals', async () => {
   const f = await fixture({ mode: 'accept_edits' });
   try {
     await f.submit();
-    const tool = await f.approve('task.spawn', 'approve-tool');
-    expect(tool.request).toMatchObject({ policy: { effects: ['unknown', 'record_write'] } });
-    expect(f.a.requests.filter((row) => row.model !== 'parent')).toHaveLength(0);
-    const carrier = await f.approve('agent/worker', 'approve-carrier');
-    expect(carrier.executionId).not.toBe(tool.executionId);
-    expect(carrier.request).toMatchObject({ policy: { effects: ['unknown'] } });
     await f.done();
-    expect(
-      await until(async () =>
-        (await f.store.listExecutions('s')).find(
-          (row) => row.id === carrier.executionId && row.status === 'succeeded',
-        ),
-      ),
-    ).toMatchObject({ id: carrier.executionId });
+    const { carrier } = await f.childReport();
+    const rows = (await f.store.listExecutions('s')).filter((row) => row.kind !== 'model');
+    expect(rows.map((row) => row.definitionId).sort()).toEqual([
+      'agent/worker',
+      'task.list',
+      'task.spawn',
+    ]);
+    expect(carrier.parentExecutionId).toBe(
+      rows.find((row) => row.definitionId === 'task.spawn')!.id,
+    );
+    expect(carrier.childSessionId).toBeTruthy();
+    for (const row of rows) {
+      expect(row).toMatchObject({ status: 'succeeded', definitionVersion: '1' });
+      expect(row.authorization?.dispatched).toBe(true);
+      expect(row.authorization?.human).toBeUndefined();
+      expect(row.authorization?.check).toBeUndefined();
+    }
     expect(
       (
         await f.store.listInteractions({ expectedStoreId: f.base.expectedStoreId, sessionId: 's' })
       ).interactions.filter((row) => row.kind === 'approval'),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
   } finally {
     await f.close();
   }

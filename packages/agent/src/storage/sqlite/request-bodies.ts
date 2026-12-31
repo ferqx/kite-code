@@ -1,7 +1,13 @@
 import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import type { Database } from './driver';
-import { childEnvelope, readLinkedBody, saveBody, saveBytes } from './history-bodies';
+import {
+  childEnvelope,
+  type HistoryBody,
+  readLinkedBody,
+  saveBody,
+  saveBytes,
+} from './history-bodies';
 import type { Row } from './operations/contracts';
 import type { SqliteOperations } from './operations/core';
 
@@ -79,7 +85,8 @@ export function intentText(store: SqliteOperations, id: string, value: Json, ada
   store.run('INSERT INTO request_link(execution_id,digest) VALUES(?,?)', id, digest);
   return ' ' + JSON.stringify({ $kiteRequest: digest, $bytes: size, ...projection });
 }
-export function restoreRequests(db: Database, row: Row) {
+// A joined intent must come from request_link for this exact execution.
+export function restoreRequests(db: Database, row: Row, joinedIntent?: HistoryBody | null) {
   for (const key of ['request_json', 'intent_json', 'owner_input', 'job_input']) {
     const raw = row[key];
     if (typeof raw !== 'string' || !raw.startsWith(prefix)) continue;
@@ -95,7 +102,13 @@ export function restoreRequests(db: Database, row: Row) {
             : (row.intent_owner_id ?? row.id);
     if (typeof owner !== 'string' || typeof $kiteRequest !== 'string')
       throw new AgentError('history_body_invalid');
-    const body = readLinkedBody(db, command ? 'command_id' : 'execution_id', owner, $kiteRequest);
+    const body = readLinkedBody(
+      db,
+      command ? 'command_id' : 'execution_id',
+      owner,
+      $kiteRequest,
+      key === 'intent_json' ? joinedIntent : undefined,
+    );
     if (command) {
       const field =
         header.kind === 'run.start' ||

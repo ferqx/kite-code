@@ -360,6 +360,7 @@ for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
     const cards = new Map<string, InteractionRecord>();
     const all = Promise.withResolvers<void>();
     const f = await fixture({
+      pauseFileRecheck: action === 'revoke' || action === 'identity',
       mode: 'accept_edits',
       program: (_body, step, _actor, paths) =>
         step === 0
@@ -376,14 +377,8 @@ for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
       },
     });
     let run: Promise<unknown> | undefined;
-    let releaseLock: (() => void) | undefined;
     try {
       mkdirSync(join(f.root, 'external'));
-      if (action === 'revoke' || action === 'identity')
-        releaseLock = await f.locks.acquire(
-          { workspaceId: 'w', key: 'files.mutation' },
-          new AbortController().signal,
-        );
       run = f.run();
       const timer = setTimeout(() => all.reject(Error('missing two manual cards')), 7000);
       try {
@@ -482,7 +477,7 @@ for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
           externalReadScopeDigest: trust.externalReadScopeDigest,
         });
       }
-      releaseLock?.();
+      f.releaseRecheck();
       await run;
       expect(cards.size).toBe(2);
       const after = (await f.store.listExecutions('s')).filter(
@@ -506,7 +501,6 @@ for (const action of ['deny', 'cancel', 'revoke', 'identity'] as const)
       expect(f.reviewRequests()).toBe(0);
       if (action === 'deny' || action === 'cancel') expect(before).toBe(true);
     } finally {
-      releaseLock?.();
       if (run) void run.catch(() => {});
       await f.close();
     }

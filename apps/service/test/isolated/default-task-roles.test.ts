@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { AgentError } from '@kite-ai/agent';
 import type { ToolContext } from '@kite-ai/agent/extensions';
 import { createFileTools, type WorkspaceFiles } from '@kite-ai/agent/files';
+import { builtinTaskToolIds, isBuiltinTaskTool } from '@kite-ai/agent/permissions';
 import { createChildConfiguration } from '../../src/child-configuration';
 import { createTaskConfiguration, defaultTaskRoles } from '../../src/task-configuration';
 
@@ -50,6 +51,19 @@ test('default general and explore bind only actual parent definitions', async ()
     'task.message',
     'task.spawn',
   ]);
+  expect(task.extension).toMatchObject({ id: 'builtin.task', version: '1' });
+  expect([...builtinTaskToolIds].sort()).toEqual([...task.tools.keys()].sort());
+  for (const { id, version } of task.tools.values()) {
+    expect(isBuiltinTaskTool({ kind: 'tool', definitionId: id, definitionVersion: version })).toBe(
+      true,
+    );
+    expect(isBuiltinTaskTool({ kind: 'tool', definitionId: id, definitionVersion: 'future' })).toBe(
+      false,
+    );
+    expect(isBuiltinTaskTool({ kind: 'job', definitionId: id, definitionVersion: version })).toBe(
+      false,
+    );
+  }
   const spawn = task.tools.get('task.spawn')!;
   expect(spawn.description).toContain('Default role general: General delegated work');
   expect(spawn.inputSchema).toMatchObject({

@@ -1,18 +1,11 @@
 import { AgentError } from '@kite-ai/agent';
+import { builtinTaskToolIds } from '@kite-ai/agent/permissions';
 import { createTaskExtension, defaultTaskRoleId } from '@kite-ai/agent/task';
 
 import type { ChildRole } from './child-configuration';
 
 export { defaultTaskRoles } from '@kite-ai/agent/task';
 
-const taskIds = new Set([
-  'task.spawn',
-  'task.message',
-  'task.follow_up',
-  'task.events',
-  'task.list',
-  'task.interrupt',
-]);
 /** Pure host composition; Task roles and their child bindings never originate in JSONC. */
 export function createTaskConfiguration(
   declarations: readonly ChildRole[],
@@ -53,7 +46,7 @@ export function createTaskConfiguration(
       tools: [...tools.values()].map(({ id, version }) => ({ id, definitionVersion: version })),
     },
     validateSelection(ids: readonly string[]) {
-      if (!extension && ids.some((id) => taskIds.has(id)))
+      if (!extension && ids.some((id) => builtinTaskToolIds.includes(id)))
         throw new AgentError('task_role_unavailable');
     },
   };

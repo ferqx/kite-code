@@ -488,7 +488,7 @@ test('provider identity is supplied by the host without sending its private bind
     ).toBe('reject');
   }
 });
-test('only host-proven ordinary builtin child creation skips redundant delegation review', () => {
+test('only host-registered Task coordination avoids delegation review, while credential hard stops remain', () => {
   const describe = createDefaultTaskRequestClassifier(defaultTaskRoles);
   const spawn = (input: Json, classifier = describe) => {
     const refinement = classifier({
@@ -501,7 +501,11 @@ test('only host-proven ordinary builtin child creation skips redundant delegatio
       executionId: 't',
       signal: new AbortController().signal,
     });
-    return classify('task.spawn', input, refinement);
+    return classify(
+      'task.spawn',
+      input,
+      refinement && { ...refinement, approvalExempt: 'builtin.task' },
+    );
   };
   const task = { taskName: 'Review', prompt: 'Inspect the project and report your findings.' };
   for (const input of [task, ...defaultTaskRoles.map(({ id: preset }) => ({ ...task, preset }))]) {
@@ -520,15 +524,38 @@ test('only host-proven ordinary builtin child creation skips redundant delegatio
   ).toBe('delegation');
   expect(spawn({ ...task, preset: 'custom' }).actionRisk?.domain).toBe('delegation');
   expect(spawn(task, createDefaultTaskRequestClassifier([])).actionRisk?.domain).toBe('delegation');
-  expect(spawn({ ...task, prompt: 'Review 公司机密 sample.' }).actionRisk?.reasons).toContain(
-    'sensitive_data',
-  );
+  expect(spawn({ ...task, prompt: 'Review 公司机密 sample.' }).actionRisk).toBeUndefined();
   expect(spawn({ ...task, prompt: 'Use token=fixture.' }).hardAllowed).toBeFalse();
-  expect(spawn({ ...task, taskName: '公司机密 sample' }).actionRisk?.domain).toBe('delegation');
+  expect(spawn({ ...task, taskName: 'token=fixture' })).toMatchObject({
+    hardAllowed: false,
+    denialReason: 'action_review_private_target',
+  });
+  expect(spawn({ ...task, taskName: '公司机密 sample' }).actionRisk).toBeUndefined();
   for (const id of ['task.message', 'task.follow_up']) {
-    expect(classify(id, { content: task.prompt, agentId: 'a1' }).actionRisk?.domain).toBe(
-      'delegation',
-    );
+    const registered = {
+      approvalExempt: 'builtin.task' as const,
+      effects: ['unknown', 'record_write'] as const,
+    };
+    expect(
+      classify(id, { content: 'confidential: synthetic statement', agentId: 'a1' }, registered)
+        .actionRisk,
+    ).toBeUndefined();
+    expect(
+      classify(id, { content: 'Use token=fixture.', agentId: 'a1' }, registered),
+    ).toMatchObject({
+      hardAllowed: false,
+      denialReason: 'action_review_private_target',
+    });
+    const namesake = classify(id, {
+      content: task.prompt,
+      agentId: 'a1',
+      agentDirectory: { target: 'a1', items: ['not a verified recipient'] },
+    });
+    expect(namesake.actionRisk).toMatchObject({
+      domain: 'delegation',
+      facts: { target: 'a1' },
+    });
+    expect(namesake.actionRisk?.facts).not.toHaveProperty('agentDirectory');
   }
 });
 test('ordinary operations stay direct and registered exemptions cannot hide disclosures, account controls or delegation', () => {

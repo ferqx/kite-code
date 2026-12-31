@@ -15,22 +15,24 @@ import {
   type RunResumeLease,
   type RunResumeState,
 } from '../types';
-import { isSettledAsyncQuestion } from './async-questions';
 import { transferAuthorizationCheckOwnership } from './authorization-check';
 import { verifyFirstActivation } from './child-first-activation';
 import { assertConfigurationReads } from './child-operations';
 import { activeGroupExecutionIdsSql, assertNoExecutionGroupFence } from './execution-group-safety';
 import { applyInputWork } from './input-operations';
-import { interactionRecord } from './interaction-operations';
 import { identity as modelIdentity, sessionScope } from './model-input-operations';
 import type { SqliteOperations } from './operations';
+import { hash } from './operations/contracts';
 import { closeAbandonedOwnerTitles } from './owner-dispatch';
 import {
   assertEffectFreeModel,
   assertHistoricalExecution,
+  auditInteractions,
   contextRefreshSeal,
+  auditJsonRow as jsonRow,
   matchesContextRefreshResume,
 } from './recovery-audit-validation';
+import { restoreRequests } from './request-bodies';
 import { getSessionExecutionRoot } from './session-execution-root';
 import { withReconciledFrontier } from './session-reconciliation';
 import { automaticTitleEffect } from './session-title-scope';
@@ -38,14 +40,6 @@ import { automaticTitleEffect } from './session-title-scope';
 type Row = Record<string, string | number | bigint | null>;
 const parse = (value: Row[string] | undefined): Json =>
   value == null ? null : (JSON.parse(String(value)) as Json);
-const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const jsonRow = (row: Row): Json =>
-  Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [
-      key,
-      typeof value === 'bigint' ? String(value) : value,
-    ]),
-  );
 // A validated read snapshot, never a durable authority. SQLite invalidates it for
 // every local write and every peer commit, including raw SQL without change events.
 const validatedScopes = new WeakMap<
@@ -90,25 +84,16 @@ function canContinueTool(execution: Row, run: Row): boolean {
     })
   );
 }
-function scope(
-  db: SqliteOperations,
-  input: RunResumeInput,
-  generation?: string,
-  ignorePrior = false,
-  member = false,
-) {
-  const read = () => originalScope(db, input, generation, ignorePrior, member);
-  return member || (!ignorePrior && db.row('SELECT id FROM command WHERE id=?', input.commandId))
+function scope(db: SqliteOperations, input: RunResumeInput) {
+  const read = (cards?: ReadonlyMap<string, string>) => originalScope(db, input, cards);
+  return db.row('SELECT id FROM command WHERE id=?', input.commandId)
     ? read()
-    : withReconciledFrontier(
-        db,
-        { ...input, expectedOwnerGeneration: generation ?? input.expectedOwnerGeneration },
-        read,
-      );
+    : withReconciledFrontier(db, input, read);
 }
 function originalScope(
   db: SqliteOperations,
   input: RunResumeInput,
+  reconciledCards?: ReadonlyMap<string, string>,
   generation?: string,
   ignorePrior = false,
   member = false,
@@ -193,7 +178,7 @@ function originalScope(
     return { state: base, run, session, original, executions: cached.executions, request, prior };
   }
   const certificate = db.recoveryAudit.read(run, input.expectedStoreId);
-  // Old or invalidated proof protocols retain the original full audit. Certified
+  // An invalidated certificate requires the original full audit. Certified
   // histories need only the live frontier, latest Model and uncertified deltas.
   const digest = certificate ? null : createHash('sha256').update('{"executions":[');
   const planned: { row: Row; position: bigint }[] = [];
@@ -299,37 +284,14 @@ function originalScope(
   if (boundary === 'before_model_dispatch' && planned.some(({ row }) => row.kind !== 'model'))
     throw new AgentError('run_resume_checkpoint_unavailable');
   digest?.update('],"interactions":[');
-  const interactions = db.db.query<Row, [string]>(
-    certificate
-      ? "SELECT * FROM interaction WHERE run_id=? AND state IN('pending','answered') ORDER BY id"
-      : 'SELECT * FROM interaction WHERE run_id=? ORDER BY id',
+  base.interactions = auditInteractions(
+    db,
+    run,
+    String(session.root_id),
+    input.subjectId,
+    digest,
+    reconciledCards,
   );
-  (
-    interactions as typeof interactions & { safeIntegers(value: boolean): typeof interactions }
-  ).safeIntegers(true);
-  let firstInteraction = true;
-  base.interactions = [];
-  for (const i of interactions.iterate(input.runId)) {
-    if (!firstInteraction) digest?.update(',');
-    firstInteraction = false;
-    digest?.update(canonicalJson(jsonRow(i)));
-    if (['pending', 'answered'].includes(String(i.state))) {
-      const e = db.row(
-        'SELECT * FROM execution WHERE id=? AND run_id=? AND session_id=?',
-        i.execution_id!,
-        input.runId,
-        input.sessionId,
-      );
-      if (
-        (e?.state !== 'planned' && !isSettledAsyncQuestion(db, i, e)) ||
-        i.origin_store_id !== input.expectedStoreId ||
-        i.subject_id !== input.subjectId ||
-        i.attempt !== e?.attempt
-      )
-        throw new AgentError('run_resume_checkpoint_unavailable');
-      if (i.accepted_decision_revision === null) base.interactions.push(interactionRecord(i));
-    }
-  }
   digest
     ?.update('],"run":')
     .update(canonicalJson(jsonRow(run)))
@@ -340,6 +302,7 @@ function originalScope(
   const executions = planned
     .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0))
     .map(({ row }) => row);
+  if (!certificate) for (const e of executions) restoreRequests(db.db, e);
   base.executions = executions.map((e) => db.execution(e));
   const checkpoint: RunResumeCheckpoint = {
     boundary,
@@ -355,7 +318,7 @@ function originalScope(
       : digest!.digest('hex'),
   };
   base.checkpoint = checkpoint;
-  if (!member) attachGroup(db, input, base, run);
+  if (!member) attachGroup(db, input, base, run, reconciledCards);
   return { state: base, run, session, original, executions, request, prior };
 }
 /** Discover through actual execution edges, never through Session insertion order or UI views. */
@@ -364,6 +327,7 @@ function attachGroup(
   input: RunResumeInput,
   root: RunResumeState,
   rootRun: Row,
+  reconciledCards?: ReadonlyMap<string, string>,
 ) {
   const runs = new Set([input.runId]);
   const pending = db.rows(
@@ -504,9 +468,10 @@ function attachGroup(
       let child: RunResumeState | null = null;
       try {
         child = run
-          ? scope(
+          ? originalScope(
               db,
               { ...input, sessionId: String(session.id), runId: String(run.id) },
+              reconciledCards,
               undefined,
               false,
               true,
@@ -904,7 +869,7 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
       throw new AgentError('recovery_lease_changed');
     if (command.cancelled) throw new AgentError('run_resume_cancelled');
     assertNoExecutionGroupFence(db, lease.sessionId);
-    withReconciledFrontier(
+    const reconciledCards = withReconciledFrontier(
       db,
       {
         expectedStoreId: input.expectedStoreId,
@@ -912,10 +877,10 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
         subjectId: String(command.subject_id),
         expectedOwnerGeneration: lease.generation,
       },
-      () => undefined,
+      (cards) => cards,
       true,
     );
-    const s = scope(
+    const s = originalScope(
       db,
       {
         expectedStoreId: input.expectedStoreId,
@@ -928,6 +893,7 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
           parse(command.request_json) as { modelSelection?: RunResumeInput['modelSelection'] }
         ).modelSelection,
       },
+      reconciledCards,
       lease.generation,
       true,
     );

@@ -1,6 +1,6 @@
 import type { PermissionDecision, ToolResult } from '../extensions';
 import { approvalOptions } from '../permission-grants';
-import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { dispatchScopeLeaves, nativeFileObservations } from '../permissions/dispatch-scope';
 import { AgentError } from '../storage/types';
 import type { AcceptedAuthorization } from './interactions';
 export class ToolDispatchCancelledError extends Error {
@@ -16,7 +16,16 @@ export interface ToolDispatchAdmission {
   /** The host knows this call's dependencies. This never advances approval or dispatch. */
   readonly allowsExactRetirement?: true;
   /** Independent file reviews may enter after their segment fence, before ordered dispatch. */
-  review?: { wait(signal?: AbortSignal): Promise<void> };
+  review?: {
+    wait(signal?: AbortSignal): Promise<void>;
+    /** A verified target can release other, disjoint calls. This never grants authorization. */
+    observe(target: string): void;
+    /** This call is waiting for its own observed creation slot to settle. */
+    waitingForCreation(): void;
+    /** The physical slot that allowed other calls to pass, never a permission decision. */
+    readonly releasedTarget?: string;
+    readonly targets: { wait(signal?: AbortSignal): Promise<void> };
+  };
   /** Wait on earlier mutations of a host-observed missing creation slot, if any. */
   observeCreation?():
     | ((probe: string, signal?: AbortSignal) => Promise<void> | undefined)
@@ -67,30 +76,24 @@ export function independentManualApproval(decision: PermissionDecision) {
   }
 }
 
-// A native external mutation's revision commits the exact target and parent
-// identity; the existing immediate parent rules out implicit parent creation.
-// It is not a model path hint. Publication still checks the same
-// native binding, baseline, and final authorization. Other effects retain the
-// original admission order.
-function exactExternalMutationCapabilities(
-  decision: PermissionDecision,
-  id: string,
-  version: string,
-) {
+// Classify the complete, trusted AND tree. A single valid leaf is never
+// sufficient and an observed native slot is not a grant.
+function nativeFileCapabilities(decision: PermissionDecision, id: string, version: string) {
+  const read = id === 'files.read' && version === '5';
   if (
     !decision.snapshot ||
-    !((id === 'files.write' && version === '3') || (id === 'files.edit' && version === '2'))
+    !(read || (id === 'files.write' && version === '3') || (id === 'files.edit' && version === '2'))
   )
     return;
   try {
-    const leaves = [...dispatchScopeLeaves(decision.snapshot, 'invalid_external_mutation_proof')];
-    if (!leaves.length) return;
     const capabilities = [];
-    for (const leaf of leaves) {
+    for (const leaf of dispatchScopeLeaves(decision.snapshot, 'invalid_file_target_proof')) {
       const c = leaf.data.capability;
       if (
         leaf.namespace !== 'builtin.permissions' ||
         leaf.data.workspaceTrust !== true ||
+        typeof leaf.data.mode !== 'string' ||
+        !['accept_edits', 'auto', 'full'].includes(leaf.data.mode) ||
         !c ||
         typeof c !== 'object' ||
         Array.isArray(c) ||
@@ -99,32 +102,105 @@ function exactExternalMutationCapabilities(
         c.definitionVersion !== version ||
         c.hardAllowed !== true ||
         !Array.isArray(c.effects) ||
-        c.effects.length !== 1 ||
-        c.effects[0] !== 'external' ||
-        typeof c.revision !== 'string' ||
-        !/^full-file:1:[a-f0-9]{64}$/.test(c.revision)
+        typeof c.revision !== 'string'
       )
         return;
-      capabilities.push(c);
+      const workspace = c.revision === `builtin.files:1:${version}`;
+      if (read) {
+        if (
+          !(workspace
+            ? c.safeRead === true && c.effects.length === 1 && c.effects[0] === 'read'
+            : c.safeRead === false &&
+              c.effects.length === 2 &&
+              c.effects[0] === 'read' &&
+              c.effects[1] === 'external' &&
+              /^external-read:1:[a-f0-9]{64}(?::prepared:[0-9a-f-]{36})?$/.test(c.revision))
+        )
+          return;
+      } else if (
+        c.effects.length !== 1 ||
+        !(workspace
+          ? c.effects[0] === 'workspace_write' &&
+            (c.autoReview === 'none' || (leaf.data.mode === 'full' && c.autoReview === undefined))
+          : c.effects[0] === 'external' && /^full-file:1:[a-f0-9]{64}$/.test(c.revision))
+      )
+        return;
+      const observed = nativeFileObservations.get(c);
+      capabilities.push({
+        revision: c.revision,
+        nativeFileTarget: observed?.stamp,
+        nativeImmediateParent: workspace
+          ? observed?.nativeImmediateParent
+          : c.nativeImmediateParent,
+        nativeCreationProbe: workspace ? observed?.nativeCreationProbe : c.nativeCreationProbe,
+      });
     }
-    return capabilities;
+    return capabilities.length ? capabilities : undefined;
   } catch {
     return;
   }
 }
 
-export function independentExternalMutation(
+function creationSlot(probe: unknown) {
+  if (
+    !probe ||
+    typeof probe !== 'object' ||
+    !('path' in probe) ||
+    typeof probe.path !== 'string' ||
+    !probe.path ||
+    !('parent' in probe) ||
+    !probe.parent ||
+    typeof probe.parent !== 'object'
+  )
+    return;
+  const parent = probe.parent;
+  if (
+    !('device' in parent) ||
+    typeof parent.device !== 'string' ||
+    !/^[0-9]+$/.test(parent.device) ||
+    !('inode' in parent) ||
+    typeof parent.inode !== 'string' ||
+    !/^[1-9][0-9]*$/.test(parent.inode)
+  )
+    return;
+  return { path: probe.path, device: parent.device, inode: parent.inode };
+}
+
+/** A private scheduling observation. Compare again after approval and at final admission. */
+export function nativeFileTarget(decision: PermissionDecision, id: string, version: string) {
+  if (
+    decision.shellRisk ||
+    decision.check ||
+    (decision.actionRisk && decision.actionRisk.domain !== 'files')
+  )
+    return;
+  const capabilities = nativeFileCapabilities(decision, id, version);
+  if (!capabilities) return;
+  let target: string | undefined;
+  for (const c of capabilities) {
+    if (typeof c.nativeFileTarget !== 'string' || !/^[a-f0-9]{64}$/.test(c.nativeFileTarget))
+      return;
+    const slot = creationSlot(c.nativeCreationProbe);
+    if (id === 'files.read') {
+      if (c.nativeImmediateParent !== undefined || c.nativeCreationProbe !== undefined) return;
+    } else if (c.nativeImmediateParent === true) {
+      if (c.nativeCreationProbe !== undefined) return;
+    } else if (c.nativeImmediateParent !== undefined || id !== 'files.write' || !slot) return;
+    const next = JSON.stringify([c.revision, c.nativeFileTarget, slot]);
+    if (target && target !== next) return;
+    target = next;
+  }
+  return target;
+}
+
+export function acceptedNativeFileTarget(
   decision: AcceptedAuthorization,
   id: string,
   version: string,
 ) {
-  return (
-    decision.allowed &&
-    !decision.executionConfirmation &&
-    exactExternalMutationCapabilities(decision, id, version)?.every(
-      (c) => c.nativeImmediateParent === true,
-    ) === true
-  );
+  return decision.allowed && !decision.executionConfirmation
+    ? nativeFileTarget(decision, id, version)
+    : undefined;
 }
 
 // Each trusted native leaf may observe a different first missing slot when
@@ -132,26 +208,13 @@ export function independentExternalMutation(
 // scheduling facts only: wait on matching prior creators and refresh the
 // complete policy, never use one leaf to authorize another.
 export function nativeCreationProbes(decision: PermissionDecision, id: string, version: string) {
-  const capabilities = exactExternalMutationCapabilities(decision, id, version);
+  if (id !== 'files.write') return [];
+  const capabilities = nativeFileCapabilities(decision, id, version);
   if (!capabilities) return [];
   const paths = new Set<string>();
   for (const c of capabilities) {
-    const probe = c.nativeCreationProbe;
-    if (
-      c.nativeImmediateParent ||
-      !probe ||
-      typeof probe !== 'object' ||
-      Array.isArray(probe) ||
-      typeof probe.path !== 'string' ||
-      !probe.path ||
-      !probe.parent ||
-      typeof probe.parent !== 'object' ||
-      Array.isArray(probe.parent) ||
-      typeof probe.parent.device !== 'string' ||
-      typeof probe.parent.inode !== 'string'
-    )
-      continue;
-    paths.add(probe.path);
+    const slot = creationSlot(c.nativeCreationProbe);
+    if (!c.nativeImmediateParent && slot) paths.add(slot.path);
   }
   return [...paths];
 }
@@ -232,7 +295,9 @@ export function createToolDispatchBatch(
   const releases: (() => void)[] = [];
   let previous = Promise.resolve();
   const admissions = new Map<string, ToolDispatchAdmission>();
+  const completions = new Map<string, () => void>();
   let segment: { tail: Promise<void> } | undefined;
+  let targets: { tail: Promise<void> } | undefined;
   let reviewFence: Promise<void> | undefined;
   let group = 0;
   let retiredGroup: number | undefined;
@@ -250,11 +315,35 @@ export function createToolDispatchBatch(
     const reviewReady = reviewFence
       ? Promise.all([reviewFence, files?.get(id)]).then(() => {})
       : undefined;
+    // Unknown targets cannot be overtaken until completion. Join this queue
+    // only when path dependencies are ready, so a blocked alias does not hold
+    // up an unrelated file. Non-file calls keep their original fence.
+    const observed = reviewReady ? Promise.withResolvers<void>() : undefined;
+    let releasedTarget: string | undefined;
+    let known: Promise<void> | undefined;
+    if (observed && reviewReady) {
+      targets ??= { tail: reviewFence! };
+      const group = targets;
+      const beforeReady = group.tail;
+      const register = () => {
+        const prior = group.tail;
+        group.tail = Promise.all([prior, observed.promise]).then(() => {});
+        return prior;
+      };
+      const ready = files?.get(id);
+      known = ready
+        ? ready.then(() =>
+            Promise.race([Promise.all([before, beforeReady]).then(() => {}), register()]),
+          )
+        : register();
+      completions.set(id, observed.resolve);
+      releases.push(observed.resolve);
+    } else targets = undefined;
     const { promise: admitted, resolve: release } = Promise.withResolvers<void>();
     let predecessor: Promise<void>;
     if (files?.has(id) && !reads?.has(id)) {
-      // Only ready calls join the admission queue. An outstanding approval
-      // still blocks every later admission. Non-file tools fence the segment.
+      // Only ready calls join the ordinary admission queue. A proven native
+      // target has its own earlier-target barrier above.
       segment ??= { tail: previous };
       const queue = segment;
       const enqueue = () => {
@@ -263,7 +352,9 @@ export function createToolDispatchBatch(
         return prior;
       };
       const ready = files.get(id);
-      predecessor = ready ? ready.then(enqueue) : enqueue();
+      // A delayed call must never acquire a new dependency on an interactive
+      // call *later* in model order merely because the latter was ready first.
+      predecessor = ready ? ready.then(() => Promise.race([before, enqueue()])) : enqueue();
       previous = Promise.all([previous, admitted]).then(() => {});
     } else {
       segment = undefined;
@@ -308,7 +399,22 @@ export function createToolDispatchBatch(
     admissions.set(id, {
       wait: (attempt) => wait(predecessor, attempt),
       ...(isolated ? { allowsExactRetirement: true as const } : {}),
-      ...(reviewReady ? { review: { wait: (attempt) => wait(reviewReady, attempt) } } : {}),
+      ...(reviewReady && observed && known
+        ? {
+            review: {
+              wait: (attempt) => wait(reviewReady, attempt),
+              observe(value) {
+                releasedTarget ??= value;
+                observed.resolve();
+              },
+              waitingForCreation: observed.resolve,
+              get releasedTarget() {
+                return releasedTarget;
+              },
+              targets: { wait: (attempt) => wait(known, attempt) },
+            },
+          }
+        : {}),
       ...(file && observeCreation
         ? {
             observeCreation() {
@@ -368,6 +474,7 @@ export function createToolDispatchBatch(
   }
   return {
     forCall: (id: string) => admissions.get(id),
+    complete: (id: string) => completions.get(id)?.(),
     settled: (id: string, result: ToolResult, dispatched?: boolean, exact?: true) => {
       if (dispatched === true) admissions.get(id)?.dispatched();
       else if (dispatched === false)
@@ -376,6 +483,7 @@ export function createToolDispatchBatch(
     },
     finish() {
       admissions.clear();
+      completions.clear();
       for (const release of releases) release();
       releases.length = 0;
     },

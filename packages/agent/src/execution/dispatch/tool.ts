@@ -540,14 +540,10 @@ export async function performTool(
         definition.id === 'files.read' &&
         definition.version === '5' &&
         independentRead(policy, definition.id, definition.version);
-      const manualAhead =
-        !!admission?.review &&
-        !('run' in scope && scope.fileEditBatch) &&
-        independentManualApproval(policy);
       if (
         !ordinaryRead &&
         admission?.read &&
-        !(admission.review && (policy.actionRisk || manualAhead))
+        !(admission.review && (policy.actionRisk || independentManualApproval(policy)))
       ) {
         await admission.wait();
         policy = await permissions.authorize(request);

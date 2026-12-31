@@ -273,7 +273,7 @@ Native 原大Model正文将当前连接Store与封存出处分别核实。Servic
 
 [执行调度](../../packages/agent/src/execution/resources.ts)只按模型与进程容量分配槽位。Tool、Action 和 Job 不再申请 Runtime、Session 或 Workspace 串行锁。旧的 `resources.serial` 只作兼容读取。文件占用等已知失败作为工具结果交回模型，不能确认副作用时保留结果未知。会话所有权、存储事务和 MCP 凭据更新的协调独立。
 
-单一 Loop 的完整 Model 工具批次沿现有资源并行调度，每项原输入、权限与决策来源独立核实。内置 Files 对同批读取、写入和编辑按[目标路径排序](../../packages/agent/src/runtime/file-call-order.ts)，在申请执行资源前等待同路径前项结算，恢复时已结算项也会释放后继。独立 Worker 结算通知回到宿主，Worker 退出时未派发的文件依赖随批次取消。连续文件调用按就绪顺序准入，不同路径可并行，不能越过进行中的审批或其他工具。单项编辑以当前精确匹配为准，整文件覆盖仍核模型已见的版本。两者分别执行权限检查。人工／自动拒绝、工具失败、adapter 异常及已保存的 unknown 作为准确 ToolResult 交回下一 Model；拒绝和 unknown 只停止本批后继效果，已启动调用先完成原结算，不取消整 Run。非法工具返回的快照／序列化失败仍属于adapter结果边界，保守结算原unknown；后续只使用独立纯JSON，不执行返回对象中的getter／toJSON。下一模型可以说明失败与未知，不能重投效果或换工具绕过拒绝；回复 completed 不解决原 unknown。用户明确取消仍停止；原终态保存失败或 authority 损坏不能编造消息继续。Run 收口与 lease release 等待全部已启动调用，真正持久化失败保原错误。显式接续复用非前缀的已结算结果，只有已声明的内部 continuation 可恢复监督，普通未知效果不能自动重放。当前实现与验证归[Agent owner](../../packages/agent/README.md#同一-step-的并行工具批次)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
+单一 Loop 的完整 Model 工具批次沿现有资源并行调度，每项原输入、权限与决策来源独立核实。内置 Files 对同批读取、写入和编辑按[目标路径排序](../../packages/agent/src/runtime/file-call-order.ts)，在申请执行资源前等待同路径前项结算，恢复时已结算项也会释放后继。独立 Worker 结算通知回到宿主，Worker 退出时未派发的文件依赖随批次取消。连续文件调用按就绪顺序准入，只有各权限层都能核实原生目标且无相互依赖时，已获准的独立文件操作才能先于待批项执行。同文件合并编辑以首项代表整批的共同目标，能和其他文件的独立调用互相先行，仍沿用整批审批与逐项结算。共同缺失的目录先等前项结算。非文件调用仍隔开文件段。等待资源时切换模式重新核对当前授权和原物理目标，时间戳不参与调度身份判定。单项编辑以当前精确匹配为准，整文件覆盖仍核模型已见的版本。两者分别执行权限检查。人工／自动拒绝、工具失败、adapter 异常及已保存的 unknown 作为准确 ToolResult 交回下一 Model；单项拒绝只结算该项，unknown 保留对后继效果的限制，已启动调用先完成原结算，不取消整 Run。非法工具返回的快照／序列化失败仍属于adapter结果边界，保守结算原unknown；后续只使用独立纯JSON，不执行返回对象中的getter／toJSON。下一模型可以说明失败与未知，不能重投效果或换工具绕过拒绝；回复 completed 不解决原 unknown。用户明确取消仍停止；原终态保存失败或 authority 损坏不能编造消息继续。Run 收口与 lease release 等待全部已启动调用，真正持久化失败保原错误。显式接续复用非前缀的已结算结果，只有已声明的内部 continuation 可恢复监督，普通未知效果不能自动重放。当前实现与验证归[Agent owner](../../packages/agent/README.md#同一-step-的并行工具批次)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
 
 [`ai`](../../packages/ai/README.md)拥有中立模型协议与独立 SDK 适配 leaf；[`agent`](../../packages/agent/README.md)拥有单一 Loop、具名 Store 操作、执行意图/派发/回执、精确取消与显式本地中断。普通扩展只得到受范围限制的调用身份、自有记录和有限 operations，不能写 SQL、owner 或 Runtime 完成事实。Store 是宿主边界，不能作为便利对象传入扩展。Action 不虚构模型 Run，Query 不触发模型、工具或恢复。
 
@@ -584,6 +584,8 @@ TUI 模型设置同样通过专门公共 API，固定 user scope 和原读取集
 长 Run 不以累计来源请求或已完成 Execution 数量终止。新 Model 封存版本化 continuation，恢复来源请求和同工具失败 streak，当前 Tool 批次按原顺序结算；旧记录仍完整历史重建。首次 SQL 流式审计保持原摘要；同一 SQLite 未变化快照可复用，任意写入均使其失效，最终 CAS 和未知效果守卫不放宽。完整历史首次成本仍线性，独特来源和实际资源资格仍需分别测量，见[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 原检查点与初始化三态的理由仍见[原决定](../../.agents/notes/implemented/architecture/2026-10-02-durable-run-resume-checkpoints.md)，执行尝试、组监督及验证快照的扩展取舍见[当前决定](../../.agents/notes/implemented/architecture/2026-10-16-durable-continuations-and-group-recovery.md)；两者均不授予任意外部闭包重放资格。
+
+[内置协作](../../packages/agent/src/extensions/task/README.md)的六个工具和对应的角色派工免除本次协作审批，真实目标、执行者权限和子操作的独立审批继续生效。文件批次按可核实的路径与创建依赖准入，获批的独立项可先执行。前项实际完成的创建证明可供同一步读审核核对，保留签发模型时的原始历史和用户限制。
 
 [单项取消](../../packages/agent/src/permissions/README.md)在热态与恢复后均核验原命令、原执行和未派发证据。独立文件与已核实的观察调用按原依赖继续。桌面通过[原审批身份和私有提交记录](../../apps/desktop/docs/session-controls.md)区分发送前失败、已发未确认和停止终态。MCP 来源审查在允许提交前先查回同库的未决管理操作。已确认的普通父子消息在原子轮正常结束后才到达时，按[原邮箱与稳定后继](../../packages/agent/src/extensions/task/README.md#后台工作消息和引导)交接一次。
 

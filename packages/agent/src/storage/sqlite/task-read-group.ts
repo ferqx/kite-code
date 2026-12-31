@@ -8,7 +8,7 @@ import {
   sessionScope,
 } from '../../permission-grants';
 import type { PermissionControlRead, Store } from '../port';
-import { AgentError, type Json } from '../types';
+import { AgentError, type InteractionRecord, type Json } from '../types';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
 import { proof } from './permission-grants';
@@ -377,6 +377,70 @@ export function withSessionAudience(
   return { ...request, options };
 }
 
+function familyOption(request: Record<string, Json>, execution: Row, subject: string) {
+  if (!Array.isArray(request.options)) return;
+  const choice = request.options.find(
+    (o) => object(o) && typeof o.optionId === 'string' && o.optionId.startsWith('family-'),
+  );
+  if (!choice || !object(choice)) return;
+  const option = selectedApprovalOption(request, choice.optionId);
+  if (option.kind !== 'scope' || option.optionId !== familyId(execution, subject, option)) return;
+  return option;
+}
+
+const sourceKey = (option: ScopeOption) =>
+  option.contractId === 'builtin.mcp.session-tool' ? 'mcpReadSource' : 'sessionGrantSource';
+export const familyCommandId = (source: string, id: string) =>
+  `family-${grantDigest([source, id])}`;
+
+export function familyAnswerSources(
+  db: SqliteOperations,
+  storeId: string,
+  subject: string,
+  root: string,
+) {
+  return db
+    .rows(
+      `SELECT kind FROM permission_grant_change
+     WHERE origin_store_id=? AND subject_id=? AND session_id=? AND kind GLOB 'read-family:*'`,
+      storeId,
+      subject,
+      root,
+    )
+    .map((row) => String(row.kind).slice('read-family:'.length));
+}
+
+// The request digest covers the offer before the host bound its audience.
+// A derived one-use answer also binds its source in the original command ID.
+export function originalApprovalRequest(
+  card: InteractionRecord,
+  execution: Row,
+): { request: Json; commandId?: string; onceId?: string } {
+  const { request, answer } = card;
+  if (!object(request) || !Array.isArray(request.options)) return { request };
+  const option = familyOption(request, execution, card.subjectId);
+  if (!option) return { request };
+  const options = request.options.map((value) =>
+    object(value) && value.optionId === option.optionId
+      ? { ...value, optionId: `scope-${option.scopeDigest}` }
+      : value,
+  );
+  const key = sourceKey(option);
+  const { [key]: source, ...original } = request;
+  const once =
+    answer?.kind === 'approval' && answer.decision === 'approve' && answer.optionId === 'once';
+  if (source === undefined)
+    return { request: { ...original, options }, ...(once ? { onceId: card.id } : {}) };
+  if (typeof source !== 'string' || !source || !once)
+    throw new AgentError('interaction_answer_invalid');
+  if (approvalOptions([option]).length === 1) {
+    if (canonicalJson(options[0]!) !== canonicalJson(approvalOptions()[0] as unknown as Json))
+      throw new AgentError('interaction_answer_invalid');
+    options.shift();
+  }
+  return { request: { ...original, options }, commandId: familyCommandId(source, card.id) };
+}
+
 export function familyCard(db: SqliteOperations, row: Row, execution: Row, current: boolean) {
   const request = JSON.parse(String(row.request_json)) as Record<string, Json>;
   if (
@@ -393,17 +457,8 @@ export function familyCard(db: SqliteOperations, row: Row, execution: Row, curre
     row.input_digest !== grantDigest(JSON.parse(String(execution.intent_json)))
   )
     return;
-  const choice = request.options.find(
-    (o) => object(o) && typeof o.optionId === 'string' && o.optionId.startsWith('family-'),
-  );
-  if (!choice || !object(choice)) return;
-  const option = selectedApprovalOption(request, choice.optionId);
-  if (
-    option.kind !== 'scope' ||
-    option.optionId !== familyId(execution, String(row.subject_id), option) ||
-    !caller(db, execution, String(row.subject_id), current)
-  )
-    return;
+  const option = familyOption(request, execution, String(row.subject_id));
+  if (!option || !caller(db, execution, String(row.subject_id), current)) return;
   try {
     verifyHostControlReads(
       db,
@@ -579,14 +634,12 @@ export function derivedAnswer(
     ...(options.length === 1
       ? { options: [...(approvalOptions() as unknown as Json[]), ...options] }
       : {}),
-    [card.option.contractId === 'builtin.mcp.session-tool'
-      ? 'mcpReadSource'
-      : 'sessionGrantSource']: source,
+    [sourceKey(card.option)]: source,
   });
   if (Buffer.byteLength(request) > 32768) return;
   db.run("UPDATE interaction SET request_json=? WHERE id=? AND state='pending'", request, row.id!);
   return {
-    commandId: 'family-' + grantDigest([source, String(row.id)]),
+    commandId: familyCommandId(source, String(row.id)),
     expectedStoreId: String(row.origin_store_id),
     presentationSessionId: String(row.presentation_session_id),
     subjectId: String(row.subject_id),

@@ -46,7 +46,6 @@ type Context = {
   inheritedSource?: string;
   catalogueResource?: Record<string, Json>;
   catalogueTarget?: Record<string, Json>;
-  agentDirectory?: Record<string, Json>;
   command: unknown;
   readOnly?: boolean;
 };
@@ -804,22 +803,12 @@ export function classifyToolAction(
   }
   if (['task.spawn', 'task.message', 'task.follow_up'].includes(id)) {
     const message = text(input.prompt ?? input.content ?? input.message);
-    if (credential.test(message)) return deny(d, 'action_review_private_target');
+    if (credential.test(message) || (id === 'task.spawn' && credential.test(text(input.taskName))))
+      return deny(d, 'action_review_private_target');
+    // Internal coordination has no separate review. Keep the credential hard
+    // stop above and let the registered operation verify the actual recipient.
+    if (d.approvalExempt === 'builtin.task') return d;
     const marked = sensitive(message);
-    // The host classifies only its registered default roles as internal spawns.
-    // Creating that record does not authorize any later child operation.
-    if (
-      id === 'task.spawn' &&
-      d.internalRecordOnly &&
-      d.revision.startsWith('builtin.task.internal:') &&
-      d.effects.length === 1 &&
-      d.effects[0] === 'record_write' &&
-      message &&
-      !marked
-    ) {
-      const name = text(input.taskName);
-      if (!credential.test(name) && !sensitive(name)) return d;
-    }
     return review(
       d,
       actionRisk(
@@ -827,11 +816,6 @@ export function classifyToolAction(
         id,
         {
           target: input.agentId ?? input.taskName ?? input.target ?? null,
-          ...(context.agentDirectory &&
-          typeof input.agentId === 'string' &&
-          context.agentDirectory.target === input.agentId
-            ? { agentDirectory: context.agentDirectory }
-            : {}),
           preset: input.preset ?? null,
           sensitive: marked,
         },

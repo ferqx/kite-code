@@ -1,11 +1,10 @@
-import { createHash } from 'node:crypto';
 import Ajv from 'ajv';
 import { and, eq, or } from 'drizzle-orm';
 import { executionConfirmationBinding } from '../../execution-confirmation';
 import { recoveryApproval } from '../../execution-runtime/recovery-approval';
 import { canonicalJson } from '../../json';
 import { selectedApprovalOption } from '../../permission-grants';
-import type { DispatchInput, Store } from '../port';
+import type { DispatchInput, OwnedWrite, Store } from '../port';
 import {
   AgentError,
   type InteractionAnswer,
@@ -24,6 +23,7 @@ import { filter, selected } from './context-ranges';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
+import { hash as digest } from './operations/contracts';
 import { revokePermissionGrant, savePermissionGrant } from './permission-grants';
 import { drizzle } from './queries';
 import { interactions } from './schema';
@@ -32,6 +32,7 @@ import {
   familyCard,
   familyMatch,
   markFamilyAnswer,
+  originalApprovalRequest,
   queuedFamilyAnswer,
   readGroupAnswer,
   verifySessionConsent,
@@ -40,7 +41,6 @@ import {
 
 type Row = Record<string, string | number | bigint | null | undefined>;
 const maxPendingInteractions = 64;
-const digest = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const decode = <T>(value: Row[string]): T => JSON.parse(String(value)) as T;
 function record(row: Row): InteractionRecord {
   return {
@@ -77,6 +77,64 @@ function record(row: Row): InteractionRecord {
 }
 
 export { record as interactionRecord };
+
+function interactionRequestDigest(
+  input: Omit<Parameters<Store['requestInteraction']>[0], keyof OwnedWrite | 'interactionId'>,
+) {
+  return digest({
+    executionId: input.executionId,
+    attempt: input.attempt,
+    kind: input.kind,
+    definitionId: input.definitionId,
+    definitionVersion: input.definitionVersion,
+    inputDigest: input.inputDigest,
+    policyRevision: input.policyRevision,
+    requiredRefs: input.requiredRefs as unknown as Json,
+    source: input.source,
+    request: input.request,
+    ...(input.informationPermission
+      ? { informationPermission: input.informationPermission as unknown as Json }
+      : {}),
+  });
+}
+
+export function assertApprovalRequest(row: Row, execution: Row) {
+  try {
+    const card = record(row);
+    binding(execution, card);
+    if (
+      row.information_permission_json !== null ||
+      row.source_json !== execution.decision_source_json ||
+      execution.interaction_binding_json !==
+        canonicalJson({
+          interactionId: card.id,
+          decisionRevision: card.acceptedDecisionRevision,
+        }) ||
+      (card.acceptedDecisionRevision !== null && card.acceptedDecisionRevision !== card.revision)
+    )
+      throw new AgentError('interaction_binding_changed');
+    if (card.state === 'pending') {
+      if (
+        row.answer_json !== null ||
+        card.acceptedDecisionRevision !== null ||
+        card.revision !== '1'
+      )
+        throw new AgentError('interaction_answer_invalid');
+    } else {
+      if (!card.answer || decimal(card.revision) < 2n)
+        throw new AgentError('interaction_answer_invalid');
+      answer('approval', card.answer, card.request);
+    }
+    const { request, commandId, onceId } = originalApprovalRequest(card, execution);
+    if (interactionRequestDigest({ ...card, request }) !== row.request_digest)
+      throw new AgentError('interaction_binding_changed');
+    return { card, commandId, onceId };
+  } catch (error) {
+    if (error instanceof AgentError || error instanceof SyntaxError)
+      throw new AgentError('run_resume_checkpoint_unavailable');
+    throw error;
+  }
+}
 
 function decimal(value: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
@@ -1089,21 +1147,7 @@ export function callInteraction(
       if (String(execution.owner_generation) !== input.owner.generation)
         throw new AgentError('owner_changed');
       binding(execution, input);
-      const requestDigest = digest({
-        executionId: input.executionId,
-        attempt: input.attempt,
-        kind: input.kind,
-        definitionId: input.definitionId,
-        definitionVersion: input.definitionVersion,
-        inputDigest: input.inputDigest,
-        policyRevision: input.policyRevision,
-        requiredRefs: input.requiredRefs as unknown as Json,
-        source: input.source,
-        request: input.request,
-        ...(input.informationPermission
-          ? { informationPermission: input.informationPermission as unknown as Json }
-          : {}),
-      });
+      const requestDigest = interactionRequestDigest(input);
       if (input.informationPermission) {
         validateInformationPermission(input.informationPermission);
         if (input.kind === 'approval') throw new AgentError('interaction_kind_invalid');
