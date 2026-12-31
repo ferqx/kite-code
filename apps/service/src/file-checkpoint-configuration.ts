@@ -502,6 +502,139 @@ export function createDefaultFileCheckpointConfiguration(options: {
     }
     return undefined;
   }
+  async function stoppedContinuationTrigger(
+    bound: Pick<Scope, 'runtime' | 'storeId'>,
+    run: Readonly<RunRecord>,
+    command: Readonly<CommandRecord>,
+    messages: readonly MessageRecord[],
+    users: Awaited<ReturnType<typeof consumedUsers>>,
+    signal?: AbortSignal,
+  ) {
+    const runtime = bound.runtime;
+    const lineage = new Map<string, { run: RunRecord; command: CommandRecord }>();
+    let current = run;
+    let currentCommand = command;
+    while (current.continuedFromRunId) {
+      signal?.throwIfAborted();
+      if (lineage.size >= 64 || lineage.has(current.continuedFromRunId))
+        fail('checkpoint_model_boundary_unavailable');
+      const prior = await runtime.getRun(current.continuedFromRunId);
+      const priorCommand = prior && (await runtime.getCommand(prior.originCommandId));
+      const request = object(currentCommand.request);
+      const continuation = request && object(request.continuation ?? null);
+      const receipt = object(currentCommand.receipt);
+      if (
+        !prior ||
+        !priorCommand ||
+        currentCommand.id !== current.originCommandId ||
+        currentCommand.kind !== 'run.start' ||
+        currentCommand.status !== 'applied' ||
+        currentCommand.subjectId !== command.subjectId ||
+        currentCommand.sessionId !== run.sessionId ||
+        currentCommand.originStoreId !== run.originStoreId ||
+        currentCommand.rootWorkCommandId !== current.rootWorkCommandId ||
+        currentCommand.rootWorkSeq !== current.rootWorkSeq ||
+        request?.kind !== 'run.start' ||
+        request.content !== '' ||
+        !continuation ||
+        continuation.runId !== prior.id ||
+        continuation.contextSelectionId !== run.contextSelectionId ||
+        receipt?.runId !== current.id ||
+        receipt.previousRunId !== prior.id ||
+        receipt.conversationTurnId !== run.conversationTurnId ||
+        current.conversationTurnId !== run.conversationTurnId ||
+        current.contextSelectionId !== run.contextSelectionId ||
+        prior.isActive ||
+        prior.sessionId !== run.sessionId ||
+        prior.originStoreId !== run.originStoreId ||
+        prior.contextSelectionId !== run.contextSelectionId ||
+        (prior.conversationTurnId ?? prior.id) !== run.conversationTurnId ||
+        !(
+          prior.status === 'interrupted' ||
+          (prior.status === 'cancelled' &&
+            ['service_shutdown', 'cancel_requested'].includes(prior.reason ?? ''))
+        ) ||
+        priorCommand.status !== 'applied' ||
+        priorCommand.subjectId !== command.subjectId ||
+        priorCommand.sessionId !== run.sessionId ||
+        priorCommand.originStoreId !== run.originStoreId ||
+        priorCommand.rootWorkCommandId !== prior.rootWorkCommandId ||
+        priorCommand.rootWorkSeq !== prior.rootWorkSeq ||
+        !['run.start', 'input.follow_up'].includes(priorCommand.kind)
+      )
+        fail('checkpoint_model_boundary_unavailable');
+      lineage.set(prior.id, { run: prior, command: priorCommand });
+      current = prior;
+      currentCommand = priorCommand;
+    }
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const trigger = messages[index]!;
+      const origin = trigger.runId ? lineage.get(trigger.runId) : undefined;
+      if (
+        !origin ||
+        trigger.role !== 'user' ||
+        trigger.status !== 'complete' ||
+        trigger.sessionId !== run.sessionId ||
+        trigger.sourceIds?.length !== 1
+      )
+        continue;
+      const sourceId = trigger.sourceIds[0]!;
+      const input = await runtime.getCommand(trigger.originCommandId ?? sourceId);
+      const request = input && object(input.request);
+      if (
+        !input ||
+        !request ||
+        input.id !== sourceId ||
+        input.status !== 'applied' ||
+        input.subjectId !== command.subjectId ||
+        input.sessionId !== run.sessionId ||
+        input.originStoreId !== run.originStoreId ||
+        request.kind !== input.kind ||
+        request.content !== trigger.content ||
+        (trigger.inputKind !== undefined && trigger.inputKind !== input.kind) ||
+        (input.kind === 'input.steer'
+          ? request.targetRunId !== origin.run.id
+          : !['run.start', 'input.follow_up'].includes(input.kind) ||
+            input.id !== origin.command.id)
+      )
+        continue;
+      const content =
+        'The user explicitly continued this stopped task.\n' +
+        canonical({
+          kind: 'continued_user_input',
+          origin: {
+            storeId: origin.run.originStoreId,
+            sessionId: origin.run.sessionId,
+            messageId: trigger.id,
+            runId: origin.run.id,
+            runOriginCommandId: origin.command.id,
+            runOriginCommandKind: origin.command.kind,
+            inputCommandId: input.id,
+            inputKind: input.kind,
+          },
+          run: {
+            status: origin.run.status,
+            isActive: origin.run.isActive,
+            reason: origin.run.reason,
+          },
+          content: await runtime.projectModelInputFileContent(
+            trigger,
+            bound.storeId,
+            command.subjectId,
+          ),
+        });
+      if (
+        users.some(
+          (user) =>
+            user.sourceIds.length === 1 &&
+            user.sourceIds[0] === sourceId &&
+            user.content === content,
+        )
+      )
+        return { run: origin.run, trigger, sourceId, content };
+    }
+    return undefined;
+  }
   async function verifyReportTrigger(
     runtime: AgentRuntime,
     original: Readonly<RunRecord>,
@@ -648,6 +781,31 @@ export function createDefaultFileCheckpointConfiguration(options: {
           reportBoundaryConflict();
       }
     }
+    let stopped: Awaited<ReturnType<typeof stoppedContinuationTrigger>> | undefined;
+    if (!trigger && session.parentSessionId === null && run.continuedFromRunId) {
+      stopped = await stoppedContinuationTrigger(
+        bound,
+        run,
+        command,
+        actual.messages,
+        users,
+        signal,
+      );
+      trigger = stopped?.trigger;
+      if (
+        trigger &&
+        !expected &&
+        actual.messages.some(
+          (message) =>
+            BigInt(message.seq) > BigInt(trigger!.seq) &&
+            message.role === 'user' &&
+            message.originCommandId !== undefined &&
+            message.runId !== trigger!.runId &&
+            !message.agentMessage,
+        )
+      )
+        reportBoundaryConflict();
+    }
     if (!trigger) fail('checkpoint_model_boundary_unavailable');
     const before = actual.messages
       .filter((message) => BigInt(message.seq) < BigInt(trigger.seq))
@@ -704,7 +862,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       ...(!expected || expected.boundary.executionRoot ? { executionRoot: checkpointRoot } : {}),
       workspaceId: workspace.id,
       sessionId: session.id,
-      runId: cause?.run.id ?? run.id,
+      runId: cause?.run.id ?? stopped?.run.id ?? run.id,
       contextSelectionId: run.contextSelectionId,
       messageId: before?.id ?? null,
       messageSeq: before?.seq ?? '0',
@@ -719,6 +877,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       modelExecutionId: model.id,
       modelInputHash: snapshot.bodyHash,
       ...(cause ? { reportContinuation: { runId: run.id, sourceId: cause.sourceId } } : {}),
+      ...(stopped ? { stoppedContinuation: { runId: run.id, sourceId: stopped.sourceId } } : {}),
     };
   }
   const extension = createScopedFileCheckpointing(
@@ -785,8 +944,31 @@ export function createDefaultFileCheckpointConfiguration(options: {
           )
             fail();
           const users = await consumedUsers(current, snapshot, command.subjectId);
+          if (run.continuedFromRunId) {
+            const messages = await current.runtime.listMessages(point.boundary.sessionId, {
+              afterSeq: (BigInt(point.boundary.triggerSeq) - 1n).toString(),
+              upperSeq: point.boundary.triggerSeq,
+              limit: 1,
+            });
+            const stopped = await stoppedContinuationTrigger(
+              current,
+              run,
+              command,
+              messages,
+              users,
+            );
+            if (
+              !stopped ||
+              stopped.run.id !== point.boundary.runId ||
+              stopped.trigger.id !== point.boundary.triggerMessageId ||
+              stopped.trigger.seq !== point.boundary.triggerSeq
+            )
+              fail();
+            return { triggerContent: stopped.content };
+          }
           const cause = await reportCause(current, run, command, users);
           if (cause.run.id !== point.boundary.runId) fail();
+          return undefined;
         },
       });
     },

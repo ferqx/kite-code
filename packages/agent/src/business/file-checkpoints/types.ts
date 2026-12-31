@@ -21,6 +21,8 @@ export interface FileCheckpointCaptureProof {
   modelInputHash: string;
   /** Trusted cause for a Tool whose current Run is a report continuation of the human boundary. */
   reportContinuation?: { runId: string; sourceId: string };
+  /** Verified explicit empty continuation of a stopped human task. */
+  stoppedContinuation?: { runId: string; sourceId: string };
 }
 export interface FileCheckpointSelectedLineage {
   /** Current Store observation; each original checkpoint preserves its own origin Store. */
@@ -73,7 +75,7 @@ export interface FileCheckpointOptions {
     point: FileCheckpoint,
     source: Readonly<CheckpointSource>,
     modelInput: Readonly<import('../../runtime').ModelInputSnapshot>,
-  ) => Promise<void>;
+  ) => Promise<void | { triggerContent: string }>;
 }
 export interface CheckpointSource {
   executionId: string;

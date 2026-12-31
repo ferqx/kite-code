@@ -25,7 +25,7 @@ import {
   managedImageResult,
 } from '../model-body/image-delivery';
 import { resolveSelectedImageCarrier } from '../model-body/selected-image-source';
-import { modelAgentMessage } from '../model-context';
+import { markProjectedHistoricalInput, modelAgentMessage } from '../model-context';
 import { type DecodedModelOutput, modelOutputReference, readModelOutput } from '../model-output';
 import { agentSummaryPresentation } from '../model-result-presentation';
 import { formatShellResult } from '../shell-result-presentation';
@@ -563,6 +563,7 @@ export async function modelMessages(
       let images: import('@kite-ai/ai').ModelImage[] = [];
       let archivedImages = 0;
       let normalizedMcp = false;
+      let projectedHistoricalInput = false;
       if (message.images !== undefined) {
         if (message.role !== 'user') throw new AgentError('input_image_invalid');
         if (historySnapshot?.archiveImages) {
@@ -1072,6 +1073,7 @@ export async function modelMessages(
               carrierExecutionId = carrier.id;
             }
             const continuedInput = continuationRunIds.has(historicalRun.id);
+            projectedHistoricalInput = true;
             content =
               (continuedInput
                 ? 'The user explicitly continued this stopped task.\n'
@@ -1120,6 +1122,8 @@ export async function modelMessages(
         },
       });
       if (normalizedMcp) markBudgetedToolPresentation(result.get(selectedMessage.id)!.message);
+      if (projectedHistoricalInput)
+        markProjectedHistoricalInput(result.get(selectedMessage.id)!.message);
     }
     for (const source of page.resultSources) {
       // Accepted results are conversation data with their original provenance.

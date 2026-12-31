@@ -8,6 +8,7 @@ import {
 import type { ScopedBindings } from '../execution';
 import { isParentInteractionTaskTool } from '../extensions/task/roles';
 import { canonicalJson } from '../json';
+import { isProjectedHistoricalInput } from '../model-context';
 import { modelExecutionId } from '../model-identifier';
 import { type createModelToolSurface, currentToolBindings } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
@@ -490,7 +491,10 @@ export class SessionPrefix {
         // Images and private continuations are requalified for every delivery.
         const projected = {
           ...fresh,
-          content: isBudgetedToolPresentation(fresh) ? fresh.content : message.content,
+          content:
+            isBudgetedToolPresentation(fresh) || isProjectedHistoricalInput(fresh)
+              ? fresh.content
+              : message.content,
           ...(message.toolCalls ? { toolCalls: message.toolCalls } : {}),
         };
         prior.push(

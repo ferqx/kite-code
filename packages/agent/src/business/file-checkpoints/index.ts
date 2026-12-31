@@ -420,7 +420,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
     if (!readBoundary) fail('checkpoint_boundary_unavailable');
     const proof = structuredClone(await readBoundary(context, structuredClone(actual)));
     const value = proof.boundary;
-    const continuation = proof.reportContinuation;
+    const continuation = proof.reportContinuation ?? proof.stoppedContinuation;
     context.signal.throwIfAborted();
     // Record schema performs closed field validation; IDs are information, never authority.
     const checkpoint = { id: digest(value as unknown as Json), boundary: value, workspace };
@@ -434,6 +434,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
       value.sessionId !== context.sessionId ||
       value.sessionId !== actual.sessionId ||
       actual.runId !== context.runId ||
+      (proof.reportContinuation !== undefined && proof.stoppedContinuation !== undefined) ||
       (value.runId === actual.runId
         ? continuation !== undefined
         : !continuation ||
@@ -455,7 +456,9 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
       if (
         !original ||
         original.isActive ||
-        original.status !== 'completed' ||
+        (proof.stoppedContinuation
+          ? !['cancelled', 'interrupted'].includes(original.status)
+          : original.status !== 'completed') ||
         original.sessionId !== value.sessionId ||
         original.originStoreId !== value.storeId
       )
@@ -960,9 +963,15 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         input.bodyHash !== original.modelInputHash
       )
         fail('checkpoint_source_unconfirmed');
+      let inherited: void | { triggerContent: string };
       if (original.runId !== checkpoint.boundary.runId) {
         if (!options.verifyInheritedCaptureSource) fail('checkpoint_source_unconfirmed');
-        await options.verifyInheritedCaptureSource(context, checkpoint, original, input);
+        inherited = await options.verifyInheritedCaptureSource(
+          context,
+          checkpoint,
+          original,
+          input,
+        );
       }
       if (selectedPoint(checkpoint)) {
         const trigger = await projection.getMessage(
@@ -983,7 +992,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
           !input.request.messages.some(
             (message) =>
               message.role === 'user' &&
-              message.content === content &&
+              message.content === (inherited?.triggerContent ?? content) &&
               equal(message.sourceIds ?? [], trigger.sourceIds ?? [trigger.id]),
           )
         )

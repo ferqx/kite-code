@@ -153,6 +153,17 @@ function projectSkillReads(
   return { notices, resourcesInToolResults };
 }
 
+// A local marker set only by Core's verified terminal-human-input projection.
+// Sent prefix bytes are not authority to erase the new lifecycle attribution.
+const projectedHistoricalInputs = new WeakSet<ModelMessage>();
+export function markProjectedHistoricalInput<T extends ModelMessage>(message: T): T {
+  projectedHistoricalInputs.add(message);
+  return message;
+}
+export function isProjectedHistoricalInput(message: ModelMessage): boolean {
+  return projectedHistoricalInputs.has(message);
+}
+
 /** One placement algorithm for normal calls, compression and expanded-history admission. */
 export function assembleModelContext(
   sources: readonly ContextSource[],

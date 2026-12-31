@@ -10,6 +10,7 @@ import {
   presentMcpSearch,
   searchMcpCatalogue,
 } from '../../../src/mcp/tools-search';
+import { markProjectedHistoricalInput } from '../../../src/model-context';
 import { createModelToolSurface, modelToolCall } from '../../../src/model-tools';
 import type { ModelInputSnapshot } from '../../../src/runtime/contracts';
 import { SessionPrefix } from '../../../src/runtime/session-prefix';
@@ -430,6 +431,45 @@ test('a missing or reordered history cannot silently replace a sent prefix', () 
   }
   const history = [{ ...q, content: 'changed' }, a, next];
   expect(prefix.append(history, history)).toEqual([q, a, next]);
+});
+
+test('only verified fresh terminal-human projection may replace the matching sent user prefix', () => {
+  const prefix = new SessionPrefix();
+  const prior: ModelMessage = { role: 'user', sourceIds: ['original'], content: 'old request' };
+  const answer: ModelMessage = { role: 'assistant', sourceIds: ['answer'], content: 'answer' };
+  const next: ModelMessage = { role: 'user', sourceIds: ['new'], content: 'next' };
+  const wrapper: ModelMessage = {
+    ...prior,
+    content: 'The user explicitly continued this stopped task.\n{"kind":"continued_user_input"}',
+  };
+  prefix.remember([prior, answer]);
+  expect(prefix.append([wrapper, answer, next], [wrapper, answer, next])).toEqual([
+    prior,
+    answer,
+    next,
+  ]);
+  const verified = markProjectedHistoricalInput({ ...wrapper });
+  expect(prefix.append([verified, answer, next], [verified, answer, next])).toEqual([
+    verified,
+    answer,
+    next,
+  ]);
+  expect(
+    prefix.append(
+      [structuredClone(verified), answer, next],
+      [structuredClone(verified), answer, next],
+    ),
+  ).toEqual([prior, answer, next]);
+  prefix.remember([verified, answer]);
+  const historical = markProjectedHistoricalInput({
+    ...prior,
+    content: 'Historical user input from a previous terminal Run (context only).',
+  });
+  expect(prefix.append([historical, answer, next], [historical, answer, next])).toEqual([
+    historical,
+    answer,
+    next,
+  ]);
 });
 
 test('restoring an unbound tool surface fails before any inferred routing', () => {
