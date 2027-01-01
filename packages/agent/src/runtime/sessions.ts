@@ -155,11 +155,12 @@ export async function sessionProjectInstructions(
     assertContextSource(source);
     if (
       source.kind !== 'project_instruction' ||
-      source.role !== 'system' ||
-      source.placement !== undefined ||
-      !['AGENTS.md', 'CLAUDE.md'].some(
-        (name) => source.id === `project:${input.workspaceId}:${name}`,
-      )
+      source.role !== 'user' ||
+      source.placement !== 'after_history' ||
+      !(input.snapshotKey === 'global'
+        ? ['global:CLAUDE.md', 'global:AGENTS.md'].includes(source.id)
+        : source.id.startsWith(`project:${input.workspaceId}:`) &&
+          /(?:[:/])(AGENTS|CLAUDE)\.md$/.test(source.id))
     )
       throw new AgentError('context_source_invalid');
   }

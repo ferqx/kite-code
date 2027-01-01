@@ -66,3 +66,9 @@ export function modeControlsChanged(
     )
   );
 }
+
+export class InstructionRefresh extends AgentError {
+  constructor() {
+    super('context_refresh_required');
+  }
+}

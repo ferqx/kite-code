@@ -288,7 +288,16 @@ async function fixture(
   }
   let store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   let current = host();
-  const modelConcurrency = options.secondChildFinal ? 3 : options.childFinal ? 2 : 1;
+  // The cross-session probe holds three child responses open until the fourth
+  // (parent) request reports its capacity. Do not gate that request on its own signal.
+  const modelConcurrency =
+    options.capacityProbe && options.secondChildFinal
+      ? 4
+      : options.secondChildFinal
+        ? 3
+        : options.childFinal
+          ? 2
+          : 1;
   let runtime = createRuntime({
     ...current,
     store,
@@ -1277,7 +1286,7 @@ test('default explore completes after the parent and its complete report automat
           messages(request).filter((message) => message.content?.includes(projectRules)),
         ).toEqual([
           {
-            role: 'system',
+            role: 'user',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${projectRules}\n</project-instructions>`,
           },
         ]);

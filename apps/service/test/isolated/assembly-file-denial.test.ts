@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
+import { AgentError, createRuntime } from '@kite-ai/agent';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelRequest } from '@kite-ai/ai';
@@ -128,3 +128,104 @@ test('an outside Files target reaches the ordinary denial result and the origina
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+test('a mixed batch only activates authorized directories, with one shared ancestor', async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'kite-scope-batch-')));
+  const profile = selectProfile({ dataRoot: join(workspace, 'data'), profile: 'test' });
+  const store = await openSqliteStore(profile);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const assembly = await createWorkspaceAssembly({
+    workspaceRoot: workspace,
+    profile,
+    toolIds: ['files.read'],
+  });
+  const requests: ModelRequest[] = [];
+  const runtime = createRuntime({
+    store: new Proxy(store, {
+      get(target, prop) {
+        if (prop !== 'markDispatching') return Reflect.get(target, prop);
+        return async (input: Parameters<typeof store.markDispatching>[0]) => {
+          if ((await store.getExecution(input.executionId))?.callId === 'retired')
+            throw new AgentError('context_refresh_required');
+          return store.markDispatching(input);
+        };
+      },
+    }),
+    extensions: assembly.extensions,
+    sources: assembly.sources,
+    permissions: {
+      authorize: async (req) => ({
+        allowed:
+          req.kind !== 'tool' || (req.input as { path: string }).path !== 'src/denied/data.txt',
+        revision: 'batch',
+      }),
+    },
+    model: {
+      async *stream(input) {
+        requests.push(structuredClone(input));
+        if (requests.length === 1)
+          for (const name of ['left', 'retired', 'denied', 'right']) {
+            yield {
+              type: 'tool_call',
+              id: name,
+              name: 'read_file',
+              arguments: JSON.stringify({ path: 'src/' + name + '/data.txt' }),
+            };
+          }
+        yield {
+          type: 'finish',
+          reason: requests.length === 1 ? 'tool_calls' : 'stop',
+          usage: { inputTokens: 1, outputTokens: 1 },
+        };
+      },
+    },
+  });
+  try {
+    for (const name of ['left', 'retired', 'denied', 'right']) {
+      const dir = join(workspace, 'src', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'AGENTS.md'), 'instructions for ' + name);
+      writeFileSync(join(dir, 'data.txt'), 'sample');
+    }
+    writeFileSync(join(workspace, 'src/CLAUDE.md'), 'parent instructions');
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'w',
+      rootUri: pathToFileURL(workspace).href,
+    });
+    const scope = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    await runtime.createSession({ ...scope, commandId: 'new', workspaceId: 'w', title: 'mixed' });
+    await runtime.submitCommand({
+      ...scope,
+      commandId: 'run',
+      request: { kind: 'run.start', content: 'Inspect' },
+    });
+    await runtime.waitForCommand('run', { timeoutMs: 5000 });
+    const tools = (await store.listExecutions('s')).filter((t) => t.kind === 'tool');
+    expect(tools.filter((t) => t.status === 'succeeded')).toHaveLength(2);
+    expect(tools.find((t) => t.callId === 'retired')).toMatchObject({
+      status: 'failed',
+      authorization: { dispatched: false },
+      result: { details: { code: 'context_refresh_required' } },
+    });
+    expect(tools.find((t) => t.callId === 'denied')).toMatchObject({
+      status: 'failed',
+      authorization: { dispatched: false },
+    });
+    expect(requests).toHaveLength(2);
+    expect(
+      requests[1]!.messages
+        .flatMap((m) => m.sourceIds ?? [])
+        .filter((id) => id.startsWith('project:')),
+    ).toEqual([
+      'project:w:src/CLAUDE.md',
+      'project:w:src/left/AGENTS.md',
+      'project:w:src/right/AGENTS.md',
+    ]);
+  } finally {
+    await runtime.close();
+    await assembly.dispose();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}, 15000);

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -272,9 +273,10 @@ async function finished(f: Awaited<ReturnType<typeof setup>>, observation?: Asse
 }
 
 // The outer budget covers setup, both phase waits, the final readback, and cleanup.
-test('paired assembly keeps the session instruction snapshot through a pending write permission', async () => {
+test('paired assembly freezes the root but waits for authorization to discover the write directory', async () => {
   const started = performance.now();
   const provider = endpoint([
+    { name: 'write_file', input: { path: 'nested/output.txt', content: 'obsolete' } },
     { name: 'write_file', input: { path: 'nested/output.txt', content: 'written once' } },
   ]);
   const observation = assemblyObservation(() => provider.requests.length, started);
@@ -300,15 +302,17 @@ test('paired assembly keeps the session instruction snapshot through a pending w
     observation.stage('finished.complete');
     expect(view.runs).toHaveLength(1);
     expect(readFileSync(join(f.workspace, 'nested/output.txt'), 'utf8')).toBe('written once');
-    expect(provider.requests).toHaveLength(2);
-    for (const request of provider.requests) {
+    expect(provider.requests).toHaveLength(3);
+    for (const [index, request] of provider.requests.entries()) {
       const messages = JSON.stringify(request.messages);
       expect(messages).toContain('old decision instruction');
       expect(messages).not.toContain('new decision instruction');
-      expect(messages).not.toContain('new nested instruction');
+      expect(messages.includes('new nested instruction')).toBe(index > 0);
     }
     const tools = view.executions.filter((execution) => execution.kind === 'tool');
-    expect(tools.map(({ status }) => status)).toEqual(['succeeded']);
+    expect(tools.map(({ status }) => status)).toEqual(['failed', 'succeeded']);
+    expect(tools[0]?.authorization?.dispatched).toBe(false);
+    expect(tools[0]?.result).toMatchObject({ details: { code: 'context_refresh_required' } });
     expect(JSON.stringify(view.runs[0]!.configuration)).toContain('files.write');
   } catch (error) {
     observation.failed(error);
@@ -1119,3 +1123,200 @@ test('a newly disabled file capability affects the next Run while an admitted wa
     provider.close();
   }
 });
+
+test.each([
+  'read_file',
+  'write_file',
+] as const)('paired %s activates only visited instructions before mutation', async (name) => {
+  const path = 'src/deep/target.txt';
+  const write = { name: 'write_file', input: { path, content: 'confirmed' } };
+  const provider = endpoint(
+    name === 'write_file'
+      ? [{ name, input: { path, content: 'stale' } }, write, undefined]
+      : [{ name, input: { path } }, undefined, { name, input: { path } }, undefined],
+  );
+  const f = await setup(provider, ['files.read', 'files.write']);
+  try {
+    mkdirSync(join(f.workspace, 'src/deep'), { recursive: true });
+    mkdirSync(join(f.workspace, 'other'));
+    writeFileSync(join(f.profile.profilePath, 'AGENTS.md'), 'GLOBAL_AGENT');
+    writeFileSync(join(f.profile.profilePath, 'CLAUDE.md'), 'GLOBAL_CLAUDE');
+    writeFileSync(join(f.workspace, 'AGENTS.md'), 'ROOT_AGENT');
+    writeFileSync(join(f.workspace, 'CLAUDE.md'), 'ROOT_CLAUDE');
+    writeFileSync(join(f.workspace, 'other/AGENTS.md'), 'OTHER_AGENT');
+    writeFileSync(join(f.workspace, 'src/AGENTS.md'), 'SRC_AGENT');
+    writeFileSync(join(f.workspace, 'src/deep/CLAUDE.md'), 'DEEP_CLAUDE');
+    writeFileSync(join(f.workspace, 'src/deep/AGENTS.md'), 'DEEP_AGENT');
+    if (name === 'read_file') writeFileSync(join(f.workspace, path), 'read-this');
+    await run(f);
+    const view = await finished(f);
+    if (name === 'read_file') {
+      const snapshot = () => {
+        const db = new Database(f.profile.databasePath, { readonly: true });
+        try {
+          return (
+            db
+              .query(
+                "SELECT sources_json FROM session_project_instructions WHERE session_id='session'",
+              )
+              .get() as { sources_json: string }
+          ).sources_json;
+        } finally {
+          db.close();
+        }
+      };
+      const before = snapshot();
+      expect(before).toContain('DEEP_AGENT');
+      expect(before).not.toContain(view.runs[0]!.id);
+      writeFileSync(join(f.profile.profilePath, 'AGENTS.md'), 'changed global');
+      writeFileSync(join(f.workspace, 'src/CLAUDE.md'), 'late addition');
+      writeFileSync(join(f.workspace, 'src/deep/AGENTS.md'), 'changed directory');
+      await f.handle.client.startRun('session', {
+        commandId: 'again',
+        kind: 'run.start',
+        modelId: routeId('local', 'local'),
+        content: 'Read the same file again',
+        expectedStoreId: f.storeId,
+      });
+      await until(async () =>
+        (await f.handle.client.getView('session')).runs.some(
+          (run) => run.originCommandId === 'again' && !run.isActive,
+        ),
+      );
+      expect(snapshot()).toBe(before);
+    }
+    const calls = provider.requests.map((request) =>
+      (request.messages as { role: string; content: string }[])
+        .filter(
+          (m) => typeof m.content === 'string' && m.content.startsWith('<project-instructions'),
+        )
+        .map((m) => [m.role, m.content.split('\n')[2]]),
+    );
+    const base = ['GLOBAL_CLAUDE', 'GLOBAL_AGENT', 'ROOT_CLAUDE', 'ROOT_AGENT'].map((label) => [
+      'user',
+      label,
+    ]);
+    const extended = [
+      ...base,
+      ...['SRC_AGENT', 'DEEP_CLAUDE', 'DEEP_AGENT'].map((label) => ['user', label]),
+    ];
+    // Stored preferences never become conversation turns, even after Tool replies.
+    const history = await f.handle.client.getContext('session', {
+      storeId: f.storeId,
+      messageLimit: 100,
+      sourceLimit: 100,
+      byteLimit: 1024 * 1024,
+    });
+    expect(history.messages.filter((m) => m.role === 'user').map((m) => m.content)).toEqual(
+      name === 'read_file'
+        ? ['Harmless scoped operation', 'Read the same file again']
+        : ['Harmless scoped operation'],
+    );
+    expect(calls).toEqual(
+      name === 'write_file' ? [base, extended, extended] : [base, extended, base, extended],
+    );
+    expect(
+      view.executions.filter((item) => item.kind === 'tool' && item.status === 'succeeded'),
+    ).toHaveLength(1);
+    expect(readFileSync(join(f.workspace, path), 'utf8')).toBe(
+      name === 'write_file' ? 'confirmed' : 'read-this',
+    );
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 20000);
+
+test.each([
+  { name: 'write_file', input: { path: 'src/target.txt' } },
+  { name: 'read_file', input: { path: 'src/target.txt', offset: 'invalid' } },
+])('invalid %o never activates the directory', async (call) => {
+  const provider = endpoint([call, undefined]);
+  const f = await setup(provider, ['files.write', 'files.read']);
+  try {
+    mkdirSync(join(f.workspace, 'src'));
+    writeFileSync(join(f.workspace, 'src/AGENTS.md'), 'SUBDIRECTORY_MARKER');
+    await run(f);
+    const view = await finished(f);
+    expect(provider.requests).toHaveLength(2);
+    expect(JSON.stringify(provider.requests)).not.toContain('SUBDIRECTORY_MARKER');
+    expect(view.executions.filter((e) => e.kind === 'tool')).toMatchObject([
+      {
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: { details: { code: 'invalid_tool_arguments' } },
+      },
+    ]);
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 15000);
+
+test('fork cuts inherit only the instruction snapshots known at that message, without active Run scopes', async () => {
+  const provider = endpoint([
+    undefined,
+    { name: 'read_file', input: { path: 'src/a.txt' } },
+    undefined,
+  ]);
+  const f = await setup(provider, ['files.read']);
+  try {
+    mkdirSync(join(f.workspace, 'src'));
+    writeFileSync(join(f.workspace, 'src/AGENTS.md'), 'known later');
+    writeFileSync(join(f.workspace, 'src/a.txt'), 'a');
+    await run(f);
+    await finished(f);
+    const client = f.handle.client;
+    const first = (await f.store.getView('session')).messages.at(-1)!;
+    await client.startRun('session', {
+      commandId: 'next',
+      kind: 'run.start',
+      modelId: routeId('local', 'local'),
+      content: 'Read a.txt',
+      expectedStoreId: f.storeId,
+    });
+    await until(async () =>
+      (await client.getView('session')).runs.some(
+        (run) => run.originCommandId === 'next' && !run.isActive,
+      ),
+    );
+    const final = await f.store.getView('session');
+    const rootKey = JSON.stringify([realpathSync(f.workspace), null]);
+    const id = final.runs.find((r) => r.originCommandId === 'next')!.id;
+    const active = (sessionId: string) =>
+      f.store.sessionProjectInstructions({
+        sessionId,
+        workspaceId: 'workspace',
+        expectedStoreId: f.storeId,
+        snapshotKey: 'active',
+        instructionRun: { rootKey, id, epoch: '0' },
+      });
+    expect(JSON.stringify(provider.requests.at(-1))).toContain('known later');
+    expect(await active('session')).toEqual([]);
+    for (const [name, message] of [
+      ['before', first],
+      ['after', final.messages.at(-1)!],
+    ] as const) {
+      await client.forkSession('session', {
+        expectedStoreId: f.storeId,
+        expectedContextSelectionId: final.session.contextSelectionId,
+        commandId: 'fork-' + name,
+        newSessionId: name,
+        title: name,
+        boundary: { seq: message.seq, messageId: message.id },
+      });
+      const snapshot = await f.store.sessionProjectInstructions({
+        sessionId: name,
+        workspaceId: 'workspace',
+        expectedStoreId: f.storeId,
+        snapshotKey: 'directory:' + JSON.stringify([rootKey, 'src']),
+      });
+      if (name === 'before') expect(snapshot).toBeNull();
+      else expect(snapshot).toMatchObject([{ content: expect.stringContaining('known later') }]);
+      expect(await active(name)).toEqual([]);
+    }
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 20000);

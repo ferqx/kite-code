@@ -417,6 +417,11 @@ export function estimateContextBreakdown(
     if (id?.startsWith(projectPrefix) && id.length > projectPrefix.length) {
       groups.projectFiles.messages.push(message);
       projectFiles.add(id.slice(projectPrefix.length));
+    } else if (id === 'global:AGENTS.md' || id === 'global:CLAUDE.md') {
+      groups.projectFiles.messages.push(message);
+      projectFiles.add('~/.kite-code/' + id.slice('global:'.length));
+    } else if (id?.startsWith('agent:instruction-scopes:')) {
+      groups.projectFiles.messages.push(message);
     } else if (
       id === 'skills.catalogue' ||
       id === skillCatalogueSourceIds.builtin ||
@@ -538,6 +543,16 @@ export function effectiveModelInputCapacity(
         ? Math.max(1, Math.min(4096, Math.floor(window * 0.1)))
         : undefined;
   return modelInputCapacity({ contextWindowTokens: window, maxOutputTokens: reserve }, reserve);
+}
+
+export function instructionTokenBudget(configuration: unknown, modelId: string) {
+  const model = frozenTokenModel(configuration, modelId);
+  const window = (model?.modelCapabilities as { contextWindowTokens?: unknown } | undefined)
+    ?.contextWindowTokens;
+  return Math.min(
+    16_384,
+    Math.floor((positive(window) ? window : DEFAULT_CONTEXT_WINDOW_TOKENS) / 10),
+  );
 }
 
 export function runtimeModelInputLimit(

@@ -28,7 +28,7 @@ import { localModelConfiguration } from '../fixtures/user-configuration-fixture'
 
 // The seed stops at the real Store dispatch edge after a Model has sealed the
 // workspace read in epoch one, before native Files has read any content.
-async function openFixture(root: string, source: string, pause: boolean) {
+async function openFixture(root: string, source: string, pause: boolean | 'write') {
   const profile = selectProfile({ dataRoot: join(root, 'profiles'), profile: 'test' });
   const store = await openSqliteStore(profile);
   const storeId = (await store.getMetadata()).storeId;
@@ -37,7 +37,10 @@ async function openFixture(root: string, source: string, pause: boolean) {
       if (!pause || property !== 'markDispatching') return Reflect.get(target, property);
       return async (input: Parameters<typeof store.markDispatching>[0]) => {
         const execution = await store.getExecution(input.executionId);
-        if (execution?.kind === 'tool' && execution.definitionId === 'files.read') {
+        if (
+          execution?.kind === 'tool' &&
+          execution.definitionId === (pause === 'write' ? 'files.write' : 'files.read')
+        ) {
           const decision = execution.decisionSource as {
             modelExecutionId: string;
             executionRoot: { epoch: string };
@@ -100,8 +103,8 @@ async function openFixture(root: string, source: string, pause: boolean) {
   };
 }
 
-async function seed(root: string, source: string) {
-  const f = await openFixture(root, source, true);
+async function seed(root: string, source: string, legacy: boolean, prior: boolean) {
+  const f = await openFixture(root, source, prior ? 'write' : true);
   await f.runtime.createWorkspace({
     expectedStoreId: f.storeId,
     id: 'w',
@@ -116,6 +119,27 @@ async function seed(root: string, source: string) {
     subjectId: 'owner',
     title: 'Worktree read recovery',
   });
+  if (legacy) {
+    const { Database } = await import('bun:sqlite');
+    const db = new Database(f.profile.databasePath);
+    try {
+      db.run('INSERT INTO session_project_instructions(session_id,sources_json) VALUES(?,?)', [
+        's',
+        JSON.stringify([
+          {
+            kind: 'project_instruction',
+            role: 'system',
+            scope: source,
+            id: 'project:w:AGENTS.md',
+            digest: 'legacy',
+            content: 'RECOVERY_SOURCE_PROJECT_MARKER',
+          },
+        ]),
+      ]);
+    } finally {
+      db.close();
+    }
+  }
   await initializeLivePermissionFixture({
     runtime: f.runtime,
     profile: f.profile,
@@ -172,9 +196,18 @@ function git(cwd: string, ...args: string[]) {
 }
 
 const native = process.platform === 'darwin' ? test : test.skip;
-native(
+function checkoutCases(
+  name: string,
+  run: (legacy: boolean, prior: boolean) => Promise<void>,
+  timeout: number,
+) {
+  for (const mode of ['system', 'scoped', 'prior-scoped'])
+    native(name + ' ' + mode, () => run(mode === 'system', mode === 'prior-scoped'), timeout);
+}
+
+checkoutCases(
   'cold HTTP resume preserves the original Files call and can read the old checkout after exit',
-  async () => {
+  async (legacy, prior) => {
     const repo = persistentWorktreeDirectory('read-recovery-');
     const source = join(repo, 'source'),
       target = join(repo, 'target');
@@ -194,7 +227,13 @@ native(
       'fixture',
     );
     git(source, 'switch', '-c', 'recovery-target');
-    writeFileSync(join(source, 'AGENTS.md'), 'RECOVERY_TARGET_PROJECT_MARKER\n');
+    mkdirSync(join(source, 'nested'));
+    writeFileSync(join(source, 'nested/AGENTS.md'), 'NESTED_RECOVERY_RULE');
+    writeFileSync(join(source, 'nested/where.txt'), 'RECOVERY_TARGET_FILE');
+    writeFileSync(
+      join(source, 'AGENTS.md'),
+      'RECOVERY_TARGET_PROJECT_MARKER\n' + (prior ? '&'.repeat(70000) : ''),
+    );
     writeFileSync(join(source, 'where.txt'), 'RECOVERY_TARGET_FILE\n');
     git(source, 'add', '.');
     git(
@@ -231,9 +270,14 @@ native(
     const calls = [
       [
         'git_worktree',
-        { action: 'create', path: target, base_ref: 'recovery-target', filesystem: 'full_access' },
+        {
+          action: 'create',
+          path: target,
+          base_ref: 'recovery-target',
+          filesystem: 'full_access',
+        },
       ],
-      ['read_file', { path: 'where.txt' }],
+      ['read_file', { path: 'nested/where.txt' }],
       [
         'write_file',
         { path: join(target, 'native-write.txt'), content: 'RECOVERY_UNCOMMITTED_ONLY' },
@@ -337,7 +381,7 @@ native(
     const script = join(root, 'seed.ts');
     writeFileSync(
       script,
-      `import {join,dirname} from 'node:path';import {pathToFileURL} from 'node:url';${imports.map(([name, path]) => `import {${name}} from ${JSON.stringify(fileURLToPath(new URL(path!, import.meta.url)))};`).join('')}const openFixture=${openFixture.toString()};await (${seed.toString()})(${JSON.stringify(root)},${JSON.stringify(source)});`,
+      `import {join,dirname} from 'node:path';import {pathToFileURL} from 'node:url';${imports.map(([name, path]) => `import {${name}} from ${JSON.stringify(fileURLToPath(new URL(path!, import.meta.url)))};`).join('')}const openFixture=${openFixture.toString()};await (${seed.toString()})(${JSON.stringify(root)},${JSON.stringify(source)},${legacy},${prior});`,
     );
     const child = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'pipe' });
     let f: Awaited<ReturnType<typeof openFixture>> | undefined;
@@ -356,7 +400,23 @@ native(
       child.kill('SIGKILL');
       expect(await child.exited).toBe(137);
       expect(child.signalCode).toBe('SIGKILL');
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(prior ? 3 : 2);
+      if (prior) {
+        expect(JSON.stringify(requests[2])).toContain('NESTED_RECOVERY_RULE');
+        const { Database } = await import('bun:sqlite');
+        const db = new Database(profile.databasePath, { readonly: true });
+        try {
+          const row = db
+            .query("SELECT sources_json FROM session_project_instructions WHERE session_id='s'")
+            .get() as { sources_json: string };
+          const snapshots = JSON.parse(row.sources_json);
+          expect(row.sources_json).toContain('NESTED_RECOVERY_RULE');
+          expect(snapshots.every((s: { active?: string[] }) => !s.active)).toBe(true);
+        } finally {
+          db.close();
+        }
+      }
+      writeFileSync(join(target, 'nested/AGENTS.md'), 'CHANGED_DURING_RESTART');
       f = await openFixture(root, source, false);
       const original = await f.runtime.getExecution(ready.modelId);
       expect(original?.status).toBe('succeeded');
@@ -454,7 +514,7 @@ native(
         outcome: 'succeeded',
         details: { action: 'create', path: target, mutation: 'completed', cwdChanged: true },
       });
-      expect(tools[1]?.id).toBe(ready.targetId);
+      expect(tools[prior ? 2 : 1]?.id).toBe(ready.targetId);
       expect(JSON.stringify(tools[1]?.result)).toContain('RECOVERY_TARGET_FILE');
       expect(JSON.stringify(tools[1]?.result)).not.toContain('RECOVERY_SOURCE_FILE');
       expect(tools[2]?.authorization?.check).toBeUndefined();
@@ -483,26 +543,53 @@ native(
       });
       expect((await f.runtime.getWorkspace('w'))?.rootUri).toBe(pathToFileURL(source).href);
       const system = requests[0]!.messages.filter((message) => message.role === 'system');
-      expect(JSON.stringify(system)).toContain('RECOVERY_SOURCE_PROJECT_MARKER');
+      expect(JSON.stringify(system).includes('RECOVERY_SOURCE_PROJECT_MARKER')).toBe(legacy);
+      expect(
+        JSON.stringify(requests[0]!.messages.filter((m) => m.role === 'user')).includes(
+          'RECOVERY_SOURCE_PROJECT_MARKER',
+        ),
+      ).toBe(!legacy);
       for (const [index, request] of requests.entries()) {
         expect(request.messages.filter((message) => message.role === 'system')).toEqual(system);
+        expect(JSON.stringify(request.messages)).not.toContain('CHANGED_DURING_RESTART');
+        if (prior && index >= 1 && index < 4) {
+          expect(
+            JSON.stringify(request.messages).split('Truncated by instruction budget'),
+          ).toHaveLength(2);
+        }
+        expect(JSON.stringify(request.messages).includes('NESTED_RECOVERY_RULE')).toBe(
+          !legacy && index >= 2 && index < 4,
+        );
         if (index === 0) continue;
-        const update = [...request.messages]
-          .reverse()
-          .find(
-            (message) =>
-              message.role === 'user' &&
-              String(message.content).includes('current_project_instructions'),
-          );
-        const active = JSON.parse(String(update?.content));
-        expect(active.current_workspace_root).toBeUndefined();
+        expect(JSON.stringify(request.messages).includes('current_project_instructions')).toBe(
+          legacy,
+        );
+        expect(JSON.stringify(request.messages)).not.toContain('current_workspace_root');
         const environment = request.messages
           .filter((m) => m.role === 'user' && String(m.content).startsWith('<environment_context>'))
           .at(-1)?.content;
         expect(environment).toContain(`<project_root>${source}</project_root>`);
         if (index < 4) expect(environment).toContain(`<cwd>${target}</cwd>`);
         else expect(environment).not.toContain('<cwd>');
-        const instructions = JSON.stringify(active.current_project_instructions);
+        const instructions = legacy
+          ? JSON.stringify(
+              JSON.parse(
+                String(
+                  request.messages
+                    .filter(
+                      (m) =>
+                        m.role === 'user' &&
+                        String(m.content).includes('current_project_instructions'),
+                    )
+                    .at(-1)?.content,
+                ),
+              ).current_project_instructions,
+            )
+          : JSON.stringify(
+              request.messages.filter(
+                (m) => m.role === 'user' && String(m.content).startsWith('<project-instructions'),
+              ),
+            );
         expect(instructions).toContain(
           index < 4 ? 'RECOVERY_TARGET_PROJECT_MARKER' : 'RECOVERY_SOURCE_PROJECT_MARKER',
         );

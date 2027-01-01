@@ -98,6 +98,11 @@ export function currentPlanWorkResponses(
           )
             throw Error('current_plan_start_receipt_unavailable');
           return {
+            expectedRequest: {
+              toolResults: [
+                { toolCallId: startId, contentIncludes: ['"status":"running"', stepId] },
+              ],
+            },
             message: {
               tool_calls: [
                 {

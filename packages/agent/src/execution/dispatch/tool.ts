@@ -23,7 +23,10 @@ import {
 } from '../../tool-behavior';
 import { toolImages } from '../../tool-images';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
-import { FileEditBatchRequiresIndependentReview } from '../authorization-refresh';
+import {
+  FileEditBatchRequiresIndependentReview,
+  InstructionRefresh,
+} from '../authorization-refresh';
 import {
   AuthorizationCheckRejectedError,
   InteractionGate,
@@ -900,6 +903,7 @@ export async function performTool(
           error instanceof AgentError || error instanceof ToolDispatchCancelledError
             ? error.code
             : 'tool_failed',
+        ...(error instanceof InstructionRefresh ? { instructionRefresh: true } : {}),
         dispatchCommitted: dispatched,
         adapterAttempted: attempted,
         ...(error instanceof AuthorizationCheckUnavailableError

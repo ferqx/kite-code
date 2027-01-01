@@ -23,6 +23,7 @@ test('summary estimates preserve the local total and classify only recorded sour
       sourceIds: [skillCatalogueSourceIds.external],
       content: 'External skills',
     },
+    { role: 'user' as const, sourceIds: ['global:CLAUDE.md'], content: 'Personal' },
     { role: 'user' as const, sourceIds: ['project:ws:docs/AGENTS.md'], content: 'Instructions' },
     { role: 'user' as const, sourceIds: ['runtime:state'], content: 'Runtime state' },
     { role: 'user' as const, sourceIds: ['planning:current'], content: 'Current plan' },
@@ -47,15 +48,15 @@ test('summary estimates preserve the local total and classify only recorded sour
   );
   expect(summary.mcpToolCount).toBe(1);
   expect(summary.mcpToolNames).toEqual(['lookup']);
-  expect(summary.projectFileCount).toBe(1);
-  expect(summary.projectFileNames).toEqual(['docs/AGENTS.md']);
+  expect(summary.projectFileCount).toBe(2);
+  expect(summary.projectFileNames).toEqual(['~/.kite-code/CLAUDE.md', 'docs/AGENTS.md']);
   expect(summary.messages).toBe(countTokens('Conversation') + 4);
   expect(summary.skills).toBe(countTokens('Built-in skills') + countTokens('External skills') + 8);
   expect(summary.systemPrompt).toBe(
     countTokens('System') + countTokens('Runtime state') + countTokens('Current plan') + 12,
   );
   expect(summary.other).toBe(0);
-  expect(summary.projectFiles).toBe(countTokens('Instructions') + 4);
+  expect(summary.projectFiles).toBe(countTokens('Personal') + countTokens('Instructions') + 8);
   for (const [index, group] of (['mcpTools', 'systemTools'] as const).entries())
     expect(summary[group]).toBe(
       estimateModelContext({ messages: [], tools: [tools[index]!] }).estimate.totalInputTokens,

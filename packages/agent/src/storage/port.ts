@@ -968,11 +968,7 @@ export interface Store {
     latestId?: string;
   } | null>;
   sessionProjectInstructions(
-    input: WriteContext & {
-      sessionId: string;
-      workspaceId: string;
-      initialize?: readonly import('../context').ContextSource[];
-    },
+    input: WriteContext & import('../context').InstructionSnapshotInput,
   ): Promise<import('../context').ContextSource[] | null>;
   reserveStartupWorktree(
     input: ReserveStartupWorktree,

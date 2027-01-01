@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SourceRequest } from '../../../src/context';
+import { pruneCoveredToolRequests } from '../../../src/source-request-journal';
 import { createProjectSources } from '../../../src/sources';
 
 const roots: string[] = [];
@@ -184,11 +185,14 @@ test('required instruction snapshots reject invalid UTF-8, NUL and non-regular e
   await unavailable(data.capture());
 });
 
-test('complete instruction bytes, targets and directory ancestry have no arbitrary execution quota', async () => {
+test('64 KiB per instruction does not cap targets, directory ancestry or file count', async () => {
   const data = fixture();
   writeFileSync(join(data.root, 'AGENTS.md'), 'x'.repeat(1024 * 1024 + 1));
   expect((await data.capture())[0]!.content).toBe(
-    projectText('AGENTS.md', 'x'.repeat(1024 * 1024 + 1)),
+    projectText(
+      'AGENTS.md',
+      'x'.repeat(65536) + '\n[Truncated at 64 KiB. Read the file for the remainder.]',
+    ),
   );
   const count = fixture(Array.from({ length: 65 }, (_unused, index) => `target-${index}/new.ts`));
   expect(await count.capture()).toEqual([]);
@@ -206,7 +210,9 @@ test('complete instruction bytes, targets and directory ancestry have no arbitra
   expect(actual).toHaveLength(9);
   expect(
     actual.every((source) =>
-      source.content.endsWith(`${'x'.repeat(1024 * 1024)}\n</project-instructions>`),
+      source.content.endsWith(
+        `${'x'.repeat(65536)}\n[Truncated at 64 KiB. Read the file for the remainder.]\n</project-instructions>`,
+      ),
     ),
   ).toBe(true);
 });
@@ -317,4 +323,73 @@ test('batch preserves all target ancestry and fresh bytes without target or dire
       },
     ]),
   ).toHaveLength(1);
+});
+
+test('a small summary tail does not keep earlier large writes to the same file alive', () => {
+  const file = (content: string) => ({
+    ...request,
+    definitionId: 'files.write',
+    input: { path: 'src/out.txt', content },
+  });
+  const full = new Map<string, SourceRequest>([
+    ['model', request],
+    ['latest', file('small')],
+  ]);
+  for (let i = 0; i < 64; i++) full.set(String(i), file('x'.repeat(65536) + i));
+  const live = new Map(full);
+  pruneCoveredToolRequests(
+    live,
+    [
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          { name: 'files.write', id: 'a', arguments: '{"content":"small","path":"src/out.txt"}' },
+        ],
+      },
+    ],
+    (call) => ({ ...request, definitionId: call.name, input: JSON.parse(call.arguments) }),
+  );
+  expect([...live.keys()]).toEqual(['model', 'latest']);
+  expect(full.size).toBe(66);
+});
+
+test('identical writes retain only the epoch of the original model in the tail', () => {
+  const call = { name: 'files.write', id: 'write', arguments: '{"path":"src/f","content":"same"}' };
+  const input = { ...request, definitionId: call.name, input: JSON.parse(call.arguments) };
+  const live = new Map(
+    Array.from(
+      { length: 50 },
+      (_, i) => [String(i), { ...input, instructionEpoch: String(i) }] as const,
+    ),
+  );
+  pruneCoveredToolRequests(
+    live,
+    [{ role: 'assistant', sourceIds: ['model-17'], content: '', toolCalls: [call] }],
+    () => ({ ...input, instructionEpoch: '49' }),
+    new Map([['model-17', '17']]),
+  );
+  expect([...live.keys()]).toEqual(['17']);
+});
+
+test('instruction reads cap raw bytes, preserve UTF-8 and distinguish a prefix from a full snapshot', async () => {
+  const f = fixture();
+  const path = join(f.root, 'AGENTS.md');
+  const exact = 'a'.repeat(65536);
+  writeFileSync(path, exact);
+  const [whole] = await f.capture();
+  expect(whole!.content).toBe(projectText('AGENTS.md', exact));
+  writeFileSync(path, exact + 'TAIL');
+  const [limited] = await f.capture();
+  expect(limited!.digest).not.toBe(whole!.digest);
+  expect(limited!.content).toContain('Truncated at 64 KiB');
+  expect(limited!.content).not.toContain('TAIL');
+  writeFileSync(path, exact.slice(1) + '雪TAIL');
+  const [split] = await f.capture();
+  expect(split!.content).toContain(exact.slice(1) + '\n[Truncated');
+  expect(split!.content).not.toContain('�');
+  expect(readFileSync(path, 'utf8')).toEndWith('雪TAIL');
+  writeFileSync(path, Buffer.from([0xff]));
+  await unavailable(f.capture());
+  await f.sources.dispose();
 });

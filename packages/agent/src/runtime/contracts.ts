@@ -285,6 +285,9 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
   return Object.freeze({
     ...(sources.freezeSessionSystem ? { freezeSessionSystem: true as const } : {}),
     capture,
+    ...(sources.discoverInstructions && {
+      discoverInstructions: sources.discoverInstructions.bind(sources),
+    }),
     ...(sources.finalFile && { finalFile: sources.finalFile.bind(sources) }),
     ...(sources.verifyWorktreeActivity && {
       verifyWorktreeActivity: sources.verifyWorktreeActivity.bind(sources),
@@ -297,6 +300,7 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
 }
 
 export interface RunHistorySnapshot extends CompressionHistory {
+  toolEpochs?: Map<string, string>;
   toolProgress?: import('./run-tool-progress').RunToolProgress;
   optimizationTools?: Map<string, import('./tool-history-optimization').OptimizationTool>;
   workspaceActivity?: ExecutionRecord;
@@ -403,7 +407,8 @@ export type RunExecutionCheckpoint = {
     unavailableCalls: ReadonlyMap<string, string>;
   };
   sourceHistoryUpperSeq?: string;
-  sourceRequests: readonly SourceRequest[];
+  instructionResume?: import('../context').InstructionResume;
+  sourceRequests: ReadonlyMap<string, SourceRequest>;
   sourceRequestJournal?: import('../model-body').ModelBodyReference | null;
   completionGuidance?: {
     delivered: { extensionId: string; key: string }[];

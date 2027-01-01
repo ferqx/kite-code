@@ -10,7 +10,6 @@
   flex-direction: column;
   inline-size: min(276px, var(--selection-available-width), calc(100vi - 32px));
   max-block-size: var(--selection-available-height);
-  overflow: hidden;
 }
 .model-effort-popover * {
   box-sizing: border-box;

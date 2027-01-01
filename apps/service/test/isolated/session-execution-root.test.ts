@@ -1173,7 +1173,19 @@ async function exerciseRootSwitch(
     expect(JSON.stringify(tools[5]!.result)).toContain(source);
     const systems = requests.map((request) => request.messages.filter((m) => m.role === 'system'));
     for (const system of systems) expect(system).toEqual(systems[0]!);
-    expect(JSON.stringify(systems[0])).toContain('SOURCE_ROOT_ONLY_MARKER');
+    expect(JSON.stringify(systems[0])).not.toContain('SOURCE_ROOT_ONLY_MARKER');
+    expect(JSON.stringify(requests[0]!.messages.filter((m) => m.role === 'user'))).toContain(
+      'SOURCE_ROOT_ONLY_MARKER',
+    );
+    // The target is a checkout of the same commit. Its file changes only after the first request there.
+    for (const request of requests) {
+      const rules = request.messages.filter(
+        (m) => m.role === 'user' && String(m.content).startsWith('<project-instructions'),
+      );
+      expect(rules).toHaveLength(1);
+      expect(JSON.stringify(rules)).toContain('SOURCE_ROOT_ONLY_MARKER');
+      expect(JSON.stringify(rules)).not.toContain('TARGET_ROOT_ONLY_MARKER');
+    }
     expect(JSON.stringify(systems[0])).not.toContain('TARGET_ROOT_ONLY_MARKER');
     expect(JSON.stringify(systems[0])).not.toContain('Workspace root:');
     expect(JSON.stringify(systems[0])).not.toContain('Shell: /bin/sh');

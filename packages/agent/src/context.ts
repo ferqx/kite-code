@@ -12,6 +12,8 @@ export interface ContextSource {
   placement?: 'after_history' | 'runtime';
 }
 export interface SourceRequest {
+  /** Host execution root at observation, never taken from tool arguments. */
+  instructionEpoch?: string;
   sessionId: string;
   /** Supplied by the actual Core capture boundary, never by Model input. */
   runId?: string;
@@ -107,6 +109,42 @@ export interface SkillReadSelection {
   readonly version: string;
 }
 
+// Session keys are persisted across upgrades. Checkout is a legacy lookup hint.
+export const instructionSnapshotKeys = {
+  root: (path: string | undefined, identity?: string) => JSON.stringify([path, identity]),
+  workspace: (root: string, alternate?: boolean) => (alternate ? 'checkout:' : 'root:') + root,
+  directory: (root: string, path: string) => 'directory:' + JSON.stringify([root, path]),
+  directoryRoot: (key: string): string | undefined =>
+    key.startsWith('directory:') ? JSON.parse(key.slice('directory:'.length))[0] : undefined,
+};
+
+export function instructionToolKind(id: string) {
+  switch (id) {
+    case 'files.read':
+      return 'read';
+    case 'files.edit':
+    case 'files.write':
+      return 'write';
+    case 'shell.execute':
+    case 'shell.launch':
+      return 'directory';
+    default:
+      return undefined;
+  }
+}
+
+export function instructionTarget(definitionId: string, input: Json) {
+  const kind = instructionToolKind(definitionId);
+  if (!kind || !input || typeof input !== 'object' || Array.isArray(input)) return;
+  const path = kind === 'directory' ? input.workdir : input.path;
+  return typeof path === 'string' ? { kind, path } : undefined;
+}
+
+export interface InstructionDiscovery {
+  readonly sources: readonly ContextSource[];
+  activate(): void;
+}
+
 /** Host-owned applicable sources. Extensions and HTTP callers cannot assert freshness. */
 export interface ContextSources {
   /** Host-only reader. Never serialized into model context or exposed as a tool. */
@@ -132,6 +170,11 @@ export interface ContextSources {
   >;
   /** Kite business sessions keep the system projection of their first model request. */
   readonly freezeSessionSystem?: true;
+  /** Discovery alone never changes the active set. */
+  discoverInstructions?(
+    request: SourceRequest,
+    signal: AbortSignal,
+  ): Promise<InstructionDiscovery | undefined>;
   /** Host observation only. No execution or permission binding. */
   verifyWorktreeActivity?(
     directory: string,
@@ -150,7 +193,27 @@ export interface ContextSources {
   ): Promise<ContextSource[]>;
 }
 
+export interface InstructionResume {
+  epoch: string;
+  files: readonly { id: string; scope: string; digest: string }[];
+  targets: readonly { path: string; directory: boolean }[];
+}
+export interface InstructionSnapshotInput {
+  sessionId: string;
+  workspaceId: string;
+  snapshotKey?: string;
+  instructionRun?: {
+    id: string;
+    epoch: string;
+    rootKey: string;
+    restore?: InstructionResume['files'];
+    directories?: readonly string[];
+  };
+  initialize?: readonly ContextSource[];
+}
+
 export interface ContextSourceSelection {
+  instructionResume?: InstructionResume;
   /** The committed receipts selected at the same upper bound as Model history. */
   readonly skillReads: readonly SkillReadSelection[];
   /** A recovered decision may only capture its original set of Skill bodies. */
@@ -159,6 +222,8 @@ export interface ContextSourceSelection {
   readonly skillResourceIds: ReadonlySet<string>;
   /** Trusted dispatch-time observation. Capture only this target's project instructions. */
   readonly workspaceRead?: SourceRequest;
+  /** Keep sibling observations out of the sealed decision being checked. */
+  readonly instructionIds?: ReadonlySet<string>;
   /** Most recent covered reads first. Their optional full text shares the recent history budget. */
   readonly coveredSkillResources?: Readonly<{ ids: readonly string[]; tokens: number }>;
 }

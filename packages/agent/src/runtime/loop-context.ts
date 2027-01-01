@@ -47,6 +47,7 @@ import {
 } from '../model-body/image-delivery';
 import { refreshAgentInterruptResults } from '../model-result-presentation';
 import { createModelToolSurface } from '../model-tools';
+import { sourceRequestKey } from '../source-request-journal';
 import {
   AgentError,
   type CommandRecord,
@@ -923,7 +924,7 @@ export function createLoopContext(
             response.executionId,
             actual.messages,
           );
-          scope.sessionPrefix?.remember(actual.messages);
+          scope.sessionPrefix?.remember(actual.messages, liveRun.captured);
           rememberGuidanceDelivery();
           liveRun.recoveredContextRefreshOf = undefined;
           return response;
@@ -1100,12 +1101,18 @@ export function createLoopContext(
         const modelRequests = new Map(structuredClone([...liveRun.capturedRequests.entries()]));
         const decisionRequests = new Map(modelRequests);
         const request = toolSourceRequest(call);
-        decisionRequests.set(`${call.name}:${await semanticDigest(request.input)}`, request);
+        decisionRequests.set(await sourceRequestKey(request), request);
         const decisionInputVersion = liveRun.capturedInputVersion;
         const decisionCapabilities = liveRun.capabilityFingerprint;
         const decisionFacts = liveRun.capabilityFacts;
         const decisionBindings = scope.bindings;
-        const decisionSelection = liveRun.sourceSelection;
+        const decisionSelection =
+          decisionBindings.sources?.discoverInstructions && liveRun.sourceSelection
+            ? {
+                ...liveRun.sourceSelection,
+                instructionIds: new Set(decisionSources.map((s) => s.id)),
+              }
+            : liveRun.sourceSelection;
         const definition = decisionBindings.tools.get(call.name);
         const skillRead = isSkillRead(definition, source);
         const readBehavior =
@@ -1218,9 +1225,21 @@ export function createLoopContext(
             ...(decisionSelection ?? { skillReads: [], skillResourceIds: new Set<string>() }),
             workspaceRead: request,
           });
+          // Scoped hosts return the pinned set, including directories outside this read.
+          if (decisionBindings.sources?.discoverInstructions) {
+            for (let i = current.length - 1; i >= 0; i--) {
+              const item = current[i]!;
+              if (project(item) && !contains(item.scope, dirname(route.path))) current.splice(i, 1);
+            }
+          }
           const known = new Set(previous.map(({ id }) => id));
           const additions = stableSources(current).filter(({ id }) => !known.has(id));
           const previouslyObserved = [...modelRequests.values()].flatMap((entry) => {
+            if (
+              entry.instructionEpoch !== undefined &&
+              entry.instructionEpoch !== request.instructionEpoch
+            )
+              return [];
             const path = projectToolPath(entry);
             return path === undefined ? [] : [resolve(root, path)];
           });

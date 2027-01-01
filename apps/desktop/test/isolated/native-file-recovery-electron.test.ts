@@ -56,6 +56,15 @@ test.skipIf(process.platform !== 'darwin')(
       async fetch(request): Promise<Response> {
         const body = (await request.json()) as ProviderBody;
         requests.push(body);
+        expect(
+          body.messages
+            .filter(
+              (m) =>
+                typeof m.content === 'string' &&
+                m.content.includes('ORIGINAL_CHECKPOINT_AGENT_SOURCE'),
+            )
+            .map((m) => m.role),
+        ).toEqual(['user']);
         const user = [...body.messages]
           .reverse()
           .find(

@@ -34,6 +34,10 @@ async function launch() {
   page.on('pageerror', (error) => console.error('renderer_error', error.message));
   await selectNativeFixtureSession(page, 'Actual checkpoint', 's');
   await openSessionTools(page);
+  assert.equal(
+    await page.getByText('ORIGINAL_CHECKPOINT_AGENT_SOURCE', { exact: false }).count(),
+    0,
+  );
   return { app, page };
 }
 function ownedChild(app: Awaited<ReturnType<typeof _electron.launch>>) {
@@ -88,7 +92,7 @@ try {
   await panel.getByText(/代码 unknown · 会话 not_started/).waitFor();
   assert.deepEqual(readFileSync(path!), before);
   assert.equal(statSync(path!).ino, inode);
-  const approve = page.getByRole('button', { name: '仅此次', exact: true });
+  const approve = page.getByRole('button', { name: '允许一次', exact: true });
   await approve.waitFor();
   const beforeInvalid = Number(await app.evaluate('globalThis.__filePosts'));
   const invalid = await page.evaluate(async () => {
