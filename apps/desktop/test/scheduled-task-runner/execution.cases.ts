@@ -98,24 +98,19 @@ export function registerExecutionTests() {
     }
   });
 
-  test('a host clock change during one launch prevents later tasks from using the old clock', async () => {
+  test('simultaneous claims keep their own clock snapshots while later claims use the new zone', async () => {
     const f = fixture(),
       c = fakeClient(f);
     let zone = 'UTC';
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
     f.data.saveScheduledTask({ ...input, id: 'later' }, f.clock.now());
-    let entered!: () => void;
-    const creating = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const held = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>();
     const create = c.client.createSession.bind(c.client);
+    let calls = 0;
     c.client.createSession = async (...args) => {
-      entered();
-      await gate;
+      if (++calls === 1) await held.promise;
+      else entered.resolve();
       return create(...args);
     };
     const runner = new ScheduledTaskRunner(c.client, f.data, {
@@ -125,22 +120,22 @@ export function registerExecutionTests() {
     try {
       f.advance(60000);
       runner.start();
-      await creating;
-      expect(f.data.scheduledTaskRuns()).toHaveLength(1);
-      const first = f.data.scheduledTaskRuns()[0]!;
-      expect(first.task.schedule.timeZone).toBe('UTC');
+      await entered.promise;
+      expect(f.data.scheduledTaskRuns()).toHaveLength(2);
       zone = 'America/New_York';
-      release();
+      held.resolve();
       await runner.tick();
-      expect(c.posts).toEqual(['create', 'start']);
-      expect(f.data.scheduledTaskRuns()).toHaveLength(1);
-      expect(f.data.scheduledTaskRuns()[0]!.task).toEqual(first.task);
-      expect(f.data.scheduledTasks().every((task) => task.schedule.timeZone === zone)).toBe(true);
+      expect(c.posts.filter((p) => p === 'start')).toHaveLength(2);
+      expect(f.data.scheduledTaskRuns().every((r) => r.task.schedule.timeZone === 'UTC')).toBe(
+        true,
+      );
       expect(
-        f.data.scheduledTasks().every((task) => task.nextRunAt === Date.UTC(2026, 9, 15, 13)),
+        f.data
+          .scheduledTasks()
+          .every((t) => t.schedule.timeZone === zone && t.nextRunAt === Date.UTC(2026, 9, 15, 13)),
       ).toBe(true);
     } finally {
-      release();
+      held.resolve();
       await runner.stop();
       f.db.close();
     }
@@ -843,7 +838,11 @@ export function registerExecutionTests() {
       release();
       await Promise.all([work, stop]);
       expect(c.posts).toEqual(['create']);
-      expect(runner.list().runs[0]!.status).toBe('unknown');
+      expect(runner.list().runs[0]!).toMatchObject({
+        status: 'failed',
+        error: 'scheduled_stopped_before_start',
+      });
+      expect(f.data.scheduledTaskRuns()[0]!.settlementVersion).toBe(1);
       expect(f.timers.size).toBe(0);
     } finally {
       await runner.stop();

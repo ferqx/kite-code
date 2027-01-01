@@ -122,7 +122,8 @@ export function parseInput(raw: unknown): VisualInput {
   const { intent, template, title, sources, changes, data } = raw;
   requireValid(intent === 'create' || intent === 'revise' || intent === 'compare');
   requireValid(isVisualTemplate(template) && (title === '' || visualText(title, 24)));
-  requireValid(Array.isArray(sources) && sources.length <= 2 && validVisualData(data));
+  requireValid(Array.isArray(sources) && sources.length <= 2);
+  requireValid(validVisualData(data), 'invalid_data');
   requireValid(!data.length || (template === 'chart' && intent !== 'compare'));
   checkChanges(changes);
   const parsed = sources.map((s: unknown): Source => {

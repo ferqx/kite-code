@@ -30,7 +30,7 @@ import {
 } from './action-requirements';
 import { scopeSchema, unpackScope, versionInstructions } from './action-scope';
 import { matchedBrowserMarkers } from './browser-review-markers';
-import { fileWriteEvidence } from './file-write-evidence';
+import { fileWriteEvidence, priorEditInspection } from './file-write-evidence';
 import { reviewArguments } from './review-arguments';
 import { evidenceInstructions } from './review-concise';
 import { resolveConsent, userSources } from './review-consent';
@@ -398,6 +398,7 @@ export async function assessShellProposal(
   existing: Pick<
     ShellReviewRecord,
     | 'context'
+    | 'proposedBy'
     | 'description'
     | 'earlierTurns'
     | 'history'
@@ -416,8 +417,25 @@ export async function assessShellProposal(
   inputs = reviewInputs(reviewer, 'domain' in risk ? risk : undefined),
 ): Promise<Result> {
   const input = request.input as Record<string, Json>;
-  const current = Array.isArray(existing.context) ? existing.context : [];
   const action = 'domain' in risk ? risk : undefined;
+  const current = (Array.isArray(existing.context) ? existing.context : []).map((entry) => {
+    if (
+      action?.domain !== 'files' ||
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      entry.source !== 'user' ||
+      typeof entry.text !== 'string'
+    )
+      return entry;
+    // Preserve the disclosure guard on assignments. A marked numeric model budget
+    // can be represented without sending even its value or treating it as a grant.
+    const text = entry.text.replace(
+      /((?:模型预算|上下文预算|token budget)[^。！？\n:＝=]{0,16}[：:]?\s*)\btoken\s*[:=]\s*\d{1,6}[kKmM](?=\s|[，。,.]|$)/gu,
+      '$1[numeric token budget withheld]',
+    );
+    return text === entry.text ? entry : { ...entry, text };
+  });
   const fileWrite = action?.domain === 'files' && action.operation === 'write';
   const { actor, structured, includeHistory, impact, observation, mode } = inputs;
   const factsFor = (facts: Json) => (structured ? requirementFacts(facts) : facts);
@@ -426,6 +444,7 @@ export async function assessShellProposal(
     'domain' in risk
       ? {
           purpose: 'tool_action',
+          ...(actor && existing.proposedBy ? { proposedBy: existing.proposedBy } : {}),
           ...(impact ? { registeredImpact: impact } : {}),
           context: [],
           domain: risk.domain,
@@ -490,8 +509,11 @@ export async function assessShellProposal(
   // Reserve room for a local clock observation in every proposal shape, even
   // when optional environment/schema material must fit a smaller budget.
   const proposalHead = { ...head, hostClock: reviewHostClock() };
-  const { environment, ...toolMetadata } = base.contextFacts ?? {};
-  const env = environment ? { environment } : {};
+  const { environment, registeredMcpTarget, ...toolMetadata } = base.contextFacts ?? {};
+  const env = {
+    ...(environment ? { environment } : {}),
+    ...(registeredMcpTarget ? { registeredMcpTarget } : {}),
+  };
   const skills =
     !action && existing.loadedSkills?.length
       ? {
@@ -682,6 +704,14 @@ export async function assessShellProposal(
         ? { ...observations, ...artifactVerification }
         : observations;
     proposal.observations = withArtifactVerification(proposal.observations);
+    const inspection = action && priorEditInspection(action, existing.history ?? []);
+    if (
+      inspection &&
+      proposal.observations &&
+      typeof proposal.observations === 'object' &&
+      !Array.isArray(proposal.observations)
+    )
+      Object.assign(proposal.observations, inspection);
     if (
       evidence &&
       proposal.observations &&

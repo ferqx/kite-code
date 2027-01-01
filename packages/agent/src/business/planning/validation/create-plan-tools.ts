@@ -881,10 +881,38 @@ export function createPlanTools(
       return null;
     return writer;
   }
+  // Only siblings from one sealed response can share an observed progress revision.
+  // The aggregate record still has a CAS. Keep this short queue local to its writers.
+  type ProgressGroup = {
+    tail: Promise<void>;
+    head?: { plan: string; revision: string };
+    steps: Set<string>;
+  };
+  const updates = new WeakMap<object, ProgressGroup>();
+  async function withProgressGroup(
+    context: ToolContext,
+    apply: (group?: ProgressGroup) => Promise<ToolResult>,
+  ) {
+    const key = context.decisionBatch;
+    if (!key) return apply();
+    const group: ProgressGroup = updates.get(key) ?? { tail: Promise.resolve(), steps: new Set() };
+    updates.set(key, group);
+    const previous = group.tail;
+    const next = Promise.withResolvers<void>();
+    group.tail = next.promise;
+    try {
+      await previous;
+      context.signal.throwIfAborted();
+      return await apply(group);
+    } finally {
+      next.resolve();
+    }
+  }
   async function modelInput(
     id: keyof typeof functions,
     raw: Json,
     context: ToolContext,
+    group?: ProgressGroup,
   ): Promise<Json> {
     const own = await context.getExecution(context.executionId);
     const runId = context.runId;
@@ -944,7 +972,15 @@ export function createPlanTools(
     const progress = await context.records.get(
       `progress/${encodeURIComponent(string(identity.planId))}/${identity.version}`,
     );
-    if (progress) {
+    if (group?.steps.has(string(value.stepId))) throw new AgentError('plan_progress_conflict');
+    if (
+      progress &&
+      !(
+        group?.head?.revision === progress.revision &&
+        group.head.plan === canonical(identity) &&
+        getPlanContext().matchesProgress(decode(progress), identity, runId)
+      )
+    ) {
       const restored = own.sources?.some(
         (source) => source.id === `${planningExtensionId}:restored_progress:${runId}`,
       )
@@ -993,18 +1029,31 @@ export function createPlanTools(
       },
       description,
       inputSchema,
-      execute: (input, context) =>
-        guarded(async (raw, owner) => {
-          const response = await functions[id].execute(await modelInput(id, raw, context), owner);
-          if (response.outcome !== 'succeeded' || id === 'planning.review') return response;
-          const data: Record<string, Json> = {
-            ...object(response.details),
-            plan_ref: modelReference('plan', context.executionId),
-          };
-          if (id === 'planning.update')
-            data.progress_ref = modelReference('progress', context.executionId);
-          return { ...response, content: canonical(data), details: data };
-        })(input, context),
+      execute: (input, context) => {
+        const apply = (group?: ProgressGroup) =>
+          guarded(async (raw, owner) => {
+            const selected = await modelInput(id, raw, context, group);
+            const response = await functions[id].execute(selected, owner);
+            if (response.outcome !== 'succeeded' || id === 'planning.review') return response;
+            const data: Record<string, Json> = {
+              ...object(response.details),
+              plan_ref: modelReference('plan', context.executionId),
+            };
+            if (id === 'planning.update') {
+              data.progress_ref = modelReference('progress', context.executionId);
+              if (group) {
+                const { planId, version, digest, stepId } = object(selected);
+                group.head = {
+                  plan: canonical({ planId: planId!, version: version!, digest: digest! }),
+                  revision: string(data.revision),
+                };
+                group.steps.add(string(stepId));
+              }
+            }
+            return { ...response, content: canonical(data), details: data };
+          })(input, context);
+        return id === 'planning.update' ? withProgressGroup(context, apply) : apply();
+      },
     });
   }
   const actions: ActionDefinition[] = (

@@ -1,7 +1,7 @@
 import type { ModelMessage } from '@kite-ai/ai';
 import { sealCompressor } from '../context';
 import type { ScopedBindings, StandaloneScope, ToolScope } from '../execution';
-import { readExecutionToolOwner, sameStepParentTool } from '../execution/definition-owner';
+import { delegatedSourceTool, readExecutionToolOwner } from '../execution/definition-owner';
 import { resolveExecutionRun } from '../execution/task-origin';
 import { consumesExecutionConfirmation } from '../execution-confirmation';
 import type {
@@ -378,7 +378,7 @@ export async function resolveChildDefinition(
   };
   let configuration: RunConfiguration;
   try {
-    configuration = await this.resolvePreparation(() =>
+    configuration = await this.resolvePreparation(parent.owner.sessionId, () =>
       this.options.resolveChildRunConfiguration!({
         records: {
           forExtension: (extensionId) => {
@@ -488,7 +488,12 @@ export async function resolveChildDefinition(
     try {
       await this.preparationDisposer(configuration)();
     } catch (cleanupError) {
-      throw this.preparationCleanupError(error, cleanupError, configuration);
+      throw this.preparationCleanupError(
+        parent.owner.sessionId,
+        error,
+        cleanupError,
+        configuration,
+      );
     }
     throw error;
   }
@@ -523,7 +528,10 @@ export function childDefinition(
   if (!template) throw new AgentError('child_configuration_unavailable');
   const capturedParent = parent.bindings;
   if (!capturedParent) throw new AgentError('child_parent_binding_unavailable');
-  const toolIdentity = (tool: ToolDefinition, extensions: readonly Extension[]) => ({
+  const ownerOf = (tool: ToolDefinition, extensions: readonly Extension[]) =>
+    extensions.find((extension) => extension.tools?.some((candidate) => candidate.id === tool.id))
+      ?.id;
+  const toolIdentity = (tool: ToolDefinition, extensionId?: string) => ({
     id: tool.id,
     version: tool.version,
     description: tool.description,
@@ -531,50 +539,45 @@ export function childDefinition(
     model: (tool.model ?? null) as unknown as Json,
     resources: (tool.resources ?? null) as Json,
     recovery: (tool.recovery ?? null) as Json,
-    extensionId:
-      extensions.find((extension) => extension.tools?.some((candidate) => candidate.id === tool.id))
-        ?.id ?? null,
+    extensionId: extensionId ?? null,
   });
+  const canDiscover =
+    configurationId === 'general' &&
+    parent.command.sessionId === parent.owner.sessionId &&
+    capturedParent.tools.has('mcp.connect') &&
+    capturedParent.extensions.some(
+      (ext) =>
+        ext.id === 'builtin.mcp' &&
+        ext.tools?.some((t) => t.id === 'mcp.connect' && t.version === '1'),
+    );
+  const withinParent = (tool: ToolDefinition, extensionId?: string) => {
+    const captured = capturedParent!.tools.get(tool.id);
+    const permitted =
+      captured ??
+      (canDiscover && tool.id.startsWith('mcp.')
+        ? delegatedSourceTool(
+            tool,
+            parentExecutionId,
+            parent.command.originStoreId,
+            parent.command.sessionId,
+            extensionId,
+            capturedParent!.capabilitySnapshot,
+          )
+        : undefined);
+    if (!permitted) return false;
+    const owner = captured ? ownerOf(captured, capturedParent!.extensions) : extensionId;
+    return (
+      canonicalJson(toolIdentity(tool, extensionId)) ===
+      canonicalJson(toolIdentity(permitted, owner))
+    );
+  };
   const assertParentTools = (
     tools: ReadonlyMap<string, ToolDefinition>,
     extensions: readonly Extension[],
   ) => {
-    for (const tool of tools.values()) {
-      const permitted = capturedParent!.tools.get(tool.id);
-      if (
-        !permitted &&
-        configurationId === 'general' &&
-        capturedParent!.tools.has('mcp.connect') &&
-        parent.command.sessionId === parent.owner.sessionId &&
-        tool.id.startsWith('mcp.')
-      ) {
-        const original = sameStepParentTool(
-          tool,
-          parentExecutionId,
-          parent.command.originStoreId,
-          parent.command.sessionId,
-          toolIdentity(tool, extensions).extensionId ?? undefined,
-          capturedParent!.capabilitySnapshot,
-        );
-        if (
-          original &&
-          capturedParent!.extensions.some(
-            (ext) =>
-              ext.id === 'builtin.mcp' &&
-              ext.tools?.some((t) => t.id === 'mcp.connect' && t.version === '1'),
-          ) &&
-          canonicalJson(toolIdentity(tool, extensions)) ===
-            canonicalJson(toolIdentity(original, extensions))
-        )
-          continue;
-      }
-      if (
-        !permitted ||
-        canonicalJson(toolIdentity(tool, extensions)) !==
-          canonicalJson(toolIdentity(permitted, capturedParent!.extensions))
-      )
+    for (const tool of tools.values())
+      if (!withinParent(tool, ownerOf(tool, extensions)))
         throw new AgentError('child_tool_scope_exceeds_parent');
-    }
   };
   const assertParentJobs = (
     jobs: ReadonlyMap<string, JobDefinition>,
@@ -651,6 +654,9 @@ export function childDefinition(
     },
   };
   if (template.binding.readStepCapabilities) {
+    const read = template.binding.readStepCapabilities;
+    configured.binding.readStepCapabilities = (input) =>
+      read({ ...input, admitDelegatedTool: withinParent });
     configured.binding.assertStepScope = (tools, jobs, extensions) => {
       template.binding.assertStepScope?.(tools, jobs, extensions);
       assertParentTools(tools, extensions);
@@ -737,7 +743,7 @@ export function childDefinition(
       hasTools = reply.hasTools;
     }
     let messages: ModelMessage[] = [];
-    if (hasTools || outcome === 'failed') {
+    if (hasTools || outcome === 'failed' || outcome === 'cancelled') {
       try {
         messages = await this.modelMessages(
           activation.session.id,

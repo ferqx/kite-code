@@ -282,6 +282,11 @@ export function createTaskExtension(options: TaskOptions): Extension {
         };
       }
     };
+  const needsReply = {
+    type: 'boolean',
+    description:
+      'For a child blocked on a decision from its direct parent only. Request a reply even if the parent turn is idle. Omit for status updates.',
+  };
   const make = (
     id: string,
     name: string,
@@ -328,6 +333,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
                 'Omit to send to your direct parent. A main agent must specify a direct child by its listed target, such as a1. The explicit parent target is also accepted for child callers.',
             },
             content,
+            needsReply,
           },
           ['content'],
         ),
@@ -519,9 +525,9 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.message',
         'send_agent_message',
-        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
         {
-          ...object({ agentId, target: { enum: ['parent'] }, content }, ['content']),
+          ...object({ agentId, target: { enum: ['parent'] }, content, needsReply }, ['content']),
           oneOf: [
             { required: ['agentId'], not: { required: ['target'] } },
             { required: ['target'], not: { required: ['agentId'] } },
@@ -540,11 +546,17 @@ export function createTaskExtension(options: TaskOptions): Extension {
             (!Object.hasOwn(args, 'agentId') && !Object.hasOwn(args, 'target'))
               ? 'parent'
               : text(args, 'agentId');
+          if (args.needsReply === true && selected !== 'parent')
+            throw new AgentError('invalid_agent_message');
           const recipient = await context.operations.sendStableAgentMessage(
             await targetId(context, selected),
             text(args, 'content'),
           );
-          const delivery = { accepted: true, delivery: 'queued' };
+          const delivery = {
+            accepted: true,
+            delivery: 'queued',
+            ...(args.needsReply === true && { needsReply: true }),
+          };
           return recipient && selected === `a${recipient.seq}`
             ? {
                 ...result(delivery),

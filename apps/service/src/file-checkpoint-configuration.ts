@@ -30,6 +30,7 @@ import {
   fileEditBatchTarget,
   fileObjectKey,
   privateProjectName,
+  temporaryTarget,
   withExternalFileReads,
   withFullAccessFiles,
   withInputFileReads,
@@ -142,6 +143,7 @@ const isRelativeDescendant = (path: string) =>
 export function createDefaultFileCheckpointConfiguration(options: {
   profile: ProfileSelection;
   runtime(): AgentRuntime;
+  temporaryRoots?: readonly string[];
   skillDirectory?: Parameters<typeof withFullAccessFiles>[0]['skillDirectory'];
   scratchRoot?: Parameters<typeof createImageFileReads>[0]['scratchRoot'];
 }) {
@@ -162,9 +164,12 @@ export function createDefaultFileCheckpointConfiguration(options: {
       return null;
     // Full only observes scheduling identity. The native adapter still
     // reports path and precondition failures under its ordinary contract.
-    const review = read || mode === 'full' ? null : { autoReview: 'none' as const };
     const runtime = options.runtime();
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+    const temporary = temporaryTarget(resolve(root, input.path), options.temporaryRoots)
+      ? { approvalExempt: 'builtin.files.temporary' as const }
+      : undefined;
+    const review = read || mode === 'full' ? null : { autoReview: 'none' as const, ...temporary };
     const native = createWorkspaceFiles(workspaceFileOptions(root, binding));
     try {
       const workspacePath = native.relativePath(input.path);
@@ -174,11 +179,12 @@ export function createDefaultFileCheckpointConfiguration(options: {
       const stamp = createHash('sha256')
         .update(JSON.stringify([binding, workspacePath, identity.parent, identity.file]))
         .digest('hex');
-      if (read) return identity.file ? { nativeFileTarget: { stamp } } : null;
+      if (read)
+        return identity.file ? { nativeFileTarget: { stamp }, ...temporary } : (temporary ?? null);
       const nativeFileTarget = { stamp, nativeImmediateParent: true as const };
       if (!review) return { nativeFileTarget };
       const backup =
-        write && command
+        write && command && !temporary
           ? await verifiedFileBackup(native, workspacePath, identity, command, request.signal)
           : undefined;
       request.signal.throwIfAborted();
@@ -188,7 +194,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
         mutationEvidence: {
           bytes: identity.version?.size ?? null,
           ...(backup ? { backup } : {}),
-          ...(write ? { workspacePath, ...(identity.file ? { file: identity.file } : {}) } : {}),
+          workspacePath,
+          ...(identity.file ? { file: identity.file } : {}),
           stamp: createHash('sha256')
             .update(JSON.stringify([binding, identity]))
             .digest('hex'),
@@ -896,7 +903,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           root: bound.root,
           expectedIdentity: bound.executionRoot.identity!,
         },
-        maxBytes,
+        maxBytes: Number.MAX_SAFE_INTEGER,
         async readBoundary(context: ToolContext, actual: Readonly<PublicExecution>) {
           if (actual.id !== context.executionId) fail('checkpoint_scope_conflict');
           const tool = await bound.runtime.getExecution(actual.id);
@@ -979,6 +986,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     { includeTools: true },
   );
   const fileScope = {
+    temporaryRoots: options.temporaryRoots,
     async workspaceScope(
       request: Pick<
         import('@kite-ai/agent/extensions').AuthorizationRequest,
@@ -1234,6 +1242,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   });
   const outputs = { ...extension, tools: planFiles.tools };
   const images = createImageFileReads({
+    temporaryRoots: options.temporaryRoots,
     profilePath: options.profile.profilePath,
     scratchRoot: options.scratchRoot,
     async workspaceRoot(request) {
@@ -1292,7 +1301,11 @@ export function createDefaultFileCheckpointConfiguration(options: {
     },
   });
   const fileScopeDescription =
-    'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto allows verified ordinary workspace reads, writes and edits directly. External writes and edits require user authorization. Ordinary external text reads are privately captured first; known missing files can return directly, and existing bytes are released only with user authorization. Request Approval allows workspace operations and requests user approval for ordinary external paths. Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
+    'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto allows verified ordinary workspace reads, writes and edits directly. ' +
+    (options.temporaryRoots?.length
+      ? 'Verified files inside system temporary directories need no approval. Other external writes and edits require user authorization.'
+      : 'External writes and edits require user authorization.') +
+    ' Ordinary external text reads are privately captured first; known missing files can return directly, and existing bytes are released only with user authorization. Request Approval allows workspace operations and requests user approval for ordinary external paths. Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
   const fileDescriptions = new Map(extension.tools?.map((tool) => [tool.id, tool.description]));
   function describeFilePath(schema: ToolDefinition['inputSchema']): ToolDefinition['inputSchema'] {
     const properties = object(schema.properties ?? null)!;

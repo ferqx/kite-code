@@ -14,11 +14,12 @@ import { type GrantCandidate, grantScopeDigest } from '../permission-grants';
 import type { CapabilityDescription, PermissionPolicySnapshot } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { filePathHazards } from '../permissions/file-path-hazards';
+import { temporaryTarget } from '../permissions/temporary-paths';
 import { AgentError, type Json } from '../storage/types';
 import type { PreparedToolExecution } from '../tool-behavior';
 import { uniqueNativeFileTarget, withExternalFileReads } from './external-file-reads';
 import { createWorkspaceFiles, type FileSnapshot, type WorkspaceFiles } from './files';
-import { isEngineeringTextPath, unsupportedFileRead } from './files/read-scope';
+import { textReadMode, unsupportedFileRead } from './files/read-scope';
 import { fileReadRange } from './files/text-window';
 import {
   createFileReadResult,
@@ -85,6 +86,7 @@ async function canonicalTarget(path: string): Promise<string> {
  */
 export function withFullAccessFiles(options: {
   tools: readonly ToolDefinition[];
+  temporaryRoots?: readonly string[];
   workspaceRoot(request: Request): Promise<string>;
   skillDirectory?(
     request: Request,
@@ -145,11 +147,19 @@ export function withFullAccessFiles(options: {
         probe = dirname(probe);
       }
     }
-    const anchor = dirname(probe);
-    // Opening the original logical anchor preserves native no-follow/root checks.
+    // macOS /tmp is itself a link. Canonicalize only an exact captured
+    // system root, retaining the logical target and the native no-follow leaf.
+    const parent = dirname(probe);
+    const physical =
+      options.temporaryRoots?.length && temporaryTarget(actual, options.temporaryRoots)
+        ? await realpath(parent)
+        : parent;
+    const anchor = options.temporaryRoots?.includes(physical) ? physical : parent;
     const native = createWorkspaceFiles({ root: anchor, strictReads: true });
     try {
-      const relativePath = native.relativePath(selected.path);
+      const relativePath = native.relativePath(
+        anchor === parent ? selected.path : resolve(anchor, relative(parent, selected.path)),
+      );
       const binding = {
         path: selected.path,
         actual,
@@ -252,7 +262,7 @@ export function withFullAccessFiles(options: {
       if (
         selected.path === selected.binding.probe &&
         selected.binding.file &&
-        (!isEngineeringTextPath(selected.path) || !isEngineeringTextPath(selected.binding.actual))
+        textReadMode(selected.path, selected.binding.actual) === 'unsupported'
       )
         throw unsupportedFileRead();
       files = createWorkspaceFiles({ root: selected.anchor, strictReads: true });
@@ -272,6 +282,7 @@ export function withFullAccessFiles(options: {
       try {
         value = await files.read(selected.relativePath, {
           ...fileReadRange(parameters),
+          probeText: textReadMode(selected.path, selected.binding.actual) === 'probe',
           signal: request.signal,
         });
       } catch (error) {
@@ -414,7 +425,7 @@ export function withFullAccessFiles(options: {
       return null;
     if (await loadedSkill(request, request.input)) return null;
     const initial = await readScope.describeRequest(request);
-    if (!initial || initial.safeRead) return null;
+    if (!initial || initial.safeRead || initial.approvalExempt) return null;
     if (!initial.hardAllowed)
       throw new AgentError(initial.denialReason ?? 'file_read_scope_unavailable');
     if (preparations.has(request.executionId)) throw new AgentError('file_preparation_conflict');
@@ -628,6 +639,10 @@ export function withFullAccessFiles(options: {
               ...(nativeFileTarget ? { nativeFileTarget: { stamp: nativeFileTarget } } : {}),
               revision: selected.revision,
               hardAllowed: !selected.skill?.digest,
+              ...(!selected.skill &&
+              temporaryTarget(selected.binding.actual, options.temporaryRoots)
+                ? { approvalExempt: 'builtin.files.temporary' as const }
+                : {}),
               ...(selected.skill
                 ? { autoReview: 'none' as const, effects: ['workspace_write'] as const }
                 : {}),
@@ -753,8 +768,7 @@ export function withFullAccessFiles(options: {
                     if (
                       selected.path === selected.binding.probe &&
                       selected.binding.file &&
-                      (!isEngineeringTextPath(selected.path) ||
-                        !isEngineeringTextPath(selected.binding.actual))
+                      textReadMode(selected.path, selected.binding.actual) === 'unsupported'
                     )
                       throw unsupportedFileRead();
                     const parameters = input as Record<string, Json>;
@@ -762,6 +776,7 @@ export function withFullAccessFiles(options: {
                     try {
                       snapshot = await native.read(selected.relativePath, {
                         ...fileReadRange(parameters),
+                        probeText: textReadMode(selected.path, selected.binding.actual) === 'probe',
                         signal: context.signal,
                       });
                     } catch (error) {

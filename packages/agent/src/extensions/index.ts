@@ -57,6 +57,8 @@ export interface ToolResult {
   modelImages?: ArtifactRef[];
 }
 export interface ToolContext extends ActionContext {
+  /** Opaque identity shared only by calls issued in one model response. */
+  readonly decisionBatch?: object;
   /** Trusted step snapshot for the source directory only. */
   readonly mcpDirectorySnapshot?: Json;
   /** Sealed local discovery intent. Never authorizes a connection or a remote invocation. */
@@ -504,6 +506,10 @@ export interface ActionContext extends ReadContext {
   readDecisionToolResults?(
     stopAfter?: (execution: PublicExecution) => boolean,
   ): Promise<readonly { execution: PublicExecution; content: string }[]>;
+  /** Host-only recovery of an observed output cursor, never the job's produced watermark. */
+  readCoveredShellPosition?(
+    operationId: string,
+  ): Promise<{ afterSeq: string; offset: number; backlog: boolean } | undefined>;
   /** Trusted Skill source actually present in the same sealed request. */
   hasDecisionSkillSource?(sourceId: string, content: string): Promise<boolean>;
   readonly artifacts?: ArtifactWriter;

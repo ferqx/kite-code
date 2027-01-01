@@ -117,6 +117,8 @@ async function selectedExecutionRoot(
     if (!execution || execution.sessionId !== input.sessionId)
       throw new AgentError('execution_root_scope_mismatch');
     const root = object(object(execution.decisionSource)?.executionRoot);
+    if (!root && input.requireCurrent === false)
+      throw new AgentError('execution_root_scope_mismatch');
     if (root) {
       if (
         root.sessionId !== input.sessionId ||

@@ -53,7 +53,10 @@ export interface CommandOutcome {
   readonly cancellationAttempted?: true;
   readonly exitCode: number;
 }
+type BusinessRun = Awaited<ReturnType<AgentClient['getRun']>>;
 export interface CLIOptions {
+  /** The paired owner must not close its Service while this work still owns a child. */
+  readonly followAgentReports?: (run: BusinessRun) => void;
   readonly client: AgentClient;
   /** Trusted host port: first durable write precedes POST; existing IDs are GET-only. */
   readonly caller?: {
@@ -139,6 +142,48 @@ export interface RecoveryRunAnchor {
   commandId: string;
   runId: string;
   kind: Command['kind'];
+}
+
+// Only this root's carriers and accepted continuations share its lifetime.
+// Shell jobs, live MCP connections and work from another turn are independent.
+async function childProgress(
+  client: AgentClient,
+  original: BusinessRun,
+  network: { signal: AbortSignal },
+) {
+  const view = await client.getSessionState(original.sessionId, network);
+  if (view.storeId !== original.originStoreId || view.session.id !== original.sessionId)
+    throw Error('work_identity_mismatch');
+  const owned = (row: {
+    sessionId: string;
+    originStoreId?: string;
+    rootWorkCommandId?: string;
+    rootWorkSeq?: string;
+  }) =>
+    row.sessionId === original.sessionId &&
+    row.originStoreId === original.originStoreId &&
+    row.rootWorkCommandId === original.rootWorkCommandId &&
+    row.rootWorkSeq === original.rootWorkSeq;
+  const runs = new Set([original.id]);
+  let latest = original;
+  for (const candidate of view.runs) {
+    if (
+      !candidate.agentContinuationOf ||
+      !owned(candidate) ||
+      !runs.has(candidate.agentContinuationOf)
+    )
+      continue;
+    runs.add(candidate.id);
+    latest = candidate;
+  }
+  const waiting = view.executions.some(
+    (e) =>
+      e.kind === 'job' &&
+      e.childSessionId &&
+      owned(e) &&
+      (['planned', 'dispatching', 'running'].includes(e.status) || e.delivery === 'pending'),
+  );
+  return { view, runs, latest, waiting };
 }
 
 /** A 202 is acceptance only. Read the original command and its actual terminal resource. */
@@ -399,6 +444,7 @@ async function execute(
           : null;
       const result = recoveryRun ? { runId: recoveryRun.runId } : receipt(command);
       let completedRun = false;
+      let progress: Awaited<ReturnType<typeof childProgress>> | undefined;
       if (typeof result.runId === 'string') {
         const run = ordinary?.run ?? (await options.client.getRun(result.runId, network));
         if (
@@ -412,7 +458,28 @@ async function execute(
         // original work must still find its exact unanswered questions.
         completedRun =
           !run.isActive && run.status === 'completed' && run.reason !== 'human_work_deferred';
-        if (!run.isActive && !completedRun)
+        if (
+          completedRun &&
+          ordinary &&
+          options.followAgentReports &&
+          run.rootWorkCommandId &&
+          run.rootWorkSeq &&
+          !interrupted
+        ) {
+          progress = await childProgress(options.client, run, network);
+          const { latest, waiting } = progress;
+          if (!latest.isActive && latest.status !== 'completed')
+            return finish(
+              latest.status === 'cancelled'
+                ? 'cancelled'
+                : latest.status === 'failed'
+                  ? 'failed'
+                  : 'outcome_unknown',
+            );
+          if (latest.reason === 'human_work_deferred') return finish('outcome_unknown');
+          completedRun = !waiting && !latest.isActive;
+        }
+        if (!run.isActive && !completedRun && !progress)
           return finish(
             run.status === 'completed'
               ? 'outcome_unknown'
@@ -472,18 +539,20 @@ async function execute(
             throw Error('interaction_page_cursor_invalid');
           afterId = page.nextAfterId ?? undefined;
         } while (afterId !== undefined);
+        const belongsToRun = (id: string | null) =>
+          id === result.runId || (!!id && progress?.runs.has(id) === true);
         let pending = completedRun
           ? allPending.filter(
               (card) =>
                 card.kind === 'question' &&
                 card.sessionId === sessionId &&
-                card.runId === result.runId,
+                belongsToRun(card.runId),
             )
           : allPending;
         const sameSessionWork = async (value: Interaction): Promise<boolean> => {
           if (
             typeof result.runId === 'string'
-              ? value.runId === result.runId
+              ? belongsToRun(value.runId)
               : value.executionId === result.executionId
           )
             return true;
@@ -505,7 +574,7 @@ async function execute(
               throw Error('interaction_parent_identity_mismatch');
             if (
               typeof result.runId === 'string'
-                ? execution.runId === result.runId
+                ? belongsToRun(execution.runId)
                 : execution.id === result.executionId
             )
               return true;
@@ -516,7 +585,7 @@ async function execute(
         };
         const scoped: Interaction[] = [];
         const view = pending.some((value) => value.sessionId !== sessionId)
-          ? await options.client.getView(sessionId, network)
+          ? (progress?.view ?? (await options.client.getView(sessionId, network)))
           : undefined;
         if (view && view.storeId !== input.expectedStoreId) return finish('outcome_unknown');
         for (const value of pending) {
@@ -542,7 +611,7 @@ async function execute(
           while (rootOperation && !visited.has(rootOperation.id)) {
             if (
               typeof result.runId === 'string'
-                ? rootOperation.runId === result.runId
+                ? belongsToRun(rootOperation.runId)
                 : rootOperation.id === result.executionId
             ) {
               scoped.push(value);
@@ -686,7 +755,11 @@ async function execute(
           }
         }
       }
-      if (completedRun) return finish('succeeded');
+      if (completedRun) {
+        if (progress && progress.latest.id !== result.runId)
+          options.followAgentReports?.(progress.latest);
+        return finish('succeeded');
+      }
       await pause(interval);
     }
     return finish('outcome_unknown');

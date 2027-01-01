@@ -60,9 +60,10 @@ import { insertNativePlanReviewHistory, nativePendingInputMessage } from '../nat
 import { visibleCompressionMessages, visibleEditPrefix } from '../native-transcript-display';
 import { useNativeTurnNotifications } from '../native-turn-notifications';
 import { insertWorktreePreparation } from '../native-worktree-preparation';
+import { pendingPermissionFor } from '../operation-status';
 import { referenceCopyText } from '../reference-history';
 import type { NativeToolMessageFact } from '../tool-messages-bridge';
-import { nativeApprovalCancellation } from './native-approval-cancellation';
+import { approvalCancellationPhase } from './native-approval-cancellation';
 import { type InteractionDraft, savedNativeInput } from './shared';
 import type { useConversationInput } from './use-conversation-input';
 import type { useConversationSummary } from './use-conversation-summary';
@@ -880,20 +881,6 @@ export function useTranscript(
         row.interaction.id === interaction.id &&
         row.interaction.revision === interaction.revision,
     );
-    const approvalCancellation = nativeApprovalCancellation({
-      callerSubmissions: state.callerSubmissions,
-      interaction,
-      storeId: selection.storeId,
-      sessionId: selection.session.id,
-      generation: answerGeneration,
-      current: () =>
-        generation.current === answerGeneration &&
-        viewIntent.current === answerView &&
-        selected.current === selection.session.id,
-      bridge,
-      showOperationMessage,
-      refresh,
-    });
     const currentSubmission = state?.interactionSubmissions.find(
       (row) => questionDraftKey(row.interaction) === draftKey,
     );
@@ -977,7 +964,7 @@ export function useTranscript(
               historyState.phase !== 'complete' ||
               !!directory?.unavailable
             }
-            {...approvalCancellation}
+            cancellationPhase={approvalCancellationPhase(state.callerSubmissions, interaction)}
             onAnswer={
               props.onAnswer
                 ? async (card, answer) => {
@@ -1510,9 +1497,7 @@ export function useTranscript(
             facts={selection.permissions}
             busy={
               pending ||
-              state.permissionSubmissions.some((value) =>
-                ['saved', 'submitting', 'unknown'].includes(value.phase),
-              )
+              state.permissionSubmissions.some((value) => pendingPermissionFor(value, selection))
             }
             onSetMode={
               selection.permissions?.trust.trusted

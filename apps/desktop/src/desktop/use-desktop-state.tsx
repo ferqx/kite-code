@@ -128,7 +128,7 @@ export function useDesktopState(
   const changeCurrentPermission = useNativePermissionChange((mode) => {
     if (mode !== 'full') getNavigationActions().permissionRequest.choose(mode);
   });
-  const permissionWriting = useRef(false);
+  const permissionWriting = useRef(new Set<string>());
   const [permissionChoice, setPermissionChoice] = useState<{
     scope: string;
     mode: PermissionMode;

@@ -6,7 +6,9 @@
 
 可信 fresh resolver 的 namespace 观察自动保存为 `childConfiguration.recordReads`，最多 64 个唯一 extension/key 与 32 KiB canonical metadata；每项含完整原记录投影 digest、revision 和 origin，absence 同样封存。新 carrier 创建与 `activateChildRun` 最终短事务沿实际 parent Execution 定位原 Run manifest，只允许该 Session 已绑定 namespace，重新核全部投影及缺失事实。普通扩展/Model/HTTP 没有这些字段或读取权限。getter 随 resolver 结束关闭；同 key 的历史回执先返回原关联，不重新解析或授予执行。空数组不扩大任何 namespace，也不要求 runless Action 虚构祖先 Run。真实 [配置读集测试](../../../../test/isolated/child/configuration-reads.test.ts)覆盖 preflight 后变化、最终事务拒绝、missing/namespace/origin 与 resolver lifetime；原普通 runless child 链仍保持。
 
-`ensureOperation` 原子建立 operation Command、planned Job、新 child Session、已应用创建命令及 accepted `child.start` 命令。全部继承原主体、rootWorkCommandId/seq 和父 Job 决策来源，交付目标仍为原创建 Session/contextSelection。父工具响应丢失查回同一个 childSessionId/executionId，不重建。root group 不设累计历史 Session 配额；关系深度最多 64，实际并发与每 Run 固定期限仍独立核实，不扫描整个库。
+`ensureOperation` 原子建立 operation Command、planned Job、新 child Session、已应用创建命令及 accepted `child.start` 命令。全部继承原主体、rootWorkCommandId/seq 和父 Job 决策来源，交付目标仍为原创建 Session/contextSelection。父工具响应丢失查回同一个 childSessionId/executionId，不重建。root group 不设累计历史 Session 配额；关系深度最多 64，实际并发与已保存的 Run 期限仍独立核实，不扫描整个库。
+
+[明确求助](../job-report-operations.ts)以已确认的邮件 ID 注册接续。原派发、正在运行的直属子任务、原上下文与可续跑权限必须同时有效。父会话空闲且没有更新的人工工作时，接收原信和启动续轮在同一事务内生效。已收取、已停止或范围过期的信件不能触发第二轮。普通消息与完成结果沿用各自的接收时机。
 
 后台目录的每个 child carrier 继续沿唯一 `child-start-${carrier.id}` Command 查询准确 Run。新建接纳 `child.start` 的原 parentExecutionId；同 Session 续接只接纳私有 `agent_carrier_execution_id`／`agent_source_execution_id` 准确绑定的 `input.follow_up`，同时核 predecessor carrier 的原 Session/父根/Store、原 Run 的 afterRun/contextSelection 与当前 Command 的主体/rootWork/Store。不能因稳定 Session 相同而选择最新 Run。[真实目录回归](../../../../test/isolated/storage/background-follow-up.test.ts)先完成两轮，再独立篡改七种 provenance，均拒绝且恢复原值后仍能准确读取两轮；[真实 Native 双 child 窗口](../../../../../../apps/desktop/test/isolated/native-collaboration-bundle.test.ts)覆盖同 Session 新轮的后台目录及旧卡停止不得改投。
 
@@ -35,9 +37,9 @@ Session 持久 root_id/parent_id 与 Execution.root_session_id 表示归属，�
 Run 最终短事务以持久取消事实收束竞态：未终态 failed 回执遇到 Run 或原 Command 已取消时保存 cancelled，保留实际 reason；已完成的 Run 不被后续取消改写。child Artifact 主体由 child.start、carrier Job、原主体与父/root group 精确关联核实，不能用任意 subject 或父 Session 重绑定引用。
 
 
-普通 child 在 `activateChildRun` 实际提交时保存 `run.deadline_at = started_at + 1,800,000ms`，Run DTO 的 `deadlineAt` 是有限毫秒值；root Run 为 null，无累计或总时长期限。期限不从输入/configuration snapshot 读取，普通 public snapshot 不能取得 reviewer 私有用途或取消期限。Model/Tool/Job 最终派发在原 Store/owner/来源/取消核实之外检查自身 child 边界与适用 attached 祖先期限；已经激活的 detached 独立 child 保留自身期限，不因旧父期限被扩大取消。根 stop/delete 的较广边界不变。
+新建子 Run 与主 Run 的 `deadlineAt` 默认为 null。已有的有限截止时间在恢复时继续生效。期限不从输入/configuration snapshot 读取，普通 public snapshot 不能取得 reviewer 私有用途或取消期限。Model/Tool/Job 最终派发在原 Store/owner/来源/取消核实之外检查自身 child 边界与适用 attached 祖先期限；已经激活的 detached 独立 child 保留自身期限，不因旧父期限被扩大取消。根 stop/delete 的较广边界不变。
 
-Runtime 仅以已保存期限安排 OS 计时器，到期先提交准确 `run.cancel` 附着取消域，再 signal 当前执行；SQL 先观察到期限时也走同一收束。取消不推断外部停止，迟到 output/result 可保存，unknown 不改成已停止，partial 保持 incomplete；只读重开不启动计时器或模型，也不续签旧期限。`test/isolated/child/deadline-store.test.ts` 与 `deadline-runtime.test.ts` 用私有临时 SQLite 将激活/期限成对移近当前时间，验证固定生产 30 分钟、最终拒绝/事务回滚、detached 独立期限、macOS 实际模型/Tool 取消及 partial/unknown。macOS 独立 qualification 已真实等待固定生产期限：elapsed 1,800,036ms，child cancelled、partial 保留、attached unknown、detached 仍 running，cleanup 后 process exit 0；跨平台计时资格仍待验证；没有用户短期限配置或新的累计额度。
+Runtime 仅以已保存期限安排 OS 计时器，到期先提交准确 `run.cancel` 附着取消域，再 signal 当前执行；SQL 先观察到期限时也走同一收束。取消不推断外部停止，迟到 output/result 可保存，unknown 不改成已停止，partial 保持 incomplete；只读重开不启动计时器或模型，也不续签旧期限。`test/isolated/child/deadline-store.test.ts` 与 `deadline-runtime.test.ts` 用私有临时 SQLite 将激活/期限成对移近当前时间，验证新建任务没有默认期限、旧期限的最终拒绝/事务回滚、detached 独立期限、macOS 实际模型/Tool 取消及 partial/unknown。历史 macOS 独立 qualification 曾真实等待旧版固定期限：elapsed 1,800,036ms，child cancelled、partial 保留、attached unknown、detached 仍 running，cleanup 后 process exit 0；跨平台计时资格仍待验证；没有用户短期限配置或新的累计额度。
 
 普通受控 follow-up 可在准确同 child Session 创建新 carrier；原创建血缘 immutable，新 Run 的 originCommandId 固定对应自己的 carrier，不通过 first/last Session row 猜测。执行与取消资格由准确 carrier/Run 关联核实；新 activation 取得自己的固定期限，旧 Ref/Run/来源不重标，公共 child input 仍拒。
 
@@ -68,7 +70,7 @@ The final attached-domain read is bounded to 32 edges. If that boundary still ha
 
 ## after_turn 因果汇报
 
-[job-report-operations.ts](../job-report-operations.ts) 复用 execution.after_turn_json 与有限 job.report Command，不增加 scheduler 表。可信原 ensure 授权封存后，finishExecution 与唯一因果申请同事务；applyJobReport 在原 owner 下重新核实 source Tool/parent Run/carrier 的准确 Store、rootWork、配置、定义与输入，检查目标选择、取消及策略控制，再同事务创建报告 Run、接纳原低信任结果 source 和回执。已接纳人类工作优先；unknown、Rewind、停止、来源或控制变化保历史并拒续轮。列表纯读、Decimal64 固定上界，通知裁剪不删除申请权威。原 carrier 终态不改写。嵌套目标与 followup_task 沿原发送者 Session/新 carrier 汇报；root OS owner 仍是唯一 group authority。只有真实 sealed job.report、原资金 Run/child.start/历史 carrier 的准确关系通过最终事务时，报告才使用终态 carrier 作为历史祖先证明；普通 child.start 不放宽。报告继承资金 child Run deadline，普通 activation 仍固定 startedAt+1800000。基线 deadline CHECK 允许较短期限，具名报告事务保存原期限，不续签。
+[job-report-operations.ts](../job-report-operations.ts) 复用 execution.after_turn_json 与有限 job.report Command，不增加 scheduler 表。可信原 ensure 授权封存后，finishExecution 与唯一因果申请同事务；applyJobReport 在原 owner 下重新核实 source Tool/parent Run/carrier 的准确 Store、rootWork、配置、定义与输入，检查目标选择、取消及策略控制，再同事务创建报告 Run、接纳原低信任结果 source 和回执。已接纳人类工作优先；unknown、Rewind、停止、来源或控制变化保历史并拒续轮。列表纯读、Decimal64 固定上界，通知裁剪不删除申请权威。原 carrier 终态不改写。嵌套目标与 followup_task 沿原发送者 Session/新 carrier 汇报；root OS owner 仍是唯一 group authority。只有真实 sealed job.report、原资金 Run/child.start/历史 carrier 的准确关系通过最终事务时，报告才使用终态 carrier 作为历史祖先证明；普通 child.start 不放宽。报告继承资金 child Run deadline，新 activation 不生成默认期限。基线 deadline CHECK 允许较短期限，具名报告事务保存原期限，不续签。
 
 同一 Session 的已受理新 child.start 也参与优先抑制；尚活动的资金 Run 只推迟申请。Runtime 使用现有按 Session 的 pump，并解析该 Session 的 root owner，不另建调度器或取得 child OS owner。SQL 终态先可见时，只有准确原 parentRun 的热 binding lease 可移交；冷重开仍 needs_review。嵌套报告读取原结果由准确 job.report/newRun 关系证明，不将终态原来源命令恢复为 active。
 

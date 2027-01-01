@@ -86,6 +86,8 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
     'The selected MCP connection is unavailable. Check the current connection in the client before using this service.',
   mcp_source_stale:
     'The MCP source changed after this connection was established. Ask the user to reconnect the source from the client before using its current tools.',
+  mcp_connection_in_progress:
+    'The original connection request is still running. This call started no additional transport. Use the original result when it arrives.',
   mcp_historical_connection_unavailable:
     'No current MCP connection matches the saved reference. Ask the user to open MCP settings in the client and connect or reconnect the server. Use the current tools once the client confirms the connection is ready.',
   plan_identity_mismatch:

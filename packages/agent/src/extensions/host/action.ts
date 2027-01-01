@@ -791,7 +791,7 @@ export function actionContext(
                 await releaseBinding?.();
                 await agent?.disposeUnused();
               } catch (error) {
-                this.cleanupFailed = true;
+                this.cleanupFailures.add(scope.owner.sessionId);
                 throw error;
               }
             });
@@ -929,7 +929,7 @@ export function actionContext(
                   await release?.();
                   await agent.disposeUnused();
                 } catch (error) {
-                  this.cleanupFailed = true;
+                  this.cleanupFailures.add(scope.owner.sessionId);
                   throw error;
                 }
               });

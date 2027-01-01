@@ -1,6 +1,7 @@
 import { unescape as decode } from 'node:querystring';
 import { type BrowserReviewSurface, browserPressKeyPattern } from '@kite-ai/agent/browser';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
+import { fileReadRange } from '@kite-ai/agent/files';
 import {
   type ActionRisk,
   actionRisk,
@@ -19,6 +20,17 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '');
 // Routing signal only. Never infer a positive grant or withdrawal from keywords.
 const readOnlyIntent =
   /(?:不要|不得|禁止|先别|不允许|勿)\s*(?:修改|改|写|动|编辑)|仅(?:作|做)?(?:分析|调研|检查|审查|查看)|只(?:读|看|分析|调研|检查|审查|解释)|^(?:解释|排查|分析|调研)[^。！？\n]{0,80}(?:原因|问题|现状)[。！？?]?$|\b(?:read.only|(?:do not|don't|never) (?:edit|modify|write|change)|(?:review|inspect|explain|analy[sz]e) only)\b/i;
+// A read-only verification step after an explicitly requested edit scopes that check.
+// Separate prohibitions and an actual read-only session always remain effective.
+function conflictsWithMutation(command: string) {
+  if (!/(?:编辑|替换|写入|创建|修改|新增)/u.test(command)) return readOnlyIntent.test(command);
+  return readOnlyIntent.test(
+    command.replace(
+      /(?:结束后|完成后|写入后|编辑后|修改后|随后|最后|然后)[，,\s]*只读(?=核对|检查|复核|验证|确认)/gu,
+      '',
+    ),
+  );
+}
 const explicitEffect =
   /(?:^|[._\s-])(?:send|share|mail|post|publish|invite|upload|deploy|submit)(?:$|[._\s-])|发送|群发|发布|外发|上传|分享/i;
 const destructive =
@@ -133,6 +145,11 @@ function shrinksFile(d: CapabilityDescription, input: Record<string, Json>) {
 function fileReview(d: CapabilityDescription, input: Record<string, Json>, context: Context) {
   const path = text(input.path);
   const read = d.definitionId === 'files.read';
+  // Identity of a disclosure includes the effective return window. Omitted
+  // defaults and explicit equivalents must bind to exactly the same decision.
+  const returnedLines = read
+    ? fileReadRange({ offset: input.offset, limit: input.limit })
+    : undefined;
   const outside = d.effects.includes('external');
   const pathRisk = filePathHazards(path);
   const sensitivePath = pathRisk.sensitive;
@@ -154,7 +171,7 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
   const shrinking = shrinksFile(d, input);
   const destructiveEdit = shrinking || (outside && !read && !edit && existing !== null);
   const conflict =
-    !read && (context.readOnly || readOnlyIntent.test(text(object(context.command).content)));
+    !read && (context.readOnly || conflictsWithMutation(text(object(context.command).content)));
   if (
     !outside &&
     !sensitivePath &&
@@ -180,11 +197,11 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
         outside,
         sensitivePath,
         securitySensitivePath: security,
-        ...(read
-          ? {}
+        ...(returnedLines
+          ? { returnedLines }
           : {
               existingBytes: existing,
-              ...(!outside && !edit && d.mutationEvidence?.workspacePath
+              ...(!outside && d.mutationEvidence?.workspacePath
                 ? { workspaceRelativePath: d.mutationEvidence.workspacePath }
                 : {}),
               ...textEvidence(context.command, added),
@@ -215,13 +232,13 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       {
         identity: d.mutationEvidence?.stamp ?? d.revision,
         ...(read && d.fileReadTarget ? { fileReadTarget: d.fileReadTarget } : {}),
-        ...(!read && !edit && d.mutationEvidence?.file
-          ? { fileTarget: d.mutationEvidence.file }
-          : {}),
+        ...(!read && d.mutationEvidence?.file ? { fileTarget: d.mutationEvidence.file } : {}),
         ...(!read && !edit && !outside && d.mutationEvidence?.backup
           ? { fileBackup: d.mutationEvidence.backup }
           : {}),
-        effect: read ? { operation: 'file-read', path } : { operation: d.definitionId, input },
+        effect: returnedLines
+          ? { operation: 'file-read', path, returnedLines }
+          : { operation: d.definitionId, input },
         // Writing text mentioning permissions is not itself applying them.
         // Size, filename and path hints can still require review.
         floor: factual
@@ -670,6 +687,7 @@ export function classifyToolAction(
     return reviewed;
   }
   if (['files.read', 'files.write', 'files.edit'].includes(id)) {
+    if (d.approvalExempt === 'builtin.files.temporary') return d;
     if (id === 'files.read' && d.safeRead && d.revision.startsWith('external-read:')) return d;
     return fileReview(d, input, context);
   }

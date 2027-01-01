@@ -63,12 +63,15 @@ export async function stopOwnedBeforeCancellationWrite(
         stop(live);
     return;
   }
-  const withinSession = async (sessionId: string) => {
+  const target = input.includeBackground
+    ? await this.options.store.getSession(input.sessionId).catch(() => null)
+    : undefined;
+  const withinSession = async (sessionId: string, owner: OwnerRef) => {
     if (sessionId === input.sessionId) return true;
     if (!input.includeBackground) return false;
     try {
-      const target = await this.options.store.getSession(input.sessionId);
-      if (!target) return false;
+      if (!target || target.rootSessionId !== owner.sessionId) return false;
+      if (target.id === owner.sessionId) return true;
       let node = await this.options.store.getSession(sessionId);
       const seen = new Set<string>();
       while (node && !seen.has(node.id)) {
@@ -90,12 +93,12 @@ export async function stopOwnedBeforeCancellationWrite(
     if (
       owned(live) &&
       (input.includeBackground || live.runId !== undefined) &&
-      (await withinSession(live.sessionId))
+      (await withinSession(live.sessionId, live.owner))
     )
       stop(live);
   if (input.includeBackground)
     for (const live of this.activeExecutions.values())
-      if (owned(live) && (await withinSession(live.sessionId))) stop(live);
+      if (owned(live) && (await withinSession(live.sessionId, live.owner))) stop(live);
 }
 
 export async function cancelCommand(
@@ -135,13 +138,6 @@ export async function cancelCommand(
     persisted.resolve();
   }
   await this.observeOwnedCancellation();
-  const preparation =
-    this.jobReconcileControllers.get(input.targetCommandId) ??
-    this.runResumeControllers.get(input.targetCommandId);
-  if (preparation) {
-    const target = await this.options.store.getCommand(input.targetCommandId).catch(() => null);
-    if (target?.cancelRequestedAt != null) preparation.abort(new AgentError('cancel_requested'));
-  }
   return receipt;
 }
 
@@ -212,22 +208,44 @@ export async function cancelWork(
   return receipt;
 }
 
-export async function observeOwnedCancellation(this: AgentRuntime): Promise<void> {
-  // Observe only already owned handles. Durable flags choose attached descendants precisely.
-  await Promise.allSettled(
-    [...this.active].map(async ([id, live]) => {
-      const command = await this.options.store.getCommand(id);
-      if (command?.cancelRequestedAt !== null && command?.cancelRequestedAt !== undefined)
-        live.controller.abort(new AgentError('cancel_requested'));
-    }),
-  );
-  await Promise.allSettled(
-    [...this.activeExecutions].map(async ([id, live]) => {
-      const execution = await this.options.store.getExecution(id);
-      if (execution?.cancelRequestedAt !== null && execution?.cancelRequestedAt !== undefined)
-        live.controller.abort(new AgentError('execution_cancel_requested'));
-    }),
-  );
+export async function observeOwnedCancellation(
+  this: AgentRuntime,
+  steering = false,
+): Promise<void> {
+  // Snapshot the handles, so a replacement registered during the read is checked on its own tick.
+  const commands = [
+    ...Array.from(this.active, ([id, live]) => [id, live.controller] as const),
+    ...this.jobReconcileControllers,
+    ...this.runResumeControllers,
+  ];
+  const executions = [...this.activeExecutions];
+  const models = new Map(steering ? this.steerableModels : []);
+  if (!commands.length && !executions.length && !models.size) return;
+  const cancelled = await this.options.store
+    .readCancellationRequests({
+      commands: [...new Set(commands.map(([id]) => id))],
+      executions: executions.map(([id]) => id),
+      ...(models.size ? { steerableRuns: [...models.keys()] } : {}),
+    })
+    .catch((error) => {
+      if (steering) throw error;
+      // The cancellation is already durable. A failed advisory refresh must
+      // leave the observer dirty so it retries, without changing the receipt.
+      this.controlObservation.markDirty();
+      this.watchControls();
+      return null;
+    });
+  if (!cancelled) return;
+  const commandIds = new Set(cancelled.commands);
+  const executionIds = new Set(cancelled.executions);
+  for (const [id, controller] of commands)
+    if (commandIds.has(id)) controller.abort(new AgentError('cancel_requested'));
+  for (const [id, live] of executions)
+    if (executionIds.has(id)) live.controller.abort(new AgentError('execution_cancel_requested'));
+  for (const id of cancelled.steeredRuns ?? []) {
+    const interrupt = models.get(id);
+    if (interrupt && this.steerableModels.get(id) === interrupt) interrupt();
+  }
 }
 
 export async function waitForCommand(
@@ -317,19 +335,41 @@ export async function drain(
   options: RuntimeShutdownOptions,
   cancelled: () => void,
 ): Promise<void> {
+  // Queue durable cancellation in the same turn as the local abort. Otherwise
+  // an Action can settle and release its live handle before the Store sees the
+  // pending question. Re-scan after admissions for late arrivals only.
+  const stopping = new Map<string, Promise<unknown>>();
+  const cancelActive = () => {
+    for (const [commandId, active] of this.active) {
+      if (
+        stopping.has(commandId) ||
+        active.controller.signal.reason instanceof DesktopWebApprovalPaused ||
+        (active.controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost'
+      )
+        continue;
+      if (options.desktopParentLost && active.resumableRun) {
+        active.controller.abort(new AgentError('desktop_parent_lost'));
+        continue;
+      }
+      const pending = this.options.store.cancelCommand({
+        expectedStoreId: active.originStoreId,
+        sessionId: active.sessionId,
+        commandId: crypto.randomUUID(),
+        targetCommandId: commandId,
+        subjectId: active.subjectId,
+      });
+      stopping.set(
+        commandId,
+        pending.catch(() => {}),
+      );
+      active.controller.abort(new AgentError('service_shutdown'));
+    }
+  };
   try {
     if (options.workspaceUnavailable)
       await this.pausePendingWebApprovals(options.workspaceUnavailable);
   } finally {
-    // Waiters at the dispatch boundary must see the exact stop reason chosen above.
-    for (const live of this.active.values())
-      live.controller.abort(
-        new AgentError(
-          options.desktopParentLost && live.resumableRun
-            ? 'desktop_parent_lost'
-            : 'service_shutdown',
-        ),
-      );
+    cancelActive();
     for (const controller of this.runResumeControllers.values())
       controller.abort(new AgentError('runtime_draining'));
     for (const live of this.activeExecutions.values())
@@ -350,23 +390,8 @@ export async function drain(
   await this.controlTask?.catch(() => {});
   await this.startupRecovery?.catch(() => {});
   if (this.admissions) await new Promise<void>((resolve) => this.admissionWaiters.add(resolve));
-  for (const [commandId, active] of this.active) {
-    if (
-      (active.controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost' ||
-      active.controller.signal.reason instanceof DesktopWebApprovalPaused
-    )
-      continue;
-    await this.options.store
-      .cancelCommand({
-        expectedStoreId: active.originStoreId,
-        sessionId: active.sessionId,
-        commandId: crypto.randomUUID(),
-        targetCommandId: commandId,
-        subjectId: active.subjectId,
-      })
-      .catch(() => {});
-    active.controller.abort(new AgentError('service_shutdown'));
-  }
+  cancelActive();
+  await Promise.all(stopping.values());
   await Promise.allSettled(this.tasks.values());
   await Promise.allSettled(this.liveControlTasks.values());
   this.wakeups.clear();
@@ -377,15 +402,7 @@ export async function drain(
   for (const retained of this.reportBindings.values()) await retained.release();
   this.reportBindings.clear();
   await this.execution.stopUnconfirmedJobs();
-  if (
-    this.runBindingLeases.size ||
-    this.reportRecoveryCleanupFailed ||
-    this.jobReconcileCleanupFailed ||
-    this.runResumeCleanupFailed ||
-    this.runLoopCleanupFailed ||
-    this.preparationCleanupFailed ||
-    this.titleCleanupFailures.size
-  )
+  if (this.runBindingLeases.size || this.hasUnconfirmedCleanup() || this.titleCleanupFailures.size)
     throw new AgentError('shutdown_cleanup_unconfirmed');
   await Promise.all(this.configurationReleases.map((release) => release()));
   // Only the exact trusted lock release is retryable here. Host disposers and

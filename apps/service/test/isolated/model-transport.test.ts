@@ -362,9 +362,10 @@ for (const desktopVisuals of [false, true])
         },
       });
       let selectedProxy = proxy.url.origin;
+      let unusedProxy = 'http://127.0.0.1:2';
       mock.module('../../src/web-fetch-proxy', () => ({
         ...actual,
-        systemWebProxy: async () => ({ http: selectedProxy }),
+        systemWebProxy: async () => ({ http: selectedProxy, https: unusedProxy }),
       }));
       const root = mkdtempSync(join(tmpdir(), 'kite-model-system-proxy-'));
       const workspace = join(root, 'workspace');
@@ -444,6 +445,7 @@ for (const desktopVisuals of [false, true])
           workspace: (await store.getWorkspace('w'))!,
           signal: new AbortController().signal,
         };
+        unusedProxy = 'http://127.0.0.1:3';
         const reopened = await host.resolveRecoveryRunConfiguration!(recovery);
         await reopened.dispose?.();
         const originalConfiguration = JSON.parse(JSON.stringify(recovery.run.configuration));

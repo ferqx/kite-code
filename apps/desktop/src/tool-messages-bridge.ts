@@ -181,6 +181,8 @@ export type NativeToolMessageFact = Pick<
   agentMessageBody?: { text: string; truncated: boolean };
   /** Complete original public Tool text, returned only for a single expanded receipt. */
   agentMessageFullBody?: string;
+  mcpSavedText?: true;
+  mcpFullBody?: string;
   agentWait?:
     | {
         reason: 'events' | 'completed' | 'input' | 'timeout' | 'message';
@@ -765,6 +767,7 @@ export type NativeToolMessageRequest =
       messageIds: string[];
       commandOffsets?: Record<string, number>;
       includeAgentMessageBody?: true;
+      includeMcpBody?: true;
       /** Current-scope observed live Tools; messageIds must be empty for this mode. */
       executionIds?: string[];
     }

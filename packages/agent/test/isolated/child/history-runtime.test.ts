@@ -213,9 +213,7 @@ test('more than a thousand sequential children without any approval checks reuse
     expect(
       (
         db
-          .query(
-            "SELECT count(*) AS n FROM run WHERE session_id<>'s' AND deadline_at<>CAST(started_at AS INTEGER)+1800000",
-          )
+          .query("SELECT count(*) AS n FROM run WHERE session_id<>'s' AND deadline_at IS NOT NULL")
           .get() as { n: number }
       ).n,
     ).toBe(0);

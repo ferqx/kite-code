@@ -8,7 +8,7 @@
 
 默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 按真实路径读写。是否收集为附件取决于[最终回复链接、文件类型和本轮时间](../../business/output-collection.README.md#shell-文件交付)。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。
 
-工作区内未知文本扩展名可按实际字节进行有限 UTF-8 验证（最多 8 MiB），同时拒绝非法编码、控制字节和已知二进制容器；只读取授权路径，外部文件权限及格式规则不变。
+工作区内外的文本读取共用[路径分类](read-scope.ts)。未知扩展名按实际字节增量验证 UTF-8，保留二进制容器、编码、控制字节与显式宿主限制。外部文件先按原范围取得许可，获准后才读取内容。
 
 [外部文件审批](../files-approval.ts)分开签发准确位置读取和编辑许可。新卡只签发所示路径的许可。旧任务在已核实外部目录直接新建 TXT／CSV 的范围仍可匹配。[写入适配器](../full-access-files.ts)核父目录及目标，用不存在基线发布，避免审批后出现的同名文件被覆盖。[外部图片](../images/reader.ts)按整批路径与文件身份绑定，任一外部成员需审批时整批等待。见[外部文件回归](../../../../../apps/service/test/isolated/external-file-approval.test.ts)和[混合图片回归](../../../../../apps/service/test/isolated/tool-action-risk.test.ts)。
 
@@ -20,7 +20,7 @@
 
 [Files 行为工厂](../files-approval.ts)随实际 `files.edit@2`、`files.write@3` 两个定义登记到可信宿主；两者共享同一 Workspace／真实根对象、已验证父目录与精确文件槽位范围，只包含 edit/write，不递归，也不包含其他定义。范围取证复用 [WorkspaceFiles](../files.ts) 的原 native 根／父对象与普通文件核验，不新增原生文件引擎。缺失文件可以绑定已存在父目录下的准确槽位；父目录缺失、链接或无法描述的对象不提供后续范围，原单次安全检查保持。
 
-位置范围不保存当前文件 inode、正文或 baseline，因此正常原子替换和正文变化不会自动撤销位置授权。实际每次写入仍核当前完整 baseline、内容冲突、no-follow 与当前权限。请求批准与默认 Auto 直接允许可核实的普通工作区写入和编辑。普通外部 Files 修改在 Auto 经过自动审核，在请求批准模式经过用户批准。Full 沿有效权限执行。领域回归见[授权行为](../../../test/isolated/tools/approval-behavior.test.ts)，统一接纳／撤销和最终派发归[grant owner](../../storage/sqlite/permission-grants.README.md)。
+位置范围不保存当前文件 inode、正文或 baseline，因此正常原子替换和正文变化不会自动撤销位置授权。实际每次写入仍核当前完整 baseline、内容冲突、no-follow 与当前权限。请求批准与默认 Auto 直接允许可核实的普通工作区写入和编辑。有效系统临时根内的普通文件由[宿主范围](../../permissions/temporary-paths.ts)免审，仍沿原外部适配器核实物理目标。混合图片请求只对其他外部项要求授权，派发前仍核整批身份。其他普通外部 Files 修改在 Auto 经过自动审核，在请求批准模式经过用户批准。Full 沿有效权限执行。领域回归见[授权行为](../../../test/isolated/tools/approval-behavior.test.ts)，统一接纳／撤销和最终派发归[grant owner](../../storage/sqlite/permission-grants.README.md)。
 
 ## 图片读取
 

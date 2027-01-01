@@ -48,6 +48,9 @@ test.each([
     method: string;
     status?: number;
   }[] = [];
+  const started = Promise.withResolvers<void>();
+  const releaseOpening = Promise.withResolvers<void>();
+  let paused = false;
   let permitAnonymousDiscovery = slug === 'zotero';
   const upstream = Bun.serve({
     hostname: '127.0.0.1',
@@ -66,6 +69,10 @@ test.each([
         token == null ? 'anonymous' : token === 'fixture-valid+&' ? 'valid' : 'invalid';
       const subject: (typeof subjects)[number] = { credential, method: parsed.method };
       subjects.push(subject);
+      if (paused && subject.method === 'tools/list') {
+        started.resolve();
+        await releaseOpening.promise;
+      }
       expect(url.pathname).toBe('/mcp');
       expect(req.headers.has('x-kite-joplin-token')).toBeFalse();
       if (slug === 'joplin' || slug === 'zotero')
@@ -191,7 +198,34 @@ test.each([
       );
     if (slug === 'zotero') {
       await write('');
-      await owner.changed(serverId);
+      paused = true;
+      const connecting = owner.changed(serverId);
+      try {
+        await started.promise;
+        const step = {
+          session: { id: 'session' },
+          run: { id: 'run' },
+          command: { originStoreId: storeId },
+          signal: controller.signal,
+        } as unknown as Parameters<typeof selection.readStepCapabilities>[0];
+        const observing = Promise.all([
+          selection.readStepCapabilities(step),
+          selection.readStepCapabilities({ ...step, revalidateOnly: true }),
+          owner.displayNames(storeId, [serverId], new Map([[serverId, saved.installation]])),
+        ]);
+        await Promise.race([
+          observing,
+          Bun.sleep(1000).then(() => {
+            throw Error('pending app blocked the Step');
+          }),
+        ]);
+        expect(owner.ready(storeId, plugin.id, serverId)).toBeFalse();
+      } finally {
+        paused = false;
+        releaseOpening.resolve();
+        await connecting;
+      }
+      expect(subjects.filter((s) => s.method === 'tools/list')).toHaveLength(1);
       expect(owner.ready(storeId, plugin.id, serverId)).toBeTrue();
       expect(store.appInstallationConnected(plugin.id, serverId)).toBeTrue();
       expect(subjects.some((s) => s.method === 'tools/list')).toBeTrue();

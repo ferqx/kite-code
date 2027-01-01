@@ -1271,7 +1271,11 @@ export const schemas = {
     definitionVersion: z.string().max(256),
     input: json,
   }),
-  SessionExecutionRootQuery: z.strictObject({ storeId: id, workspaceId: id }),
+  SessionExecutionRootQuery: z.strictObject({
+    storeId: id,
+    workspaceId: id,
+    executionId: id.optional(),
+  }),
   SessionViewQuery: z.strictObject({ includeMessages: z.literal('false').optional() }),
   SessionExecutionRoot: z.strictObject({
     storeId: id,

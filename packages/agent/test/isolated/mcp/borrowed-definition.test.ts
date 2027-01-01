@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
-  registerBorrowedDefinition,
-  sameStepParentTool,
+  delegatedSourceTool,
+  registerDelegatedDefinition,
 } from '../../../src/execution/definition-owner';
 import type { ToolDefinition } from '../../../src/extensions';
 
@@ -29,14 +29,14 @@ const receipt = {
   serverId: selected.id,
   configDigest: selected.configDigest,
 };
-registerBorrowedDefinition(copy, receipt);
+registerDelegatedDefinition(copy, receipt);
 const captured = { catalogue: { selected: [selected], cached: [] } };
 const extension = 'builtin.mcp.remote.owned';
 
 test('only the authenticated callback from the selected, previously unpublished parent catalogue is eligible', () => {
-  expect(sameStepParentTool(copy, 'spawn', 'store', 'root', extension, captured)).toBe(original);
+  expect(delegatedSourceTool(copy, 'spawn', 'store', 'root', extension, captured)).toBe(original);
   expect(
-    sameStepParentTool(original, 'spawn', 'store', 'root', extension, captured),
+    delegatedSourceTool(original, 'spawn', 'store', 'root', extension, captured),
   ).toBeUndefined();
 });
 for (const change of [
@@ -58,7 +58,7 @@ for (const change of [
       },
     };
     expect(
-      sameStepParentTool(
+      delegatedSourceTool(
         copy,
         change === 'spawn' ? 'other' : 'spawn',
         change === 'store' ? 'other' : 'store',

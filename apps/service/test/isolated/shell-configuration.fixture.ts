@@ -368,6 +368,7 @@ export async function fixture(
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
+    ordinaryHostTools?: true;
     durableWorkspace?: boolean;
     runtimeAssets?: 'bundled';
     macosGui?: true;
@@ -466,7 +467,9 @@ export async function fixture(
     ...(options.missing
       ? { hostConfiguration: { configuration: { tools: configuration.tools } } }
       : {}),
-    ...(options.computer || options.office ? { ordinaryHostTools: true as const } : {}),
+    ...(options.computer || options.office || options.ordinaryHostTools
+      ? { ordinaryHostTools: true as const }
+      : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(options.codexHome ? { localCodex: createCodexLocalSource({ codexHome: sourceHome }) } : {}),

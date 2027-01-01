@@ -10,6 +10,8 @@ Status: implemented
 
 ## Decision
 
+2027-01-01 的[独立执行决定](2027-01-01-independent-agent-loop-progress.md)取消新建子 Run 的默认总时限。下文时限说明仅适用于保存了该期限的旧任务。原有准入、取消和权限约束继续有效。
+
 2026-10-17：[正常 Loop 检查点](../bug-fix/2026-10-17-normal-loop-checkpoints.md)收窄同批新增目标导致无关调用退回的范围，并将可信只读的新项目指令发现改为正常增量观察；原来源修改、真实失败与未知效果的理由仍适用。自动压缩的当前水位、容量检查和最终回复资格见[压缩边界](../bug-fix/2026-10-17-compression-reply-boundary.md)，下文早期维护算法不再定义当前阈值。
 
 2026-10-16：[持久 continuation 与父子恢复](2026-10-16-durable-continuations-and-group-recovery.md)扩展纯 Model、压缩和原 child 监督边界，并以实际 SQLite 写入观察复用未变化校验快照。本文的原身份、未知效果、初始化与权限理由继续适用；旧的全面拒绝范围和每阶段重复扫描由新决定收窄。

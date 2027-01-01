@@ -14,6 +14,7 @@ import {
 } from './powershell-command-policy';
 import { collectHazards, type ShellAction } from './shell-hazards';
 import { type ShellCheckout, shellCheckout } from './shell-worktree-command';
+import { literalFileOperands, type temporaryShellScope } from './temporary-shell';
 import { inspectionInvocation } from './workspace-shell-read';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -373,6 +374,22 @@ function scanTree(
   if (windowsDirectory(cwd))
     origins.add(cwd.startsWith('//') ? posix.resolve(cwd) : '/' + cwd.replace(':', ''));
   const initialCount = origins.size;
+  // Only a single top-level AND chain has no consumer of failed cd branches.
+  // Pipelines, OR lists, later statements and subshells keep all alternatives.
+  const chain = new Set<number>();
+  if (root.type === 'program' && root.namedChildCount === 1 && origins.size === 1) {
+    const parts = [root.firstNamedChild!];
+    while (parts.length) {
+      const part = parts.pop()!;
+      if (part.type === 'command') chain.add(part.startIndex);
+      else if (part.type === 'list' && part.childCount === 3 && part.child(1)?.text === '&&')
+        parts.push(part.child(0)!, part.child(2)!);
+      else {
+        chain.clear();
+        break;
+      }
+    }
+  }
   const stack = [{ node: root, directories: origins }];
   const isolated = new Set([
     'subshell',
@@ -454,8 +471,12 @@ function scanTree(
           while (['-L', '-P', '-e'].includes(words[index] ?? '')) index += 1;
           if (words[index] === '--') index += 1;
           const target = words.length === index + 1 ? words[index] : unknownArgument;
-          for (const directory of [...directories])
-            directories.add(pathAt(target ?? unknownArgument, directory));
+          if (target && chain.has(node.startIndex) && posix.isAbsolute(target)) {
+            directories.clear();
+            directories.add(pathAt(target, cwd));
+          } else
+            for (const directory of [...directories])
+              directories.add(pathAt(target ?? unknownArgument, directory));
           // Never discard known critical possibilities to satisfy an analysis budget.
           if (directories.size > 64) throw new AgentError('shell_command_analysis_limit');
         }
@@ -591,6 +612,8 @@ export async function createShellCommandPolicy(input: {
     signal?: AbortSignal,
     cwd?: string,
   ): Promise<{
+    fileOperands?: readonly { path: string; write: boolean }[];
+    temporary?: ReturnType<typeof temporaryShellScope>;
     /** File selection only. Never use grouped commands for read or prefix grants. */
     groupedCommands?: readonly (readonly string[])[];
     /** Parsed commands with redirections. Never used for read proofs or prefix grants. */
@@ -623,6 +646,7 @@ export async function createShellCommandPolicy(input: {
           plainCommands: null,
           readOnlyCommands: null,
           hardDenied: powerShell.denial,
+          ...(powerShell.fileOperands ? { fileOperands: powerShell.fileOperands } : {}),
           ...(powerShell.hazards ? { hazards: powerShell.hazards } : {}),
           powerShell,
           ...(powerShell.officeCli ? { officeCli: powerShell.officeCli } : {}),
@@ -675,9 +699,25 @@ export async function createShellCommandPolicy(input: {
           // later syntax error. Error recovery never proves argv, but known
           // literal critical operations still participate in hard denial.
           let plain = !tree.rootNode.hasError;
+          let fileOnly = plain;
+          const redirects: string[][] = [];
           let grouped = false;
           while (stack.length) {
             const node = stack.pop()!;
+            if (node.type === 'file_redirect') {
+              const op = node.children.find((c) => c && !c.isNamed)?.text;
+              const path = node.lastNamedChild && literal(node.lastNamedChild);
+              if (
+                !op ||
+                !['>', '>>', '<', '>|', '&>', '&>>'].includes(op) ||
+                !path ||
+                node.namedChildCount !== 1
+              )
+                fileOnly = false;
+              else redirects.push([op === '<' ? '<' : '>', path]);
+              plain = false;
+              continue;
+            }
             if (node.type === 'command') commands.push(node);
             if (
               node.type === 'compound_statement' ||
@@ -686,10 +726,13 @@ export async function createShellCommandPolicy(input: {
             )
               grouped = true;
             else if (node.isNamed) {
-              if (!containers.has(node.type) && !wordKinds.has(node.type)) plain = false;
+              if (!containers.has(node.type) && !wordKinds.has(node.type)) {
+                plain = false;
+                if (node.type !== 'redirected_statement') fileOnly = false;
+              }
               if ((node.type === 'word' || node.type === 'number') && literal(node) === null)
                 plain = false;
-            } else if (!punctuation.has(node.type) && node.type.trim()) plain = false;
+            } else if (!punctuation.has(node.type) && node.type.trim()) fileOnly = plain = false;
             stack.push(...node.children.filter(presentNode));
           }
           commands.sort((left, right) => left.startIndex - right.startIndex);
@@ -756,7 +799,12 @@ export async function createShellCommandPolicy(input: {
               }
               return true;
             });
+          const operands =
+            fileOnly && !grouped && exact.every((words) => words !== null)
+              ? literalFileOperands([...exact, ...redirects])
+              : undefined;
           const syntax = {
+            ...(operands?.length ? { fileOperands: operands } : {}),
             plainCommands: grouped ? null : literals,
             ...(!tree.rootNode.hasError &&
             (grouped || !literals) &&

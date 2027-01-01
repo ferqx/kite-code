@@ -394,6 +394,48 @@ test('PC file list accepts exact succeeded file receipts, retains repeated calls
   }
 });
 
+test('history opens the original execution checkout and never substitutes a same-named project file', async () => {
+  const f = fixture();
+  try {
+    const execution = f.executions.get('execution-first')!;
+    execution.executionRootEpoch = '3';
+    const checkout = join(f.root, 'checkout');
+    mkdirSync(dirname(join(checkout, f.path)), { recursive: true });
+    renameSync(join(f.workspace, f.path), join(checkout, f.path));
+    writeFileSync(join(f.workspace, f.path), 'unrelated project file');
+    let epoch = '3';
+    f.client.getSessionExecutionRoot = async (sessionId, options) => {
+      expect(options.executionId).toBe(execution.id);
+      return {
+        storeId: options.storeId,
+        sessionId,
+        workspaceId: options.workspaceId,
+        rootUri: pathToFileURL(checkout).href,
+        revision: 'a'.repeat(64),
+        epoch,
+      };
+    };
+    const opened: string[] = [];
+    const perform = async (_editor: string, target: string) => {
+      opened.push(target);
+    };
+    const item = (await f.list(['first'])).entries[0]!;
+    await f.manager.open(item.changeId, 'zed', perform);
+    epoch = '4';
+    await expect(f.manager.open(item.changeId, 'zed', perform)).rejects.toMatchObject({
+      code: 'workspace_directory_unavailable',
+    });
+    delete execution.executionRootEpoch;
+    const legacy = (await f.list(['first'])).entries[0]!;
+    await expect(f.manager.open(legacy.changeId, 'zed', perform)).rejects.toMatchObject({
+      code: 'file_editor_target_unavailable',
+    });
+    expect(opened).toEqual([join(checkout, f.path)]);
+  } finally {
+    f.close();
+  }
+});
+
 test('editor opening rechecks actual registered root identity, confines symlinks and protected files, and keeps same-Workspace Fork history readable', async () => {
   const f = fixture();
   let opened = 0;

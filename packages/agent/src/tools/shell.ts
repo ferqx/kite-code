@@ -197,6 +197,9 @@ async function sessionOutput(
     if (position) {
       ({ afterSeq, offset } = position);
       backlog = priorDetails(prior)?.has_more === true;
+    } else if (!prior && ref.executionId) {
+      const covered = await context.readCoveredShellPosition?.(ref.executionId);
+      if (covered) ({ afterSeq, offset, backlog } = covered);
     }
   }
   let listeners: { address: string; port: number }[] | undefined;

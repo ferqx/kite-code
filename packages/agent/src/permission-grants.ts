@@ -89,7 +89,10 @@ export function parseGrantCandidate(value: unknown): GrantCandidate {
   )
     throw new AgentError('invalid_grant_offer');
   const candidate = value as unknown as GrantCandidate;
-  if (candidate.contractId === 'builtin.mcp.task-connection') {
+  if (
+    candidate.contractId === 'builtin.mcp.task-connection' ||
+    candidate.contractId === 'builtin.mcp.session-connection'
+  ) {
     const { scope, bindings } = candidate;
     if (
       candidate.ruleId !== 'builtin.mcp.connection' ||
@@ -98,14 +101,16 @@ export function parseGrantCandidate(value: unknown): GrantCandidate {
       bindings[0].definitionId !== 'mcp.connect' ||
       bindings[0].definitionVersion !== '1' ||
       !object(scope) ||
-      (Object.hasOwn(scope, 'liveOwnerExecutionId')
-        ? !text(scope.liveOwnerExecutionId) ||
-          Object.keys(scope).sort().join(',') !== 'identity,liveOwnerExecutionId,serverId,task'
-        : Object.keys(scope).sort().join(',') !== 'identity,serverId,task') ||
+      (candidate.contractId === 'builtin.mcp.session-connection'
+        ? Object.keys(scope).sort().join(',') !== 'identity,serverId'
+        : !grantTask(candidate)?.rootSessionId ||
+          (Object.hasOwn(scope, 'liveOwnerExecutionId')
+            ? !text(scope.liveOwnerExecutionId) ||
+              Object.keys(scope).sort().join(',') !== 'identity,liveOwnerExecutionId,serverId,task'
+            : Object.keys(scope).sort().join(',') !== 'identity,serverId,task')) ||
       !text(scope.serverId) ||
       !text(scope.identity) ||
-      !/^[a-f0-9]{64}$/.test(scope.identity) ||
-      !grantTask(candidate)?.rootSessionId
+      !/^[a-f0-9]{64}$/.test(scope.identity)
     )
       throw new AgentError('invalid_grant_offer');
   }
@@ -241,6 +246,7 @@ export function sessionScope(offer: GrantOffer) {
   const { scope, contractId } = offer;
   if (!object(scope) || scope.task !== undefined) return false;
   switch (contractId) {
+    case 'builtin.mcp.session-connection':
     case 'builtin.files.read-slot':
     case 'builtin.images.exact-batch':
     case 'builtin.files.exact-location':
@@ -276,11 +282,13 @@ export function approvalOptions(offers: readonly GrantOffer[] = []): ApprovalOpt
             o.contractId !== 'builtin.shell.workspace-command'),
       );
   const direct =
-    session?.contractId === 'builtin.browser.session'
-      ? '允许访问此网站'
-      : session?.contractId === 'builtin.gui.session'
-        ? '允许操作此应用'
-        : undefined;
+    session?.contractId === 'builtin.mcp.session-connection'
+      ? '允许连接'
+      : session?.contractId === 'builtin.browser.session'
+        ? '允许访问此网站'
+        : session?.contractId === 'builtin.gui.session'
+          ? '允许操作此应用'
+          : undefined;
   const once: ApprovalOption = {
     optionId: 'once',
     kind: 'once',

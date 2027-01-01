@@ -19,6 +19,7 @@ import {
   resolveConfiguration,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
+import { captureSystemTemporaryRoots } from '@kite-ai/agent/files';
 import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
@@ -311,7 +312,12 @@ export function createBindings(
       directory: Awaited<ReturnType<typeof createWorkspaceAssembly>>['skillDirectory'];
     }
   >();
+  const temporaryRoots =
+    options.ordinaryHostTools && !externalPermissionAuthority
+      ? captureSystemTemporaryRoots()
+      : undefined;
   const files = createDefaultFileCheckpointConfiguration({
+    temporaryRoots,
     profile: options.profile,
     async skillDirectory(context, path) {
       const binding = context.runId ? runFileBindings.get(context.runId) : undefined;
@@ -738,6 +744,7 @@ export function createBindings(
     gitWorktreeAvailable,
     computerAvailable,
     configurationDefaults,
+    temporaryRoots,
     resolveModel,
     permissionConfiguration,
     search,

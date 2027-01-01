@@ -643,7 +643,10 @@ for (const semanticCommand of [false, true])
           executionId: 'unrelated',
           offers: [fixtureGrant('unrelated', (await f.store.getExecution('unrelated'))!.input)],
         }),
-      ).toMatchObject({ grantId: unrelated.id, revision: after.revision });
+      ).toMatchObject({
+        grantId: unrelated.id,
+        revision: before.items.find((r) => r.grant.id === unrelated.id)!.seq,
+      });
       expect(
         f.db.query('SELECT revoked_seq FROM permission_grant WHERE id=?').get(approval.id),
       ).toEqual({ revoked_seq: Number(after.revision) });

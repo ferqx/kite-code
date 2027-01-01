@@ -771,6 +771,65 @@ export function callContextSelection(
         : pendingRunJobResults(db, sessionId, snapshotCursor);
     })();
   }
+  if (method === 'readCoveredShellReceipts') {
+    const i = args[0] as Parameters<Store['readCoveredShellReceipts']>[0];
+    return db.db.transaction(() => {
+      db.identity(i.expectedStoreId);
+      const current = session(db, i.sessionId);
+      if (
+        current.context_selection_id !== i.selectionId ||
+        subject(db, i.sessionId) !== i.subjectId
+      )
+        throw new AgentError('context_scope_denied');
+      const checkpoint = activeCompression(
+        db,
+        i.sessionId,
+        i.selectionId,
+        String(current.next_seq),
+      );
+      if (
+        !checkpoint ||
+        checkpoint.id !== i.compressionId ||
+        checkpoint.originSessionId !== i.sessionId ||
+        checkpoint.originStoreId !== i.expectedStoreId
+      )
+        return [];
+      const selection = filter(selected(db, current), 'm.seq');
+      // A produced output watermark proves no delivery. Look only for the
+      // selected call/result pair and an actual successful model input naming it.
+      return ['shell.execute', 'shell.read'].flatMap((tool) => {
+        const row = db.row(
+          `SELECT e.*,CAST(m.seq AS TEXT) AS receipt_seq FROM message m
+           JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]')
+              AND e.session_id=m.session_id AND e.run_id=m.run_id
+           JOIN execution job ON job.id=? AND job.kind='job' AND job.adapter_id='shell.command'
+              AND job.session_id=e.session_id AND job.origin_store_id=e.origin_store_id
+              AND (e.adapter_id='shell.read' OR job.parent_execution_id=e.id)
+              AND json_extract(e.result_json,'$.details.ref.executionId')=job.id
+           WHERE m.session_id=? AND m.role='tool' AND m.status='complete' AND m.fork_source_message_id IS NULL
+             AND e.origin_store_id=? AND e.kind='tool' AND e.adapter_id=? AND e.definition_version='1'
+             AND e.dispatched=1 AND e.state='succeeded' AND e.cancel_requested=0
+             AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
+             AND json_extract(m.source_json,'$.toolCallId')=e.call_id
+             AND ${unrolledModelStep('m')} AND m.seq<=? AND ${selection.sql}
+             AND EXISTS(SELECT 1 FROM execution model
+                WHERE model.session_id=e.session_id AND model.origin_store_id=e.origin_store_id
+                AND model.kind='model' AND model.dispatched=1 AND model.state='succeeded'
+                AND model.completed_cursor>e.completed_cursor
+                AND json_extract(model.decision_source_json,'$.kind')='model_request'
+                AND e.id IN (SELECT value FROM json_each(model.decision_source_json,'$.sourceIds')))
+           ORDER BY m.seq DESC LIMIT 1`,
+          i.operationId,
+          i.sessionId,
+          i.expectedStoreId,
+          tool,
+          decimal(checkpoint.coveredThroughSeq),
+          ...selection.args,
+        );
+        return row ? [{ execution: db.execution(row), seq: String(row.receipt_seq) }] : [];
+      });
+    })();
+  }
   if (method === 'readRunSkillReceipts') {
     const input = args[0] as Parameters<Store['readRunSkillReceipts']>[0];
     return db.db.transaction(() => {

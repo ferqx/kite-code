@@ -14,7 +14,11 @@
 
 同一服务的待决连接仅在原工作、来源、同一模型步骤和实际委派均匹配时可交接。借用路径只执行已核实的本地搜索，连接尚未发布时不授予远端操作。动态定义由[原持有者](../../packages/agent/src/execution/definition-owner.ts)核实。共享查询按[原答复和当前策略](../../packages/agent/src/storage/sqlite/task-read-group.ts)分别判定，旧肯定证据不得越过当前限制。拒绝关联键独立于可变的只读许可。
 
-[子 Agent MCP 权限与连接复用](../plans/2026-12-30-subagent-mcp-permissions.md)已接入宿主核实的隔离匿名 HTTP 范围。根会话选择「允许后续执行」后，`builtin.mcp.task-connection` 的新授权绑定 `liveOwnerExecutionId`，可供该会话当前及后续轮次新建的直接子任务借用。旧卡仍限原任务。派发事务回查原审批、Job、委派、根工作、主体及撤销状态。借用资格不替代业务许可。跨执行者仅允许宿主登记的同范围封闭查询按[证据规则](../../packages/agent/src/storage/sqlite/permission-grants.README.md)分别消费。已核实拒绝在同一根工作内优先于模式切换和复用。匿名连接拒绝按服务器、配置和来源关联，换子任务或本地连接键不能重问，不能用该摘要反向授权。没有证明的服务保留原路径。
+默认 general 子任务继承父任务已选择且仍有效的 MCP 来源，主任务无需预先建立连接。宿主以实际执行者的连接、目录代次和工具版本生成登记证明。两级策略对同一次调用取交集，已核验的读操作范围、接受者、拒绝和撤销继续生效。角色限制或来源不一致时不发布对应能力。详见[宿主装配](../../apps/service/src/mcp-configuration.ts)及[生命周期](../../packages/agent/src/mcp/README.md#同轮申请和子任务借用)。
+
+用户级和工作区自定义 MCP 的新连接使用 `builtin.mcp.session-connection`。首次「允许连接」明确授权同会话及有权限的直接子任务按需连接同一服务。相同目标的并发卡复用原[会话授权](../../packages/agent/src/storage/sqlite/permission-grants.README.md)，互不相关的服务独立处理。实际派发仍核对当前来源、声明、主体、角色、配置、撤销及原执行。业务许可单独核对。旧授权保持原有期限，不能由历史回执签发新许可。
+
+[子 Agent MCP 连接复用](../plans/2026-12-30-subagent-mcp-permissions.md)的物理隔离要求继续适用。宿主只允许符合条件的直接子任务借用原持有者仍在运行的隔离匿名 HTTP 连接，派发事务复核 Job、根工作及停止边界。非共享来源独立建连。相同工作内的明确拒绝优先于权限切换和复用。
 
 范围许可在回答、接纳、首次派发三个时点核对。首次必须携带原授权与对应范围。清除或适用的引导撤销可阻止已答未接纳的范围决定，缺失凭据不得改为单次批准。子任务续作保留可证明的原角色上限，任务许可按实际 Run 失效。见[持久化契约](../../packages/agent/src/storage/sqlite/permission-grants.README.md)和[子任务约束](../../packages/agent/src/extensions/task/README.md)。
 
@@ -131,7 +135,11 @@ macOS 正式宿主的请求批准 Shell 使用归属原 Tool 的单次人工决�
 
 Shell 输入不接收 `gui`。macOS 仅允许[内置桌面应用操作](#内置桌面应用操作)在内部 Job 传递应用名。派发要求每个策略叶提供相同的已验证应用身份，旧命令摘要和人工批准均不能代替该身份。
 
-后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant、epoch 和最终派发事务。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。历史自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
+普通宿主对系统临时根内的实际文件目标免审。文件工具在真实目标和版本检查后执行，Shell 的免审范围仅适用于可证明的临时文件操作。其他权限与独立约束不随目录放宽。临时目录集合来自宿主，禁止以工作树选址的排除范围代替。
+
+文件读取的自动审核按目标和实际返回行窗口识别重复请求。省略参数与显式默认窗口等价。改变窗口后仍按完整策略独立判断，不继承先前的准许。
+
+后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant 和最终派发事务。通用授权消费绑定原签发序号，在派发事务中验证原行未撤销。目录 epoch 用于读取与清除，独立授权的增减不使原行失效。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。历史自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
 
 当前 Store formatMajor=1，使用本轮独立 reviewed baseline。profile.json 的 schemaChecksum 在打开 SQLite 前排除不匹配的历史结构，数据库仍独立核完整 schema/checksum；不转换、清空或改写原库。API 保持 `/v1` 并原位替换字段，不保留旧答案／旧回执 reader；Tool／Job 定义和 worktree worker 协议版本保持。具体消费及撤销合同归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
@@ -311,7 +319,7 @@ Shell invocation；Workspace 外 destructive、提权、关键系统删除、cre
 
 Windows 电脑会话许可绑定控制程序和目标应用身份。输入名称仅用于定位和校验请求。普通程序绑定最终路径与文件标识，已知激活目标绑定应用标识。默认浏览器绑定 HTTP 与 HTTPS 的实际处理程序，仅两者身份相同时与对应的单程序共享许可。执行时重验；目标不符不派发。内置浏览器清除会话授权时同步撤销已持有的页面导航范围。
 
-MCP 连接 Tool 和连接 Job 的自动审核材料包含当前已选服务 ID 与名称的对应关系。名称仅用于识别，不能授予访问权限。已确认停止后新建的连接仍须独立授权，不继承旧连接上的动态工具许可。 Auto 下准确匹配同一会话的原存活 STDIO 连接身份时可复用既有连接，不重复审批或派发连接 Job；提交前失去原存活 owner 不得自动新建或重连。当前登记的 Tool ID／版本、服务及连接绑定作为宿主核实事实提供给审核；这些事实不证明远端效果、状态、传输存活或业务授权。
+MCP 连接 Tool 和连接 Job 的自动审核材料包含当前已选服务 ID 与名称的对应关系。名称仅用于识别，不能授予访问权限。确认停止后，同一会话内再次申请连接可以使用仍然有效、与当前服务身份一致的连接许可。新连接不继承旧连接上的动态工具许可。可复用的存活连接无需重复审批或派发连接 Job。提交前失去原连接时不能把当次业务调用改成隐式重连。自动审核从当前执行所属会话识别主任务和子任务。已选历史中，来源发现只呈现当前服务在已返回页面上的名称与 ID。宿主内置搜索成功返回的服务、定义 ID 与版本均匹配当前操作时，审核可见此次命中。目录登记、连接绑定和发现事实都不证明远端效果、状态、传输存活或业务授权。
 
 通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式默认逐调用人批，只有符合封闭查询约束的动态工具可选「允许后续执行」。根与直接子任务仅在有共同证明且输入相同时共享原人工许可，派生决定仅当次有效。根查看子授权时的 `familyRootSessionId` 是目录标记，不能作为执行资格。范围按主体、会话、服务配置、连接、目录代次、工具与定义版本以及已识别的操作和目标摘要匹配，撤销和派发复核沿用原授权事务。风险特征只能收窄授权选项，不构成无副作用证明。Auto 默认限定同一 Run，跨执行者须另具上述同根工作、独立委派及共同查询证明。写入、敏感及不确定调用即使参数相同也不复用批准。有效 Full 仍核独立人工条件，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
 
@@ -331,8 +339,8 @@ macOS 的 [Shell 工作树创建](../../packages/agent/src/permissions/shell-wor
 
 Shell 文件系统授权也按 invocation 投影。默认 `workspace_only` 继续由 macOS Seatbelt、Linux
 bubblewrap 或 Windows restricted-token 执行；Building 阶段可证明只作用于 Workspace 的 direct command 由
-Policy 直接放行。工作区外读写和无法静态限定路径的命令必须完成当前模式授权，批准后以与 UI 一致的 sealed scope 投影到
-三个平台各自的 native sandbox 执行一次。临时目录、缓存目录与普通
+Policy 直接放行。系统临时根之外的外部读写和无法静态限定路径的命令必须完成当前模式授权，批准后以与 UI 一致的 sealed scope 投影到
+三个平台各自的 native sandbox 执行一次。已核实的系统临时文件操作免审批。其余缓存目录与普通
 外部文件属于可批准操作，不得再被 native Workspace ceiling 二次拒绝。Auto 模式先由自动审批模型
 判断：安全则自动产生单次 grant，明确不安全则拒绝，意图或授权不足则请求真人审批；模型异常、无效响应或
 circuit breaker 同样转真人审批。Workspace 外凭据、Shell/Agent/IDE 配置、Git hook/config、启动项和关键

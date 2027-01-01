@@ -105,9 +105,9 @@ export async function readExecutionToolOwner(
     : undefined;
 }
 
-// Only the live adapter that proved the actual parent opening can attest
-// a definition that was still awaiting publication when the child spawned.
-type BorrowedDefinition = {
+// Only the lifecycle can attest a tool published after delegation. A selected
+// source covers first discovery, never replacement of a captured definition.
+type DelegatedDefinition = {
   original: ToolDefinition;
   spawnId: string;
   storeId: string;
@@ -115,11 +115,11 @@ type BorrowedDefinition = {
   serverId: string;
   configDigest: string;
 };
-const lateDefinitions = new WeakMap<ToolDefinition['execute'], BorrowedDefinition>();
-export function registerBorrowedDefinition(tool: ToolDefinition, approval: BorrowedDefinition) {
+const lateDefinitions = new WeakMap<ToolDefinition['execute'], DelegatedDefinition>();
+export function registerDelegatedDefinition(tool: ToolDefinition, approval: DelegatedDefinition) {
   lateDefinitions.set(tool.execute, Object.freeze({ ...approval }));
 }
-export function sameStepParentTool(
+export function delegatedSourceTool(
   tool: ToolDefinition,
   spawnId: string,
   storeId: string,

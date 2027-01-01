@@ -518,6 +518,11 @@ test('original selected branch membership and actual last image conflict reject 
     const id = await earliestPoint(changed);
     const calls = changed.calls;
     writeFileSync(join(changed.workspace, 'original.txt'), 'external');
+    expect(
+      (await changed.checkpoint.preview(changed.read, id)).files.find(
+        (file) => file.path === 'original.txt',
+      ),
+    ).toMatchObject({ status: 'conflict', reason: 'checkpoint_postimage_conflict' });
     await invokeRestore(changed, id);
     await changed.runtime.waitForCommand('restore');
     expect(await changed.checkpoint.readRestoreIntent(changed.read, id, 'restore-real')).toBeNull();

@@ -193,7 +193,6 @@ export async function readBoundJobReportParent(
     command.request.parentRunId !== parent.id ||
     typeof command.request.executionId !== 'string' ||
     !object(command.receipt) ||
-    command.receipt.outcome !== 'report_started' ||
     command.receipt.runId !== reportRun.id ||
     command.receipt.executionId !== command.request.executionId ||
     (suppliedCommand &&
@@ -205,7 +204,6 @@ export async function readBoundJobReportParent(
   const binding = carrier?.afterTurn ?? undefined;
   if (
     carrier?.kind !== 'job' ||
-    !['succeeded', 'failed', 'cancelled'].includes(carrier.status) ||
     // An explicit child stop needs Core's report-cancellation proof. A known
     // deadline result can be cancelled without a carrier cancel request.
     (carrier.cancelRequestedAt !== null &&
@@ -216,11 +214,6 @@ export async function readBoundJobReportParent(
     carrier.rootWorkSeq !== parent.rootWorkSeq ||
     !carrier.childSessionId ||
     !carrier.childConfiguration ||
-    carrier.resultRevision !== command.request.resultRevision ||
-    command.id !==
-      `report-${planningSnapshotDigest([originStoreId, carrier.id, carrier.resultRevision])}` ||
-    carrier.delivery !== 'consumed' ||
-    carrier.resultAcceptance?.runId !== reportRun.id ||
     !object(binding) ||
     binding.kind !== 'agent_completion' ||
     binding.parentRunId !== parent.id ||
@@ -228,7 +221,52 @@ export async function readBoundJobReportParent(
     typeof binding.sourceExecutionId !== 'string' ||
     binding.contextSelectionId !== command.request.contextSelectionId ||
     planningSnapshotDigest(binding.configuration!) !==
-      planningSnapshotDigest(carrier.childConfiguration as unknown as Json) ||
+      planningSnapshotDigest(carrier.childConfiguration as unknown as Json)
+  )
+    throw unavailable();
+  // Both causes inherit the exact same assignment. A committed inbox receipt
+  // proves a question without requiring (or fabricating) a terminal Job result.
+  const messageId = command.request.blockingMessageId;
+  if (typeof messageId === 'string') {
+    if (
+      command.id !== `question-${messageId}` ||
+      command.receipt.outcome !== 'question_received' ||
+      command.receipt.mode !== 'idle_new_turn' ||
+      command.receipt.receivedMessageId !== `agent-mail-${messageId}` ||
+      command.receipt.contextSelectionId !== reportRun.contextSelectionId ||
+      command.request.contextSelectionId !== reportRun.contextSelectionId ||
+      carrier.cancelRequestedAt !== null ||
+      !binding.authorization
+    )
+      throw unavailable();
+    const mail = await runtime.getCommand(messageId);
+    if (
+      mail?.kind !== 'agent.message' ||
+      mail.status !== 'applied' ||
+      mail.originStoreId !== originStoreId ||
+      mail.subjectId !== command.subjectId ||
+      mail.sessionId !== carrier.childSessionId ||
+      mail.cancelRequestedAt !== null ||
+      mail.rootWorkCommandId !== command.rootWorkCommandId ||
+      mail.rootWorkSeq !== command.rootWorkSeq ||
+      !object(mail.request) ||
+      mail.request.stableTarget !== 'parent' ||
+      mail.request.targetSessionId !== parent.sessionId ||
+      mail.request.carrierExecutionId !== carrier.id ||
+      mail.request.contextSelectionId !== reportRun.contextSelectionId ||
+      !object(mail.receipt) ||
+      mail.receipt.messageId !== messageId ||
+      mail.receipt.senderOutcome !== 'succeeded'
+    )
+      throw unavailable();
+  } else if (
+    command.receipt.outcome !== 'report_started' ||
+    !['succeeded', 'failed', 'cancelled'].includes(carrier.status) ||
+    carrier.resultRevision !== command.request.resultRevision ||
+    command.id !==
+      `report-${planningSnapshotDigest([originStoreId, carrier.id, carrier.resultRevision])}` ||
+    carrier.delivery !== 'consumed' ||
+    carrier.resultAcceptance?.runId !== reportRun.id ||
     command.receipt.sourceId !== carrier.resultAcceptance?.sourceId ||
     command.receipt.resultRevision !== carrier.resultRevision ||
     carrier.resultAcceptance?.selectionId !== command.request.contextSelectionId

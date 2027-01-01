@@ -686,9 +686,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
     const id = randomUUID();
     const startedAt = Date.now();
     assertNoExecutionGroupFence(db, String(command.session_id));
-    const child = db.row('SELECT parent_id FROM session WHERE id=?', command.session_id!);
-    const deadlineAt = child?.parent_id !== null ? startedAt + 1800000 : null;
-    if (!Number.isSafeInteger(startedAt + 1800000)) throw new AgentError('invalid_clock');
+    if (!Number.isSafeInteger(startedAt)) throw new AgentError('invalid_clock');
     db.run(
       "INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,requirements_json,started_at,deadline_at,context_selection_id) VALUES(?,?,?,?,?,?,'running',1,?,?,?,?,?)",
       id,
@@ -700,7 +698,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
       canonicalJson(input.configuration),
       canonicalJson((input.requirements ?? []) as unknown as Json),
       startedAt,
-      deadlineAt,
+      null,
       db.row('SELECT context_selection_id FROM session WHERE id=?', command.session_id!)!
         .context_selection_id,
     );

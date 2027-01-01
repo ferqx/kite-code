@@ -428,7 +428,7 @@ export function getView(
 export async function getSessionExecutionRoot(
   this: AgentClient,
   sessionId: string,
-  options: { storeId: string; workspaceId: string; signal?: AbortSignal },
+  options: { storeId: string; workspaceId: string; executionId?: string; signal?: AbortSignal },
 ) {
   this.requireConnection();
   const { signal, ...input } = options;

@@ -160,6 +160,38 @@ function priorCopies(
   }));
 }
 
+export function priorEditInspection(action: ActionRisk, history: ReviewHistoryItem[]) {
+  if (action.domain !== 'files' || action.operation !== 'edit' || !action.fileTarget) return;
+  const facts = object(action.facts);
+  const target = action.fileTarget;
+  for (const entry of history) {
+    if (
+      entry.kind !== 'tool' ||
+      entry.operation !== 'files.read' ||
+      entry.status !== 'succeeded' ||
+      !entry.dispatched
+    )
+      continue;
+    const receipt = entry.fileReceipt;
+    if (
+      !receipt ||
+      receipt.path !== facts?.workspaceRelativePath ||
+      !sameObject(receipt, target) ||
+      receipt.hash !== entry.contentHash
+    )
+      continue;
+    return {
+      priorInspection: {
+        operation: 'files.read',
+        coverage: 'complete',
+        sameFile: true,
+        byteCount: receipt.size,
+        currentVersion: receipt.size === facts.existingBytes ? 'not_reverified' : 'changed',
+      },
+    };
+  }
+  return;
+}
 export function fileWriteEvidence(
   action: ActionRisk,
   input: Json,

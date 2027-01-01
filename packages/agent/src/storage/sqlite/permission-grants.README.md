@@ -24,13 +24,13 @@ owner 的单次执行确认复用原 approval Interaction 的 `once` 答案，�
 
 [普通 Host/父子/Planning 合成](../../permissions/README.md)要求所有真实参与方提供稳定复用能力，包括 already allowed 一方；双方待批候选精确相交 rule/contract/scope/bindings。任一方只允许单次、硬拒绝或无法描述未来能力上限时不提供联合范围。`satisfiesCheck:true` 是明确覆盖本方默认审核的许可；缺省不替代 checker。独立 checker 及其明确人工要求继续执行，审核批准、拒绝与技术失败各保原合同。隐藏展示选项不会撤销同一可信范围当前仍允许消费的 grant。
 
-消费时 `getPermissionGrant` 按真实 Session 与 scopeDigest 查询，明确的持久前缀按工作区查询，核原卡、原 accepted revision、原 payload、当前消费能力及其稳定 revision。返回的私有 `GrantUse` 含原 grant/accepted revision、完整原 offer、本次 binding/reuseRevision 和观察 epoch；本次 Execution/attempt/inputDigest、完整 decision revision、control/必要条件和仍必要的 checker/policy evidence 沿原 DispatchInput 传递。它不是公开 JSON token 或新的执行接口。取得资源并重核当前策略与真实领域事实后，`markDispatching` 在原 SQL 事务复核 owner、原批准、范围、消费 binding、稳定绑定、epoch、控制与原必要读集，再同事务保存使用依据并标记派发。SQL 不运行领域 I/O，也不能锁住外部文件系统。
+消费时 `getPermissionGrant` 按真实 Session 与 scopeDigest 查询，明确的持久前缀按工作区查询，核原卡、原 accepted revision、原 payload、当前消费能力及其稳定 revision。返回的私有 `GrantUse` 含原 grant/accepted revision、完整原 offer、本次 binding/reuseRevision 和原授权的签发序号 `seq`；本次 Execution/attempt/inputDigest、完整 decision revision、control/必要条件和仍必要的 checker/policy evidence 沿原 DispatchInput 传递。它不是公开 JSON token 或新的执行接口。取得资源并重核当前策略与真实领域事实后，`markDispatching` 在原 SQL 事务复核 owner、原批准、范围、消费 binding、稳定绑定、签发序号、撤销状态、控制与原必要读集，再同事务保存使用依据并标记派发。SQL 不运行领域 I/O，也不能锁住外部文件系统。
 
 Shell 普通会话许可仍使用 builtin.shell.exact-command，只匹配精确命令。在已核工作区根执行的单个受支持脚本还绑定直接入口文件及常见包管理清单和锁文件的身份、大小与时间。复杂脚本或无法核实的脚本路径不提供此许可。这里不保证任意脚本的全部间接依赖均可分析。授权版本变化后重新核对原来源，不把旧决定解释成另一条许可。
 
 范围批准写入答案后，到 owner 接纳前仍可能发生清除。[清除事务](permission-grants.ts)按原卡选项与实际可见范围，在 permission_grant_change 标记已答未接纳的范围决定，包括本会话、指定只读组合及同工作区长期规则。应用新引导也会标记本工作下尚未接纳的任务决定。重交原答案只查历史。owner 不能再用该答案签发授权，未答卡、单次选择与范围外的其他会话不受影响。首次派发必须持有原卡准确授权 ID 和范围，缺失时不能当作单次批准。
 
-clear 先提交时，旧 epoch 在最终事务被 `permission_grant_changed` 拒绝，零 adapter 派发；dispatch 先提交则原效果可能继续，撤销只阻止以后派发。已派发失败、取消、owner 丢失与 unknown 沿原恢复合同，不能用 grant 重放效果。未派发完成决定因 steer 退休时，取消原卡、撤销该卡派生 grant 与推进原 Session epoch 共用原输入事务；其他会话级授权和原批准历史保留。
+目录 epoch 仍为列举和清除提供一致性。其他授权的签发或撤销不会改写本条签发序号。clear 先提交时，已撤销的原授权在最终事务被 `permission_grant_changed` 拒绝，零 adapter 派发；dispatch 先提交则原效果可能继续，撤销只阻止以后派发。已派发失败、取消、owner 丢失与 unknown 沿原恢复合同，不能用 grant 重放效果。未派发完成决定因 steer 退休时，取消原卡、撤销该卡派生 grant 与推进原 Session epoch 共用原输入事务；其他会话级授权和原批准历史保留。
 
 规则按静态可信装配启用，没有 registry generation 或激活控制面。规则缺失或合同不兼容期间不消费；恢复相同兼容规则时，尚未 clear 且满足当前策略的原授权可以再用。规则暂时切换不是用户撤销；clear 的单调 epoch 和 revoked_seq 使已经撤销的授权永不复活。语义不兼容的规则必须更换已确认合同身份，不猜测兼容。
 
@@ -41,6 +41,8 @@ clear 先提交时，旧 epoch 在最终事务被 `permission_grant_changed` 拒
 实现入口为 [grant SQL](permission-grants.ts)、[Interaction Gate](../../execution/interactions.ts)、单条失效写入 revoke 并更新原行，只有会话清空写入 clear。MCP 目录从原审批策略投影服务和工具名称，不改授权内容。拒绝同工作相同 MCP 效果时，其他匹配待办在同一事务内结束。
 
 [接纳事务](interaction-operations.ts) 与 [最终派发](operations.ts)。2026-11-06，macOS／Bun1.4.4 当前工作树：以 `bun test --parallel=1 --max-concurrency=1` 完整执行 [Execution grant](../../../test/isolated/execution/permission-grants.test.ts)、[Store grant](../../../test/isolated/storage/permission-grants.test.ts)、[策略](../../../test/isolated/permissions/policy.test.ts)、[稳定绑定/AND](../../../test/isolated/permissions/grant-policy.test.ts)、[检查选项](../../../test/isolated/permissions/auto-check.test.ts)、[Planning约束](../../../test/isolated/permissions/constraints.test.ts)、[输入事务](../../../test/isolated/storage/inputs.test.ts)、[完成边界](../../../test/isolated/execution/completion-refresh.test.ts)和[父子绑定](../../../test/isolated/child/bindings.test.ts)，114项／1582断言通过。覆盖跨定义不同正文和完整 revision、第三工具拒绝、真实独立 checker 的批准／拒绝与必须人工、所有 AND 参与方、clear 派发竞争、201条以上授权分页、冷只读零重放及实际事务故障回滚。全仓 typecheck、文档结构检查通过；本机固定模型与 SQLite 证据不代替真实模型性能、客户端全过程或其他平台资格。
+
+`builtin.mcp.session-connection` 只绑定核实的 `mcp.connect`。同根会话按准确服务身份匹配。后续连接通过原会话授权派生当前执行的决定，连接 Job 只接收本次父执行的证明。授权与进程的生命周期分离，撤销阻止后续派生。是否能借用仍在运行的传输由[借用事务](mcp-borrow.ts)独立核实。
 
 `builtin.mcp.session-tool` 限明确封闭的查询。新卡仅有单次与「允许后续执行」，没有可复用候选时只保留单次。原申请人在原会话与原注册内按[候选](../../permissions/mcp-session.ts)限定的查询词和翻页范围使用。缺少共同证明时，该许可仅供本会话使用。
 

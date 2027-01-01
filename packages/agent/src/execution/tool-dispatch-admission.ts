@@ -42,7 +42,7 @@ export interface ToolDispatchAdmission {
 // Classification only. Permission comes from the complete gate decision, never a leaf.
 // Only ordinary manual decisions with exact file scopes can follow the same
 // verified independent review readiness. No broader grant or check is inferred.
-export function independentManualApproval(decision: PermissionDecision) {
+function independentManualApproval(decision: PermissionDecision) {
   if (
     decision.allowed ||
     !decision.approval ||
@@ -193,6 +193,25 @@ export function nativeFileTarget(decision: PermissionDecision, id: string, versi
   return target;
 }
 
+// Preparation and authorization use the same ordering proof. A direct allow
+// can have an exact native target even when it has no pending review.
+// This releases no target and never substitutes for final authorization.
+export function fileAdmission(
+  decision: PermissionDecision,
+  id: string,
+  version: string,
+  bound = false,
+  confirming = false,
+) {
+  const manual = independentManualApproval(decision);
+  const reviewable = !!decision.actionRisk || manual;
+  const target =
+    !confirming && (decision.allowed || reviewable)
+      ? nativeFileTarget(decision, id, version)
+      : undefined;
+  return { manual, target, ready: !!target || (!bound && reviewable) };
+}
+
 export function acceptedNativeFileTarget(
   decision: AcceptedAuthorization,
   id: string,
@@ -277,8 +296,13 @@ export function canCommitShellRead(
     !decision.materialReviewed &&
     reads.some((r) => r.kind === 'session.execution_root' && r.scope === 'session:' + sessionId) &&
     reads.some((r) => r.kind === 'workspace.trust') &&
-    reads.some((r) => r.kind === 'permission.mode' && r.scope === 'user') &&
-    reads.some((r) => r.kind === 'permission.mode' && r.scope.startsWith('session:')) &&
+    reads.some(
+      (r) =>
+        r.kind === 'permission.mode' &&
+        r.scope.startsWith('session:') &&
+        (r.revision !== '0' ||
+          reads.some((control) => control.kind === 'permission.mode' && control.scope === 'user')),
+    ) &&
     independentRead(decision, kind === 'tool' ? 'shell.execute' : 'shell.command', '1', kind)
   );
 }
@@ -291,9 +315,12 @@ export function createToolDispatchBatch(
   reads?: ReadonlySet<string>,
   observeCreation?: (id: string) => ((probe: string) => Promise<void> | undefined) | undefined,
   observations?: ReadonlySet<string>,
+  slots?: ReadonlyMap<string, string>,
 ) {
   const releases: (() => void)[] = [];
   let previous = Promise.resolve();
+  let slotFence: Promise<void> | undefined;
+  const slotTails = new Map<string, Promise<void>>();
   const admissions = new Map<string, ToolDispatchAdmission>();
   const completions = new Map<string, () => void>();
   let segment: { tail: Promise<void> } | undefined;
@@ -308,7 +335,8 @@ export function createToolDispatchBatch(
     const file = files?.has(id) === true;
     // A registered observation remains an ordered dispatch fence. Only calls
     // with unknown dependencies propagate a prior cancellation to every later group.
-    const isolated = file || observations?.has(id) === true;
+    const slot = slots?.get(id);
+    const isolated = file || slot !== undefined || observations?.has(id) === true;
     if (!isolated) group++;
     const currentGroup = group;
     reviewFence = file ? (reviewFence ?? before) : undefined;
@@ -341,7 +369,21 @@ export function createToolDispatchBatch(
     } else targets = undefined;
     const { promise: admitted, resolve: release } = Promise.withResolvers<void>();
     let predecessor: Promise<void>;
-    if (files?.has(id) && !reads?.has(id)) {
+    if (slot === undefined) slotFence = undefined;
+    if (slot !== undefined) {
+      // Only the host can identify a resource before authorization. Distinct
+      // keys share the entry fence, repeated keys wait for the prior result.
+      // The next unclassified action still waits for all earlier admissions.
+      segment = undefined;
+      slotFence ??= before;
+      const prior = slotTails.get(slot);
+      predecessor = prior ? Promise.all([slotFence, prior]).then(() => {}) : slotFence;
+      const completed = Promise.withResolvers<void>();
+      slotTails.set(slot, completed.promise);
+      completions.set(id, completed.resolve);
+      releases.push(completed.resolve);
+      previous = Promise.all([before, admitted]).then(() => {});
+    } else if (files?.has(id) && !reads?.has(id)) {
       // Only ready calls join the ordinary admission queue. A proven native
       // target has its own earlier-target barrier above.
       segment ??= { tail: previous };

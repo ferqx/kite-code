@@ -180,3 +180,54 @@ test('Artifact body availability, integrity and identity are checked before proj
   ).rejects.toThrow();
   expect(reads).toBe(3);
 });
+
+test('A selected MCP result discloses only a matching public name from its own search', async () => {
+  for (const [issuer, query, expected] of [
+    ['decision', 'lookup', 'lookup'],
+    ['decision', 'private unrelated filter', undefined],
+    ['another', 'lookup', undefined],
+  ] as const) {
+    const receipt = {
+      kind: 'tool' as const,
+      after: 1,
+      operation: 'mcp.connect',
+      facts: {},
+      discovery: { name: 'mcp_lookup', remoteName: 'lookup' },
+    };
+    const messages: Json[] = [
+      {
+        role: 'assistant',
+        content: '',
+        sourceIds: ['decision'],
+        toolCalls: [
+          {
+            id: 'call',
+            name: 'mcp.connect',
+            arguments: '{}',
+            model: { name: 'search_tools', mcpEnvelope: JSON.stringify({ query }) },
+          },
+        ],
+      },
+      { role: 'tool', toolCallId: 'call', sourceIds: ['result'], content: 'untrusted receipt' },
+    ];
+    const record = {
+      ...input,
+      sources: ['decision', 'result'],
+      events: [{ id: 'result', issuer, call: 'call' }],
+      input: { ...request, messages },
+    };
+    await readIssuingRequest(
+      record,
+      [receipt],
+      undefined,
+      'store',
+      'session',
+      new AbortController().signal,
+    );
+    expect(receipt.discovery).toEqual({
+      name: 'mcp_lookup',
+      remoteName: 'lookup',
+      ...(expected ? { exactQuery: expected } : {}),
+    });
+  }
+});

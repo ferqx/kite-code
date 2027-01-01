@@ -167,7 +167,7 @@ export async function run(
       if (!session) throw new AgentError('session_not_found');
       const workspace = await this.options.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new AgentError('workspace_not_found');
-      const resolved = await this.resolvePreparation(() =>
+      const resolved = await this.resolvePreparation(session.rootSessionId, () =>
         this.options.resolveRunConfiguration!({
           command: structuredClone(command),
           session,
@@ -233,7 +233,12 @@ export async function run(
     try {
       await dispose?.();
     } catch (cleanupError) {
-      failure = this.preparationCleanupError(error, cleanupError, preparationResources!);
+      failure = this.preparationCleanupError(
+        owner.sessionId,
+        error,
+        cleanupError,
+        preparationResources!,
+      );
     }
     if (
       failure instanceof AgentError &&
@@ -356,7 +361,7 @@ export async function readRunCapabilities(
     value.toolBehaviors ?? binding.toolBehaviors,
   );
   binding.assertStepScope?.(selected.definitions, selected.jobs, selected.extensions);
-  const facts: Json = {
+  const facts = {
     snapshot,
     toolBehaviors: selected.toolBehaviors.map(
       ({ capability, contractRef, configurationDigest }) => ({
@@ -364,7 +369,7 @@ export async function readRunCapabilities(
         contractRef,
         configurationDigest,
       }),
-    ) as unknown as Json,
+    ),
     extensions: selected.extensions.map(({ id, version }) => ({ id, version })),
     tools: [...selected.definitions.values()]
       .sort((a, b) => a.id.localeCompare(b.id))
@@ -394,6 +399,7 @@ export async function readRunCapabilities(
     sources: sealSources(value.sources ?? binding.sources ?? this.options.sources),
     permissions,
     conditions: value.conditions ?? binding.conditions,
+    facts,
     fingerprint: await semanticDigest(facts),
   };
 }
@@ -434,6 +440,7 @@ export function retainRunBinding(
   this: AgentRuntime,
   runId: string,
   binding: RunBinding,
+  rootSessionId: string,
   replace = false,
 ) {
   const existing = this.runBindingLeases.get(runId);
@@ -447,7 +454,7 @@ export function retainRunBinding(
     try {
       await binding.dispose?.();
     } catch (error) {
-      this.preparationCleanupFailed = true;
+      this.cleanupFailures.add(rootSessionId);
       throw error;
     }
     if (this.runBindingLeases.get(runId) === lease) this.runBindingLeases.delete(runId);
@@ -482,6 +489,7 @@ export function scopedRunBinding(
   this: AgentRuntime,
   runId: string,
   binding: RunBinding,
+  rootSessionId: string,
 ): ScopedBindings {
   return {
     extensions: binding.extensions ?? this.extensions,
@@ -492,7 +500,7 @@ export function scopedRunBinding(
     permissions: binding.permissions,
     toolBehaviors: binding.toolBehaviors,
     conditions: binding.conditions,
-    retain: this.retainRunBinding(runId, binding).retain,
+    retain: this.retainRunBinding(runId, binding, rootSessionId).retain,
   };
 }
 
@@ -508,7 +516,7 @@ export async function prepareSteeredModel(
   const resolve = this.options.resolveRunConfiguration;
   const workspace = await this.options.store.getWorkspace(session.workspaceId);
   if (!resolve || !workspace) throw new AgentError('input_model_configuration_unavailable');
-  const resolved = await this.resolvePreparation(() =>
+  const resolved = await this.resolvePreparation(session.rootSessionId, () =>
     resolve({
       command: structuredClone(command),
       session,

@@ -776,12 +776,13 @@ export function mcpHumanConnectionBoundary(
   if (option.kind === 'scope') {
     const grant = obj(accepted.grant);
     if (
-      option.contractId !== 'builtin.mcp.task-connection' ||
+      (option.contractId !== 'builtin.mcp.session-connection' &&
+        (option.contractId !== 'builtin.mcp.task-connection' ||
+          parent.root_session_id !== parent.session_id ||
+          obj(obj(option.scope).task).rootSessionId !== parent.session_id)) ||
       option.ruleId !== 'builtin.mcp.connection' ||
       grant.grantId !== accepted.interactionId ||
-      obj(option.scope).serverId !== job.serverId ||
-      parent.root_session_id !== parent.session_id ||
-      obj(obj(option.scope).task).rootSessionId !== parent.session_id
+      obj(option.scope).serverId !== job.serverId
     )
       throw new AgentError('authorization_policy_unverifiable');
     verifyPermissionGrantDispatch(db, {

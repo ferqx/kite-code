@@ -87,7 +87,10 @@ export class AgentRuntime {
     { binding: RunBinding; configuration: ChildConfiguration; inputSchema: JsonSchema }
   >();
   readonly configurationReleases: (() => Promise<void>)[] = [];
-  preparationCleanupFailed = false;
+  // Only a resource with no verified owner can fence every root. Shutdown
+  // always includes both shared and root-owned cleanup debts.
+  sharedCleanupFailed = false;
+  readonly cleanupFailures = new Set<string>();
   readonly childRetainers = new Map<string, () => () => Promise<void>>();
   readonly internalModelTasks = new Set<Promise<unknown>>();
   readonly runBindingLeases = new Map<
@@ -112,12 +115,8 @@ export class AgentRuntime {
   readonly extensionHost: ExtensionHost;
   readonly tasks = new Map<string, Promise<void>>();
   readonly reportRecoveryPreparations = new Set<AbortController>();
-  reportRecoveryCleanupFailed = false;
   readonly jobReconcileControllers = new Map<string, AbortController>();
-  jobReconcileCleanupFailed = false;
   readonly runResumeControllers = new Map<string, AbortController>();
-  runResumeCleanupFailed = false;
-  runLoopCleanupFailed = false;
   readonly active = new Map<
     string,
     {
@@ -639,7 +638,7 @@ export class AgentRuntime {
         await release?.();
       } catch (error) {
         if (localCleanupFailure) localCleanupFailure(error);
-        else this.preparationCleanupFailed = true;
+        else this.sharedCleanupFailed = true;
         throw error;
       }
     });
@@ -650,20 +649,20 @@ export class AgentRuntime {
     );
     return retained;
   }
-  retainPreparationCleanupFailure(error: unknown): boolean {
+  retainPreparationCleanupFailure(rootSessionId: string, error: unknown): boolean {
     if (!(error instanceof ConfigurationPreparationCleanupError)) return false;
-    this.preparationCleanupFailed = true;
+    this.cleanupFailures.add(rootSessionId);
     // The retained rejection owns the original resources and errors; never replay a host disposer.
     const failed = Promise.reject<void>(error);
     void failed.catch(() => {});
     this.configurationReleases.push(() => failed);
     return true;
   }
-  async resolvePreparation<T>(resolve: () => Promise<T>): Promise<T> {
+  async resolvePreparation<T>(rootSessionId: string, resolve: () => Promise<T>): Promise<T> {
     try {
       return await resolve();
     } catch (error) {
-      this.retainPreparationCleanupFailure(error);
+      this.retainPreparationCleanupFailure(rootSessionId, error);
       throw error;
     }
   }
@@ -672,6 +671,7 @@ export class AgentRuntime {
     return () => (result ??= Promise.resolve().then(() => resources.dispose?.()));
   }
   preparationCleanupError(
+    rootSessionId: string,
     originalError: unknown,
     cleanupError: unknown,
     resources: object,
@@ -681,7 +681,7 @@ export class AgentRuntime {
       cleanupError,
       resources,
     });
-    this.retainPreparationCleanupFailure(error);
+    this.retainPreparationCleanupFailure(rootSessionId, error);
     return error;
   }
   getLifecycleState() {
@@ -1547,8 +1547,14 @@ export class AgentRuntime {
     return commandsOps.stopDispatchPolling.call(this, ...args);
   }
 
-  hasUnconfirmedCleanup() {
-    return commandsOps.hasUnconfirmedCleanup.call(this);
+  hasUnconfirmedCleanup(rootSessionId?: string) {
+    return (
+      this.sharedCleanupFailed ||
+      (rootSessionId === undefined
+        ? this.cleanupFailures.size > 0
+        : this.cleanupFailures.has(rootSessionId)) ||
+      this.extensionHost.hasUnconfirmedCleanup(rootSessionId)
+    );
   }
 
   releaseOwner(...args: Parameters<typeof commandsOps.releaseOwner>) {
@@ -1665,8 +1671,8 @@ export class AgentRuntime {
     return shutdownOps.cancelWork.call(this, ...args);
   }
 
-  observeOwnedCancellation() {
-    return shutdownOps.observeOwnedCancellation.call(this);
+  observeOwnedCancellation(steering = false) {
+    return shutdownOps.observeOwnedCancellation.call(this, steering);
   }
 
   waitForCommand(...args: Parameters<typeof shutdownOps.waitForCommand>) {

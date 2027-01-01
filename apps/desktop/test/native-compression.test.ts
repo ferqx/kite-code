@@ -317,7 +317,36 @@ test('manual compression allows an uncertain historical Shell read only after ve
     expect((await f.client.getView('s')).executions).toEqual([shellRead]);
   }
 
+  const background: Execution = {
+    ...shellRead,
+    kind: 'job',
+    definitionId: 'shell.command',
+    runId: null,
+    parentExecutionId: 'original-start',
+    authorization: { dispatched: true },
+    status: 'running',
+  };
+  const idle = fixture();
+  idle.executions = [background];
+  expect(await code(idle.host.compressCurrent('s', 1, 'selection'))).toBe(
+    'network_outcome_unknown',
+  );
+  expect(idle.posts).toBe(1);
+  expect(idle.runReads).toHaveLength(0);
   for (const [execution, run, reason] of [
+    [{ ...background, status: 'planned' }, finished, 'compression_execution_active'],
+    [{ ...background, cancelRequestedAt: 123 }, finished, 'compression_execution_active'],
+    [
+      { ...background, status: 'outcome_unknown' },
+      finished,
+      'compression_execution_outcome_unknown',
+    ],
+    [
+      { ...background, authorization: { dispatched: false } },
+      finished,
+      'compression_execution_active',
+    ],
+    [{ ...background, sessionId: 'other' }, finished, 'compression_execution_active'],
     [
       { ...shellRead, definitionId: 'shell.execute' },
       finished,

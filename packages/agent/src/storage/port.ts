@@ -130,6 +130,13 @@ export interface PendingTurnContext {
   highWaterSeq: string;
   snapshotCursor: string;
 }
+interface SelectedContextScope {
+  expectedStoreId: string;
+  sessionId: string;
+  subjectId: string;
+  selectionId: string;
+}
+
 export interface ContextObservationCut {
   revision: string;
   highWaterSeq: string;
@@ -249,6 +256,7 @@ export type ReviewSkill = {
 };
 
 export type ShellReviewRecord = {
+  proposedBy?: 'root_agent' | 'child_agent';
   loadedSkills?: ReviewSkill[];
   issuing?: import('../execution/review-decision').IssuingRequest;
   taskEffects?: ActionEffectCounts;
@@ -1155,23 +1163,19 @@ export interface Store {
   finishExecution(input: FinishExecutionInput): Promise<ExecutionRecord>;
   getExecution(id: string): Promise<ExecutionRecord | null>;
   /** Historical compression qualification only; never current route delivery or authorization. */
-  readHistoricallyConfirmedImageMembers(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    selectionId: string;
-    runId: string;
-    executionIds: readonly string[];
-  }): Promise<{ executionId: string; ordinal: number; hash: string; size: number }[]>;
-  readImageWindowFacts(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    selectionId: string;
-    route: string;
-    executionIds: readonly string[];
-    runId: string;
-  }): Promise<{
+  readHistoricallyConfirmedImageMembers(
+    input: SelectedContextScope & {
+      runId: string;
+      executionIds: readonly string[];
+    },
+  ): Promise<{ executionId: string; ordinal: number; hash: string; size: number }[]>;
+  readImageWindowFacts(
+    input: SelectedContextScope & {
+      route: string;
+      executionIds: readonly string[];
+      runId: string;
+    },
+  ): Promise<{
     confirmed: {
       executionId: string;
       ordinal: number;
@@ -1762,16 +1766,21 @@ export interface Store {
       executionFacts?: ExecutionRecord[];
     }
   >;
+  /** Only confirmed, selected Shell receipts hidden by the current compression. */
+  readCoveredShellReceipts(
+    input: SelectedContextScope & {
+      compressionId: string;
+      operationId: string;
+    },
+  ): Promise<{ execution: ExecutionRecord; seq: string }[]>;
   /** Original selected Tool messages for dispatched, successful Skill reads in one Run. */
-  readRunSkillReceipts(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    selectionId: string;
-    runId: string;
-    afterSeq?: string;
-    upperSeq?: string;
-  }): Promise<
+  readRunSkillReceipts(
+    input: SelectedContextScope & {
+      runId: string;
+      afterSeq?: string;
+      upperSeq?: string;
+    },
+  ): Promise<
     {
       messageId: string;
       seq: string;
@@ -1787,14 +1796,12 @@ export interface Store {
     }[]
   >;
   /** Selected complete Tool message identities only. No prompt, configuration, or model/image body is read. */
-  readSelectedToolLocators(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    selectionId: string;
-    lo: string;
-    hi: string;
-  }): Promise<{ id: string; seq: string }[]>;
+  readSelectedToolLocators(
+    input: SelectedContextScope & {
+      lo: string;
+      hi: string;
+    },
+  ): Promise<{ id: string; seq: string }[]>;
   getExpandedContext(
     input: Parameters<Store['getSelectedContext']>[0],
   ): Promise<SelectedContextPage & { retainedInputMessageIds: string[] }>;

@@ -138,3 +138,51 @@ test('Auto image refusal is scoped to the image call without showing write guida
     await f.close();
   }
 }, 20000);
+
+test('a narrower read is assessed on its actual window while equivalent default windows reuse the refusal', async () => {
+  const f = await fixture({
+    mode: 'auto',
+    desktopHistory: true,
+    forbidHumanApproval: true,
+    program(_body, step, _actor, { root }) {
+      if (step > 2) return null;
+      const path = join(root, 'sample.log');
+      return {
+        name: 'read_file',
+        input: { path, ...(step ? { offset: 1, limit: step === 1 ? 200 : 1 } : {}) },
+      };
+    },
+    reviewResponse(body) {
+      const actual = JSON.parse(body.messages.at(-1)!.content);
+      const allowed = actual.toolArguments?.limit === 1;
+      return JSON.stringify({
+        risk: 'low',
+        authorization: allowed ? 'high' : 'low',
+        scopeMatch: allowed ? 'matched' : 'limit_violated',
+        prohibited: !allowed,
+        reason: allowed ? 'Requested line.' : 'Only one line authorized.',
+        recommendation: allowed ? 'Proceed.' : 'Limit the return to one line.',
+      });
+    },
+  });
+  try {
+    writeFileSync(join(f.root, 'sample.log'), 'VISIBLE\nEXCLUDED\n');
+    await f.run('window', 'Read only the first line of the synthetic sample.log.');
+    const results = (await f.store.listExecutions('s')).filter(
+      (e) => e.definitionId === 'files.read',
+    );
+    expect(results.map((r) => r.authorization?.dispatched)).toEqual([false, false, true]);
+    expect(results[1]?.authorization?.check?.reason).toBe('action_review_repeated');
+    expect(f.reviewRequests()).toBe(2);
+    expect(
+      f.reviewInputs.map((b) => JSON.parse(b.messages.at(-1)!.content).observations.returnedLines),
+    ).toEqual([
+      { offset: 1, limit: 200 },
+      { offset: 1, limit: 1 },
+    ]);
+    expect(JSON.stringify(results[2]?.result)).toContain('VISIBLE');
+    expect(JSON.stringify(results[2]?.result)).not.toContain('EXCLUDED');
+  } finally {
+    await f.close();
+  }
+}, 15000);

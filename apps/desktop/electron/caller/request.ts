@@ -960,7 +960,7 @@ export async function invoke(
       result = await this.extensions.open(request);
       break;
     case 'visualize.history': {
-      const scope = this.messagePreviewScope(generation, request);
+      const scope = this.messagePreviewScope(generation, request, 'session');
       const subjectId = this.client.serverInfo?.subjectId;
       const views = await this.client.queryExtension(
         scope.sessionId,
@@ -968,7 +968,7 @@ export async function invoke(
         visualHistory,
         request.afterKey ? { afterKey: request.afterKey } : {},
       );
-      const current = this.messagePreviewScope(generation, request);
+      const current = this.messagePreviewScope(generation, request, 'session');
       if (
         current.storeId !== scope.storeId ||
         current.sessionId !== scope.sessionId ||

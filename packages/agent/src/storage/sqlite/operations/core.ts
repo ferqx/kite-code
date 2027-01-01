@@ -493,7 +493,8 @@ export class SqliteOperations {
       if (
         !independentActivatedChild &&
         deadline &&
-        (deadline.deadline_at === null || BigInt(deadline.deadline_at!) <= BigInt(Date.now()))
+        deadline.deadline_at !== null &&
+        BigInt(deadline.deadline_at!) <= BigInt(Date.now())
       )
         throw new AgentError('child_deadline_exceeded');
       if (
@@ -1077,8 +1078,11 @@ export class SqliteOperations {
             (row.kind === 'model' && row.retry != null) ||
             (row.kind === 'job' &&
               row.parent_execution_id !== null &&
-              row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&
-              row.definition_version === '1')
+              // A background Job can outlive its turn. Project only its
+              // dispatch bit, even when the heavier record isn't requested.
+              (row.state === 'running' ||
+                (row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&
+                  row.definition_version === '1')))
           ? { authorization: { dispatched: Boolean(row.dispatched) } }
           : {}),
       ...(row.display_input != null ? { input: parse(row.display_input) } : {}),

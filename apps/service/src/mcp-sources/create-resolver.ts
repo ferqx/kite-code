@@ -66,6 +66,22 @@ export function createResolver(
     anonymousHttp,
   } = selectionContext;
 
+  // The same identity is checked during review, admission and the live Job.
+  // Inherited snapshots are derived on the real child Session and can contain
+  // more recent file revisions. Only the exact selected target owns this open.
+  function openingDigest(snapshot: McpSelectedSourceSnapshot, serverId: string) {
+    const decision = snapshot.decisionDigests?.[serverId];
+    if (!decision) return hash({ snapshot, serverId });
+    return hash({
+      scope: snapshot.scopeDigest,
+      server: snapshot.servers.find((s) => s.id === serverId),
+      explicit: snapshot.selection.present,
+      decision,
+    });
+  }
+  function isolatedIdentity(id: string, declaration: string, config: string, workspace: string) {
+    return hash([id, declaration, config, workspace, 'anonymous', 'isolated-http']);
+  }
   async function resolveSource(
     input: { serverId: string; sessionId: string; executionId: string },
     { signal }: { signal: AbortSignal },
@@ -114,11 +130,13 @@ export function createResolver(
         throw new McpAdapterError('mcp_registry_package_config_changed');
       }
     };
-    const fresh = ({ signal }: { signal: AbortSignal }) => {
+    const readSelected = (signal: AbortSignal) =>
       assertSnapshot(source, expected, input.serverId, signal, state.derivations ?? []);
+    const fresh = ({ signal }: { signal: AbortSignal }) => {
+      readSelected(signal);
       assertCredentialFresh();
     };
-    const now = assertSnapshot(source, expected, input.serverId, signal, state.derivations ?? []);
+    const now = readSelected(signal);
     const entry = now.state.entries.find((entry) => entry.server.id === input.serverId)!;
     const transport = configuration(entry, source.root)!;
     const configDigest = createMcpAdapter({ id: input.serverId, transport }).getCatalogue()
@@ -131,7 +149,7 @@ export function createResolver(
       throw new McpAdapterError('mcp_source_stale');
     await acceptedMetadata(source, now.state, entry);
     fresh({ signal });
-    const snapshotDigest = hash({ snapshot: expected, serverId: input.serverId });
+    const snapshotDigest = openingDigest(expected, input.serverId);
     const captureDigest = replacement
       ? hash({ snapshot: expected, serverId: input.serverId, parentInputDigest: hash(own.input) })
       : snapshotDigest;
@@ -241,7 +259,12 @@ export function createResolver(
       // A temporary/manual-only host cannot silently become an OAuth authority.
       const oauth =
         policy && typeof options.credentialVault.readOwned === 'function'
-          ? oauthTarget(source, entry, expected.readSet!, useUserOAuth ? 'user' : 'workspace')
+          ? oauthTarget(
+              source,
+              entry,
+              replacement ? expected.readSet! : readSelected,
+              useUserOAuth ? 'user' : 'workspace',
+            )
           : null;
       port = createMcpHttpTransportPort({
         ...options.http,
@@ -552,43 +575,17 @@ export function createResolver(
       source.session.id === source.session.rootSessionId &&
       !expected.inheritance &&
       isolatedHttp(entry)
-        ? hash([
+        ? isolatedIdentity(
             input.serverId,
             entry.server.rawEntryDigest,
             configDigest,
             source.identity,
-            'anonymous',
-            'isolated-http',
-          ])
+          )
         : undefined;
-    // A child can enter capability preparation before dispatch finishes
-    // recording the parent Tool's result. Only wait for an actual dispatch.
-    async function settledTool(id: string, signal?: AbortSignal) {
-      const deadline = Date.now() + 15000;
-      while (true) {
-        signal?.throwIfAborted();
-        const current = await source.host.getExecution(id);
-        if (
-          !signal ||
-          !current?.authorization?.dispatched ||
-          current.cancelRequestedAt !== null ||
-          !['running', 'dispatching'].includes(current.status) ||
-          Date.now() >= deadline
-        )
-          return current;
-        await delay(40, undefined, { signal });
-      }
-    }
-    let opening =
-      own.authorization?.human?.optionKind === 'scope' && own.authorization.human.accepted;
     return Object.freeze({
+      rawEntryDigest: entry.server.rawEntryDigest,
       ...(borrowIdentity
         ? {
-            async awaitOpening(signal: AbortSignal) {
-              if (!opening) return;
-              const owner = await settledTool(own.id, signal);
-              if (!owner || !['running', 'dispatching'].includes(owner.status)) opening = false;
-            },
             async borrow(
               consumer: {
                 sessionId: string;
@@ -673,7 +670,21 @@ export function createResolver(
                 !['agent/general', 'agent/explore'].includes(carrier.definitionId)
               )
                 return;
-              const spawn = await settledTool(carrier.parentExecutionId, signal);
+              // The child can start just before task.spawn commits its receipt.
+              // Only an already granted loan needs that direct lineage proof.
+              let spawn = await host.getExecution(carrier.parentExecutionId);
+              const deadline = Date.now() + 15_000;
+              while (
+                signal &&
+                spawn?.definitionId === 'task.spawn' &&
+                spawn.authorization?.dispatched &&
+                spawn.cancelRequestedAt === null &&
+                ['running', 'dispatching'].includes(spawn.status) &&
+                Date.now() < deadline
+              ) {
+                await delay(40, undefined, { signal });
+                spawn = await host.getExecution(carrier.parentExecutionId);
+              }
               if (
                 !own.runId ||
                 !spawn?.runId ||
@@ -728,20 +739,21 @@ export function createResolver(
                   if (
                     grant.id === tool.authorization.human.interactionId &&
                     grant.executionId === own.id &&
-                    grant.contractId === 'builtin.mcp.task-connection' &&
                     grant.ruleId === 'builtin.mcp.connection' &&
                     grant.sessionId === source.session.id &&
                     grant.workspaceId === source.workspace.id &&
                     scope.serverId === input.serverId &&
                     scope.identity === borrowIdentity &&
-                    task.rootSessionId === source.session.id &&
-                    task.rootWorkCommandId === own.rootWorkCommandId &&
-                    task.rootWorkSeq === own.rootWorkSeq &&
-                    (scope.liveOwnerExecutionId === own.id ||
-                      (scope.liveOwnerExecutionId === undefined &&
-                        spawn.runId === own.runId &&
-                        run.rootWorkCommandId === own.rootWorkCommandId &&
-                        run.rootWorkSeq === own.rootWorkSeq))
+                    (grant.contractId === 'builtin.mcp.session-connection' ||
+                      (grant.contractId === 'builtin.mcp.task-connection' &&
+                        task.rootSessionId === source.session.id &&
+                        task.rootWorkCommandId === own.rootWorkCommandId &&
+                        task.rootWorkSeq === own.rootWorkSeq &&
+                        (scope.liveOwnerExecutionId === own.id ||
+                          (scope.liveOwnerExecutionId === undefined &&
+                            spawn.runId === own.runId &&
+                            run.rootWorkCommandId === own.rootWorkCommandId &&
+                            run.rootWorkSeq === own.rootWorkSeq))))
                   ) {
                     if (statefulPeer) return;
                     fresh({ signal: signal ?? new AbortController().signal });
@@ -960,18 +972,7 @@ export function createResolver(
           : {}),
       ...(observeOpening ? { observeOpening } : {}),
       assertFresh: fresh,
-      ...(!replacement &&
-      source.session.parentSessionId === null &&
-      !expected.inheritance &&
-      !state.derivations?.length &&
-      entry.server.source.kind === 'user' &&
-      transport.type === 'stdio'
-        ? {
-            assertToolResultFresh: ({ signal }: { signal: AbortSignal }) => {
-              assertSnapshot(source, expected, input.serverId, signal, [], true);
-            },
-          }
-        : {}),
+      ...(!replacement && transport.type === 'stdio' ? { assertToolResultFresh: fresh } : {}),
     });
   }
   /** Host-derived, non-secret metadata for the exact selected opening only.
@@ -1037,7 +1038,7 @@ export function createResolver(
         configDigest
       )
         return;
-      const captureDigest = hash({ snapshot: expected, serverId: input.serverId });
+      const captureDigest = openingDigest(expected, input.serverId);
       if (
         request.kind === 'job' &&
         (input.parentExecutionId !== parent.id ||
@@ -1054,19 +1055,25 @@ export function createResolver(
         request.signal,
         'derivations' in state ? (state.derivations ?? []) : [],
       );
+      const isolated = isolatedHttp(entry);
+      const sessionIdentity = isolated
+        ? isolatedIdentity(
+            input.serverId,
+            entry.server.rawEntryDigest,
+            configDigest,
+            source.identity,
+          )
+        : hash([
+            input.serverId,
+            entry.server.rawEntryDigest,
+            configDigest,
+            source.identity,
+            entry.server.source,
+            expected.decisionDigests?.[input.serverId] ?? null,
+          ]);
       const shareIdentity =
-        parent.kind === 'tool' &&
-        own.sessionId === source.session.rootSessionId &&
-        !expected.inheritance &&
-        isolatedHttp(entry)
-          ? hash([
-              input.serverId,
-              entry.server.rawEntryDigest,
-              configDigest,
-              source.identity,
-              'anonymous',
-              'isolated-http',
-            ])
+        own.sessionId === source.session.rootSessionId && !expected.inheritance && isolated
+          ? sessionIdentity
           : undefined;
       // Only a child already asking for this exact isolated catalogue can
       // wait for the root. No model step or unrelated service is held here.
@@ -1162,6 +1169,7 @@ export function createResolver(
         facts,
         serverId: input.serverId,
         shareIdentity,
+        sessionIdentity,
         discovery,
         openingTimeout,
         parentExecutionId: parent.id,

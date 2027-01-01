@@ -248,3 +248,17 @@ describe('static file preview without document authority', () => {
     await expect(preview.read('tiff-1.html', source.signal)).rejects.toThrow();
   });
 });
+
+test('an oversized multiline CSV record preserves navigation to the following record', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kite-long-csv-'));
+  try {
+    const path = join(root, 'long.csv');
+    const csv = '"' + '雪'.repeat(100000) + '\nembedded,""quoted""",42\r\nEND_MARKER,7';
+    await writeFile(path, csv);
+    const pages = await createPagedTextPreview(path, Buffer.byteLength(csv), 'text/csv');
+    expect(await pages.render(pages.initial)).toContain('href="table-1.html"');
+    expect(await pages.render('table-1.html')).toContain('<td>END_MARKER</td>');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

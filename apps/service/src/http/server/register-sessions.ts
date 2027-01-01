@@ -250,7 +250,10 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
     if (session.workspaceId !== query.workspaceId)
       throw new HttpFailure('execution_root_scope_mismatch', 409);
     context.req.raw.signal.throwIfAborted();
-    const selected = await resolveSessionExecutionRoot(runtime, { sessionId });
+    const selected = await resolveSessionExecutionRoot(runtime, {
+      sessionId,
+      ...(query.executionId && { executionId: query.executionId, requireCurrent: false }),
+    });
     if (
       selected.binding.sessionId !== sessionId ||
       selected.binding.workspaceId !== query.workspaceId ||

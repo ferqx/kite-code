@@ -296,7 +296,7 @@ export function createProfileAppConnections(
         tools: { name: string; title?: string; version: string }[];
       }[] = [];
       if (closed || storeId !== expectedStoreId) return labels;
-      const active = await this.selected(expectedStoreId, ids, installed, true);
+      const active = await this.selected(expectedStoreId, ids, installed, 'observe');
 
       let remaining = 256 * 1024;
       const apps = options.profileApps?.() ?? [];
@@ -343,43 +343,27 @@ export function createProfileAppConnections(
       expectedStoreId: string,
       ids: readonly string[],
       installed?: ReadonlyMap<string, string>,
-      existingOnly = false,
+      mode: 'observe' | 'warm' | 'wait' = 'wait',
     ) {
       if (!storeId || expectedStoreId !== storeId || closed || !ids.length) return [];
-      // A slow application cannot hold up every other tool. The Service retains
-      // the handshake even when the requesting step stops waiting.
-      const result = new Map<string, Active>();
-      // Discovery is shared only by this synchronous batch. Each connection still verifies its live binding.
-      let apps: ReturnType<NonNullable<McpSourceConfigurationOptions['profileApps']>> | undefined;
-      try {
-        if (!existingOnly) apps = options.profileApps?.() ?? [];
-      } catch {
-        // An unavailable catalogue contributes no selected connections.
-        return [];
+      // Only explicit connection consumers wait. Step assembly may schedule
+      // prewarming, while revalidation and display are strictly observational.
+      if (mode !== 'observe') {
+        let apps: readonly App[];
+        try {
+          apps = options.profileApps?.() ?? [];
+        } catch {
+          return [];
+        }
+        const opening = Promise.allSettled(ids.map((id) => ensure(id, apps)));
+        if (mode === 'wait') await opening;
       }
-      const pending = ids.map(async (id) => {
-        const active = await (existingOnly ? slots.get(id)?.opening : ensure(id, apps));
-        if (!active) return;
+      return ids.flatMap((id) => {
         const slot = slots.get(id);
-        if (
-          slot?.active === active &&
-          !slot.closing &&
-          (!installed || installed.get(id) === slot.installation)
-        )
-          result.set(id, active);
+        if (!slot?.active || slot.closing || (installed && installed.get(id) !== slot.installation))
+          return [];
+        return [slot.active];
       });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          Promise.allSettled(pending),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, 3000);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-      return ids.flatMap((id) => result.get(id) ?? []);
     },
     async catalogue(input: PluginCatalogueScope, signal: AbortSignal) {
       const slot = slots.get(input.serverId);

@@ -34,7 +34,7 @@ async function fixture(remainingMs: number, child: ModelAdapter, effect?: ToolDe
   const activate = store.activateChildRun.bind(store);
   store.activateChildRun = async (input) => {
     const actual = await activate(input);
-    expect(actual.run.deadlineAt! - actual.run.createdAt).toBe(1800000);
+    expect(actual.run.deadlineAt).toBeNull();
     // Only this private fixture changes persisted activation and its exact fixed-duration deadline.
     // There is no public/configurable production short deadline.
     const deadlineAt = Date.now() + remainingMs;

@@ -14,6 +14,7 @@ import { isOrdinaryNativeApproval } from '../../src/native-approval-priority';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { isNativeAskUserQuestion } from '../../src/native-input';
 import { projectlessDraftWorkspace } from '../../src/native-projectless';
+import { pendingPermissionFor } from '../../src/operation-status';
 import { callerCanonical, nativeDraftProof } from '../caller-journal';
 import { verifyNativeMcpSourceAnswer } from '../mcp-source-answer';
 import type { NativeCaller } from './core';
@@ -382,13 +383,15 @@ export async function invokeSubmission(
       break;
     case 'permission.mode':
     case 'permission.trust': {
-      if (request.method === 'permission.trust') this.availableWorkspaceScope(this.selected ?? '');
-      else this.writableScope(this.selected ?? '');
+      const snapshot =
+        request.method === 'permission.trust'
+          ? this.availableWorkspaceScope(this.selected ?? '')
+          : this.writableScope(this.selected ?? '');
       if (this.permissionUnavailable || this.controller.permissionModeRefreshing)
         throw new ClientError('permission_facts_unavailable');
       if (
         this.conversation.permissionSubmissions.some((row) =>
-          ['saved', 'submitting', 'unknown'].includes(row.phase),
+          pendingPermissionFor(row, snapshot.view),
         )
       )
         throw new ClientError('permission_intent_pending');

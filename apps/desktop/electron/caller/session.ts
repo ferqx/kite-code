@@ -34,6 +34,7 @@ export function messagePreviewScope(
   this: NativeCaller,
   generation: number,
   original?: { viewSelection: number; historyEpoch: number },
+  source: 'workspace' | 'session' = 'workspace',
 ) {
   this.assertGeneration(generation);
   if (
@@ -48,7 +49,11 @@ export function messagePreviewScope(
     throw new ClientError('output_scope_unavailable');
   if (snapshot.view.session.parentSessionId !== null)
     throw new ClientError('child_session_readonly');
-  if (snapshot.view.session.deletedAt !== null || snapshot.workspaceUnavailable)
+  // Only the host selects the source. Saved session data does not read a live path.
+  if (
+    snapshot.view.session.deletedAt !== null ||
+    (source === 'workspace' && snapshot.workspaceUnavailable)
+  )
     throw new ClientError('workspace_identity_unavailable');
   return { storeId, sessionId };
 }

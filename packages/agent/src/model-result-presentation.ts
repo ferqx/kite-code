@@ -220,7 +220,8 @@ export function formatChildResult(input: {
   const details = object(result.details);
   const evidence = object(details?.evidence);
   const failed = result.outcome === 'failed';
-  const outcome = failed ? 'failed' : 'succeeded';
+  const cancelled = result.outcome === 'cancelled';
+  const outcome = cancelled ? 'cancelled' : failed ? 'failed' : 'succeeded';
   if (
     execution.kind !== 'job' ||
     execution.status !== outcome ||
@@ -242,10 +243,12 @@ export function formatChildResult(input: {
     !keys(details, ['childSessionId', 'runId', 'status', 'reason', 'evidence']) ||
     details.childSessionId !== execution.childSessionId ||
     !text(details.runId) ||
-    details.status !== (failed ? 'failed' : 'completed') ||
-    (failed
-      ? !text(details.reason) || details.reason !== (body ?? result.content)
-      : details.reason !== null) ||
+    details.status !== (cancelled ? 'cancelled' : failed ? 'failed' : 'completed') ||
+    (cancelled
+      ? details.reason !== null && details.reason !== (body ?? result.content)
+      : failed
+        ? !text(details.reason) || details.reason !== (body ?? result.content)
+        : details.reason !== null) ||
     !evidence ||
     !keys(evidence, [
       'kind',
@@ -311,11 +314,15 @@ export function formatChildResult(input: {
     const outcomes = object(tool?.outcomes);
     if (
       !tool ||
-      !keys(tool, ['tool', 'definitionVersion', 'outcomes']) ||
+      !keys(tool, ['tool', 'definitionVersion', 'outcomes', 'cancelledBeforeDispatch']) ||
       !text(tool.tool) ||
       !text(tool.definitionVersion) ||
       !outcomes ||
       !keys(outcomes, ['succeeded', 'failed', 'cancelled', 'outcome_unknown']) ||
+      (tool.cancelledBeforeDispatch !== undefined &&
+        (!count(tool.cancelledBeforeDispatch) ||
+          !count(outcomes.cancelled) ||
+          Number(tool.cancelledBeforeDispatch) > Number(outcomes.cancelled))) ||
       Object.values(outcomes).some((value) => !count(value))
     )
       return;

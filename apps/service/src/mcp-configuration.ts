@@ -17,11 +17,38 @@ import { mcpConnectionReviewTransport } from './mcp-connection-review-facts';
 import { bindReadOperation, type McpReadAccess } from './mcp-read-bindings';
 import { createMcpSkills } from './mcp-skills';
 
+function catalogue() {
+  return {
+    dynamic: new Map<string, CapabilityDescription>(),
+    constrained: new Map<string, NonNullable<ReturnType<typeof bindReadOperation>>>(),
+    registeredNames: new Map<string, { serverName: string; toolName: string }>(),
+    reviewScopes: new Map<string, string>(),
+    sourceByTool: new Map<string, string>(),
+  };
+}
+type Actor = {
+  sessionId: string;
+  runId: string;
+  storeId: string;
+  workspaceId: string;
+  serverIds: ReadonlySet<string>;
+};
 const key = (kind: string, id: string, version: string) => JSON.stringify([kind, id, version]);
 const object = (value: Json): Record<string, Json> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 /** Programmatic allowlist and lifecycle only; neither construction nor selection opens a transport. */
 export function createMcpConfiguration(options?: McpLifecycleOptions) {
+  // Live evidence is owned by the executing Run. A parent policy may inspect
+  // one matching registration, never another Run's grants or its transport.
+  const actors = new Map<
+    string,
+    {
+      actor: Actor;
+      parent: NonNullable<McpReadAccess['delegation']>;
+      selected: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string }>;
+      view: ReturnType<typeof catalogue>;
+    }
+  >();
   const lifecycle = options ? createMcpLifecycle(options) : undefined;
   const tools = new Map((lifecycle?.extension.tools ?? []).map((tool) => [tool.id, tool]));
   const actionIds = new Set(
@@ -151,6 +178,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       id: string;
       configDigest: string | null;
       rawEntryDigest?: string;
+      source?: { kind: string };
       name?: string;
       plugin?: boolean;
     }[] = [],
@@ -185,6 +213,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
     const pluginIds = new Set(sourceServers.filter((s) => s.plugin).map((s) => s.id));
     const sourceNames = new Map(sourceServers.map(({ id, name }) => [id, name]));
+    const origins = new Map(
+      sourceServers.map((s) => [s.id, s.plugin ? 'managed_plugin' : s.source?.kind]),
+    );
     const selectedSources = new Map<string, { rawEntryDigest: string; configDigest: string }>();
     for (const source of sourceServers) {
       if (!options?.scopedSources || !source.configDigest || servers.has(source.id))
@@ -205,9 +236,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     const snapshot = {
       servers: [...selected].map(([id, server]) => ({ id, configDigest: server.configDigest })),
     };
-    const dynamic = new Map<string, CapabilityDescription>();
-    let projectedBorrowed = new Set<string>();
-    const constrained = new Map<string, NonNullable<ReturnType<typeof bindReadOperation>>>();
+    const local = catalogue();
+    const { dynamic, constrained, registeredNames, reviewScopes, sourceByTool } = local;
+    let projectedConnections = new Set<string>();
     // Display is bounded and sanitized before admission; raw identity remains the exact
     // ToolDefinition and descriptor from the selected catalogue.
     const displayName = (name: unknown): string | undefined => {
@@ -221,11 +252,44 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       return points.length > 200 ? `${points.slice(0, 199).join('')}…` : clean;
     };
     const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
-    const registeredNames = new Map<string, { serverName: string; toolName: string }>();
-    const reviewScopes = new Map<string, string>();
-    let registryOwner:
-      | { sessionId: string; runId: string; serverIds: ReadonlySet<string> }
-      | undefined;
+    let registryOwner: Actor | undefined;
+    const dispose = () => {
+      if (registryOwner && actors.get(registryOwner.runId)?.view === local)
+        actors.delete(registryOwner.runId);
+      registryOwner = undefined;
+    };
+    function actorCatalogue(request: AuthorizationRequest) {
+      if (
+        !registryOwner ||
+        !request.runId ||
+        request.sessionId === registryOwner.sessionId ||
+        request.kind !== 'tool'
+      )
+        return local;
+      const child = actors.get(request.runId);
+      if (
+        !child ||
+        child.actor.sessionId !== request.sessionId ||
+        child.actor.storeId !== registryOwner.storeId ||
+        child.actor.workspaceId !== registryOwner.workspaceId ||
+        child.parent.parentSessionId !== registryOwner.sessionId ||
+        child.parent.parentRunId !== registryOwner.runId ||
+        child.parent.rootWorkCommandId !== request.rootWorkCommandId ||
+        child.parent.rootWorkSeq !== request.rootWorkSeq
+      )
+        return local;
+      const exact = key(request.kind, request.definitionId, request.definitionVersion);
+      const id = child.view.sourceByTool.get(exact);
+      if (!id || !registryOwner.serverIds.has(id)) return local;
+      const expected = selectedSources.get(id);
+      const actual = child.selected.get(id);
+      return expected &&
+        actual &&
+        expected.rawEntryDigest === actual.rawEntryDigest &&
+        expected.configDigest === actual.configDigest
+        ? child.view
+        : local;
+    }
     const readStepCapabilities: StepCapabilitiesReader = async (input) => {
       // Scoped hosts reselect per Run. A resumed step still requires its original catalogue.
       const bound = input.originalSnapshot;
@@ -267,7 +331,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       ) => {
         const source = selectedSources.get(serverId);
         const bindings = permits.get(serverId);
-        if (!source || !bindings || !reads?.allowed(serverId, id, version)) return;
+        if (!source || !bindings || !reads) return;
         return bindReadOperation(bindings, label, descriptor, [
           input.command.originStoreId,
           input.command.subjectId,
@@ -286,7 +350,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         ? await lifecycle.readStepCapabilities({
             ...input,
             selectedServerIds,
-            ...(input.revalidateOnly ? { existingBorrowed: projectedBorrowed } : {}),
+            delegation: reads?.delegation,
+            admitTool: (tool, extensionId) =>
+              (!reads || reads.allowed(extensionId, tool.id, tool.version)) &&
+              (!input.admitDelegatedTool || input.admitDelegatedTool(tool, extensionId)),
+            ...(input.revalidateOnly ? { existingBorrowed: projectedConnections } : {}),
             ...(reads?.readOnly
               ? {
                   admitReadTool(
@@ -330,20 +398,26 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               : await connections?.selected(
                   input.command.originStoreId,
                   [...selectedSources.keys()].filter(
-                    (id) => selectedServerIds.includes(id) && clientApps.has(id),
+                    (id) =>
+                      selectedServerIds.includes(id) &&
+                      clientApps.has(id) &&
+                      (!input.revalidateOnly || projectedConnections.has(id)),
                   ),
                   clientApps,
-                  input.revalidateOnly,
+                  input.revalidateOnly ? 'observe' : 'warm',
                 ),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
       skillSources = nextSkills;
       const facts = cached.snapshot as { mcp: Json[] };
       if (!input.revalidateOnly)
-        projectedBorrowed = new Set(
+        projectedConnections = new Set(
           facts.mcp.flatMap((item) => {
             const fact = object(item);
-            return fact.mcpBorrowProof && typeof fact.serverId === 'string' ? [fact.serverId] : [];
+            return (fact.mcpBorrowProof || fact.profileConnectionId) &&
+              typeof fact.serverId === 'string'
+              ? [fact.serverId]
+              : [];
           }),
         );
       const registrations = new Map<string, string>();
@@ -352,13 +426,18 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
       reviewScopes.clear();
+      sourceByTool.clear();
+      dispose();
       registryOwner = {
+        storeId: input.command.originStoreId,
+        workspaceId: input.session.workspaceId,
         sessionId: input.session.id,
         runId: input.run.id,
         serverIds: new Set(selectedServerIds),
       };
       const extensions = cached.extensions.flatMap((extension) => {
-        if (extension.id === 'builtin.mcp.discovery') return [extension];
+        if (extension.id === 'builtin.mcp.discovery')
+          return !reads || reads.allowed(extension.id, 'mcp.tools.search', '1') ? [extension] : [];
         const serverId = extension.id.slice('builtin.mcp.remote.'.length);
         const selectedServer = selected.get(serverId);
         if (!selectedServer) return [];
@@ -465,6 +544,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             );
           }
           toolMetadata.set(exact, metadata);
+          if (registrations.has(exact)) sourceByTool.set(exact, serverId);
           registeredNames.set(exact, { serverName, toolName });
           return true;
         });
@@ -519,6 +599,20 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               }),
             );
       }
+      const parent = reads?.delegation;
+      if (
+        parent?.parentRunId &&
+        input.session.parentSessionId === parent.parentSessionId &&
+        input.run.rootWorkCommandId === parent.rootWorkCommandId &&
+        input.run.rootWorkSeq === parent.rootWorkSeq
+      ) {
+        actors.set(input.run.id, {
+          actor: registryOwner,
+          parent,
+          selected: selectedSources,
+          view: local,
+        });
+      }
       return {
         extensions,
         toolIds: extensions.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.id)),
@@ -544,7 +638,13 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       get skillSources() {
         return skillSources;
       },
-      listCapabilities(): readonly CapabilityDescription[] {
+      dispose,
+      listCapabilities(request?: AuthorizationRequest): readonly CapabilityDescription[] {
+        const view = request ? actorCatalogue(request) : local;
+        const delegated =
+          request && view !== local
+            ? view.dynamic.get(key(request.kind, request.definitionId, request.definitionVersion))
+            : undefined;
         return Object.freeze([
           ...listCapabilities().filter(
             (description) =>
@@ -552,6 +652,10 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               selected.has(description.definitionId.slice('mcp.connection.'.length)),
           ),
           ...dynamic.values(),
+          ...(delegated &&
+          !dynamic.has(key(delegated.kind, delegated.definitionId, delegated.definitionVersion))
+            ? [delegated]
+            : []),
         ]);
       },
       connectionIdentity(request: AuthorizationRequest) {
@@ -586,7 +690,12 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 transport: mcpConnectionReviewTransport(registered.transport),
               }
             : undefined;
-        return { serverId, serverName: name, ...(staticFacts ? { sourceFacts: staticFacts } : {}) };
+        return {
+          serverId,
+          serverName: name,
+          sourceKind: staticFacts?.selectionOrigin ?? origins.get(serverId),
+          ...(staticFacts ? { sourceFacts: staticFacts } : {}),
+        };
       },
       async reviewResource(
         request: AuthorizationRequest,
@@ -624,17 +733,20 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         };
       },
       reviewScope(request: AuthorizationRequest) {
-        return reviewScopes.get(key(request.kind, request.definitionId, request.definitionVersion));
+        return actorCatalogue(request).reviewScopes.get(
+          key(request.kind, request.definitionId, request.definitionVersion),
+        );
       },
       approvalNames(
         request: AuthorizationRequest,
         policyRun?: { sessionId: string; runId: string },
       ) {
+        const view = actorCatalogue(request);
         const owner = policyRun && policyRun.sessionId !== request.sessionId ? policyRun : request;
         return request.kind === 'tool' &&
           owner.sessionId === registryOwner?.sessionId &&
           owner.runId === registryOwner.runId
-          ? (registeredNames.get(
+          ? (view.registeredNames.get(
               key(request.kind, request.definitionId, request.definitionVersion),
             ) ?? null)
           : null;
@@ -722,7 +834,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           ) &&
           request.definitionId !== mcpSourceConnectionJobId &&
           !request.definitionId.startsWith('mcp.connection.') &&
-          !dynamic.has(key(request.kind, request.definitionId, request.definitionVersion))
+          !actorCatalogue(request).dynamic.has(
+            key(request.kind, request.definitionId, request.definitionVersion),
+          )
         )
           return 'mcp_definition_not_selected';
         if (
@@ -744,8 +858,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       readStepCapabilities,
       describe: (request: AuthorizationRequest) => {
         const exact = key(request.kind, request.definitionId, request.definitionVersion);
-        const value = describe(request) ?? dynamic.get(exact) ?? null;
-        const permitted = constrained.get(exact);
+        const view = actorCatalogue(request);
+        const value = describe(request) ?? view.dynamic.get(exact) ?? null;
+        // A previously bound read contract remains a separate ceiling. The
+        // transport and catalogue registration always identify the actual actor.
+        const permitted = (local.dynamic.has(exact) ? local : view).constrained.get(exact);
         if (value?.mcpRegistration && permitted?.matches(request.input))
           return { ...value, mcpReadScope: permitted.revision };
         return value;

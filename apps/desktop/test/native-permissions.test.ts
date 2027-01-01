@@ -107,6 +107,74 @@ async function code(work: Promise<unknown>) {
   }
 }
 
+test('saved visual history remains readable offline while local previews and stale selections stay blocked', async () => {
+  const { client } = port();
+  client.getWorkspaceTrust = async () => {
+    throw new ClientError('workspace_identity_unavailable');
+  };
+  const info = client.serverInfo!;
+  Object.assign(info, {
+    subjectId: 'owner',
+    capabilities: [...info.capabilities, 'extension_queries'],
+  });
+  let reads = 0;
+  let changeSubject = false;
+  client.queryExtension = async (sessionId, extensionId, queryId) => {
+    expect([sessionId, extensionId, queryId]).toEqual([
+      'a',
+      'builtin.visualize',
+      'visualize.history',
+    ]);
+    reads++;
+    if (changeSubject) Object.assign(info, { subjectId: 'another' });
+    return [
+      {
+        extensionId,
+        contentType: 'builtin.visualize.revision',
+        contentVersion: 1,
+        summary: 'chart',
+        actions: [],
+        payload: { sessionId, rows: [], unavailable: [], next: null },
+        artifactRefs: [],
+      },
+    ];
+  };
+  const caller = new NativeCaller(client, () => {});
+  try {
+    const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    const state = (await caller.invoke({
+      method: 'select',
+      generation,
+      sessionId: 'a',
+    })) as NativeState;
+    const request = {
+      method: 'visualize.history' as const,
+      generation,
+      viewSelection: state.selection!.viewSelection!,
+      historyEpoch: state.historyEpoch!,
+    };
+    expect(state.selection?.workspaceUnavailable).toBe(true);
+    expect(state.selection?.canReadExtensions).toBe(true);
+    expect(() => caller.messagePreviewScope(generation, request)).toThrow(
+      'workspace_identity_unavailable',
+    );
+    expect(await caller.invoke(request)).toMatchObject({
+      kind: 'visualize.history',
+      storeId: 'store',
+      sessionId: 'a',
+      rows: [],
+    });
+    expect(await code(caller.invoke({ ...request, historyEpoch: request.historyEpoch + 1 }))).toBe(
+      'native_selection_changed',
+    );
+    changeSubject = true;
+    expect(await code(caller.invoke(request))).toBe('native_selection_changed');
+    expect(reads).toBe(2);
+  } finally {
+    await caller.close();
+  }
+});
+
 function controlChange(
   sessionId: string | null,
   kind: string,

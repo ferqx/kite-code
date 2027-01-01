@@ -271,8 +271,6 @@ for (const definitionId of ['browser.open', 'browser.navigate']) {
   test(`${definitionId} submits each site decision for the verified origin`, async () => {
     const f = fixture();
     const answers: unknown[] = [];
-    let stops = 0;
-    const stopReceipt = Promise.withResolvers<'stopping'>();
     const bindings = ['browser.navigate', 'browser.open'].map((definitionId) => ({
       kind: 'tool',
       definitionId,
@@ -292,7 +290,7 @@ for (const definitionId of ['browser.open', 'browser.navigate']) {
       site = scope('site-id', 'https://example.com'),
       disabled = false,
       legacy?: 'task' | 'all',
-      cancellable = false,
+      cancellationPhase?: 'stopping' | 'unknown',
     ) => {
       const request: ApprovalJson = {
         definitionId,
@@ -321,14 +319,7 @@ for (const definitionId of ['browser.open', 'browser.navigate']) {
           <NativeApproval
             interaction={{ ...card, definitionId, request }}
             disabled={disabled}
-            onCancelOperation={
-              cancellable
-                ? async () => {
-                    stops++;
-                    return stopReceipt.promise;
-                  }
-                : undefined
-            }
+            cancellationPhase={cancellationPhase}
             onAnswer={(_, answer) => {
               answers.push(answer);
             }}
@@ -376,22 +367,14 @@ for (const definitionId of ['browser.open', 'browser.navigate']) {
         expect(f.host.querySelector('.browser-site-consent')).toBeNull();
         expect(button('.approval-actions .primary').disabled).toBe(true);
       }
-      await render(undefined, false, undefined, true);
-      const stop = [...f.host.querySelectorAll<HTMLButtonElement>('.approval-actions button')].find(
-        (node) => node.textContent === '停止此操作',
-      )!;
-      expect(stop).toBeDefined();
-      const priorAnswers = answers.length;
-      await act(async () => {
-        stop.click();
-        stop.click();
-      });
-      expect(stops).toBe(1);
-      expect(answers).toHaveLength(priorAnswers);
+      await render();
+      expect(f.host.textContent).not.toContain('停止此操作');
+      expect(f.host.querySelectorAll('.approval-actions button')).toHaveLength(2);
+      const before = answers.length;
+      await render(undefined, false, undefined, 'stopping');
       expect(f.host.textContent).toContain('正在停止');
       expect(button('.approval-actions .primary').disabled).toBe(true);
-      await act(async () => stopReceipt.resolve('stopping'));
-      expect(answers).toHaveLength(priorAnswers);
+      expect(answers).toHaveLength(before);
     } finally {
       await f.close();
     }

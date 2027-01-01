@@ -373,7 +373,8 @@ test('public schema is exactly six closed collaboration tools, with optional reg
   expect(message.inputSchema.additionalProperties).toBe(false);
   expect(message.description).toContain('just message to reach its direct parent');
   expect(message.description).toContain('A main agent specifies the direct child as target');
-  expect(message.description).toContain('does not start a new turn');
+  expect(message.description).toContain('Ordinary messages do not start a new turn');
+  expect(message.inputSchema.properties).toMatchObject({ needs_reply: { type: 'boolean' } });
   expect(message.description).toContain('Use follow_up_agent to assign work');
   expect(message.description).toContain('final reply delivers its completed work separately');
   expect(message.description).not.toContain('30000');

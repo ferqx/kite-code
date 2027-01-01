@@ -44,7 +44,7 @@ import { shellRefusal } from './shell-assessment';
 import { reviewOperation } from './shell-review';
 import {
   canCommitShellRead,
-  independentManualApproval,
+  fileAdmission,
   independentRead,
   nativeCreationProbes,
   nativeFileTarget,
@@ -564,7 +564,7 @@ export class InteractionGate {
         input: request.input,
         executionConfirmation: binding as unknown as Json,
       };
-      interaction = await this.store.requestInteraction({
+      interaction = await this.requestApproval(scope, {
         expectedStoreId: scope.expectedStoreId,
         owner: scope.owner,
         interactionId: `confirmation-${await semanticDigest({ executionId: execution.id, attempt: execution.attempt })}`,
@@ -645,6 +645,35 @@ export class InteractionGate {
     };
   }
 
+  private async requestApproval(
+    scope: InteractionScope,
+    input: Parameters<Store['requestInteraction']>[0],
+  ) {
+    // Subscribe before the transaction to avoid missing a concurrently released slot.
+    let cursor = (await this.store.getMetadata()).lastChangeCursor;
+    try {
+      return await this.store.requestInteraction(input);
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.code !== 'interaction_limit') throw error;
+    }
+    for (;;) {
+      const page = await this.changes(cursor, scope.signal);
+      cursor = page.cursor;
+      if (
+        page.rescan ||
+        page.events.some(
+          (event) =>
+            event.type === 'host_control.changed' ||
+            (event.sessionId === scope.owner.sessionId &&
+              ['interaction.answered', 'interaction.cancelled', 'interaction.invalidated'].includes(
+                event.type,
+              )),
+        )
+      )
+        throw new AuthorizationRefreshRequired();
+    }
+  }
+
   private async authorizeOnce(
     scope: InteractionScope,
     request: AuthorizationRequest,
@@ -715,25 +744,26 @@ export class InteractionGate {
       }
     }
     const review = scope.readAdmission?.review;
-    const manualAhead = !!review && independentManualApproval(decision);
-    const target =
+    const file =
       review &&
-      !scope.executionConfirmation &&
-      (decision.allowed || decision.actionRisk || manualAhead)
-        ? nativeFileTarget(decision, request.definitionId, request.definitionVersion)
-        : undefined;
-    if (
-      review &&
-      (target || (!execution.interactionBinding && (decision.actionRisk || manualAhead)))
-    ) {
+      fileAdmission(
+        decision,
+        request.definitionId,
+        request.definitionVersion,
+        !!execution.interactionBinding,
+        !!scope.executionConfirmation,
+      );
+    const target = file?.target;
+    const directRead =
+      scope.readAdmission?.read &&
+      !execution.interactionBinding &&
+      independentRead(decision, request.definitionId, request.definitionVersion);
+    if (!directRead && review && file?.ready) {
       // A file may enter its own review now. Effects still need matching
       // evidence, resources, final authorization and a committed dispatch.
       await review.wait(scope.signal);
     } else if (scope.readAdmission?.read) {
-      if (
-        !execution.interactionBinding &&
-        independentRead(decision, request.definitionId, request.definitionVersion)
-      ) {
+      if (directRead) {
         await scope.readAdmission.read.wait();
         // A preceding non-read (including an approval) retired while we were checking.
         if (admissionRevision !== scope.readAdmission.read.revision)
@@ -765,7 +795,7 @@ export class InteractionGate {
         : null);
     scope.signal.throwIfAborted();
     if (confirmation && deferFreshness) await scope.checkFreshness?.();
-    if (confirmation && (manualAhead || target)) {
+    if (confirmation && (file?.manual || target)) {
       // A confirmation has its own causal contract, not this ordinary
       // independent file approval. Fall back to its original ordered gate.
       await scope.readAdmission!.wait(scope.signal);
@@ -778,7 +808,13 @@ export class InteractionGate {
         source,
         decision,
       );
-    if (review && target) review.observe(target);
+    if (review && target) {
+      review.observe(target);
+      // Release only the read-only dependency chain. The original call still needs its own
+      // permission, slot, identity and dispatch transaction before it can read any bytes.
+      if (request.definitionId === 'files.read' && !directRead)
+        scope.readAdmission?.read?.authorized();
+    }
     const refuse = decision.actionRisk ? actionRefusal : shellRefusal;
     if (decision.shellRisk && execution.interactionBinding)
       throw publicDenial(refuse('shell_review_unavailable'), true);
@@ -854,8 +890,11 @@ export class InteractionGate {
       }
     }
     const previous = scope.previousPolicy as AcceptedAuthorization | undefined;
+    // The connection Job consumes the current Tool's exact decision. The
+    // session audience derives that receipt even when the issuer reconnects.
     const ordinaryOffers = decision.grantOffers?.filter(
-      (o) => !isShellHandoffContract(o.contractId),
+      (o) =>
+        !isShellHandoffContract(o.contractId) && o.contractId !== 'builtin.mcp.session-connection',
     );
     let reusableGrant: GrantUse | null = null;
     if (
@@ -927,7 +966,7 @@ export class InteractionGate {
           sessionId: execution.sessionId,
           interactionId: execution.interactionBinding.interactionId,
         })
-      : await this.store.requestInteraction({
+      : await this.requestApproval(scope, {
           expectedStoreId: scope.expectedStoreId,
           owner: scope.owner,
           interactionId: `approval-${await semanticDigest({ executionId: execution.id, attempt: execution.attempt, policyRevision: decision.revision })}`,

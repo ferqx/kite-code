@@ -20,6 +20,8 @@ export async function pump(this: AgentRuntime, sessionId: string): Promise<void>
     this.pendingSessions.get(sessionId) === 'output-collections' ? true : undefined;
   const session = await this.options.store.getSession(sessionId);
   if (!session) throw new AgentError('session_not_found');
+  if (this.hasUnconfirmedCleanup(session.rootSessionId))
+    throw new AgentError('shutdown_cleanup_unconfirmed');
   let dispatchCommandId: string | undefined;
   if (sessionId === session.rootSessionId) {
     const [ownerInput] = outputCollectionsOnly
@@ -57,7 +59,8 @@ export async function pumpOwned(
   outputCollectionsOnly?: true,
 ): Promise<void> {
   while (!this.closing) {
-    if (this.hasUnconfirmedCleanup()) throw new AgentError('shutdown_cleanup_unconfirmed');
+    if (this.hasUnconfirmedCleanup(owner.sessionId))
+      throw new AgentError('shutdown_cleanup_unconfirmed');
     // Recovery query receipts never become ordinary model work, including accepted unknowns.
     const commands = (
       await this.options.store.listAcceptedCommands(
@@ -80,7 +83,8 @@ export async function pumpOwned(
         ...(command.kind === 'extension.invoke' && { actionCommandId: command.id }),
       });
       if (dispatch.actionBlocked) continue;
-      if (this.hasUnconfirmedCleanup()) throw new AgentError('shutdown_cleanup_unconfirmed');
+      if (this.hasUnconfirmedCleanup(owner.sessionId))
+        throw new AgentError('shutdown_cleanup_unconfirmed');
       if (dispatch.hasUncommittedAction) throw new AgentError('session_recovery_required');
       if (command.kind === 'input.steer' || command.kind === 'result.include') {
         await this.options.store.rejectCommand({
@@ -496,12 +500,12 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
       | undefined;
     if (!originalCarrier || subscription?.kind !== 'agent_completion')
       throw new AgentError('report_unverifiable');
-    const carriedMessageIds = await this.carriedAgentMessageIds(
-      command,
-      originalCarrier,
-      controller.signal,
-    );
-    {
+    const question =
+      typeof (command.request as Record<string, Json>).blockingMessageId === 'string';
+    const carriedMessageIds = question
+      ? []
+      : await this.carriedAgentMessageIds(command, originalCarrier, controller.signal);
+    if (!question) {
       const active = await this.receiveResultWithReceipt({
         expectedStoreId: command.originStoreId,
         owner,
@@ -553,13 +557,20 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
           controller.signal,
         )
       : null;
-    const applied = await this.receiveResultWithReceipt({
-      expectedStoreId: command.originStoreId,
-      owner,
-      commandId: command.id,
-      authorization,
-      carriedMessageIds,
-    });
+    const applied = question
+      ? await this.options.store.applyJobReport({
+          expectedStoreId: command.originStoreId,
+          owner,
+          commandId: command.id,
+          authorization,
+        })
+      : await this.receiveResultWithReceipt({
+          expectedStoreId: command.originStoreId,
+          owner,
+          commandId: command.id,
+          authorization,
+          carriedMessageIds,
+        });
     if (applied.started && applied.run) {
       if (this.runBindingLeases.has(applied.run.id)) return;
       this.reportBindings.delete(command.id);

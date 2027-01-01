@@ -11,9 +11,10 @@ export interface McpReadBinding {
 }
 export interface McpReadAccess {
   readonly readOnly: boolean;
+  readonly delegation?: import('./mcp-sources/shared').McpChildSourceInheritance;
   readonly recipient: string;
   readBindings(serverId: string): Promise<readonly McpReadBinding[]>;
-  allowed(serverId: string, id: string, version: string): boolean;
+  allowed(extensionId: string, id: string, version: string): boolean;
 }
 
 const record = (v: unknown): v is Record<string, unknown> =>

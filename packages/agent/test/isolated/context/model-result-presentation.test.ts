@@ -331,3 +331,17 @@ test('known Shell receipt previews retain exact diagnostics while unknown qualif
     expect(formatChildResult(input)).toBeUndefined();
   }
 });
+
+test('cancelled child preserves a bounded count of undispatched tool calls', () => {
+  const input = fixture();
+  input.result.outcome = 'cancelled';
+  input.execution.status = 'cancelled';
+  input.result.details.status = 'cancelled';
+  Object.assign(input.result.details.evidence.tools[0]!, {
+    outcomes: { cancelled: 1 },
+    cancelledBeforeDispatch: 1,
+  });
+  expect(formatChildResult(input)).toContain('"cancelledBeforeDispatch":1');
+  Object.assign(input.result.details.evidence.tools[0]!, { cancelledBeforeDispatch: 2 });
+  expect(formatChildResult(input)).toBeUndefined();
+});

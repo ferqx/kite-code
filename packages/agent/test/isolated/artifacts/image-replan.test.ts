@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  businessProjection,
   deliveryFacts,
   deliveryPlan,
   type LocalImageSource,
@@ -51,7 +52,7 @@ test('realistic 8MiB receiver: reject 7+1+1, observe 7 alone then 1+1, no unseen
   expect(got).toEqual([[1], [2, 3]]);
   expect(p.business).toEqual([]);
 });
-test('one rich 413 gets one minimal single probe; only same missing member plus confirmed minimal 413 stops', () => {
+test('one rich 413 gets one minimal single probe; only the failed image is excluded after confirmed minimal 413', () => {
   const s = archive('x', [7]),
     other = archive('other', [2]);
   const many = reject('business', s),
@@ -59,9 +60,28 @@ test('one rich 413 gets one minimal single probe; only same missing member plus 
   const reroute = deliveryPlan([s], { confirmed: [], rejected: [many] });
   expect(reroute.business).toBeEmpty();
   expect(reroute.observe).toEqual([members(s)]);
-  expect(() => deliveryPlan([s], { confirmed: [], rejected: [many, irreducible] })).toThrow(
-    'image_member_provider_limit',
+  const plan = deliveryPlan([s, other], { confirmed: [], rejected: [many, irreducible] });
+  expect(plan.received.size).toBe(0);
+  expect(plan.observe).toBeEmpty();
+  expect(plan.business).toEqual(members(other));
+  const projected = businessProjection(
+    {
+      requestId: 'r',
+      modelId: 'm',
+      tools: [],
+      messages: [{ role: 'tool', toolCallId: 't', sourceIds: ['x'], content: '{}' }],
+    },
+    new Map([['x', s]]),
+    [],
+    [],
+    [],
+    plan.refused,
   );
+  expect(JSON.parse(projected.messages[0]!.content).imageAvailability).toMatchObject({
+    unavailableOrdinals: [1],
+    reason: 'image_member_provider_limit',
+  });
+  expect(projected.messages[0]!.images).toBeUndefined();
   expect(deliveryPlan([other], { confirmed: [], rejected: [irreducible] }).business).toEqual(
     members(other),
   );

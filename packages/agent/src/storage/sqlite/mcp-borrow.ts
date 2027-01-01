@@ -49,13 +49,14 @@ export function verifyMcpBorrow(db: SqliteOperations, input: DispatchInput) {
        JOIN run parent_run ON parent_run.id=spawn.run_id
        JOIN command delegator ON delegator.id=spawn.origin_command_id
        JOIN session s ON s.id=t.session_id
+       JOIN session root ON root.id=g.session_id AND root.delete_requested=0
+         AND root.stop_boundary<p.root_work_seq
        JOIN run r ON r.id=t.run_id
        WHERE g.id=? AND g.origin_store_id=? AND g.session_id=? AND g.revoked_seq IS NULL
        AND g.subject_id=c.subject_id AND g.workspace_id=s.workspace_id
-       AND json_extract(g.payload_json,'$.contractId')='builtin.mcp.task-connection'
+       AND json_extract(g.payload_json,'$.contractId') IN ('builtin.mcp.task-connection','builtin.mcp.session-connection')
        AND json_extract(g.payload_json,'$.scope.identity')=?
        AND json_extract(g.payload_json,'$.scope.serverId')=?
-       AND json_extract(g.payload_json,'$.scope.task.rootSessionId')=g.session_id
        AND p.session_id=g.session_id AND p.root_session_id=g.session_id AND p.origin_store_id=g.origin_store_id
        AND p.kind='tool' AND p.adapter_id='mcp.connect' AND p.dispatched=1 AND p.state='succeeded'
        AND json_extract(p.dispatch_authorization_json,'$.grant.grantId')=g.id
@@ -92,9 +93,11 @@ export function verifyMcpBorrow(db: SqliteOperations, input: DispatchInput) {
        AND carrier.root_work_command_id=t.root_work_command_id AND carrier.root_work_seq=t.root_work_seq
        AND t.root_session_id=g.session_id AND r.root_work_command_id=t.root_work_command_id
        AND r.root_work_seq=t.root_work_seq AND r.session_id=s.id AND r.is_active=1 AND r.cancel_requested=0
-       AND ((json_extract(g.payload_json,'$.scope.liveOwnerExecutionId')=p.id AND t.root_work_seq>=p.root_work_seq)
-         OR (json_type(g.payload_json,'$.scope.liveOwnerExecutionId') IS NULL AND spawn.run_id=p.run_id
-           AND t.root_work_command_id=p.root_work_command_id AND t.root_work_seq=p.root_work_seq))`,
+       AND ((json_extract(g.payload_json,'$.contractId')='builtin.mcp.session-connection' AND t.root_work_seq>=p.root_work_seq)
+         OR (json_extract(g.payload_json,'$.scope.task.rootSessionId')=g.session_id AND
+            ((json_extract(g.payload_json,'$.scope.liveOwnerExecutionId')=p.id AND t.root_work_seq>=p.root_work_seq)
+             OR (json_type(g.payload_json,'$.scope.liveOwnerExecutionId') IS NULL AND spawn.run_id=p.run_id
+               AND t.root_work_command_id=p.root_work_command_id AND t.root_work_seq=p.root_work_seq))))`,
       input.executionId,
       binding.grantId,
       input.expectedStoreId,

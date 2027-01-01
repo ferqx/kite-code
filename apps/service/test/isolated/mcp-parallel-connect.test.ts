@@ -24,7 +24,7 @@ async function until<T>(read: () => Promise<T | null>) {
 
 const servers = ['ap-inventory-a', 'ap-inventory-b'];
 const missingSource = `mcp-${'f'.repeat(64)}`;
-async function fixture() {
+async function fixture(withHeaders = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-parallel-mcp-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -72,7 +72,14 @@ async function fixture() {
     sourcePath,
     JSON.stringify({
       mcpServers: Object.fromEntries(
-        servers.map((id) => [id, { type: 'http', url: new URL(id, remote.url).href }]),
+        servers.map((id) => [
+          id,
+          {
+            type: 'http',
+            url: new URL(id, remote.url).href,
+            ...(withHeaders ? { headers: { 'x-workspace': 'fixture-only' } } : {}),
+          },
+        ]),
       ),
     }),
   );
@@ -212,7 +219,11 @@ async function fixture() {
         presentationSessionId: card.presentationSessionId,
         interactionId: card.id,
         expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        answer: {
+          kind: 'approval',
+          decision: 'approve',
+          optionId: (card.request as { options: { optionId: string }[] }).options[0]!.optionId,
+        },
       });
     },
     async close() {
@@ -224,23 +235,39 @@ async function fixture() {
   };
 }
 
-for (const outcome of ['approve', 'deny', 'changed', 'revoked'] as const)
+for (const outcome of ['approve', 'deny', 'changed', 'revoked', 'sibling'] as const)
   test(`same-step distinct MCP connection approvals survive sibling catalogue publication (${outcome})`, async () => {
     const f = await fixture();
     try {
       await f.run();
-      const first = await f.pending();
+      const cards = await until(async () => {
+        const rows = (
+          await f.store.listInteractions({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 'a',
+            state: 'pending',
+          })
+        ).interactions;
+        return rows.length === 2 ? rows : null;
+      });
+      const first = cards[1]!,
+        second = cards[0]!;
+      expect(f.connections).toBe(0);
       expect(first.definitionId).toBe('mcp.connect');
       await f.approve(first);
-      const second = await f.pending();
+      expect((await f.pending()).id).toBe(second.id);
       expect(second.definitionId).toBe('mcp.connect');
       expect(second.executionId).not.toBe(first.executionId);
       await until(async () =>
         (await f.store.getExecution(first.executionId))?.status === 'succeeded' ? true : null,
       );
       expect(f.connections).toBe(1);
-      if (outcome === 'changed' || outcome === 'revoked') {
-        const target = (await f.store.getExecution(second.executionId))?.input as {
+      expect((await f.pending()).id).toBe(second.id);
+      const proceed = outcome === 'approve' || outcome === 'sibling';
+      if (outcome === 'sibling' || outcome === 'changed' || outcome === 'revoked') {
+        const target = (
+          await f.store.getExecution((outcome === 'sibling' ? first : second).executionId)
+        )?.input as {
           serverId: string;
         };
         const listing = (await f.store.listExecutions('a')).find(
@@ -275,9 +302,9 @@ for (const outcome of ['approve', 'deny', 'changed', 'revoked'] as const)
       expect(records[0]?.status).toBe('succeeded');
       expect(records[0]?.authorization?.dispatched).toBe(true);
       expect(records[0]?.input).not.toEqual(records[1]?.input);
-      expect(records[1]?.status).toBe(outcome === 'approve' ? 'succeeded' : 'failed');
-      expect(records[1]?.authorization?.dispatched ?? false).toBe(outcome === 'approve');
-      expect(f.connections).toBe(outcome === 'approve' ? 2 : 1);
+      expect(records[1]?.status).toBe(proceed ? 'succeeded' : 'failed');
+      expect(records[1]?.authorization?.dispatched ?? false).toBe(proceed);
+      expect(f.connections).toBe(proceed ? 2 : 1);
       const rows = await f.store.listExecutions('a');
       const unknown = rows.filter(
         (row) =>
@@ -291,8 +318,43 @@ for (const outcome of ['approve', 'deny', 'changed', 'revoked'] as const)
         rows.filter(
           (row) => row.definitionId === 'mcp.source.connection' && row.authorization?.dispatched,
         ),
-      ).toHaveLength(outcome === 'approve' ? 2 : 1);
+      ).toHaveLength(proceed ? 2 : 1);
     } finally {
       await f.close();
     }
   }, 20000);
+
+test('two header-bound endpoints preserve independent consent while each Tool covers its own Job', async () => {
+  const f = await fixture(true);
+  try {
+    await f.run();
+    const pendingPair = async (definitionId: string) =>
+      until(async () => {
+        const rows = (
+          await f.store.listInteractions({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 'a',
+            state: 'pending',
+          })
+        ).interactions;
+        return rows.length === 2 && rows.every((r) => r.definitionId === definitionId)
+          ? rows
+          : null;
+      });
+    const parents = await pendingPair('mcp.connect');
+    expect(f.connections).toBe(0);
+    await f.approve(parents[1]!);
+    await until(async () =>
+      (await f.store.getExecution(parents[1]!.executionId))?.status === 'succeeded' ? true : null,
+    );
+    expect(f.connections).toBe(1);
+    expect((await f.pending()).id).toBe(parents[0]!.id);
+    await f.approve(parents[0]!);
+    await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+    for (const parent of parents)
+      expect((await f.store.getExecution(parent.executionId))?.status).toBe('succeeded');
+    expect(f.connections).toBe(2);
+  } finally {
+    await f.close();
+  }
+}, 20000);

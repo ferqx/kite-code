@@ -1239,7 +1239,7 @@ function directShellDecision(): import('../../../src/execution/interactions').Ac
   };
 }
 
-test('direct Shell dispatch requires both mode revisions, exact root, trust, and no inherited approval', () => {
+test('direct Shell dispatch binds the effective mode, exact root, trust, and no inherited approval', () => {
   const decision = directShellDecision();
   expect(canCommitShellRead(decision, 'job', 's')).toBe(true);
   expect(canCommitShellRead(decision, 'tool', 's')).toBe(false);
@@ -1251,7 +1251,11 @@ test('direct Shell dispatch requires both mode revisions, exact root, trust, and
         'job',
         's',
       ),
-    ).toBe(false);
+    ).toBe(missing.scope === 'user');
+  const unpinned = decision
+    .controlReads!.filter((r) => r.scope !== 'user')
+    .map((r) => (r.kind === 'permission.mode' ? { ...r, revision: '0' } : r));
+  expect(canCommitShellRead({ ...decision, controlReads: unpinned }, 'job', 's')).toBe(false);
   for (const challenge of [
     { interactionId: 'human' },
     { checkExecutionId: 'auto' },
@@ -1512,5 +1516,51 @@ test('unknown outcome stops an initial creation-probe approval wait, without rep
   created.resolve();
   await Promise.resolve();
   expect(admitted).toBe(false);
+  batch.finish();
+});
+
+test('disjoint keys admit together but the same key waits for completion and an unclassified call waits for both', async () => {
+  const released: string[] = [];
+  const keys = new Map([
+    ['a', 'one'],
+    ['b', 'two'],
+    ['again', 'one'],
+  ]);
+  const batch = createToolDispatchBatch(
+    ['prior', 'a', 'again', 'b', 'next'],
+    new AbortController().signal,
+    () => {
+      throw Error('unexpected cancellation');
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    keys,
+  );
+  const wait = (id: string) =>
+    batch
+      .forCall(id)!
+      .wait()
+      .then(() => released.push(id));
+  const a = wait('a'),
+    again = wait('again'),
+    b = wait('b'),
+    next = wait('next');
+  await Bun.sleep(1);
+  expect(released).toEqual([]);
+  batch.forCall('prior')!.dispatched();
+  await Promise.all([a, b]);
+  expect(released.sort()).toEqual(['a', 'b']);
+  batch.forCall('a')!.dispatched();
+  batch.forCall('b')!.dispatched();
+  await Bun.sleep(1);
+  expect(released).toHaveLength(2);
+  batch.complete('a');
+  await again;
+  expect(released.at(-1)).toBe('again');
+  batch.forCall('again')!.dispatched();
+  await next;
+  expect(released.at(-1)).toBe('next');
   batch.finish();
 });

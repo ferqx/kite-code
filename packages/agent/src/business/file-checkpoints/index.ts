@@ -379,13 +379,36 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
   )
     fail('checkpoint_configuration_invalid');
   const selected = { ...options.workspace, root: resolve(options.workspace.root) };
-  const maxBytes = options.maxBytes;
+  // A sealed baseline bounds each allocation. Hosts can additionally cap checkpoint storage.
+  const limit = (base: FileBaseline | null, original?: FileBaseline | null) =>
+    Math.min(options.maxBytes, Math.max(1, base?.size ?? 0, original?.size ?? 0));
   const readBoundary = options.readBoundary;
   const files = createWorkspaceFiles({
     root: selected.root,
     expectedRootIdentity: selected.expectedIdentity,
     ...(options.strictReads !== undefined ? { strictReads: options.strictReads } : {}),
   });
+  // The saved size bounds allocation, not the size of a valid new version.
+  // Exceeding it proves drift unless the host set a smaller storage limit.
+  async function readVersion(
+    path: string,
+    expected: FileBaseline | null,
+    conflict: 'file_baseline_conflict' | 'checkpoint_postimage_conflict',
+  ) {
+    try {
+      const snapshot = await files.readBytes(path, { maxBytes: limit(expected) });
+      if (!equal(snapshot.baseline, expected)) fail(conflict);
+      return snapshot.bytes;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === 'ENOENT') {
+        if (expected === null) return null;
+        fail(conflict);
+      }
+      if (code === 'file_too_large' && (expected?.size ?? 0) <= options.maxBytes) fail(conflict);
+      throw error;
+    }
+  }
   const initial = selected.expectedIdentity ?? lstatSync(selected.root, { bigint: true });
   const workspace = { device: String(initial.dev), inode: String(initial.ino) };
   interface Pending {
@@ -507,19 +530,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
       const prior = await context.records.get(recordKey);
       const old = prior ? file(prior, checkpoint) : null;
       if (old?.pending || old?.state === 'unknown') fail('checkpoint_capture_unconfirmed');
-      let bytes: Uint8Array | null = null;
-      if (input.base !== null) {
-        const snapshot = await files.readBytes(path, { maxBytes });
-        if (!equal(snapshot.baseline, input.base)) fail('file_baseline_conflict');
-        bytes = snapshot.bytes;
-      } else {
-        try {
-          await files.readBytes(path, { maxBytes });
-          fail('file_baseline_conflict');
-        } catch (error) {
-          if ((error as { code?: string }).code !== 'ENOENT') throw error;
-        }
-      }
+      const bytes = await readVersion(path, input.base, 'file_baseline_conflict');
       context.signal.throwIfAborted();
       let artifact: CheckpointPreimage['artifact'] = null;
       if (bytes !== null) {
@@ -576,13 +587,13 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         ...capturedSource
       } = pending.candidate.source;
       if (!actual || !equal(source(actual), capturedSource)) fail('checkpoint_source_invalid');
-      const bytes = await files.readBytes(pending.path, { maxBytes });
-      if (!equal(bytes.baseline, result.baseline)) fail('checkpoint_postimage_conflict');
-      context.signal.throwIfAborted();
+      // The native commit already verified this exact postimage. A subsequent read could
+      // observe a different writer. Preview and restore independently compare the current file.
+      if (result.path !== pending.path) fail('checkpoint_postimage_conflict');
       const next: FileCheckpointRecord = {
         ...pending.previous,
         first: pending.previous.first ?? pending.candidate,
-        last: { source: pending.candidate.source, baseline: bytes.baseline },
+        last: { source: pending.candidate.source, baseline: result.baseline },
         pending: null,
         state: 'captured',
       };
@@ -592,9 +603,9 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
     },
     async failed(value, error, context) {
       const pending = token(value, context);
-      const unknown = (error as { code?: string }).code === 'file_publish_outcome_unknown';
-      // If capture.after failed after publication, the wrapper reports unknown but this pending
-      // journal remains ineligible even if this best-effort update cannot commit.
+      const code = (error as { code?: string }).code;
+      const unknown =
+        code === 'file_publish_outcome_unknown' || code === 'checkpoint_capture_unconfirmed';
       const current = await context.records.get(pending.record.key);
       if (!current || current.revision !== pending.record.revision) return;
       await write(
@@ -1156,28 +1167,16 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
           const bytes = await entry.artifacts.read(reference);
           if (
             bytes.length !== entry.first.baseline!.size ||
-            bytes.length > maxBytes ||
+            bytes.length > options.maxBytes ||
             bytesDigest(bytes) !== entry.first.baseline!.hash
           )
             fail('checkpoint_artifact_invalid');
           bodies.set(path, bytes);
         }
         readingFile = true;
-        let current: FileBaseline | null;
-        let currentBytes: Uint8Array | null = null;
-        try {
-          const snapshot = await files.readBytes(path, { maxBytes });
-          current = snapshot.baseline;
-          currentBytes = snapshot.bytes;
-        } catch (error) {
-          if ((error as { code?: string }).code !== 'ENOENT' || entry.expected !== null)
-            throw error;
-          current = null;
-        }
-        if (!equal(current, entry.expected)) {
-          item.status = 'conflict';
-          item.reason = 'checkpoint_postimage_conflict';
-        } else if (
+        const current = entry.expected;
+        const currentBytes = await readVersion(path, current, 'checkpoint_postimage_conflict');
+        if (
           entry.first.baseline &&
           current?.hash === entry.first.baseline.hash &&
           current?.size === entry.first.baseline.size
@@ -1189,7 +1188,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
             : current === null
               ? 'unchanged'
               : 'remove';
-        if (includeTextChanges && item.status !== 'conflict')
+        if (includeTextChanges)
           textChanges.set(path, checkpointTextChange(currentBytes, bodies.get(path) ?? null));
       } catch (error) {
         item.reason = error instanceof AgentError ? error.code : 'checkpoint_read_unavailable';
@@ -1367,14 +1366,19 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
           journal.files[index]!.state = 'pending';
           saved = await write(context, saved.key, intentType, journal, saved);
           context.signal.throwIfAborted();
+          const maxBytes = limit(entry.expected, entry.original);
           let beforeImage: CheckpointPreimage['artifact'] = null;
           if (entry.expected !== null) {
-            const current = await files.readBytes(entry.path, { maxBytes });
-            if (!equal(current.baseline, entry.expected)) fail('checkpoint_postimage_conflict');
+            const bytes = await readVersion(
+              entry.path,
+              entry.expected,
+              'checkpoint_postimage_conflict',
+            );
+            if (!bytes) fail('checkpoint_postimage_conflict');
             if (!context.artifacts) fail('artifact_publication_unavailable');
             beforeImage = await context.artifacts.publish({
               key: `files.checkpoint.restore.beforeimage.${bytesDigest(Buffer.from(entry.path))}`,
-              content: current.bytes,
+              content: bytes,
               mediaType: 'application/octet-stream',
             });
             if (
@@ -1382,7 +1386,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
               beforeImage.scope.id !== context.executionId ||
               beforeImage.mediaType !== 'application/octet-stream' ||
               beforeImage.size !== String(entry.expected.size) ||
-              bytesDigest(current.bytes) !== entry.expected.hash
+              bytesDigest(bytes) !== entry.expected.hash
             )
               fail('checkpoint_artifact_invalid');
           }
@@ -1434,16 +1438,8 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
               fail('checkpoint_restore_confirmation_invalid');
             journal.files[index]!.confirmedPost = { baseline: null };
           } else {
-            let current: FileBaseline | null;
-            try {
-              current = (await files.readBytes(entry.path, { maxBytes })).baseline;
-            } catch (error) {
-              if ((error as { code?: string }).code !== 'ENOENT' || entry.expected !== null)
-                throw error;
-              current = null;
-            }
-            if (!equal(current, entry.expected)) fail('checkpoint_postimage_conflict');
-            journal.files[index]!.confirmedPost = { baseline: structuredClone(current) };
+            await readVersion(entry.path, entry.expected, 'checkpoint_postimage_conflict');
+            journal.files[index]!.confirmedPost = { baseline: structuredClone(entry.expected) };
           }
           journal.files[index]!.state =
             entry.operation === 'remove'

@@ -1,6 +1,6 @@
 import {
   readExecutionToolOwner,
-  registerBorrowedDefinition,
+  registerDelegatedDefinition,
 } from '../../execution/definition-owner';
 import type { AuthorizationRequest, Extension, Json, ToolDefinition } from '../../extensions';
 import { restrictedReviewText } from '../../permissions/review-material';
@@ -409,6 +409,8 @@ export function createLifecycle(
         version: string,
         descriptor: Json,
       ) => boolean;
+      delegation?: { parentSessionId: string; parentExecutionId: string };
+      admitTool?: (tool: ToolDefinition, extensionId: string) => boolean;
       selectedServerIds?: readonly string[];
       selectedSources?: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string }>;
     }) {
@@ -417,28 +419,9 @@ export function createLifecycle(
       const facts: Json[] = [];
       const searchSources: McpSearchSource[] = [];
       if (registryState.closed) return { extensions, toolIds, snapshot: { mcp: facts } as Json };
-      // Wait only for the direct parent's explicitly shared opening. All
-      // ownership, source, grant and actor checks still run after publication.
-      const parent = input.session.parentSessionId,
-        signal = input.signal;
-      if (parent && signal && !input.revalidateOnly) {
-        await Promise.all(
-          (input.selectedServerIds ?? []).map(async (id) => {
-            const scope = scopeKey(input.command.originStoreId, parent, id);
-            const opening = tickets.get(scope)?.openingSource ?? live.get(scope)?.source;
-            if (
-              opening?.awaitOpening &&
-              !live.has(scopeKey(input.command.originStoreId, input.session.id, id))
-            ) {
-              try {
-                await opening.awaitOpening(signal);
-              } catch {
-                signal.throwIfAborted();
-              }
-            }
-          }),
-        );
-      }
+      // A Step observes ready publications only. A request to connect can join
+      // an eligible opening for that exact target at the connection boundary.
+      input.signal?.throwIfAborted();
       const included = new Set<string>();
       for (const entry of live.values()) {
         if (entry.storeId !== input.command.originStoreId || included.has(entry.serverId)) continue;
@@ -481,14 +464,13 @@ export function createLifecycle(
             };
             try {
               const proof = await borrow(consumer, input.signal);
-              // A new same-step publication belongs to the next step. Still
-              // signal removal or mutation of an already exposed definition.
+              // A newly available loan belongs to the next Step. Still signal
+              // removal or mutation of an already exposed definition.
               if (
                 !proof ||
                 (approvedSpawn &&
                   entry.adapter?.getCatalogue().generation !== consumer.catalogueGeneration) ||
-                (approvedSpawn &&
-                  input.revalidateOnly &&
+                (input.revalidateOnly &&
                   input.existingBorrowed &&
                   !input.existingBorrowed.has(entry.serverId))
               )
@@ -560,7 +542,14 @@ export function createLifecycle(
             connectionKey: entry.key,
             connectionExecutionId: entry.executionId,
           },
-          approvedSpawn,
+          approvedSpawn ??
+            (entry.source &&
+            selection &&
+            (entry.sessionId === input.session.id
+              ? entry.source.rawEntryDigest === selection.rawEntryDigest
+              : entry.source.managedSourceDigest === selection.rawEntryDigest)
+              ? input.delegation?.parentExecutionId
+              : undefined),
         );
       }
       for (const app of input.profileApps ?? []) {
@@ -581,7 +570,7 @@ export function createLifecycle(
         } catch {
           continue;
         }
-        project(app, { profileConnectionId: app.identity });
+        project(app, { profileConnectionId: app.identity }, input.delegation?.parentExecutionId);
       }
       function project(
         entry: Omit<NonNullable<typeof input.profileApps>[number], 'identity'> & {
@@ -590,6 +579,14 @@ export function createLifecycle(
         origin: Record<string, Json>,
         approvedSpawn?: string,
       ) {
+        let cached: readonly ToolDefinition[];
+        try {
+          cached = entry.scope.getCachedTools();
+        } catch (error) {
+          input.signal?.throwIfAborted();
+          if (error instanceof McpAdapterError) return;
+          throw error;
+        }
         included.add(entry.serverId);
         const catalogue = entry.adapter.getCatalogue();
         const published = entry.adapter.getToolsMetadata().tools;
@@ -607,11 +604,12 @@ export function createLifecycle(
         const allowed = new Map(
           descriptors.map((item) => [item.definitionId, item.definitionVersion]),
         );
-        const tools = entry.scope
-          .getCachedTools()
+        const parent = input.session.parentSessionId;
+        const extensionId = 'builtin.mcp.remote.' + entry.serverId;
+        const tools = cached
           .filter((tool) => allowed.get(tool.id) === tool.version)
           .map((tool): ToolDefinition => {
-            if (!origin.mcpBorrowProof) return tool;
+            if (!origin.mcpBorrowProof && !approvedSpawn) return tool;
             const copy: ToolDefinition = {
               ...tool,
               async execute(args, context) {
@@ -622,18 +620,25 @@ export function createLifecycle(
                 return tool.execute(args, context);
               },
             };
-            if (approvedSpawn && typeof origin.connectionSessionId === 'string')
-              registerBorrowedDefinition(copy, {
+            if (
+              approvedSpawn &&
+              parent &&
+              (origin.mcpBorrowProof
+                ? origin.connectionSessionId === parent
+                : input.delegation?.parentSessionId === parent)
+            )
+              registerDelegatedDefinition(copy, {
                 original: tool,
                 spawnId: approvedSpawn,
                 storeId: input.command.originStoreId,
-                parent: origin.connectionSessionId,
+                parent,
                 serverId: entry.serverId,
                 configDigest: catalogue.configDigest,
               });
             inheritToolBehaviorDefinition(tool, copy);
             return copy;
-          });
+          })
+          .filter((tool) => !input.admitTool || input.admitTool(tool, extensionId));
         if (input.admitReadTool && !tools.length) return;
         const byId = new Map(tools.map((tool) => [tool.id, tool]));
         for (const metadata of descriptors) {
@@ -654,12 +659,14 @@ export function createLifecycle(
         const titles = new Map<string, string>();
         for (const { definitionId, descriptor } of descriptors) {
           const title = mcpToolTitle(descriptor);
-          if (title) titles.set(definitionId, title);
+          if (title && byId.has(definitionId)) titles.set(definitionId, title);
         }
         const search: McpSearchSource = {
           titles,
           names: new Map(
-            descriptors.map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
+            descriptors
+              .filter((item) => byId.has(item.definitionId))
+              .map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
           ),
           serverId: entry.serverId,
           label: entry.label,
@@ -704,7 +711,7 @@ export function createLifecycle(
           });
         }
         extensions.push({
-          id: `builtin.mcp.remote.${entry.serverId}`,
+          id: extensionId,
           version: String(catalogue.generation),
           apiMajor: 1,
           tools,
@@ -718,9 +725,10 @@ export function createLifecycle(
           ...origin,
           configDigest: catalogue.configDigest,
           generation: catalogue.generation,
-          definitions: input.admitReadTool
-            ? catalogue.definitions.filter((item) => allowed.get(item.id) === item.version)
-            : catalogue.definitions,
+          definitions:
+            input.admitReadTool || input.admitTool
+              ? catalogue.definitions.filter((item) => byId.get(item.id)?.version === item.version)
+              : catalogue.definitions,
           originalStoreId: input.command.originStoreId,
         });
       }

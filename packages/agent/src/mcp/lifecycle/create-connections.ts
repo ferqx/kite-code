@@ -768,6 +768,20 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
             content: 'operation_unverifiable',
             details: { adapterAttempted: false },
           };
+        if (
+          ['dispatching', 'running'].includes(original.status) &&
+          (!entry || entry.key === value.key)
+        ) {
+          return {
+            outcome: 'failed',
+            content: 'mcp_connection_in_progress',
+            details: {
+              adapterAttempted: false,
+              original_execution_id: original.id,
+              original_status: original.status,
+            },
+          };
+        }
         // A new model call may replace only a proven stopped transport. Explicit
         // keys, historical references and an uncertain opening remain immutable.
         if (
@@ -1155,7 +1169,6 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       const bootstrapId = randomUUID();
       assertTicket(ticket);
       ticket.bootstrapId = bootstrapId;
-      if (source?.awaitOpening) ticket.openingSource = source;
       admitted.set(bootstrapId, {
         ticket,
         storeId: own.originStoreId,

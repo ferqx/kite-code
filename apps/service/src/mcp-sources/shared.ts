@@ -3,7 +3,6 @@ import type { AgentRuntime } from '@kite-ai/agent';
 import {
   type createCredentialVault,
   type ManagedPluginMcpSource,
-  type McpSourceOptions,
   type McpSourceReadSet,
   type McpSourceScope,
   type McpSourceServer,
@@ -81,6 +80,8 @@ export interface McpSourceCapture {
   scopeDigest: string;
   readSet: McpSourceReadSet;
   registryRevision: string;
+  /** Private per-source decision evidence. Never a permission grant or a model-facing field. */
+  decisionDigests?: Readonly<Record<string, string>>;
   servers: readonly (McpSourceServer & { pluginId?: string; configDigest: string | null })[];
 }
 export interface McpSelectedSourceSnapshot {
@@ -89,9 +90,29 @@ export interface McpSelectedSourceSnapshot {
   scopeDigest: string;
   selection: { present: boolean; serverIds: readonly string[] };
   servers: McpSourceCapture['servers'];
+  decisionDigests?: McpSourceCapture['decisionDigests'];
   /** No selected source means ordinary cold recovery does not depend on raw MCP files. */
   readSet: McpSourceReadSet | null;
   inheritance?: McpChildSourceInheritance;
+}
+/** Resume retains the sealed manifest. A changed file revision is immaterial
+ * only when every selected server and its exact decision are still identical. */
+export function matchesSourceSelection(current: McpSelectedSourceSnapshot, saved: Json) {
+  const { readSet, decisionDigests, ...selection } = current;
+  const original = object(saved);
+  const exact =
+    readSet && decisionDigests && current.servers.every(({ id }) => decisionDigests[id]);
+  const equivalent = {
+    ...selection,
+    ...(original.decisionDigests !== undefined ? { decisionDigests: decisionDigests ?? null } : {}),
+    readSet:
+      exact &&
+      original.decisionDigests !== undefined &&
+      object(original.readSet).scopeDigest === current.scopeDigest
+        ? original.readSet
+        : readSet,
+  };
+  return mcpCanonical(equivalent) === mcpCanonical(saved);
 }
 export interface McpChildSourceInheritance {
   version: 1;
@@ -293,11 +314,7 @@ export const readSetSchema = {
 
 export type SourceEntry = ReturnType<typeof readMcpSources>['entries'][number];
 
-export type Derivation = {
-  parent: McpSourceOptions;
-  readSet: McpSourceReadSet;
-  child: McpSourceOptions;
-};
+export type Derivation = (serverId: string, signal: AbortSignal) => void;
 
 export type Replacement = { expectedConfigDigest: string; expectedReadSet: McpSourceReadSet };
 

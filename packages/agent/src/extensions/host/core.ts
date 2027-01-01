@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type SourceRequest, skillKnowledgeModelContent } from '../../context';
+import { coveredShellReceipts } from '../../covered-shell-receipts';
 import type { StandaloneScope, ToolScope } from '../../execution';
 import { browserContinuationSource, isBrowserRevocation } from '../../execution/host-control';
 import { canonicalJson, semanticDigest } from '../../json';
@@ -28,7 +29,7 @@ export class ExtensionHost {
   readonly extensions = new Map<string, Extension>();
   readonly operations = new Map<string, Promise<void>>();
   readonly operationSessions = new Map<string, string>();
-  cleanupFailed = false;
+  readonly cleanupFailures = new Set<string>();
   readonly forkReaderClosers = new WeakMap<ReadContext, () => void>();
   readonly forkViewRefs = new WeakMap<ReadContext, Map<string, () => Promise<void>>>();
   readonly jobs = new Map<string, JobDefinition>();
@@ -609,6 +610,29 @@ export class ExtensionHost {
             },
           }
         : {}),
+      ...(extension.id === 'builtin.shell' && definition.id === 'shell.read'
+        ? {
+            readCoveredShellPosition: async (operationId: string) => {
+              const { request } = await decisionInput();
+              const compressionId = request.messages.find(
+                (m) =>
+                  m.role === 'user' &&
+                  m.sourceIds?.length === 1 &&
+                  m.sourceIds[0]?.startsWith('compression-'),
+              )?.sourceIds?.[0];
+              if (!compressionId) return;
+              const covered = await coveredShellReceipts(this.options.store, {
+                expectedStoreId: command.originStoreId,
+                sessionId: command.sessionId,
+                subjectId: command.subjectId,
+                selectionId: scope.run.contextSelectionId,
+                compressionId,
+                operationId,
+              });
+              return covered?.position;
+            },
+          }
+        : {}),
       readDecisionToolResults(stopAfter) {
         if (stopAfter) return readVisible(stopAfter);
         visible ??= readVisible();
@@ -696,10 +720,12 @@ export class ExtensionHost {
     }
   }
   get operationCount(): number {
-    return this.operations.size + Number(this.cleanupFailed);
+    return this.operations.size + this.cleanupFailures.size;
   }
-  get hasUnconfirmedCleanup(): boolean {
-    return this.cleanupFailed;
+  hasUnconfirmedCleanup(rootSessionId?: string): boolean {
+    return rootSessionId === undefined
+      ? this.cleanupFailures.size > 0
+      : this.cleanupFailures.has(rootSessionId);
   }
   /** Trusted recovery coordinator only: register the original operation before Loop re-entry. */
   resumeChildOperation(
@@ -731,7 +757,7 @@ export class ExtensionHost {
           await release?.();
           await disposeUnused?.();
         } catch (error) {
-          this.cleanupFailed = true;
+          this.cleanupFailures.add(parent.owner.sessionId);
           throw error;
         }
       });
@@ -752,6 +778,6 @@ export class ExtensionHost {
       if (!tasks.length) break;
       await Promise.allSettled(tasks);
     }
-    if (this.cleanupFailed) throw new AgentError('shutdown_cleanup_unconfirmed');
+    if (this.cleanupFailures.size) throw new AgentError('shutdown_cleanup_unconfirmed');
   }
 }

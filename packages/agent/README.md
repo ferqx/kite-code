@@ -49,11 +49,11 @@ Windows 配套桌面的文件 Worker 执行已核实引用的存档整读、在�
 
 ## 工具反馈与任务质量
 
-Shell Tool 负责提交，Job 负责启动进程。两者独立授权。默认宿主的只读调用若无需资源或审批等待，且具备执行根、信任和两级模式版本，可在本次授权后直接进入派发检查。提交前仍核对上下文、必要条件和取消状态，Store 在同一事务核对控制版本。需要等待、人工确认、模型审核、授权复用或自定义策略时保留独立复核。
+Shell Tool 负责提交，Job 负责启动进程。两者独立授权。默认宿主的只读调用若无需资源或审批等待，且具备执行根、信任和当前有效模式版本（会话未固定时也包含用户默认版本），可在本次授权后直接进入派发检查。提交前仍核对上下文、必要条件和取消状态，Store 在同一事务核对控制版本。需要等待、人工确认、模型审核、授权复用或自定义策略时保留独立复核。
 
 仅包含不同路径的内置文件读取和 Shell 执行的批次可并行核对权限。各层策略一致确认只读后，后项不必等待前项完成派发。Windows 原生 Shell 的只读交接标记只用于工具调度，Job 仍独立进行权限、审批与沙箱核对。同路径、恢复和混合写入批次保留既有顺序。仅注册子任务准入的 Job 等待相应名额。无资源队列且无子任务准入的 Job 不创建资源等待监听，仍执行派发前的授权核对。
 
-默认 Service 通过 [SessionPrefix](src/runtime/session-prefix.ts) 复用首份主请求的系统消息和常驻工具定义，按当前分支接续已发送的消息。工作区失效时按步骤快照临时过滤原工具表，正常轮次仍能复用原始绑定。内置计划工具按当前 Run 选择，前一轮没有计划也能进入新计划，退出后不保留额外工具。无法按原顺序匹配前缀时以 `session_prefix_mismatch` 停止发送，缺失首份工具表或绑定时以 `session_prefix_unavailable` 停止恢复。压缩后以摘要和保留片段继续追加。执行仍核对当前绑定和授权。工作树切换时，当前目录和对应根指令随用户角色的目录更新一起追加。冷恢复若已有封存前缀，首次文件读取校验也恢复原前缀，不以局部读取初始化系统段。
+默认 Service 通过 [SessionPrefix](src/runtime/session-prefix.ts) 复用首份主请求的系统消息和常驻工具定义，按当前分支接续已发送的消息。工作区失效时按步骤快照临时过滤原工具表，正常轮次仍能复用原始绑定。旧会话的 `task.message` 在新请求中按[原 v1 双重声明](src/extensions/task/README.md)核对后可以使用可选答复标记。内置计划工具按当前 Run 选择，前一轮没有计划也能进入新计划，退出后不保留额外工具。无法按原顺序匹配前缀时以 `session_prefix_mismatch` 停止发送，缺失首份工具表或绑定时以 `session_prefix_unavailable` 停止恢复。压缩后以摘要和保留片段继续追加。执行仍核对当前绑定和授权。工作树切换时，当前目录和对应根指令随用户角色的目录更新一起追加。冷恢复若已有封存前缀，首次文件读取校验也恢复原前缀，不以局部读取初始化系统段。
 
 模型返回采用[独立呈现边界](src/model-tools.README.md#结果呈现)：工作区读取集中呈现关键事实及范围，成功 child Source 前置原文证据再给完整报告；原 Store、消息与 Artifact 保持不变。实际呈现先进入预算、压缩及输入封存，未知版本或形状保留原格式。该变化的固定模型配对效果与剩余语义错误由任务质量 owner 记录，不改变完成状态或权限。
 
@@ -92,6 +92,8 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 设计原因、备选与代价保存在[工具反馈与任务质量决定](../../.agents/notes/implemented/architecture/2026-10-23-agent-feedback-and-task-quality.md)。模型指导已实施，真实样本中仍有冗长和超出证据的表述；机械执行断言与全文质量分别说明，不能据工具全部成功宣称模型结论全部正确。
 
 ## Git 工作树工具
+
+[调度入口](src/runtime/commands.ts)把未确认的资源清理限制在所属根会话，关闭实例仍汇总全部清理。取消通知按准确身份读取，无需加载各会话的命令正文。工具搜索随工作区暂时失效时，[模型工具投影](src/runtime/session-prefix.ts)可直接提供当前仍可用的延迟加载本地工具。保留原前缀用于恢复，不凭历史声明授权。
 
 [Worktree owner](src/tools/git-worktree/README.md)维护 `builtin.shell/git.worktree@1` 的 `list/create/remove/use/exit`、原 `shell.command` 可信 worker、冻结意图/原 ref 观察、保守删除和平台限制。创建本身不迁移 Session 执行根，显式 `use/exit` 仅在成功 Tool 终态提交时切换当前 Session 的可信根 epoch；同 key 不重发已接纳变更。工具、Runtime 和协议既有版本保持。[隔离验证](test/isolated/tools/git-worktree/README.md)与[Service链路](../../apps/service/test/isolated/git-worktree-configuration.test.ts)分别核故障边界和实际装配，完整平台/发行资格单独判断。
 
@@ -315,7 +317,9 @@ child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 
 
 扩展completion条件可等待准确Job的结果接纳；Job本身终态不等于原Run已收到该结果。nested Tool登记要求时沿可信实际父链定位原Run，Runtime与Store在等待事务重核同Store／Session／root work、namespace、记录revision与selection；不能拿当前active Run补绑。自定义业务记录不恢复已退役Task的operation_result消费，等待沿原change cursor／取消／期限，不新增Loop或公共字段。当前[Browser人工receipt](src/tools/browser/README.md#异步人工交接候选未发布)按此保持原任务直到实际相关回应接纳；当前Task默认仍沿 `agent_completion` 邮箱交付，不登记旧专用结果义务。本次合并的[准确receipt等待](test/isolated/storage/condition-result-wait.test.ts)与[人工交接Runtime](test/isolated/browser/human-async-runtime.test.ts)分别核不可变等待证明和同Run实际回应、取消与未知边界，真实Native范围另核。
 
-唯一 Loop 的主 Run 无总期限或累计额度，子 Run 激活后固定 30 分钟，包含等待后代的时间。暂时性 Model 失败沿本页模型重连规则继续等待和尝试，保留原失败 Execution 血缘并响应取消。长度截断的纯文本作为真实响应段保留并继续，截断工具批次零派发，摘要长度截断不发布。来源／能力变化可反复重新准备。完成治理不以重复诊断 key 代替当前必要条件核验。Shell 只有明确 `timeoutMs` 才有单次总期限。
+唯一 Loop 的主 Run 无总期限或累计额度，新子 Run 同样没有隐式总期限，持久化的旧期限继续生效。暂时性 Model 失败沿本页模型重连规则继续等待和尝试，保留原失败 Execution 血缘并响应取消。长度截断的纯文本作为真实响应段保留并继续，截断工具批次零派发，摘要长度截断不发布。来源／能力变化可反复重新准备。完成治理不以重复诊断 key 代替当前必要条件核验。Shell 只有明确 `timeoutMs` 才有单次总期限。
+
+同一模型响应内有确定目标的并发只读请求可以分别推进。已证实的读操作只解除读取顺序约束，不产生授权。审批窗口满时沿原命令的变更通知等待，再按当前权限判断。计划进度在同批次内只允许不同步骤依次承接自己刚写入的版本，跨批次仍要求决策中可见的原版本。单图最小请求确认超限时，按原执行、成员、模型路由及选择记录排除该图片，模型收到未送达事实。
 
 子轮次的持久期限到达时，Runtime 启动原 `deadline-${runId}` 取消并立即向该轮本地执行发送停止信号。轮次异常路径等待同一取消写入后再结算。停止的部分回复、已保存工具结果与仍未知的副作用保留原事实。[期限回归](test/isolated/child/deadline-runtime.test.ts)持有实际 SQLite 取消写入，核本地 Model 已退出，而原轮次仍等待取消事务；释放后核原请求和准确期限原因。
 
@@ -349,7 +353,7 @@ Runtime 向子模型注入独立的[角色提示](src/prompts/child-agent.md)，
 
 `resolveRunConfiguration` 在新 Run 激活前解析实际模型与工具选择，原子保存脱敏配置和准确 Tool 版本；旧 Run 继续使用自己的绑定。宿主可返回每 Run 的 `extensions/sources/dispose`，Core 复制并冻结 schema、资源声明及定义集合；模型目录、自有 namespace 和子操作使用同一绑定。后台 Job 保留该绑定 lease，最后一个真实任务结束后才释放资源，新 Run 的定义或来源不会替换旧任务。未知或重复选择在模型调用前局部拒绝，只有实际清理成功才释放失败准入资源；准备清理双失败通过 `ConfigurationPreparationCleanupError` 保原错误及资源并阻止关闭，具体五个接收点和可信producer合同归[生命周期owner](src/lifecycle.README.md)。权限请求明确区分 model/tool/job，模型权限不会因同名 Tool 被复用。普通 Tool 的 progress 合并为一个待写点，以 100ms 起测间隔写入，单点最多 32 KiB；终态前排空。观察写入失败记录在真实结果中，不把已知效果改写为未知或再次执行。
 
-宿主可选 `readStepCapabilities` 在每个 Model 安全边界读取可信范围，固定额外 extensions、所选 tools、对应 `sources/permissions/conditions/toolBehaviors` 和最多 64 KiB 的非秘密 snapshot；全局注册由 Runtime 加入，调用者不能重复它们。同一范围的来源捕获与权限、必要条件、工具行为一并选择，不能以新目录配旧范围描述。Step 权限只作为原 Run 权限（包括宿主独立 wrapper）的附加交集，不能替换或跳过原上界；相同 policy 对象只调用一次。宿主 Run 策略必须依据请求的真实绑定描述当前文件与 Shell 范围，不能用冻结旧 cwd 误拦合法切换。工具派发顺序只取原 Run manifest，Step 的可选声明不会改变调度，也不会因外层 wrapper 未复制该字段而拒绝整个 Run。子能力刷新先应用原 binding 的 `modelHiddenToolIds`，再核父冻结定义完整身份，新权限仍与原父权限取交集。[默认子角色回归](../../apps/service/test/isolated/child-skill-capability-inheritance.test.ts)核实际 worker 启动与后续模型目录。实际 Model 保存准确 `toolBindings`、`toolBehaviorBindings` 与 `capabilitySnapshot`，不会重写初始 Run manifest。行为绑定保留显式空数组；审核与 owner execution-confirmation 均沿真实 Tool/Job 祖先核原成功 Model 的范围、调用和绑定，而不是今天的根或初始 Run digest。Artifact 输出在原 Model 成功结果中另封无正文的 `modelToolCalls`（调用 id/name 与 canonical input digest）；Store 核完整 descriptor、数量、唯一 id 与准确调用，不能让后建 Tool 自证原 Model 授权。动态根缺失或错配原行为证明拒绝，旧无动态根 Model 才可沿原 Run manifest。审批或资源等待期间目录或工具行为绑定变更使尚未派发的旧调用进入 `capability_refresh_required`，下一 Model 重新选择能力。已登记的 `web_fetch` 或 `web.search` 审批可以在宿主确认原目录缺失后继续。同一 Model Step 内的独立 `mcp.connect` 单次人工批准不因其他来源发布目录而作废；仅在原 Model、准确目标来源及配置、调用与批准身份保持一致且目标仍未连接时可继续，已派发调用仅能延续自身连接 Job，不能重放。来源变更、撤销及未知来源仍拒绝。见[并发 MCP 连接回归](../../apps/service/test/isolated/mcp-parallel-connect.test.ts)。Core 核对原工具、调用和待决审批，最终派发继续校验原输入和权限读集；后续模型步骤使用当前能力。模型准入的有限刷新同时重建工具目录。已派发 Job 的 scope、来源和实现保持原绑定。定义版本和行为 digest 标识实现；宿主负责让整个 Run 的 disposer 保留所有在途 Step 的注册和回调资源，最后一个 Job lease 释放后再清理，不能在激活新 Step 时关闭旧资源。
+宿主可选 `readStepCapabilities` 在每个 Model 安全边界读取可信范围，固定额外 extensions、所选 tools、对应 `sources/permissions/conditions/toolBehaviors` 和最多 64 KiB 的非秘密 snapshot；全局注册由 Runtime 加入，调用者不能重复它们。同一范围的来源捕获与权限、必要条件、工具行为一并选择，不能以新目录配旧范围描述。Step 权限只作为原 Run 权限（包括宿主独立 wrapper）的附加交集，不能替换或跳过原上界；相同 policy 对象只调用一次。宿主 Run 策略必须依据请求的真实绑定描述当前文件与 Shell 范围，不能用冻结旧 cwd 误拦合法切换。工具派发顺序只取原 Run manifest，Step 的可选声明不会改变调度，也不会因外层 wrapper 未复制该字段而拒绝整个 Run。子能力刷新保留原 binding 的 `modelHiddenToolIds`。已发布工具核父冻结定义完整身份。尚未发布的 MCP 来源按[生命周期证明](src/mcp/README.md#同轮申请和子任务借用)核对受委派的首次发现。新权限仍与原父权限取交集。[默认子角色回归](../../apps/service/test/isolated/child-skill-capability-inheritance.test.ts)核实际 worker 启动与后续模型目录。实际 Model 保存准确 `toolBindings`、`toolBehaviorBindings` 与 `capabilitySnapshot`，不会重写初始 Run manifest。行为绑定保留显式空数组；审核与 owner execution-confirmation 均沿真实 Tool/Job 祖先核原成功 Model 的范围、调用和绑定，而不是今天的根或初始 Run digest。Artifact 输出在原 Model 成功结果中另封无正文的 `modelToolCalls`（调用 id/name 与 canonical input digest）；Store 核完整 descriptor、数量、唯一 id 与准确调用，不能让后建 Tool 自证原 Model 授权。动态根缺失或错配原行为证明拒绝，旧无动态根 Model 才可沿原 Run manifest。审批或资源等待期间目录或工具行为绑定变更使尚未派发的旧调用进入 `capability_refresh_required`，下一 Model 重新选择能力。已登记的 `web_fetch` 或 `web.search` 审批可以在宿主确认原目录缺失后继续。派发复核遇到目录变化时，[按调用比较能力](src/runtime/catalogue-change.ts)。只剔除与当前调用无关且登记有据的 MCP 缓存变化，保留目标来源、执行根、静态定义、工具行为和 Job。原审批仍按准确调用验证，派发后不能重放。来源变更、撤销及未知来源仍拒绝。见[并发 MCP 连接回归](../../apps/service/test/isolated/mcp-parallel-connect.test.ts)。Core 核对原工具、调用和待决审批，最终派发继续校验原输入和权限读集；后续模型步骤使用当前能力。模型准入的有限刷新同时重建工具目录。已派发 Job 的 scope、来源和实现保持原绑定。定义版本和行为 digest 标识实现；宿主负责让整个 Run 的 disposer 保留所有在途 Step 的注册和回调资源，最后一个 Job lease 释放后再清理，不能在激活新 Step 时关闭旧资源。
 
 可信 `executionRoot` 与 `snapshot.executionRoot` 必须相同，Core 复核实际 Session、逻辑 Workspace 和 Store 历史 epoch，并将它封入 Model/Tool 原 decision source；Tool 另封完整原 Model 的 `toolBatchSize`，普通子 Job 沿原父 source 继承。首次未激活的 epoch 0 允许可信 host 补全真实目录 identity，Store 其他字段仍必须匹配；已存历史 identity 不能改写。显式恢复时，Core 仅从已核验的原 Model 提供冻结 `originalSnapshot`，宿主据此选原范围，下一新 Model 再选择当前范围。恢复不能把今天的 active 根冒充旧 Model 的根，也不改变稳定 workspaceId。Query/历史读取不调用该回调，回调不能建立连接或执行工具。验证归 [step bindings](test/isolated/extensions/step-bindings.test.ts)、[child bindings](test/isolated/child/bindings.test.ts)与[冷恢复](test/isolated/recovery/run-resume-group-runtime.test.ts)。
 
@@ -383,7 +387,7 @@ Job 输出与终态分开保存：单 chunk 32 KiB，内容的 JSON 编码与固
 
 MCP 连接 Job 的生命周期可能覆盖整个会话，与内置 Shell 一样不占通用 process slot；连接身份、scope admission 和真实停止证明仍归[MCP owner](src/mcp/README.md)。Workspace permit 仅在实际解锁成功后归还；失败保原 permit 的准确重试权并使等待中的 close 明确失败，不能标记成功或无限等待。Profile 解锁也先确认再标 closed；关闭失败后封住新 acquire，准确剩余清理可以重试。[原生故障回归](test/isolated/resources/workspace-release-fault.test.ts)验证 workspace/profile 两级锁真实仍 busy、无候补越过及重试后的维护准入。
 
-长期使用按历史累计与当前活动分别处理。Run 执行安全观察完整流式核历史及递归成员并增量计算原 revision，成功历史不再有4096条总量门槛；实际未确认的工具／Job 集合仍保有限安全诊断，不能以截断列表授予安全。Session/Run/Execution取消在原单事务中分页解析完整域，子树去重并核 root/Workspace，取消不再因256个历史子会话或4096项历史而被拒绝。child 创建不再按 root 的累计 Session 数拒绝，实际并发、父子资源顺序、权限、generation 和每 Run 30 分钟截止保持。[成功历史](test/isolated/storage/run-execution-safety-history.test.ts)、[完整取消](test/isolated/storage/cancellation-history.test.ts)和[真实子任务累计](test/isolated/child/history-runtime.test.ts)分别核这些边界，短时加速回归不代表已经运行数天或数周。
+长期使用按历史累计与当前活动分别处理。Run 执行安全观察完整流式核历史及递归成员并增量计算原 revision，成功历史不再有4096条总量门槛；实际未确认的工具／Job 集合仍保有限安全诊断，不能以截断列表授予安全。Session/Run/Execution取消在原单事务中分页解析完整域，子树去重并核 root/Workspace，取消不再因256个历史子会话或4096项历史而被拒绝。child 创建不再按 root 的累计 Session 数拒绝，实际并发、父子资源顺序、权限、generation 和原已保存的截止时间保持。[成功历史](test/isolated/storage/run-execution-safety-history.test.ts)、[完整取消](test/isolated/storage/cancellation-history.test.ts)和[真实子任务累计](test/isolated/child/history-runtime.test.ts)分别核这些边界，短时加速回归不代表已经运行数天或数周。
 
 
 内置 Shell Job 不再使用逐会话或 Runtime 共用的并发槽，可信宿主显式设置的 `processConcurrency`（默认取可用逻辑处理器数的一半与内存限额的整 GiB 数中的较小值，向下取整且至少为 1）也不限制 Shell。该参数仍管理使用该资源的非 Shell 任务。默认内置浏览器不占此额度。跨轮次仍按持久 Job 的原会话和执行标识处理授权、取消与清理。[Shell 并行与资源隔离回归](test/isolated/tools/shell/process-capacity.test.ts)
@@ -420,7 +424,7 @@ Runtime 只接收直接输入。旧输入解释、归属决定和由此派生的
 
 上述 context 八项旧预期已在当前直接输入契约下修正：本目录完整 85 项／2070 断言、普通输入与结果交付四文件 27 项／267 断言通过，未修改 Agent／Store 生产源码。准确分类、保留及新增的断言、原失败与本次日志见[context 测试 owner](test/isolated/context/README.md)。
 
-用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱，结果保留原 Source 与条件续跑；当前事务及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
+用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱。只有直属子任务明确要求答复的来信可按原接续资格唤醒空闲主会话，结果保留原 Source 与条件续跑；当前事务及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
 
 父轮的原模型目录开放内置 `task.events` 时，可在 Host 显式等待原派发。正常部分成功由同一父 Run 继续观察，全部结算、发生需处理的异常结果或收到需处理的原输入时返回。状态只读快照仅在原 Model 绑定证明内置等待工具时传递其有限公开参数。 [Task owner](src/extensions/task/README.md#完成通知与观察)
 

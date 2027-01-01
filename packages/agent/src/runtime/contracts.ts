@@ -209,6 +209,9 @@ export type StepCapabilitiesReader = (input: {
   readonly run: Readonly<RunRecord>;
   readonly session: Readonly<SessionRecord>;
   readonly signal: AbortSignal;
+  /** Narrow a delegated catalogue before publishing names or definitions.
+   * Core still verifies every tool returned by the host. */
+  readonly admitDelegatedTool?: (tool: ToolDefinition, extensionId: string) => boolean;
   /** Only Core supplies a verified original Model snapshot while restoring its exact scope. */
   readonly originalSnapshot?: Json;
 }) => Promise<StepCapabilities>;

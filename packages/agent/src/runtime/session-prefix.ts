@@ -14,7 +14,7 @@ import { type createModelToolSurface, currentToolBindings } from '../model-tools
 import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
 import { decodeMcp, projectMcp, restoredGateway, searchBinding } from './session-mcp';
-import { type DiscoveryCatalogue, evictedTools } from './tool-discovery';
+import { type DiscoveryCatalogue, deferred, evictedTools } from './tool-discovery';
 import {
   type OptimizationTool,
   replayToolHistory,
@@ -207,7 +207,11 @@ export class SessionPrefix {
   // Preserve original identities and order across temporary loss of a workspace.
   // Planning is selected per Run. MCP gateways are already projected by projectMcp.
   private project(live: Surface, bindings: ScopedBindings) {
-    const { owners: current, available } = currentToolBindings(
+    const {
+      owners: current,
+      available,
+      updates,
+    } = currentToolBindings(
       live,
       bindings,
       this.baseline
@@ -224,7 +228,7 @@ export class SessionPrefix {
     };
     const projected = projectMcp(live, current, catalogue);
     const fixed = this.fixed(projected, current, available, snapshot);
-    const tools = [...fixed.tools],
+    const tools = fixed.tools.map((tool, index) => updates.get(fixed.ids[index]!) ?? tool),
       ids = [...fixed.ids];
     // Do not return local aliases that would be refused by the frozen session binding.
     if (this.baseline) {
@@ -314,8 +318,15 @@ export class SessionPrefix {
       tools.push(original);
     });
     projected.ids.forEach((id, index) => {
-      if (current.get(id) !== 'builtin.planning') return;
+      const owner = current.get(id);
       const tool = projected.tools[index]!;
+      // With no search route the live projection exposes compatible local tools
+      // directly. Keep the original baseline untouched for workspace recovery.
+      if (
+        owner !== 'builtin.planning' &&
+        !(restricted && owner && available.has(id) && !ids.includes(id) && deferred(owner, tool.id))
+      )
+        return;
       if (tools.some((t) => t.id === tool.id)) throw new AgentError('model_tool_name_collision');
       ids.push(id);
       tools.push(tool);

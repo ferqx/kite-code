@@ -84,6 +84,17 @@ export async function resolveModelTransport(
   let closing: Promise<void> | undefined;
   return {
     snapshot,
+    // Bind the decision made by the same resolver used by fetch. Bun owns
+    // explicit environment proxy semantics, so keep that input intact.
+    snapshotFor(baseURL: string) {
+      if (explicit) return snapshot;
+      const target = new URL(baseURL);
+      return {
+        digest: createHash('sha256')
+          .update(JSON.stringify([target.origin, route(target) ?? null]))
+          .digest('hex'),
+      };
+    },
     // A steer revalidates and may dispose the original Run binding. The
     // single-step socket needs its own dispatcher on exactly the same route.
     openResponsesSocket: inputs.fetch
@@ -158,13 +169,7 @@ export async function resolveModelTransport(
         }
         // An explicit environment keeps Bun's original proxy/NO_PROXY interpretation.
         if (explicit) return transportFetch(input, init);
-        const endpoint = inputs.networkPolicy
-          ? proxyForNetworkPolicy(inputs.networkPolicy, target)
-          : bypassed(target, bypass)
-            ? undefined
-            : target.protocol === 'https:'
-              ? proxy.https
-              : proxy.http;
+        const endpoint = route(target);
         return transportFetch(input, { ...init, proxy: endpoint ?? false } as RequestInit);
       },
       { preconnect: (inputs.fetch ?? globalThis.fetch).preconnect },

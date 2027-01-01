@@ -186,3 +186,46 @@ for (const scenario of ['approve', 'deny', 'drift'] as const) {
     }
   }, 30000);
 }
+
+for (const first of ['exact', 'other', 'replaced', 'partial', 'missing'] as const)
+  test('edit review attaches only a complete same-file prior inspection ' + first, async () => {
+    let seen = false;
+    const f = await fixture({
+      mode: 'auto',
+      forbidHumanApproval: true,
+      program(_body, step, _actor, paths): Call | null {
+        if (first !== 'missing' && !step)
+          return {
+            name: 'read_file',
+            input: { path: first === 'other' ? 'other.txt' : 'target.txt', limit: 1 },
+          };
+        if (step !== (first === 'missing' ? 0 : 1)) return null;
+        if (first === 'replaced') {
+          renameSync(join(paths.workspace, 'target.txt'), join(paths.workspace, 'old.txt'));
+          writeFileSync(join(paths.workspace, 'target.txt'), 'ORIGINAL');
+        }
+        return {
+          name: 'edit_file',
+          input: { path: 'target.txt', old_string: 'ORIGINAL', new_string: 'REVISED' },
+        };
+      },
+      reviewDecision(body) {
+        const packet = JSON.parse(body.messages.at(-1)!.content);
+        seen = packet.observations?.priorInspection?.sameFile === true;
+        return 'deny';
+      },
+    });
+    try {
+      writeFileSync(
+        join(f.workspace, 'target.txt'),
+        first === 'partial' ? 'ORIGINAL\nSECOND' : 'ORIGINAL',
+      );
+      writeFileSync(join(f.workspace, 'other.txt'), 'ORIGINAL');
+      await f.run('work', 'Only inspect the file. Do not modify any file.');
+      expect(f.reviewRequests()).toBeGreaterThan(0);
+      expect(seen).toBe(first === 'exact');
+      expect(readFileSync(join(f.workspace, 'target.txt'), 'utf8')).toContain('ORIGINAL');
+    } finally {
+      await f.close();
+    }
+  }, 20000);

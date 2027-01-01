@@ -48,6 +48,31 @@ export function reviewHostClock() {
   };
 }
 
+// Remote schema annotations can contain sample values unrelated to this invocation.
+// Keep named fields (even fields named "default") and the actual validation schema intact.
+function schemaForReview(value: Json, fieldMap = false): Json {
+  if (Array.isArray(value)) return value.map((item) => schemaForReview(item));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => fieldMap || !['examples', 'default'].includes(key))
+      .map(([key, child]) => [
+        key,
+        schemaForReview(
+          child,
+          !fieldMap &&
+            [
+              'properties',
+              'patternProperties',
+              '$defs',
+              'definitions',
+              'dependentSchemas',
+            ].includes(key),
+        ),
+      ]),
+  );
+}
+
 // The descriptor is the actual registered definition of the pending operation.
 // Service-supplied MCP prose describes an interface, not authority to execute.
 export function reviewContextFacts(
@@ -73,7 +98,13 @@ export function reviewContextFacts(
           inputSchema: definition.inputSchema,
         }
       : undefined;
-  const metadata = tool && reviewArguments(tool as unknown as Json);
+  const metadata =
+    tool &&
+    reviewArguments(
+      tool.source === 'mcp_service'
+        ? ({ ...tool, inputSchema: schemaForReview(tool.inputSchema as Json) } as unknown as Json)
+        : (tool as unknown as Json),
+    );
   const modes = new Set<Json>();
   const trust = new Set<Json>();
   const scopes = new Map<string, Json>();

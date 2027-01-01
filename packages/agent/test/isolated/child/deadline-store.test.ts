@@ -190,7 +190,7 @@ test('child activation persists exactly thirty minutes, ignores snapshot deadlin
       ...activation(f, ref.executionId!),
       configuration: snapshot,
     });
-    expect(actual.run.deadlineAt! - actual.run.createdAt).toBe(1800000);
+    expect(actual.run.deadlineAt).toBeNull();
     expect(f.run.deadlineAt).toBeNull();
     const owned = { expectedStoreId: f.expectedStoreId, owner: f.owner };
     const planned = {
@@ -388,7 +388,7 @@ test('expired child blocks attached descendants but detached child has its own a
       if (index === 0) await rejected(dispatch, 'child_deadline_exceeded');
       else {
         await dispatch;
-        expect(child.run.deadlineAt! - child.run.createdAt).toBe(1800000);
+        expect(child.run.deadlineAt).toBeNull();
       }
     }
     await f.store.finishExecution({

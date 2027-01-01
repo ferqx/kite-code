@@ -14,8 +14,10 @@ export function mcpToolPermissionDescription(
     description.effects.length === 1 &&
     description.effects[0] === 'read' &&
     !description.untrustedMcpTool &&
-    ((description.definitionId === 'mcp.tools.search' &&
-      description.revision === 'builtin.mcp.discovery:1:1') ||
+    ((description.definitionId === 'mcp.result.read' &&
+      description.revision === 'builtin.mcp.result-read:1') ||
+      (description.definitionId === 'mcp.tools.search' &&
+        description.revision === 'builtin.mcp.discovery:1:1') ||
       (description.definitionId === 'mcp.sources.list' &&
         description.revision === 'builtin.mcp.sources:1'))
   )

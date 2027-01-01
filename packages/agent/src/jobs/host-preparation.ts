@@ -72,6 +72,8 @@ export interface MacosHostPaths {
   ) => { target: string; parents: string[]; commonDir: string } | undefined;
   /** Fixed trusted worker grant, identity-bound before launch. */
   readonly additionalWritableRoots?: readonly string[];
+  /** Physical operands sealed by the offline system-temporary command plan. */
+  readonly temporaryWrites?: readonly string[];
   readonly controlBase: string;
   readonly macosGui?: true;
   readonly desktopCli?: string;
@@ -551,6 +553,7 @@ export function captureMacosHostLaunch(
                 writes: [
                   ...(editing ? [] : [workspace.canonical, ...writable.map((r) => r.canonical)]),
                   ...(checkout ? [checkout.target] : []),
+                  ...(options.temporaryWrites ?? []),
                   ...outputPaths,
                   temp,
                   ...scratchRoots,

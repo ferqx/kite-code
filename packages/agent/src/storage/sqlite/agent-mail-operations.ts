@@ -6,7 +6,11 @@ import { AgentError, type AgentMessage, type ArtifactReference, type Json } from
 import { verifyFirstActivation } from './child-first-activation';
 import { directAgentOrdinal, getAgentSummary, stableAgentsBody } from './child-query-operations';
 import { verifyNamespace } from './extension-operations';
-import { applyJobReport, runnableCommandPredicate } from './job-report-operations';
+import {
+  applyJobReport,
+  registerQuestionReport,
+  runnableCommandPredicate,
+} from './job-report-operations';
 import type { SqliteOperations } from './operations';
 import {
   resultFitsActiveRunSql,
@@ -917,6 +921,15 @@ export function settleAgentMessages(db: SqliteOperations, execution: Row): void 
       }),
       mail.id!,
     );
+    if (
+      accepted &&
+      execution.adapter_id === 'task.message' &&
+      execution.definition_version === '1' &&
+      mail.extension_id === 'builtin.task' &&
+      parse(execution.result_json)?.details?.needsReply === true &&
+      parse(mail.request_json)?.stableTarget === 'parent'
+    )
+      registerQuestionReport(db, mail, execution);
     db.event(String(mail.mail_target_session_id), String(mail.id), 'agent.message_ready');
   }
 }
@@ -954,8 +967,9 @@ export function appendAgentMail(
 export function receiveAgentMessages(
   db: SqliteOperations,
   input: Parameters<Store['receiveAgentMessages']>[0],
+  inTransaction = false,
 ): string[] {
-  return db.tx(() => {
+  const receive = () => {
     db.identity(input.expectedStoreId);
     if (
       !Array.isArray(input.messageIds) ||
@@ -1086,7 +1100,8 @@ export function receiveAgentMessages(
       );
     }
     return result;
-  });
+  };
+  return inTransaction ? receive() : db.tx(receive);
 }
 export function getAgentMessage(
   db: SqliteOperations,

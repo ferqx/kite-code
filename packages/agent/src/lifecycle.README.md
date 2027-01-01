@@ -16,7 +16,7 @@ Session pump 在取得原 OS owner 前即计入派发工作，直到 owner 释�
 
 Tool 的失败、拒绝、adapter 异常和已落定 unknown 不结束 Agent Loop；原 Execution 与配对结果提交后，下一 Model 可以解释，五次同参失败也不触发 Run 取消。adapter 返回值先在其异常边界内脱离原引用为纯JSON快照，循环、BigInt、非有限值、accessor和可执行toJSON等非法结果准确结算为已尝试执行的unknown；不调用getter／toJSON，也不让序列化错误冒充Store失败。人工 deny 只停止本批后继效果，不等同用户取消。回复 Run completed 不解决原 unknown，也不证明后台 Job 已停止；准确 Run 内活动执行及 Model／Job unknown 的完成约束、仍活 Job 的 permit／binding、busy／drain_failed 和关闭门禁继续独立执行。原终态保存失败或 authority 损坏不能由 Loop 补造结果。
 
-cancel 路径封住新工作，并复用原 owner 范围内的清理链。封门前已接纳的 Command 可以留给仍存活的合法 owner 推进；接纳事实本身不能证明关闭实例拥有该执行。提交准备在实际接纳前再次检查封门状态。写入已经提交、响应仍在途时，保留其耐久 receipt，不因观察该事实的实例关闭就取消它。
+cancel 路径封住新工作，并复用原 owner 范围内的清理链。对当前持有的命令，在发出本地中止信号的同一轮提交持久取消请求，避免执行先行退出令问题卡失去归属。接纳收束后再检查新增持有者。保留原有的可恢复中断和已暂停审批边界。见[重启后读取取消回执](../../../apps/service/test/isolated/mcp-source-result.test.ts)。封门前已接纳的 Command 可以留给仍存活的合法 owner 推进；接纳事实本身不能证明关闭实例拥有该执行。提交准备在实际接纳前再次检查封门状态。写入已经提交、响应仍在途时，保留其耐久 receipt，不因观察该事实的实例关闭就取消它。
 
 正常关闭在关闭共享通知前向本实例的活动执行发送准确的停止信号。等待人工确认的[计划审批](business/planning/index.ts)只有在原等待收到该信号、尚未进入审批写入时，才保存已确认取消。此前已持久化的未知结果仍按原恢复边界处理。
 

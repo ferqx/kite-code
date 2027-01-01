@@ -383,7 +383,7 @@ test('repeated child Tool failures allow the child to explain without changing t
       run = (await f.store.getView(childSessionId)).runs[0];
     }
     expect(run).toMatchObject({ status: 'completed' });
-    expect(run.deadlineAt! - run.createdAt).toBe(1800000);
+    expect(run.deadlineAt).toBeNull();
     expect(child.requests).toHaveLength(7);
     expect((await f.store.getView('s')).runs[0]!.status).toBe('completed');
   } finally {

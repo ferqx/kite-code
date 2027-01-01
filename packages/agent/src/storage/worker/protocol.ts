@@ -280,6 +280,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getExpandedContext',
   'readSelectedToolLocators',
   'readRunSkillReceipts',
+  'readCoveredShellReceipts',
   'getModelContext',
   'listPendingJobResults',
   'close',

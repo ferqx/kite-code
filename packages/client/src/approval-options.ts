@@ -6,7 +6,7 @@ export interface ApprovalOptionView {
   readonly optionId: string;
   readonly kind: 'once' | 'scope';
   readonly future?: true;
-  readonly access?: 'site' | 'app';
+  readonly access?: 'site' | 'app' | 'connection';
   readonly target?: string;
   readonly shellCommand?: string;
   readonly legacyComputer?: true;
@@ -55,7 +55,8 @@ function matchesMcpScope(
   request: Record<string, unknown>,
   card: ApprovalCard,
 ) {
-  const owner = option.contractId === 'builtin.mcp.task-connection';
+  const session = option.contractId === 'builtin.mcp.session-connection';
+  const owner = session || option.contractId === 'builtin.mcp.task-connection';
   const query = option.contractId === 'builtin.mcp.session-tool';
   const family = typeof option.optionId === 'string' && option.optionId.startsWith('family-');
   if (!owner && !query)
@@ -79,16 +80,21 @@ function matchesMcpScope(
   if (owner) {
     const task = object(scope.task);
     return (
-      !family &&
       option.ruleId === 'builtin.mcp.connection' &&
       card.definitionId === 'mcp.connect' &&
       card.definitionVersion === '1' &&
       typeof scope.serverId === 'string' &&
       scope.serverId === object(request.input)?.serverId &&
       digest(scope.identity) &&
-      task?.rootSessionId === card.sessionId &&
-      card.sessionId === card.presentationSessionId &&
-      (scope.liveOwnerExecutionId === undefined || scope.liveOwnerExecutionId === card.executionId)
+      (session
+        ? Object.keys(scope).sort().join(',') === 'identity,serverId' &&
+          digest(option.scopeDigest) &&
+          (family || option.optionId === 'scope-' + option.scopeDigest)
+        : !family &&
+          task?.rootSessionId === card.sessionId &&
+          card.sessionId === card.presentationSessionId &&
+          (scope.liveOwnerExecutionId === undefined ||
+            scope.liveOwnerExecutionId === card.executionId))
     );
   }
   return (
@@ -203,7 +209,12 @@ export function readApprovalOptions(
     if (/^mcp\.[^.]+\.[a-f0-9]{32}$/.test(card.definitionId) && !identity?.toolName) return [];
     if (
       card.definitionId === 'mcp.connect' &&
-      request.options.some((o) => record(o) && o.contractId === 'builtin.mcp.task-connection') &&
+      request.options.some(
+        (o) =>
+          record(o) &&
+          (o.contractId === 'builtin.mcp.task-connection' ||
+            o.contractId === 'builtin.mcp.session-connection'),
+      ) &&
       (!identity?.serverId ||
         identity.serverId !== object(request.input)?.serverId ||
         !['user', 'workspace'].includes(identity.sourceKind))
@@ -229,6 +240,26 @@ export function readApprovalOptions(
       return [];
     ids.add(option.optionId);
     if (card && option.kind === 'scope' && !matchesMcpScope(option, request, card)) continue;
+    if (option.contractId === 'builtin.mcp.session-connection') {
+      const target = mcpApprovalIdentity(request.policy)?.serverName;
+      if (
+        !card ||
+        card.definitionId !== 'mcp.connect' ||
+        option.kind !== 'scope' ||
+        !target ||
+        request.options.length !== 1
+      )
+        return [];
+      options.push({
+        optionId: option.optionId,
+        kind: 'scope',
+        access: 'connection',
+        target,
+        future: true,
+        presentation: { label: '允许连接', details: [] },
+      });
+      continue;
+    }
     const scope = object(option.scope);
     const isAccess =
       option.contractId === 'builtin.browser.session' ||

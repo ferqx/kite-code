@@ -433,7 +433,12 @@ export async function childToolEvidence(
   }[] = [];
   const tools = new Map<
     string,
-    { tool: string; definitionVersion: string; outcomes: Record<string, number> }
+    {
+      tool: string;
+      definitionVersion: string;
+      outcomes: Record<string, number>;
+      cancelledBeforeDispatch?: number;
+    }
   >();
   for (const message of history) {
     for (const call of message.toolCalls ?? []) calls.set(call.id, call.name);
@@ -453,12 +458,14 @@ export async function childToolEvidence(
         continue;
       seen.add(id);
       const key = JSON.stringify([execution.definitionId, execution.definitionVersion]);
-      const summary = tools.get(key) ?? {
+      const summary: NonNullable<ReturnType<typeof tools.get>> = tools.get(key) ?? {
         tool: execution.definitionId,
         definitionVersion: execution.definitionVersion,
         outcomes: {},
       };
       summary.outcomes[execution.status] = (summary.outcomes[execution.status] ?? 0) + 1;
+      if (execution.status === 'cancelled' && execution.authorization?.dispatched === false)
+        summary.cancelledBeforeDispatch = (summary.cancelledBeforeDispatch ?? 0) + 1;
       if (tools.has(key) || tools.size < 64) tools.set(key, summary);
       else toolCallsOmitted++;
       if (isRegisteredShell) {

@@ -651,14 +651,15 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       function bindTools(captured: Cache) {
         const names = new Set<string>();
         const tools = Object.freeze(
-          captured.tools.map((raw, schemaIndex) => {
+          captured.tools.flatMap((raw, schemaIndex) => {
             if (names.has(raw.name) || raw.name.length > 256)
               throw new McpAdapterError('mcp_duplicate_tool');
             names.add(raw.name);
             const descriptor = freeze(structuredClone(raw));
             bounded(descriptor);
-            if (descriptor.execution?.taskSupport === 'required')
-              throw new McpAdapterError('mcp_task_unsupported');
+            // Keep the complete signed catalogue and original validator indexes. Only
+            // publish members for which this adapter implements the required transport.
+            if (descriptor.execution?.taskSupport === 'required') return [];
             const validation = schemas(captured);
             const version = definitionVersion(descriptor);
             const title = mcpToolTitle(descriptor);
@@ -877,6 +878,8 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             );
           }),
         );
+        if (!tools.length && captured.tools.length)
+          throw new McpAdapterError('mcp_task_unsupported');
         return tools;
       }
       function getCachedTools(): readonly ToolDefinition[] {

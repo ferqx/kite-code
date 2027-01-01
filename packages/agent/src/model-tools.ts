@@ -519,6 +519,30 @@ function shellGuidance(
   );
 }
 
+// The optional reply flag was added within task.message v1. Compare BOTH
+// old declarations in full and only update the projection of a new request.
+function previousMessageMatches(saved: ModelTool, current: ModelTool, field: string) {
+  const properties = current.inputSchema.properties;
+  if (
+    !properties ||
+    typeof properties !== 'object' ||
+    Array.isArray(properties) ||
+    !Object.hasOwn(properties, field)
+  )
+    return false;
+  const { [field]: _reply, ...previous } = properties;
+  return sameContract(
+    saved,
+    {
+      ...current,
+      description:
+        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+      inputSchema: { ...current.inputSchema, properties: previous },
+    },
+    false,
+  );
+}
+
 /** A projection can display a frozen declaration even when no live binding
  * authorizes its use. Budget, discovery and decoding use this same lookup. */
 export function currentToolBindings(live: Surface, bindings: ScopedBindings, frozen?: FrozenTools) {
@@ -529,6 +553,7 @@ export function currentToolBindings(live: Surface, bindings: ScopedBindings, fro
     }
   const publicTools = new Map(live.bindingIds.map((id, i) => [id, live.tools[i]!]));
   const available = new Set<string>();
+  const updates = new Map<string, ModelTool>();
   for (const declaration of live.declarations) {
     const { id } = declaration;
     const owner = owners.get(id);
@@ -545,13 +570,23 @@ export function currentToolBindings(live: Surface, bindings: ScopedBindings, fro
       const advertised = frozen.advertised.get(id);
       const guidanceOnly = shellGuidance(id, owner, original, advertised);
       if (owner === 'builtin.shell' && id === 'shell.execute' && !guidanceOnly) continue;
-      if (!sameContract(original, declaration, guidanceOnly)) continue;
-      if (advertised) {
-        const current = publicTools.get(id);
-        if (!current || !sameContract(advertised, current, guidanceOnly)) continue;
-      }
+      const current = publicTools.get(id);
+      if (!sameContract(original, declaration, guidanceOnly)) {
+        if (
+          id !== 'task.message' ||
+          owner !== 'builtin.task' ||
+          active.version !== '1' ||
+          current?.id !== 'send_agent_message' ||
+          !advertised ||
+          !previousMessageMatches(original, declaration, 'needsReply') ||
+          !previousMessageMatches(advertised, current, 'needs_reply')
+        )
+          continue;
+        updates.set(id, current);
+      } else if (advertised && (!current || !sameContract(advertised, current, guidanceOnly)))
+        continue;
     }
     available.add(id);
   }
-  return { owners, available };
+  return { owners, available, updates };
 }

@@ -69,3 +69,83 @@ for (const outcome of ['human_input_applied', 'human_input_observed', 'human_inp
     expect(result.status).toBe('outcome_unknown');
     expect(reads).toBe(0);
   });
+
+test('paired CLI keeps only the original child work alive through report delivery and the final answer', async () => {
+  const scope = {
+    sessionId: 's',
+    originStoreId: 'store',
+    rootWorkCommandId: 'public',
+    rootWorkSeq: '2',
+  };
+  const base = {
+    ...scope,
+    id: 'run',
+    originCommandId: 'public',
+    status: 'completed',
+    isActive: false,
+  };
+  const reports: string[] = [];
+  let reads = 0;
+  const client = {
+    startRun: async () => publicCommand,
+    getCommand: async () => publicCommand,
+    getRun: async () => base,
+    getSessionState: async () => {
+      reads++;
+      if (reads > 4) throw Error('unrelated_work_blocked_exit');
+      const active = reads === 3;
+      return {
+        storeId: 'store',
+        session: { id: 's' },
+        runs: [
+          base,
+          ...(reads > 2
+            ? [
+                {
+                  ...base,
+                  id: 'report',
+                  agentContinuationOf: 'run',
+                  originCommandId: 'report-command',
+                  status: active ? 'running' : 'completed',
+                  isActive: active,
+                },
+              ]
+            : []),
+          { ...base, id: 'other', agentContinuationOf: 'run', rootWorkSeq: '1', isActive: true },
+        ],
+        executions: [
+          {
+            ...scope,
+            id: 'owned',
+            childSessionId: 'child',
+            kind: 'job',
+            status: reads === 1 ? 'running' : 'succeeded',
+            delivery: reads > 2 ? 'consumed' : 'pending',
+          },
+          { ...scope, id: 'shell', kind: 'job', status: 'running' },
+          {
+            ...scope,
+            id: 'other',
+            rootWorkCommandId: 'earlier',
+            childSessionId: 'older-child',
+            kind: 'job',
+            status: 'running',
+          },
+        ],
+      };
+    },
+  } as unknown as AgentClient;
+  const outcome = await run(
+    's',
+    { kind: 'run.start', commandId: 'public', expectedStoreId: 'store', content: 'actual work' },
+    {
+      client,
+      write: () => {},
+      pollIntervalMs: 0,
+      followAgentReports: (run) => reports.push(run.id),
+    },
+  );
+  expect(outcome.status).toBe('succeeded');
+  expect(reads).toBe(4);
+  expect(reports).toEqual(['report']);
+});

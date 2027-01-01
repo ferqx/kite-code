@@ -179,6 +179,7 @@ export interface ExecutionScope {
   imageArchiveDirectory?: true;
   /** Core-owned interpretation of one durable human input, never a business grant. */
   toolAdmission?: ToolDispatchAdmission;
+  decisionBatch?: object;
   fileCaptureGroup?: object;
   fileDependencyCancelled?: true;
   fileEditBatch?: FileEditBatchPlan;

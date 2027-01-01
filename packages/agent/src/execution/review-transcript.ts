@@ -26,7 +26,12 @@ export function transcript(payload: string, limit: number) {
     rows.set('context[' + i + ']', kind + ' ' + line(content));
   }
   for (const { ref, kind, ...entry } of history?.entries ?? [])
-    rows.set(String(ref), String(kind) + ' ' + line(entry));
+    rows.set(
+      String(ref),
+      String(kind) +
+        ' ' +
+        line(proposal.proposedBy ? { actor: proposal.proposedBy, ...entry } : entry),
+    );
   const order = history?.order ?? [...rows.keys()];
   const lines: string[] = [];
   const boundary =

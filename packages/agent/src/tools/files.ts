@@ -542,7 +542,6 @@ export function createProjectFiles(
         if (before.nlink !== expectedLinks) fail('file_owner_invalid');
       }
       if (max !== undefined && before.size > BigInt(max)) fail('file_too_large');
-      if (selection?.probeText) readScope.checkWorkspaceTextProbeSize(before.size);
       const buffer = Buffer.alloc(64 * 1024);
       const digest = createHash('sha256');
       const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -555,7 +554,7 @@ export function createProjectFiles(
         if (!Number.isSafeInteger(count) || (max !== undefined && count > max))
           fail('file_too_large');
         const bytes = buffer.subarray(0, read);
-        if (selection?.probeText) readScope.checkWorkspaceTextProbeBytes(count, bytes);
+        if (selection?.probeText) readScope.checkWorkspaceTextProbeBytes(bytes);
         if (count === read && readScope.hasPdfHeader(bytes)) throw readScope.unsupportedFileRead();
         digest.update(bytes);
         try {

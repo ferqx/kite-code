@@ -70,16 +70,16 @@ export function canProbeWorkspaceText(path: string): boolean {
   );
 }
 
-const workspaceTextProbeLimit = 8 * 1024 * 1024;
-
-export function checkWorkspaceTextProbeSize(size: bigint): void {
-  if (size > BigInt(workspaceTextProbeLimit)) throw unsupportedFileRead();
+// Permission classification and both native/external adapters must agree before
+// the first byte. A known binary alias on either side never enables probing.
+export function textReadMode(path: string, actual = path) {
+  if (isEngineeringTextPath(path) && isEngineeringTextPath(actual)) return 'text';
+  return [path, actual].every((name) => isEngineeringTextPath(name) || canProbeWorkspaceText(name))
+    ? 'probe'
+    : 'unsupported';
 }
 
-export function checkWorkspaceTextProbeBytes(count: number, bytes: Uint8Array): void {
-  if (
-    count > workspaceTextProbeLimit ||
-    bytes.some((byte) => byte === 127 || (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13))
-  )
+export function checkWorkspaceTextProbeBytes(bytes: Uint8Array): void {
+  if (bytes.some((byte) => byte === 127 || (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)))
     throw unsupportedFileRead();
 }

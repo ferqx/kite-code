@@ -57,6 +57,7 @@ export async function fixture(options: {
   beforeBatchSettlement?: () => Promise<void>;
   afterBatchSettlement?: () => Promise<void>;
   fixtureParent?: string;
+  ordinaryHostTools?: true;
   forbidHumanApproval?: boolean;
   childFileCeiling?: 'approval' | 'deny';
   beforeDispatch?: 'demote' | 'untrust';
@@ -222,7 +223,10 @@ export async function fixture(options: {
       }
       requests.push(body);
       const actor = body.messages.some(
-        (message) => message.role === 'user' && message.content.startsWith('CHILD_'),
+        (message) =>
+          message.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.startsWith('CHILD_'),
       )
         ? 'child'
         : 'root';
@@ -292,6 +296,7 @@ export async function fixture(options: {
     }));
   if (supervisor && !supervisor.success) throw new AggregateError(supervisor.logs);
   const host = createDefaultProcessConfiguration({
+    ordinaryHostTools: options.ordinaryHostTools,
     ...(supervisor
       ? {
           shell: {
@@ -580,6 +585,7 @@ export async function fixture(options: {
           expectedStoreId: storeId,
           sessionId: 's',
           state: 'pending',
+          limit: 100,
         });
         if (options.forbidHumanApproval) expect(interactions).toEqual([]);
         for (const card of interactions) {

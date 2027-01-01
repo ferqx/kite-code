@@ -26,7 +26,7 @@ import {
 import { serializePlanReviewAnswer } from '@kite-ai/ui/plan-review-answer';
 import { isOrdinaryNativeApproval, nativeApprovalPriority } from './native-approval-priority';
 import { canAnswerWithoutWorkspace, isNativeAskUserQuestion } from './native-input';
-import { currentOperationStatuses } from './operation-status';
+import { currentOperationStatuses, pendingPermissionFor } from './operation-status';
 
 /** Permission facts belong to the observed root and Workspace, even in a child view. */
 export function permissionChangeAffectsView(
@@ -1518,8 +1518,8 @@ export class DesktopController {
   async refreshPermissions(): Promise<DesktopSnapshot | undefined> {
     if (this.disposed || !this.selected) throw new ClientError('session_not_selected');
     if (
-      [...this.permissionIntents.values()].some((entry) =>
-        ['saved', 'submitting', 'unknown'].includes(entry.state.phase),
+      [...this.permissionIntents.values()].some(({ state }) =>
+        pendingPermissionFor(state, this.current?.view),
       )
     )
       throw new ClientError('permission_intent_pending');
@@ -1572,8 +1572,7 @@ export class DesktopController {
         [...this.permissionIntents.values()].some(
           (entry) =>
             entry.state.kind === 'workspace.trust' &&
-            entry.state.workspaceId === facts.trust.workspaceId &&
-            ['saved', 'submitting', 'unknown'].includes(entry.state.phase),
+            pendingPermissionFor(entry.state, original.view),
         )
       )
         throw new ClientError('permission_intent_pending');
@@ -1615,8 +1614,8 @@ export class DesktopController {
     if (previous)
       return previous.promise ?? Promise.reject(new ClientError('permission_intent_saved'));
     if (
-      [...this.permissionIntents.values()].some((entry) =>
-        ['saved', 'submitting', 'unknown'].includes(entry.state.phase),
+      [...this.permissionIntents.values()].some(({ state }) =>
+        pendingPermissionFor(state, this.current?.view),
       )
     )
       return Promise.reject(new ClientError('permission_intent_pending'));

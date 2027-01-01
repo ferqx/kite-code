@@ -12,6 +12,7 @@ import {
   readSkillReceipts,
   skillReceiptMessage,
 } from '../context-skill-receipts';
+import { coveredShellReceipts } from '../covered-shell-receipts';
 import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ToolDefinition } from '../extensions';
 import { inputFileContent, inputFileReferences } from '../input-files';
@@ -232,6 +233,7 @@ export async function modelMessages(
   let contextSelectionId = replayTurnContext?.contextSelectionId;
   let upperSeq: string | undefined = fixedUpperSeq;
   let compressionThroughSeq: string | undefined;
+  let compressionId: string | undefined;
   let boundedCheckpoint = false;
   let previousRecentHistoryTokens: number | undefined;
   while (true) {
@@ -329,6 +331,7 @@ export async function modelMessages(
       verifiedInputIds.add(id);
     for (const id of page.retainedInputMessageIds ?? []) retainedInputIds.add(id);
     if (page.compression && !result.has(page.compression.id)) {
+      compressionId = page.compression.id;
       compressionThroughSeq = page.compression.coveredThroughSeq;
       boundedCheckpoint = page.compression.inputHighWaterSeq !== undefined;
       if (!subjectId) throw new AgentError('compression_scope_denied');
@@ -1284,9 +1287,26 @@ export async function modelMessages(
         return aSeq > bSeq ? -1 : aSeq < bSeq ? 1 : 0;
       });
       for (const [sourceId, operation] of newestShellCompletions) {
-        const start = operation.parentExecutionId && shellStarts.get(operation.parentExecutionId);
+        const visibleStart =
+          operation.parentExecutionId && shellStarts.get(operation.parentExecutionId);
+        const covered =
+          !visibleStart && compressionId && contextSelectionId && subjectId
+            ? await coveredShellReceipts(
+                this.options.store,
+                {
+                  expectedStoreId: storeId,
+                  sessionId,
+                  subjectId,
+                  selectionId: contextSelectionId,
+                  compressionId,
+                  operationId: operation.id,
+                },
+                operation,
+              )
+            : undefined;
+        const start = visibleStart || covered?.start;
         if (!start) continue;
-        const { execution: starter, messageId } = start;
+        const starter = start.execution;
         const current = result.get(sourceId);
         const projected =
           current &&
@@ -1294,7 +1314,10 @@ export async function modelMessages(
             store: this.options.store,
             operation,
             original: start,
-            reads: shellReads.get(operation.id) ?? [],
+            reads: [
+              ...(covered?.latest ? [covered.latest] : []),
+              ...(shellReads.get(operation.id) ?? []),
+            ],
             sourceSeq: current.seq,
             preview: shellPreviewReads < 4,
             signal,
@@ -1311,7 +1334,8 @@ export async function modelMessages(
           if (projected.previewRead) shellPreviewReads++;
           continue;
         }
-        if (operation.status !== 'succeeded') continue;
+        if (!visibleStart || operation.status !== 'succeeded') continue;
+        const { messageId } = visibleStart;
         const value = starter.result;
         if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
         const details = value.details;

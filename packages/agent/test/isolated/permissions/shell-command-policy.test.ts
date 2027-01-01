@@ -762,3 +762,12 @@ test.skipIf(process.platform !== 'darwin')(
       expect(await check(script), script).toBeUndefined();
   },
 );
+
+test('a straight absolute cd success chain retains only the reachable cwd, preserving alternatives on failure', async () => {
+  const policy = await createShellCommandPolicy({ cwd: '/tmp', shellExecutable: '/bin/bash' });
+  for (const length of [63, 64, 65]) {
+    const prefix = Array.from({ length }, (_, i) => 'cd "/tmp/kite-dir-' + i + '"').join(' && ');
+    expect((await policy.classify(prefix + ' && pwd')).hardDenied).toBeNull();
+  }
+  expect((await policy.classify('cd / && cd /tmp || rm -rf etc')).hardDenied).not.toBeNull();
+});

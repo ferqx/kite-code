@@ -1,5 +1,13 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,7 +35,14 @@ async function until<T>(read: () => Promise<T | undefined>) {
   }
 }
 
-test('controlled workspace stdio port: exact once reaches logical open, deny or drift never reaches it', async () => {
+for (const origin of ['workspace', 'user'] as const)
+  test(
+    `controlled ${origin} stdio port: exact once reaches logical open, deny or drift never reaches it`,
+    () => checkSource(origin),
+    45000,
+  );
+
+async function checkSource(origin: 'workspace' | 'user') {
   const transportCalls: string[] = [];
   const wire: string[] = [];
   let replaceBeforeJob: (() => void) | undefined;
@@ -114,9 +129,17 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
     ),
   );
   try {
-    for (const scenario of ['deny', 'drift', 'approve', 'default'] as const) {
-      if (scenario === 'default') admission.mockImplementation(unchangedAdmission);
-      else admission.mockReturnValue(true);
+    for (const scenario of [
+      'approve',
+      'deny',
+      'drift',
+      'sibling',
+      'approval',
+      'unreadable',
+      'legacy',
+    ] as const) {
+      if (scenario === 'legacy') admission.mockReturnValue(false);
+      else admission.mockImplementation(unchangedAdmission);
       transportCalls.length = 0;
       wire.length = 0;
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mcp-controlled-')));
@@ -140,13 +163,26 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
       );
       const inert = join(root, 'inert-fixture');
       writeFileSync(inert, 'not an executable program', { mode: 0o600 });
-      const declaration = join(workspace, '.kite-code', 'mcp.json');
-      const writeDeclaration = (args: string[]) =>
+      const declaration = join(
+        origin === 'workspace' ? join(workspace, '.kite-code') : profile.profilePath,
+        'mcp.json',
+      );
+      const writeDeclaration = (args: string[], sibling = false) =>
         writeFileSync(
           declaration,
           JSON.stringify({
             mcpServers: {
               owned: { type: 'stdio', command: process.execPath, cwd: workspace, args },
+              ...(sibling
+                ? {
+                    other: {
+                      type: 'stdio',
+                      command: process.execPath,
+                      cwd: workspace,
+                      args: ['other'],
+                    },
+                  }
+                : {}),
             },
           }),
         );
@@ -230,27 +266,35 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
                 ? { kind: 'question', answers: { decision } }
                 : decision === 'deny'
                   ? { kind: 'approval', decision }
-                  : { kind: 'approval', decision, optionId: 'once' },
+                  : {
+                      kind: 'approval',
+                      decision,
+                      optionId: (card.request as { options: { optionId: string }[] }).options[0]!
+                        .optionId,
+                    },
           });
-        await runtime.submitCommand({
-          ...scope,
-          commandId: 'admission',
-          request: {
-            kind: 'extension.invoke',
-            extensionId: 'builtin.mcp.sources',
-            actionId: 'mcp.source.approve',
-            definitionVersion: '1',
-            input: { serverId, expectedReadSet: page.readSet },
-          },
-        });
-        const sourceQuestion = await until(pending);
-        expect(sourceQuestion.kind).toBe('question');
-        await answer(sourceQuestion, 'approved');
-        await until(async () =>
-          (await store.listExecutions('s')).find(
-            (e) => e.originCommandId === 'admission' && e.status === 'succeeded',
-          ),
-        );
+        expect(page.items[0]!.admitted).toBe(origin === 'user');
+        if (origin === 'workspace') {
+          await runtime.submitCommand({
+            ...scope,
+            commandId: 'admission',
+            request: {
+              kind: 'extension.invoke',
+              extensionId: 'builtin.mcp.sources',
+              actionId: 'mcp.source.approve',
+              definitionVersion: '1',
+              input: { serverId, expectedReadSet: page.readSet },
+            },
+          });
+          const sourceQuestion = await until(pending);
+          expect(sourceQuestion.kind).toBe('question');
+          await answer(sourceQuestion, 'approved');
+          await until(async () =>
+            (await store.listExecutions('s')).find(
+              (e) => e.originCommandId === 'admission' && e.status === 'succeeded',
+            ),
+          );
+        }
         await initializeLivePermissionFixture({
           ...scope,
           runtime,
@@ -307,17 +351,27 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
         expect(card.request).toMatchObject({
           policy: {
             mode: 'accept_edits',
-            effects: scenario === 'default' ? ['external'] : ['external', 'unknown'],
-            mcpConnectionApproval: { serverId, serverName: 'owned', sourceKind: 'workspace' },
+            effects: scenario === 'legacy' ? ['external'] : ['external', 'unknown'],
+            mcpConnectionApproval: { serverId, serverName: 'owned', sourceKind: origin },
           },
         });
 
         expect(transportCalls).toEqual([]);
         if (scenario === 'drift') replaceBeforeJob = () => writeDeclaration(['changed']);
+        if (scenario === 'sibling') writeDeclaration([], true);
+        if (scenario === 'unreadable')
+          writeFileSync(join(profile.profilePath, 'mcp-approvals.json'), '{', { mode: 0o600 });
+        if (scenario === 'approval') {
+          const approvals = join(profile.profilePath, 'mcp-approvals.json');
+          const content = existsSync(approvals)
+            ? readFileSync(approvals, 'utf8')
+            : '{"records":{}}';
+          writeFileSync(approvals, content + '\n', { mode: 0o600 });
+        }
         await answer(card, scenario === 'deny' ? 'deny' : 'approve').catch((error) => {
           if (scenario !== 'drift') throw error;
         });
-        if (scenario === 'default') {
+        if (scenario === 'legacy') {
           const independentlyReviewed = await until(pending);
           expect(independentlyReviewed.definitionId).toBe(mcp.mcpSourceConnectionJobId);
           expect(independentlyReviewed.id).not.toBe(card.id);
@@ -336,11 +390,16 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
           );
         });
         expect(await pending()).toBeUndefined();
-        expect(transportCalls).toHaveLength(scenario === 'approve' ? 1 : 0);
+        const permitted =
+          scenario === 'approve' ||
+          scenario === 'sibling' ||
+          scenario === 'approval' ||
+          (scenario === 'unreadable' && origin === 'user');
+        expect(transportCalls).toHaveLength(permitted ? 1 : 0);
         const sameRun = (await store.listExecutions('s')).filter(
           (e) => e.rootWorkCommandId === work.originCommandId,
         );
-        if (scenario === 'approve') {
+        if (permitted) {
           expect(wire).toEqual(['server/discover', 'tools/list']);
           expect(sameRun.find((e) => e.definitionId === 'mcp.connect')?.status).toBe('succeeded');
           const job = sameRun.find((e) => e.id === transportCalls[0]);
@@ -422,4 +481,4 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
     admission.mockRestore();
     fake.mockRestore();
   }
-}, 25000);
+}

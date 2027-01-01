@@ -33,7 +33,9 @@ async function fixture(failCleanup: boolean, childFailure = false) {
         ]
       : [],
   );
-  const childModel = createFixedModel([[finish]]);
+  const childModel = createFixedModel([
+    [{ type: 'text_delta', text: 'independent complete' }, finish],
+  ]);
   const cleanupError = new Error('original host disposer refuses before closing actual Files');
   let disposals = 0;
   const runtime = createRuntime({
@@ -98,7 +100,9 @@ async function fixture(failCleanup: boolean, childFailure = false) {
           },
         }
       : {}),
-    async resolveRunConfiguration() {
+    async resolveRunConfiguration({ session }) {
+      if (session.id === 'independent')
+        return { model: childModel, modelId: 'fixed', snapshot: {} };
       return {
         model,
         modelId: 'fixed',
@@ -292,3 +296,40 @@ test('child pre-return cleanup unknown reaches its original parent explanation a
     await f.teardown();
   }
 });
+
+test('a failed configuration disposer retains only its own root while an independent root still runs', async () => {
+  const f = await fixture(true);
+  try {
+    const base = {
+      subjectId: 'owner',
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'independent',
+    };
+    await f.runtime.createSession({
+      ...base,
+      commandId: 'create-independent',
+      workspaceId: 'w',
+      title: 'unrelated',
+    });
+    expect((await f.rejectPreparation()).receipt).toMatchObject({
+      reason: 'configuration_cleanup_unconfirmed',
+    });
+    await f.runtime.submitCommand({
+      ...base,
+      commandId: 'independent-work',
+      request: { kind: 'run.start', content: 'untouched' },
+    });
+    const outcome = await f.runtime.waitForCommand('independent-work');
+    expect(outcome.status).toBe('applied');
+    expect((await f.store.getView('independent')).runs[0]?.status).toBe('completed');
+    expect(f.childModel.requests).toHaveLength(1);
+    expect((await f.store.getView('s')).runs).toHaveLength(0);
+    expect(f.disposals()).toBe(1);
+    expect(f.runtime.tryBeginShutdown('if_idle').accepted).toBe(false);
+    expect(await f.runtime.close().catch((e) => e)).toMatchObject({
+      code: 'shutdown_cleanup_unconfirmed',
+    });
+  } finally {
+    await f.teardown();
+  }
+}, 15000);

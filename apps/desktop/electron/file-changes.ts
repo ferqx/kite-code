@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, relative, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileChangePreviewCounts, isManagedWorkingFilePath } from '@kite-ai/agent/files';
+import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import {
   type AgentClient,
   ClientError,
@@ -22,14 +24,24 @@ import {
   type NativeFileTargetPage,
 } from '../src/file-changes-bridge';
 import { editorFileTarget, messageFileTarget } from './editor';
+import { canonicalProtectedPath } from './protected-path';
 import { turnFileDiff } from './turn-diff';
+import { managedWorktreeName } from './workspace-changes/contracts';
 
-type Root = { path: string; device: string; inode: string; rootUri: string; managed?: true };
+type Root = {
+  path: string;
+  device: string;
+  inode: string;
+  rootUri: string;
+  managed?: true;
+  privateCheckout?: string;
+  revision?: string;
+};
 type Entry = {
   public: NativeFileChange;
   scope: NativeFileChangeScope;
   message: Message;
-  executionId: string;
+  execution: Pick<Execution, 'id' | 'sessionId' | 'originStoreId' | 'executionRootEpoch'>;
   resultRevision: string;
   source: string;
   root?: Root;
@@ -141,6 +153,7 @@ export function nativeFileReceiptFacts(execution: Execution) {
         : undefined;
   return {
     path,
+    ...(path ? { baseline: expected } : {}),
     preview,
     snapshot,
     ...(preview && after ? { before, after: identity(after) } : {}),
@@ -181,6 +194,7 @@ function sourceIdentity(execution: Execution, run: Run) {
       kind: execution.kind,
       definitionId: execution.definitionId,
       definitionVersion: execution.definitionVersion,
+      executionRootEpoch: execution.executionRootEpoch,
       resultRevision: execution.resultRevision,
       resultDigest: createHash('sha256').update(JSON.stringify(execution.result)).digest('hex'),
     },
@@ -360,6 +374,48 @@ export class NativeFileChanges {
       return undefined;
     }
   }
+  private async receiptRoot(
+    lease: Lease,
+    project: Root | undefined,
+    execution: Entry['execution'],
+  ): Promise<Root | undefined> {
+    if (!project) return;
+    // Legacy records need an exact file identity match at handoff.
+    if (execution.executionRootEpoch === undefined) return project;
+    try {
+      const binding = await this.client.getSessionExecutionRoot(execution.sessionId, {
+        storeId: lease.scope.storeId,
+        workspaceId: lease.scope.workspaceId,
+        executionId: execution.id,
+        signal: lease.abort.signal,
+      });
+      this.check(lease);
+      if (binding.epoch !== execution.executionRootEpoch) return;
+      const path = fileURLToPath(binding.rootUri);
+      if (path === project.path) return { ...project, revision: binding.revision };
+      if (realpathSync.native(path) !== path) return;
+      const stat = statSync(path, { bigint: true });
+      if (!stat.isDirectory()) return;
+      const privateData = canonicalProtectedPath(join(homedir(), '.kite-code'));
+      const managed = join(privateData, 'worktrees');
+      const privateCheckout =
+        managedWorktreeName.test(basename(path)) &&
+        (dirname(path) === managed ||
+          (process.platform === 'win32' && dirname(path) === join(managed, 'new-conversation')));
+      if (privateCheckout) inspectWorktreeExecutionRoot(project.path, path);
+      return {
+        path,
+        rootUri: binding.rootUri,
+        device: String(stat.dev),
+        inode: String(stat.ino),
+        revision: binding.revision,
+        ...(privateCheckout && { privateCheckout: privateData }),
+      };
+    } catch {
+      this.check(lease);
+      return;
+    }
+  }
   private async managedRoot(lease: Lease, path: string | undefined): Promise<Root | undefined> {
     if (
       !path ||
@@ -455,7 +511,7 @@ export class NativeFileChanges {
     try {
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      const root = await this.root(lease);
+      const project = await this.root(lease);
       const entries: NativeFileChange[] = [];
       for (const id of input.messageIds) {
         const message = this.message(id);
@@ -471,6 +527,11 @@ export class NativeFileChanges {
           | 'edit';
         const metadata = nativeFileOperationMetadata(message.id, changeId, execution, facts);
         const managed = await this.managedRoot(lease, facts.path);
+        const root =
+          managed ??
+          (facts.path && (await this.sameWorkspace(lease, message))
+            ? await this.receiptRoot(lease, project, execution)
+            : undefined);
         const entry: Entry = {
           public: {
             changeId,
@@ -496,20 +557,20 @@ export class NativeFileChanges {
             ...(facts.preview ? { diff: true } : {}),
             ...(metadata?.diffCounts ? { diffCounts: metadata.diffCounts } : {}),
             // Reading Fork provenance does not bind another physical Workspace.
-            openable:
-              !!managed ||
-              (!execution.definitionId.endsWith('_path') &&
-                !!root &&
-                !!facts.path &&
-                (await this.sameWorkspace(lease, message))),
+            openable: !!root && !execution.definitionId.endsWith('_path'),
             operation,
           },
           scope: lease.scope,
           message: structuredClone(message),
-          executionId: execution.id,
+          execution: {
+            id: execution.id,
+            sessionId: execution.sessionId,
+            originStoreId: execution.originStoreId,
+            executionRootEpoch: execution.executionRootEpoch,
+          },
           resultRevision: execution.resultRevision,
           source,
-          root: managed ?? root,
+          root,
         };
         const previous = this.byMessage.get(message.id);
         const original = previous ? this.entries.get(previous) : undefined;
@@ -518,7 +579,7 @@ export class NativeFileChanges {
           original &&
           original.source === entry.source &&
           original.resultRevision === entry.resultRevision &&
-          original.executionId === entry.executionId &&
+          original.execution.id === entry.execution.id &&
           original.message.content === entry.message.content &&
           original.message.runId === entry.message.runId &&
           JSON.stringify(original.message.originMessage) ===
@@ -573,7 +634,7 @@ export class NativeFileChanges {
     if (
       !execution ||
       receipt?.source !== entry.source ||
-      execution.id !== entry.executionId ||
+      execution.id !== entry.execution.id ||
       execution.resultRevision !== entry.resultRevision
     )
       throw new ClientError('file_change_observation_unavailable');
@@ -650,13 +711,14 @@ export class NativeFileChanges {
       const facts = await this.original(lease, entry);
       const root = entry.root.managed
         ? await this.managedRoot(lease, facts.path)
-        : await this.root(lease);
+        : await this.receiptRoot(lease, await this.root(lease), entry.execution);
       if (
         !root ||
         root.path !== entry.root.path ||
         root.device !== entry.root.device ||
         root.inode !== entry.root.inode ||
         root.rootUri !== entry.root.rootUri ||
+        root.revision !== entry.root.revision ||
         facts.path !== entry.public.path
       )
         throw new ClientError('workspace_directory_unavailable');
@@ -665,13 +727,22 @@ export class NativeFileChanges {
       let target: string;
       try {
         target = editorFileTarget(root.path, root.managed ? basename(facts.path!) : facts.path!);
+        if (!root.managed && entry.execution.executionRootEpoch === undefined) {
+          const file = statSync(target, { bigint: true });
+          if (
+            String(file.dev) !== facts.baseline?.device ||
+            String(file.ino) !== facts.baseline?.inode
+          )
+            throw new ClientError('file_editor_target_unavailable');
+        }
       } catch {
         throw new ClientError('file_editor_target_unavailable');
       }
       if (
         !root.managed &&
-        this.protectedRoots.some((root) => {
-          const path = relative(root, target);
+        this.protectedRoots.some((protectedRoot) => {
+          if (protectedRoot === root.privateCheckout) return false;
+          const path = relative(protectedRoot, target);
           return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
         })
       )

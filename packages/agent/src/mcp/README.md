@@ -10,7 +10,9 @@ Native 用户设置通过 [management-transport](management-transport.ts)使用�
 
 connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型调用只复制 `connection_ref/resource_ref/prompt_ref`；引用为单个不透明短字符串，只定位原执行与原 descriptor 序号，不重复编码 server、连接 key、配置摘要和代次。当前 UUID 执行的连接引用26字符、资源／prompt引用31字符。Service 准入用原成功回执读取 server，再核当前选择；真正派发前仍由 leaf 核原 Store／Session／Run、实际 owner、结果修订、完整 binding 和准确 descriptor。其他 Tool 的同名业务字段不进入这条引用读取路径。动态 Tool 的 owner 以原已完成 Model 的冻结 `toolBindings` 为准，不因初始 Run 目录尚无该动态定义而误拒绝，也不借今日目录证明历史归属。原回执的派生 `modelBinding` 不授予权限；可信 Actions 继续使用其显式领域合同。
 
-[tools-search](tools-search.ts)只搜索本步已选目录。内置工具使用模型实际看到的参数与名称，MCP 工具保留来源显示名、内部定义 ID 和完整远端名称的检索能力。[统一排序](../runtime/tool-discovery.ts)支持分词后部分命中、名称优先和精确筛选。不从截短的模型名重建远端名称，同名远端工具保留各自来源、定义和可调用名，并继续按服务名及剩余查询词排序。统一搜索有已验证匹配项时，可以返回 matched 和 complete=false，附上未能检查的来源与省略数。此时只加载返回的定义，保留不完整提示。目录不完整且无有效项时仍返回失败。工具与来源目录有各自的游标。工具分页返回匹配总数、本页数量和续页位置，按会话、条件、待连接来源和匹配项身份顺序校验游标。已加载状态不改变顺序。统一搜索先排序再按默认 5、最多 20 项分页，256 KiB 响应预算、来源新鲜度、Run／Session 绑定和取消检查保持；[搜索回归](../../test/isolated/mcp/interactive-discovery.test.ts)覆盖上述名称、长名尾部、同名来源、结果限制与失败边界。不连接或重新发现，也不把 annotations 当权限。实际选中连接的[资源来源](resource-model-source.ts)只投影有限原身份及 generation，标明不是 authority；Model 动态选入原 resources.list/read，实际读取仍核完整目录 Execution、descriptor digest 和目标 URI。TUI 依据同 Scope 的不可变资源收据展示 URI，资源正文留在正式 Model 结果，不进入普通目录卡片。
+[tools-search](tools-search.ts)只搜索本步已选目录。内置工具使用模型实际看到的参数与名称，MCP 工具保留来源显示名、内部定义 ID 和完整远端名称的检索能力。[统一排序](../runtime/tool-discovery.ts)支持分词后部分命中、名称优先和精确筛选。不从截短的模型名重建远端名称，同名远端工具保留各自来源、定义和可调用名，并继续按服务名及剩余查询词排序。统一搜索有已验证匹配项时，可以返回 matched 和 complete=false，附上未能检查的来源与省略数。此时只加载返回的定义，保留不完整提示。目录不完整且无有效项时仍返回失败。工具与来源目录有各自的游标。工具分页返回匹配总数、本页数量和续页位置，按会话、条件、待连接来源和匹配项身份顺序校验游标。已加载状态不改变顺序。统一搜索先排序再按默认 5、最多 20 项分页，通常按 256 KiB 分页，超过单页的完整定义可独占一页，单行仍受 1 MiB 内联上限约束。来源新鲜度、Run／Session 绑定和取消检查保持；[搜索回归](../../test/isolated/mcp/interactive-discovery.test.ts)覆盖上述名称、长名尾部、同名来源、结果限制与失败边界。不连接或重新发现，也不把 annotations 当权限。实际选中连接的[资源来源](resource-model-source.ts)只投影有限原身份及 generation，标明不是 authority；Model 动态选入原 resources.list/read，实际读取仍核完整目录 Execution、descriptor digest 和目标 URI。TUI 依据同 Scope 的不可变资源收据展示 URI，资源正文留在正式 Model 结果，不进入普通目录卡片。
+
+工具目录保留原始索引和定义。仅支持异步任务的成员不能走普通调用，普通同源成员独立发布。每份独立 schema 使用自身的标识作用域。原连接还在启动时重复连接返回原执行状态，不开启新传输。由宿主登记的 `mcp.result.read` 只校验原执行及本地制品，不发起远端调用。
 
 [provider-action](provider-action.ts)给真实父 Tool 提供普通 nested Action 的有限端口。Store 原子核父执行、Actor、root work、所属 Run 与取消关系，热装配保相同权限；冷记录仅观察、不得重建默认执行。OAuth 执行仍在正式 Action／HTTP port，连接、来源批准和认证各自独立核实。
 
@@ -148,9 +150,9 @@ root 原字节 SHA 即 indexDigest，节点不含自身 digest。Entry 的 label
 
 连接 Job 按原 Store、Session、server 登记，Job version 绑定固定配置摘要。普通来源默认按会话隔离，只有下述根会话共享范围允许直接子任务借用。受管插件允许同一 Store 和工作区内的其他会话读取同一插件及服务器的活动目录。内置账号应用使用[配对 Service 的独立连接](../../../../apps/service/src/profile-app-connections.ts)，没有原会话和连接 Job。宿主在步骤装配时只交付匹配安装实例的可用适配器。并发等待建连最多三秒，等待结束后握手可在后台继续。步骤按自身来源选择和配置摘要投影工具、搜索及审批元数据，快照只记录后台连接标识和本次调用方。停止消费不关闭共享连接。其他受管插件由会话持有连接。当前 Run 独立选中相同来源且原始条目和配置摘要匹配时，[步骤能力](lifecycle/create-lifecycle.ts)可复用该连接。调用归当前会话，快照另记原连接会话。停止、发布隔离及凭据检查沿用原持有者。[跨会话回归](../../test/isolated/mcp/lifecycle.test.ts)Job.start 还复核 factory 私有 bootstrap staging，不能从任意 Job input 自报 Store scope 获得连接；这个保护不替代 Core 权限。`mcp.connect` 使用普通 `operations.ensure` 创建 detached Job，并等待真实 ready 通知；ready 后由普通 execution 的 `records.write` 保存有限非秘密目录、原 Store 与实际 operation ref。相同原 key/当前 live ref 重试返回原事实，不重新连接；冷启动或只读历史没有 live handle，同 key 明确不可恢复，不依据 record 自动重连。不同 parent 的 warm reuse也保留原 operation ref，不制造新的 ensure 关系。Query 返回 `{items,nextAfterKey}`，按 record key 分页（每页最多 100）；历史目录与当前 `live` 状态分别呈现。
 
-**直接子任务借用普通连接。** 新 Run 的匿名 HTTP 来源，由同一 `mcp.connect` 启动的 `mcp.source.connection` Job 可核验上游同意。校验包括完整策略交集、派发、同一来源、输入和工作归属。一次同意只覆盖这对 Tool 和 Job。旧 Run 未冻结 `mcpHttpHandoff` 时保持原检查。独立连接仍由自己的 Tool 求权，业务 RPC 独立判断。
+**直接子任务借用普通连接。** 新 Run 的匿名 HTTP 来源，由同一 `mcp.connect` 启动的 `mcp.source.connection` Job 可核验上游同意。校验包括完整策略交集、派发、同一来源、输入和工作归属。新 Run 的「允许连接」限定同会话与同一服务身份。重复建连通过原授权生成本次连接 Tool 的决定，仅由其对应 Job 使用。旧 Run 未冻结 `mcpHttpHandoff` 时保持原检查。不同连接保持独立的原始回执，业务 RPC 独立判断。
 
-宿主还须通过 `isIsolatedEndpoint` 明确确认该匿名端点无状态并能隔离并发、取消和响应，根用户才能选择 `builtin.mcp.task-connection`。不接收来源自报的隔离声明。认证、环境头、URL 用户信息或查询、插件、STDIO、响应携带会话标识或 Cookie 均不能借用此普通连接。新卡选择“允许后续执行”后，授权绑定原连接 Tool 执行 ID（`liveOwnerExecutionId`）及其唯一活动 Job。同一根会话后续新工作通过 `task.spawn` 创建的直接 `child.start` 可借用，须核对当前委派链、主体、工作区和来源。旧卡无此字段，只及原根 Run 的直接子任务。已授权的在途连接允许等待，取消等待不关闭持有者。根 Run 正常结束不关闭有效连接。另行唤醒旧子任务、撤销、原连接停止、替换或冷重开均不能恢复借用。目录投影和派发都要核验原授权、持有者和源摘要，撤销后不得继续借用。借用不会发布 Skill、复制凭据或代替业务授权。[Service 实例测试](../../../../apps/service/test/isolated/mcp-source-default-child.test.ts)核对审批、物理连接与 RPC 次数。
+宿主还须通过 `isIsolatedEndpoint` 明确确认该匿名端点无状态并能隔离并发、取消和响应，才可跨会话借用同一物理连接。不接收来源自报的隔离声明。认证、环境头、URL 用户信息或查询、插件、STDIO、响应携带会话标识或 Cookie 均不能借用此普通连接。使用会话许可时，借用仍核对原连接 Tool 与唯一活动 Job。旧 `builtin.mcp.task-connection` 的 `liveOwnerExecutionId` 继续限制原持有者。同一根会话后续新工作通过 `task.spawn` 创建的直接 `child.start` 可借用，须核对当前委派链、主体、工作区和来源。旧卡无此字段，只及原根 Run 的直接子任务。已授权的在途连接允许等待，取消等待不关闭持有者。根 Run 正常结束不关闭有效连接。另行唤醒旧子任务、撤销、原连接停止、替换或冷重开均不能恢复借用。目录投影和派发都要核验原授权、持有者和源摘要，撤销后不得继续借用。借用不会发布 Skill、复制凭据或代替业务授权。[Service 实例测试](../../../../apps/service/test/isolated/mcp-source-default-child.test.ts)核对审批、物理连接与 RPC 次数。
 
 `readStepCapabilities({command:{originStoreId},session:{id}})` 只投影本 factory 实际 live scope 的缓存，返回 `{extensions,toolIds,snapshot}`。这些是 additional definitions：远端 Extension ID 为 `builtin.mcp.remote.<serverId>`，版本绑定目录 generation，Tool ID/完整 schema/版本保持原 adapter 快照。宿主在下一安全 Model checkpoint 合入其原有 Tool IDs，不应把 bootstrap/global Extension 重复注册。Service 只接纳与当前 Store、Session、Run 和目录代次一致、能从原注册定义取得服务名与工具名的远端工具。名称随原审批保存，桌面不靠实时工具列表猜测；匹配不到的调用不会进入审批或发出 RPC。等待中的旧目录调用仍由 adapter 在 wire 前复核固定 generation/configDigest/definitionVersion，失效后零旧 RPC；目录变化不改历史 Model 或已派发事实。
 
@@ -282,6 +284,8 @@ Service 的专用只读 `mcp.server.locations` v1 Query 另提供已核实的固
 
 [Service source factory](../../../../apps/service/src/mcp-source-configuration.ts)以晚绑定的实际 Runtime 读取 Store/Session/Workspace/Execution；用户来源／凭据与transport仍不在构造时读取或执行。Host 的一般 JSONC 命名选择只收窄已 admitted 来源；字段 absent 默认选 raw enabled 来源，显式空集合选择零项。静态 programmatic registration 保持原 Job；动态来源统一使用 `mcp.source.connection@1`，避免与合法 programmatic ID `source` 对应的 `mcp.connection.source` 冲突。持久 Job input 只含 safe server/config/capture digest、原 Store、key、bootstrap ID、实际父 Execution ID/input digest，不含 URL、command/env、Bearer ref 或 private source。
 
+同一决策批内，不同已选来源的连接可分别进入审批和派发。相同来源等上一次完成，其他未分类操作保留既有准入顺序。每项仍需重新核实原配置、来源与连接身份，准入不产生授权。[并行连接回归](../../../../apps/service/test/isolated/mcp-parallel-connect.test.ts)覆盖两张同时在场的卡片、逆序处理、拒绝、撤销和来源变化。
+
 自动审核下，新的 Run 为动态 STDIO 来源的同一次已批准连接建立所有者证明。父 Tool 与实际派生的打开连接 Job 具有相同的保守外部／未知效果，精确匹配原父执行、来源选择、捕获配置、启动事实及当前连接票据时，通过现有持久父审核证据完成最终授权，不重复请求模型审核。证明不可用、来源改动、不同工作或用户拒绝时继续原独立审核或停止；后续远程 Tool 的权限不继承。已封存且缺少此合同的旧 Run 保留原审核路径。
 
 
@@ -327,8 +331,10 @@ ensure已保存原 Job、但 `new_planned` CAS 或 preflight失败且 owned port
 
 ### 同轮申请和子任务借用
 
+父任务已选来源且具备内置连接能力时，默认 general 子任务可以从自己的搜索请求开始。宿主统一持有连接和目录。每步只观察就绪结果，不等待其他服务建连。对于首次发布，生命周期按原来源、实际载体和委派身份绑定执行回调。[Core](../runtime/child-agents.ts)核验父任务当时选中的配置和委派边界。父目录已发布时，逐项比对原工具定义，版本变化只撤下不匹配的成员。作用域之外的工具不能混入搜索结果或模型目录。独立 stdio 进程和共享连接的实际归属规则不变。
+
 只有在直接 general 子任务已选择同一隔离来源并请求连接时，才等待原根 Run 已在审批的同一服务。等待可取消，最长 30 秒。超时本次失败，不替父申请投票或发起第二次建连。父只允许一次时仍按子任务自己的连接流程判断。父明确拒绝后同根工作的相同连接意图不再弹卡。终止某个等待者不会终止父连接或其他合法调用。
 
-父在派发子任务的同一 Step 申请连接并明确允许后续执行，且原 Step 已选择同一服务配置、尚未发布其目录时，允许在子任务下一 Step 使用原连接的动态定义。必须由[生命周期](lifecycle/create-lifecycle.ts)证明原启动与真实工具实现，现有父目录、角色及两端策略均继续生效。已开始的子搜索按[派发事务](../storage/sqlite/mcp-borrow.ts)核对载体、借用许可、Job 和准确服务，仅查本地目录。持有者停止、授权撤销、注册漂移均阻止继续使用，不以搜索代替业务授权。见[并发、取消、跨来源与撤销回归](../../../../apps/service/test/isolated/subagent-mcp-boundaries.test.ts)。
+父在派发子任务的同一 Step 申请连接并获得有效共享许可，且原 Step 已选择同一服务配置、尚未发布其目录时，允许在子任务下一 Step 使用原连接的动态定义。必须由[生命周期](lifecycle/create-lifecycle.ts)证明原启动与真实工具实现，现有父目录、角色及两端策略均继续生效。已开始的子搜索按[派发事务](../storage/sqlite/mcp-borrow.ts)核对载体、借用许可、Job 和准确服务，仅查本地目录。持有者停止、授权撤销、注册漂移均阻止继续使用，不以搜索代替业务授权。见[并发、取消、跨来源与撤销回归](../../../../apps/service/test/isolated/subagent-mcp-boundaries.test.ts)。
 
 显式声明为隔离端点的匿名 HTTP 只接收与单次 POST 请求编号相同的单一 JSON-RPC 回执。进入共用 SDK 连接前阻止跨请求错号、服务反向调用、批量或流式响应，并关闭主动事件订阅。需要这些能力的服务继续使用独立连接。见[回执隔离回归](../../../../apps/service/test/isolated/mcp-http-port.test.ts)。

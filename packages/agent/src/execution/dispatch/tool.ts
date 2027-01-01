@@ -31,7 +31,7 @@ import {
 } from '../interactions';
 import { createProgressWriter } from '../progress';
 import {
-  independentManualApproval,
+  fileAdmission,
   independentRead,
   ToolDispatchCancelledError,
 } from '../tool-dispatch-admission';
@@ -476,7 +476,8 @@ export async function performTool(
   );
   try {
     const admission = 'run' in scope ? scope.toolAdmission : undefined;
-    if (!resuming && admission?.review) await admission.review.wait(scope.signal);
+    if (!resuming && admission?.review && !admission.read)
+      await admission.review.wait(scope.signal);
     else if (!admission?.read || resuming) await admission?.wait();
     if (!resuming && 'run' in scope && scope.fileDependencyCancelled)
       throw new AgentError('tool_dependency_cancelled');
@@ -543,7 +544,7 @@ export async function performTool(
       if (
         !ordinaryRead &&
         admission?.read &&
-        !(admission.review && (policy.actionRisk || independentManualApproval(policy)))
+        !(admission.review && fileAdmission(policy, definition.id, definition.version).ready)
       ) {
         await admission.wait();
         policy = await permissions.authorize(request);
@@ -620,6 +621,7 @@ export async function performTool(
       await (async () => {
         const toolContext: ToolContext = {
           ...context,
+          ...('run' in scope && scope.decisionBatch ? { decisionBatch: scope.decisionBatch } : {}),
           ...('run' in scope && scope.fileCaptureGroup
             ? { fileCaptureGroup: scope.fileCaptureGroup }
             : {}),

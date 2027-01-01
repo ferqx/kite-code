@@ -5,6 +5,7 @@ const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 const sharedTools: Record<string, readonly string[]> = {
+  'builtin.mcp.session-connection': ['builtin.mcp.connection', 'mcp.connect'],
   'builtin.files.read-slot': ['builtin.files.read', 'files.read'],
   'builtin.images.exact-batch': ['builtin.images.read', 'files.view_images'],
   'builtin.files.exact-location': ['builtin.files.location', 'files.edit', 'files.write'],

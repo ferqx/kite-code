@@ -37,6 +37,9 @@ type Change =
   | 'unreadable'
   | 'binding'
   | 'bad-output'
+  | 'before-target-change'
+  | 'invalid-approval'
+  | 'invalid-binding'
   | 'before-wire';
 
 async function settleOwnedCall(change: Change) {
@@ -169,6 +172,7 @@ async function settleOwnedCall(change: Change) {
       },
     },
   });
+  const beforeWire = change === 'before-wire' || change === 'before-target-change';
   const continuation: string[] = [];
   let initialReadSet: unknown;
   try {
@@ -180,7 +184,7 @@ async function settleOwnedCall(change: Change) {
         async authorize(request) {
           const business =
             request.kind === 'tool' && request.definitionId.startsWith(`mcp.${serverId}.`);
-          if (change === 'before-wire' && business) {
+          if (beforeWire && business) {
             permission.resolve();
             await release.promise;
           }
@@ -275,21 +279,26 @@ async function settleOwnedCall(change: Change) {
         ({ kind, status, definitionId, result }) => ({ kind, status, definitionId, result }),
       );
       const error = Error(`owned fixture never reached its gate: ${JSON.stringify(evidence)}`);
-      if (change === 'before-wire') permission.reject(error);
+      if (beforeWire) permission.reject(error);
       else wireStarted.reject(error);
     }, 3000);
-    await (change === 'before-wire' ? permission.promise : wireStarted.promise).finally(() =>
+    await (beforeWire ? permission.promise : wireStarted.promise).finally(() =>
       clearTimeout(timeout),
     );
     const before = await sources.capture(captureInput);
     expect(initialReadSet).toEqual(before.readSet);
     expect(opens).toBe(1);
-    expect(calls).toBe(change === 'before-wire' ? 0 : 1);
+    expect(calls).toBe(beforeWire ? 0 : 1);
     expect(replies).toBe(0);
     if (change === 'unrelated' || change === 'before-wire' || change === 'disabled')
       write({ [name]: declaration, unrelated: declaration });
-    else if (change === 'target') write({ [name]: { ...declaration, timeout: 5000 } });
+    else if (change === 'target' || change === 'before-target-change')
+      write({ [name]: { ...declaration, timeout: 5000 } });
     else if (change === 'unreadable') writeFileSync(file, '{');
+    else if (change === 'invalid-approval')
+      writeFileSync(join(profile.profilePath, 'mcp-approvals.json'), '{', { mode: 0o600 });
+    else if (change === 'invalid-binding')
+      writeFileSync(join(profile.profilePath, 'mcp-auth-bindings.json'), '{', { mode: 0o600 });
     else if (change === 'binding')
       writeFileSync(join(profile.profilePath, 'mcp-auth-bindings.json'), '{}', { mode: 0o600 });
     else if (change === 'shadowed') {
@@ -310,9 +319,9 @@ async function settleOwnedCall(change: Change) {
         ...after.readSet,
         user: { ...after.readSet.user, etag: before.readSet.user.etag },
       }).toEqual(before.readSet);
-      expect(() => currentSource!.assertFresh({ signal: new AbortController().signal })).toThrow(
-        'mcp_source_stale',
-      );
+      expect(() =>
+        currentSource!.assertFresh({ signal: new AbortController().signal }),
+      ).not.toThrow();
     }
     release.resolve();
     const command = await runtime.waitForCommand(commandId, { timeoutMs: 3000 });
@@ -323,7 +332,7 @@ async function settleOwnedCall(change: Change) {
     expect(tool).toHaveLength(1);
     expect(tool[0]!.runId).toBe((command.receipt as { runId: string }).runId);
     expect(opens).toBe(1);
-    expect(calls).toBe(change === 'before-wire' ? 0 : 1);
+    expect(calls).toBe(change === 'before-target-change' ? 0 : 1);
     expect(replies).toBe(calls);
     expect((await store.getRun(tool[0]!.runId!))?.status).toBe('completed');
     expect((await store.getRun(tool[0]!.runId!))?.configuration).toMatchObject({
@@ -346,6 +355,10 @@ async function settleOwnedCall(change: Change) {
 test.each([
   'none',
   'unrelated',
+  'binding',
+  'invalid-binding',
+  'invalid-approval',
+  'before-wire',
 ] as const)('published User STDIO Tool confirms its one original reply after %s, without rebinding the Run', async (change) => {
   const { tool, continuation } = await settleOwnedCall(change);
   expect(tool.status).toBe('succeeded');
@@ -361,7 +374,6 @@ test.each([
   'disabled',
   'shadowed',
   'unreadable',
-  'binding',
   'bad-output',
 ] as const)('published User STDIO Tool cannot confirm a reply with %s', async (change) => {
   const { tool, continuation } = await settleOwnedCall(change);
@@ -373,8 +385,8 @@ test.each([
   if (change !== 'bad-output') expect(continuation[0]).not.toContain(marker);
 }, 10000);
 
-test('an unrelated save before permission finishes still denies stale business dispatch with zero wire', async () => {
-  const { tool, continuation } = await settleOwnedCall('before-wire');
+test('a changed target before permission finishes denies stale business dispatch with zero wire', async () => {
+  const { tool, continuation } = await settleOwnedCall('before-target-change');
   expect(tool.status).toBe('failed');
   expect(continuation).toHaveLength(1);
   expect(continuation[0]).not.toContain(marker);

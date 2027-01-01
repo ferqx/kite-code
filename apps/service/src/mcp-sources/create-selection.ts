@@ -1,6 +1,5 @@
 import { AgentError } from '@kite-ai/agent';
 import {
-  deriveMcpSourceReadSet,
   type McpSourceApproval,
   type McpSourceCredentialBinding,
   type McpSourceDecisionProof,
@@ -270,7 +269,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         throw new McpAdapterError('mcp_source_decision_invalid');
     }
   }
-  function select(capture: McpSourceCapture, input: McpSourceSelectionInput) {
+  function choose(capture: McpSourceCapture, input: McpSourceSelectionInput, target?: string) {
     const available = new Map(capture.servers.map((server) => [server.id, server]));
     const chosen = new Map<string, McpSourceCapture['servers'][number]>();
     const allowed = selectedSources(capture.servers, input.userSelection, input.workspaceSelection);
@@ -286,6 +285,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           chosen.set(server.id, server);
     } else
       for (const item of input.configurations) {
+        if (target && item.id !== target) continue;
         if (!available.has(item.id)) continue; // programmatic registrations are selected by their original owner
         if (
           Object.keys(item).some(
@@ -303,6 +303,10 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           throw new AgentError('mcp_definition_version_unavailable');
         chosen.set(server.id, server);
       }
+    return { available, chosen };
+  }
+  function select(capture: McpSourceCapture, input: McpSourceSelectionInput) {
+    const { available, chosen } = choose(capture, input);
     const servers = [...chosen.values()].sort((a, b) => a.id.localeCompare(b.id));
     const snapshot: McpSelectedSourceSnapshot = seal({
       version: 1,
@@ -313,6 +317,15 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         serverIds: servers.map((server) => server.id),
       },
       servers,
+      ...(servers.length && capture.decisionDigests
+        ? {
+            decisionDigests: Object.fromEntries(
+              servers.flatMap(({ id }) =>
+                capture.decisionDigests![id] ? [[id, capture.decisionDigests![id]]] : [],
+              ),
+            ),
+          }
+        : {}),
       readSet: servers.length ? capture.readSet : null,
     });
     const sources: ContextSources = {
@@ -537,28 +550,19 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       throw new McpAdapterError('mcp_source_capture_unavailable');
     if (saved.servers.some((server) => !server?.source || typeof server.name !== 'string'))
       throw new McpAdapterError('mcp_source_scope_invalid');
-    const picked = select({ ...observe(parent).capture, servers: saved.servers }, narrowing);
-    const empty = picked.servers.length === 0;
-    const state =
-      empty && saved.inheritance
-        ? await inherited(parent, actualRun, saved, 0, true)
-        : await original(parent, actualExecution, actualRun);
-    if (!empty)
-      for (const id of state.snapshot.selection.serverIds)
-        assertSnapshot(
-          parent,
-          state.snapshot,
-          id,
-          new AbortController().signal,
-          'derivations' in state && Array.isArray(state.derivations) ? state.derivations : [],
-        );
+    // New work can inherit at most the surviving subset of the parent's
+    // original selection. An unrelated changed entry cannot veto the child
+    // or silently become the replacement for an admitted source.
+    const state = await original(parent, actualExecution, actualRun);
+    const available = currentSources(parent, state.snapshot, state.capture);
+    const picked = select({ ...state.capture, servers: available }, narrowing);
     // Empty selections still carry their exact parent derivation. A later nested
     // child must not interpret the parent's scope digest as its own capture.
     const snapshot: McpSelectedSourceSnapshot = seal({
       ...picked.snapshot,
       scope: saved.scope,
       scopeDigest: saved.scopeDigest,
-      readSet: empty ? picked.snapshot.readSet : saved.readSet,
+      readSet: picked.snapshot.readSet,
       inheritance: {
         version: 1,
         parentExecutionId: actualExecution.id,
@@ -614,9 +618,13 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
             request.sessionId,
             request.runId ?? undefined,
             true,
-            request.definitionId === 'shell.command' ||
-              request.definitionId === 'shell.execute' ||
-              request.definitionId === 'files.read',
+            // Only a live MCP operation needs current source files. All
+            // operations still verify the original child, carrier and owner.
+            request.definitionId === 'mcp.result.read' ||
+              !(
+                request.definitionId.startsWith('mcp.') ||
+                request.definitionId.startsWith('builtin.mcp/')
+              ),
           ),
         ]);
         if (
@@ -645,14 +653,13 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     own: Awaited<ReturnType<Host['getExecution']>>,
     nearestRun?: RunRecord,
   ) {
-    const { current, selected } = await readHostState(() => {
-      const current = observe(source);
+    if (!own?.runId && !nearestRun) {
+      const current = await readHostState(() => observe(source));
       return {
-        current,
-        selected: select(current.capture, selection(source.sourceScope, source.root)).snapshot,
+        ...current,
+        snapshot: select(current.capture, selection(source.sourceScope, source.root)).snapshot,
       };
-    });
-    if (!own?.runId && !nearestRun) return { ...current, snapshot: selected };
+    }
     const run = nearestRun ?? (own?.runId ? await source.host.getRun(own.runId) : null);
     if (
       !run ||
@@ -662,6 +669,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       throw new McpAdapterError('mcp_source_scope_invalid');
     const saved = selectedSourceSnapshot(run.configuration);
     if (saved?.inheritance) return inherited(source, run, saved);
+    const current = await readHostState(() => observe(source));
     if (
       saved?.version !== 1 ||
       saved.scopeDigest !== current.capture.scopeDigest ||
@@ -934,7 +942,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       ? await inherited(parent, parentRun!, proof.parentSnapshot, depth + 1)
       : { ...observe(parent), snapshot: proof.parentSnapshot, derivations: [] as Derivation[] };
     if (
-      boundParent.snapshot.scopeDigest !== observe(parent).capture.scopeDigest ||
+      boundParent.snapshot.scopeDigest !== boundParent.capture.scopeDigest ||
       (!boundParent.snapshot.readSet && saved.servers.length)
     )
       throw new McpAdapterError('mcp_source_capture_unavailable');
@@ -955,75 +963,88 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         derivations: boundParent.derivations,
       };
     }
-    const derivation = {
-      parent: parent.sourceOptions,
-      readSet: boundParent.snapshot.readSet,
-      child: source.sourceOptions,
+    // The scope, physical workspace, parent Run and carrier were verified
+    // above. Recheck just the inherited server against each ancestor's policy.
+    const derivation: Derivation = (serverId, signal) => {
+      assertSnapshot(parent, boundParent.snapshot, serverId, signal);
     };
-    deriveMcpSourceReadSet(derivation.parent, derivation.readSet, derivation.child);
     const now = observe(source);
-    for (const server of saved.servers) {
-      if (
-        !proof.parentSnapshot.selection.serverIds.includes(server.id) ||
-        mcpCanonical(now.capture.servers.find((value) => value.id === server.id)) !==
-          mcpCanonical(server)
-      )
-        throw new McpAdapterError('mcp_source_stale');
-    }
+    const permitted = new Map(
+      currentSources(parent, boundParent.snapshot, boundParent.capture).map((server) => [
+        server.id,
+        server,
+      ]),
+    );
+    const servers = saved.servers.filter((server) => {
+      if (!proof.parentSnapshot.selection.serverIds.includes(server.id))
+        throw new McpAdapterError('mcp_source_scope_invalid');
+      const parentEntry = permitted.get(server.id);
+      const decision = boundParent.snapshot.decisionDigests?.[server.id];
+      return (
+        parentEntry &&
+        (!decision || decision === saved.decisionDigests?.[server.id]) &&
+        mcpCanonical(parentEntry) === mcpCanonical(server)
+      );
+    });
     return {
       ...now,
       snapshot: seal({
         version: 1,
         scope: now.capture.scope,
         scopeDigest: now.capture.scopeDigest,
-        selection: saved.selection,
-        servers: saved.servers,
+        selection: { present: saved.selection.present, serverIds: servers.map((s) => s.id) },
+        servers,
+        ...(saved.decisionDigests ? { decisionDigests: saved.decisionDigests } : {}),
         readSet: now.capture.readSet,
       }),
       derivations: [...boundParent.derivations, derivation],
     };
   }
+
+  // A declaration file is a collection, not the identity of any one server.
+  // A legacy snapshot without an exact decision digest needs the full read set.
+  // Configuration writes and explicit replacement still use their own full CAS.
+  function currentSources(
+    source: Awaited<ReturnType<typeof scope>>,
+    expected: McpSelectedSourceSnapshot,
+    current: McpSourceCapture,
+    target?: string,
+  ) {
+    if (
+      !expected.readSet ||
+      expected.scopeDigest !== current.scopeDigest ||
+      expected.readSet.scopeDigest !== current.scopeDigest
+    )
+      return [];
+    const unchanged = mcpCanonical(expected.readSet) === mcpCanonical(current.readSet);
+    const { chosen: live } = choose(current, selection(source.sourceScope, source.root), target);
+    const ids = new Set(expected.selection.serverIds);
+    return expected.servers.filter((server) => {
+      if (target && server.id !== target) return false;
+      const candidate = live.get(server.id);
+      if (
+        !server.admitted ||
+        !ids.has(server.id) ||
+        !candidate ||
+        mcpCanonical(candidate) !== mcpCanonical(server)
+      )
+        return false;
+      const decision = expected.decisionDigests?.[server.id];
+      return decision ? current.decisionDigests?.[server.id] === decision : unchanged;
+    });
+  }
+
   function assertSnapshot(
     source: Awaited<ReturnType<typeof scope>>,
     expected: McpSelectedSourceSnapshot,
     serverId: string,
     signal: AbortSignal,
     derivations: readonly Derivation[] = [],
-    allowUserEtagDrift = false,
   ) {
     signal.throwIfAborted();
-    for (const value of derivations)
-      deriveMcpSourceReadSet(value.parent, value.readSet, value.child);
-    const now = observe(source),
-      { readSet } = now.capture;
-    // Only receipt settlement may tolerate an unrelated change to a valid user document.
-    // Never mask a read error, another read-set member, or the exact target check below.
-    const observedReadSet =
-      allowUserEtagDrift &&
-      expected.readSet?.user.etag &&
-      expected.readSet.user.error === null &&
-      now.state.user.exists &&
-      now.state.registry.errors.user === null &&
-      now.state.registry.errors.approval === null &&
-      now.state.registry.errors.binding === null
-        ? { ...readSet, user: { ...readSet.user, etag: expected.readSet.user.etag } }
-        : readSet;
-    if (
-      !expected.selection.serverIds.includes(serverId) ||
-      mcpCanonical(observedReadSet) !== mcpCanonical(expected.readSet)
-    )
-      throw new McpAdapterError('mcp_source_stale');
-    const server = now.capture.servers.find((server) => server.id === serverId),
-      prior = expected.servers.find((server) => server.id === serverId);
-    if (
-      !server?.admitted ||
-      !prior ||
-      mcpCanonical(server) !== mcpCanonical(prior) ||
-      !select(
-        now.capture,
-        selection(source.sourceScope, source.root),
-      ).snapshot.selection.serverIds.includes(serverId)
-    )
+    for (const verify of derivations) verify(serverId, signal);
+    const now = observe(source);
+    if (!currentSources(source, expected, now.capture, serverId).length)
       throw new McpAdapterError('mcp_source_stale');
     return now;
   }
@@ -1176,6 +1197,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     original,
     verifyReplacementParent,
     assertSnapshot,
+    currentSources,
     acceptedMetadata,
     acceptsRegistrationApproval,
     deriveChildSelection,

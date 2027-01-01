@@ -40,6 +40,7 @@ import { nativeBackgroundShellCommands } from '../native-shell-receipt';
 import { liveToolMessages, useNativeToolMessages } from '../native-tool-messages';
 import { useNativeRuns } from '../native-transcript';
 import { findWorktreePreparation, worktreeWithdrawsInput } from '../native-worktree-preparation';
+import { pendingPermissionFor } from '../operation-status';
 import { outputDraftLabel, outputDraftUri } from '../output-files-bridge';
 import { imageScope, nativeHistoryScope, savedNativeInput } from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
@@ -731,7 +732,7 @@ export function useDesktopWorkspace(
       setPermissionChoice((current) => (current === permissionChoice ? undefined : current));
   }, [setPermissionChoice, permissionChoice, pendingPermissionChoice]);
   const hasUnresolvedPermission = (state?.permissionSubmissions ?? []).some((submission) =>
-    ['saved', 'submitting', 'unknown'].includes(submission.phase),
+    pendingPermissionFor(submission, selection),
   );
   const waitingForPermissionReadback = state?.permissionSubmissions.some(
     (submission) =>

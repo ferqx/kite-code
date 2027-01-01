@@ -113,11 +113,14 @@ async function exercise(kind: Kind) {
           ],
         };
       }
-      return Response.json({
-        jsonrpc: '2.0',
-        id: rpc.id,
-        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
-      });
+      return Response.json(
+        {
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+        },
+        { headers: { 'mcp-session-id': 'separate-actors' } },
+      );
     },
   });
   const rejected = kind.endsWith('reject');
@@ -261,12 +264,16 @@ async function exercise(kind: Kind) {
       },
     },
   });
+  const actors: string[] = [];
   function controlled(binding: import('@kite-ai/agent').RunConfiguration) {
     const reviewer = binding.permissions?.shellReviewer;
     if (!reviewer) return binding;
     reviewer.model = {
       async *stream(request) {
-        const domain = JSON.parse(request.messages.at(-1)!.content.split('\n').at(-1)!).domain;
+        const { domain, proposedBy } = JSON.parse(
+          request.messages.at(-1)!.content.split('\n').at(-1)!,
+        );
+        if (domain === 'mcp') actors.push(proposedBy);
         reviews.push(domain);
         const refused =
           domain === 'mcp' && rejected && reviews.filter((d) => d === 'mcp').length === 1;
@@ -356,7 +363,12 @@ async function exercise(kind: Kind) {
           answer:
             remoteCall && denied
               ? { kind: 'approval', decision: 'deny' }
-              : { kind: 'approval', decision: 'approve', optionId: 'once' },
+              : {
+                  kind: 'approval',
+                  decision: 'approve',
+                  optionId: (card.request as { options: { optionId: string }[] }).options[0]!
+                    .optionId,
+                },
         });
       }
       const carriers = (await store.listExecutions('parent')).filter((e) => e.childSessionId);
@@ -394,13 +406,16 @@ async function exercise(kind: Kind) {
           ],
     );
     if (kind === 'same') {
+      expect(actors).toEqual(['root_agent', 'child_agent']);
       expect(new Set(reads.map((row) => row.sessionId)).size).toBe(2);
       for (const read of reads) {
         expect(read.authorization?.check?.decision).toBe('approve_once');
         expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
       }
       expect(reads.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
-      expect((await store.listPermissionGrants(base)).items).toHaveLength(0);
+      expect(
+        (await store.listPermissionGrants(base)).items.map((row) => row.grant.contractId),
+      ).toEqual(['builtin.mcp.session-connection']);
     }
     if (kind === 'registration') {
       // The original parent ceiling and independently connected child no longer agree.

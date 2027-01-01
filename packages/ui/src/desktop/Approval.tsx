@@ -74,7 +74,6 @@ export function Approval({
   scopePresentation,
   disabled,
   onDecide,
-  onCancelOperation,
   embedded = false,
 }: {
   embedded?: boolean;
@@ -111,7 +110,6 @@ export function Approval({
   >;
   disabled: boolean;
   onDecide: (optionId: string | null) => void;
-  onCancelOperation?: () => void;
 }) {
   const uiText = useTranslation('activity');
 
@@ -156,11 +154,6 @@ export function Approval({
           </>
         )}
         <div className="approval-actions">
-          {onCancelOperation && !status && (
-            <Button variant="ghost" disabled={disabled} onClick={onCancelOperation}>
-              {uiText('stopPendingOperation')}
-            </Button>
-          )}
           {status ? (
             <span className="approval-submission" role="status" title={status}>
               {status}
@@ -185,6 +178,8 @@ export function Approval({
   }
 
   const once = options.find((option) => option.kind === 'once');
+  const connection = options.find((option) => option.access === 'connection');
+  const primary = connection ?? once;
   // The host prepends a fixed question to the original once option. Older
   // Windows requests only have the native scope notice, already shown below.
   const detail = reviewerHandoff ? once?.presentation.details[0] : undefined;
@@ -203,7 +198,7 @@ export function Approval({
   );
   const operation = terminal || operationKind;
   const showHeader = operation || header || !embedded || application;
-  const subsequent = options.filter((option) => option.kind === 'scope');
+  const subsequent = options.filter((option) => option.kind === 'scope' && option !== connection);
   const direct = terminal
     ? undefined
     : (subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'prefix') ??
@@ -328,11 +323,6 @@ export function Approval({
         <p className="approval-application-scope">{directCopy.description}</p>
       )}
       <div className="approval-actions" data-direct={direct ? true : undefined}>
-        {onCancelOperation && !status && (
-          <Button variant="ghost" disabled={disabled} onClick={onCancelOperation}>
-            {uiText('stopPendingOperation')}
-          </Button>
-        )}
         {status ? (
           <span className="approval-submission" role="status" title={status}>
             {status}
@@ -357,19 +347,21 @@ export function Approval({
           )}
           <Button
             className="primary"
-            disabled={disabled || !once}
+            disabled={disabled || !primary}
             aria-description={label && once ? uiText('approveOnce') : undefined}
-            onClick={() => once && onDecide(once.optionId)}
+            onClick={() => primary && onDecide(primary.optionId)}
           >
             {application && (
               <HugeiconsIcon icon={Cursor01Icon} data-icon="inline-start" aria-hidden="true" />
             )}
             <span className="approval-once-label">
-              {operation && once
-                ? uiText('allowWebsiteOnce')
-                : !once || direct || (reviewerHandoff && command)
-                  ? uiText('justThisOnce')
-                  : (label ?? once.presentation.label)}
+              {connection
+                ? uiText('allowConnection')
+                : operation && once
+                  ? uiText('allowWebsiteOnce')
+                  : !once || direct || (reviewerHandoff && command)
+                    ? uiText('justThisOnce')
+                    : (label ?? once.presentation.label)}
             </span>
             {operation && <span aria-hidden="true" data-key="↵" />}
           </Button>

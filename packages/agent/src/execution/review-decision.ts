@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ArtifactContentStore } from '../artifact-port';
 import { canonicalJson } from '../json';
 import { bodyReference, jsonBody, persistedModelRequest } from '../model-body';
-import { AgentError, type Json } from '../storage/types';
+import { AgentError, type Json, type ToolCall } from '../storage/types';
 import { privateHistoryText, type ReviewHistoryItem, readReviewHistory } from './review-history';
 
 // Private reservation only. Never append the raw request or its source IDs to
@@ -110,7 +110,7 @@ export async function readIssuingRequest(
   }
   const origins = new Map(record.origins.map((id, i) => [id, i]));
   const events = new Map(record.events.map(({ id }, i) => [id, i]));
-  const calls = new Map<string, string>();
+  const calls = new Map<string, number>();
   for (const message of request.messages)
     if (message.role === 'tool' && message.sourceIds?.length === 1 && message.toolCallId) {
       const i = events.get(message.sourceIds[0]!);
@@ -119,7 +119,7 @@ export async function readIssuingRequest(
         items[i]?.kind === 'tool' &&
         record.events[i]?.call === message.toolCallId
       )
-        calls.set(JSON.stringify([record.events[i]?.issuer, message.toolCallId]), 'h' + i);
+        calls.set(JSON.stringify([record.events[i]?.issuer, message.toolCallId]), i);
     }
   const seen = new Set<string>();
   const projection: Projection = { sequence: [], replies: new Map() };
@@ -143,7 +143,27 @@ export async function readIssuingRequest(
     if (m.role === 'assistant')
       for (const call of m.toolCalls ?? []) {
         const linked = calls.get(JSON.stringify([id, call.id]));
-        if (linked) projection.sequence.push(linked);
+        if (linked === undefined) continue;
+        projection.sequence.push('h' + linked);
+        // The public search filter is not the internal connect intent. Only
+        // disclose an exact match to an already public name, never free text.
+        const receipt = items[linked];
+        const model = (call as ToolCall).model;
+        if (
+          receipt?.kind === 'tool' &&
+          receipt.discovery &&
+          model?.name === 'search_tools' &&
+          model.mcpEnvelope
+        ) {
+          try {
+            const query = JSON.parse(model.mcpEnvelope)?.query;
+            const match = receipt.discovery;
+            if (typeof query === 'string' && (query === match.remoteName || query === match.name))
+              match.exactQuery = query;
+          } catch {
+            // A missing filter does not invalidate an observed search result.
+          }
+        }
       }
     if (index === undefined || !item) continue;
     if (

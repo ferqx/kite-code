@@ -21,6 +21,7 @@ export {
 } from './business/file-checkpoints';
 export { filesNativeAssets } from './files-native-binding';
 export { imageGenerationExtensionId, imageGenerationToolId } from './generated-image';
+export { captureSystemTemporaryRoots, temporaryTarget } from './permissions/temporary-paths';
 export { pdfAssets, readCachedPdf } from './tools/documents/pdf';
 export { withExternalFileReads } from './tools/external-file-reads';
 export {

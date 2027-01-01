@@ -1240,8 +1240,9 @@ export async function readNativeAgentMessageBody(
   signal: AbortSignal,
 ): Promise<string> {
   if (
-    fact.definitionVersion !== '1' ||
-    (fact.definitionId !== 'task.message' && fact.definitionId !== 'task.follow_up')
+    !fact.mcpSavedText &&
+    (fact.definitionVersion !== '1' ||
+      (fact.definitionId !== 'task.message' && fact.definitionId !== 'task.follow_up'))
   )
     throw Error('tool_message_identity_mismatch');
   const readId = crypto.randomUUID();
@@ -1258,7 +1259,9 @@ export async function readNativeAgentMessageBody(
       viewSelection: scope.viewSelection,
       historyEpoch: scope.historyEpoch,
       messageIds: [fact.messageId],
-      includeAgentMessageBody: true,
+      ...(fact.mcpSavedText
+        ? { includeMcpBody: true as const }
+        : { includeAgentMessageBody: true as const }),
       readId,
     });
     signal.throwIfAborted();
@@ -1278,7 +1281,15 @@ export async function readNativeAgentMessageBody(
       entry.executionId !== fact.executionId ||
       entry.resultRevision !== fact.resultRevision ||
       entry.definitionId !== fact.definitionId ||
-      entry.definitionVersion !== fact.definitionVersion ||
+      entry.definitionVersion !== fact.definitionVersion
+    )
+      throw Error('tool_message_identity_mismatch');
+    if (fact.mcpSavedText) {
+      if (!entry.mcpSavedText || typeof entry.mcpFullBody !== 'string')
+        throw Error('tool_message_identity_mismatch');
+      return entry.mcpFullBody;
+    }
+    if (
       typeof entry.agentMessageFullBody !== 'string' ||
       entry.agentMessageFullBody.length > 1398104
     )

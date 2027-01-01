@@ -15,6 +15,7 @@ export function compressionInFlight({ phase, run }: NativeCompressionSubmission)
 
 type CompressionActivity = {
   readonly session: { readonly id: string };
+  readonly storeId: string;
   readonly runs: readonly Run[];
   readonly executions: readonly Execution[];
 };
@@ -49,11 +50,26 @@ export function manualCompressionAdmission(view: CompressionActivity): {
   const historicalShellReads: HistoricalShellRead[] = [];
   if (view.runs.some((run) => run.isActive))
     return { blocker: 'compression_run_active', historicalShellReads };
-  if (view.executions.some(({ status }) => ['planned', 'dispatching', 'running'].includes(status)))
-    return { blocker: 'compression_execution_active', historicalShellReads };
 
   const runs = new Map(view.runs.map((run) => [run.id, run]));
   for (const execution of view.executions) {
+    if (['planned', 'dispatching', 'running'].includes(execution.status)) {
+      // A dispatched background Job can outlive its turn. Compaction changes
+      // neither its owner nor the durable command/output cursor. Core still
+      // enforces the live Run, recovery and context-selection transaction.
+      if (
+        execution.kind === 'job' &&
+        execution.status === 'running' &&
+        execution.sessionId === view.session.id &&
+        execution.originStoreId === view.storeId &&
+        execution.runId === null &&
+        execution.parentExecutionId &&
+        execution.authorization?.dispatched &&
+        execution.cancelRequestedAt === null
+      )
+        continue;
+      return { blocker: 'compression_execution_active', historicalShellReads };
+    }
     if (execution.status !== 'outcome_unknown') continue;
     if (
       execution.kind !== 'tool' ||

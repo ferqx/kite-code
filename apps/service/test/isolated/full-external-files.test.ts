@@ -1911,3 +1911,27 @@ for (const scenario of [
     }
   }, 30000);
 }
+
+for (const mode of ['full', 'auto', 'accept_edits'] as const)
+  test('external plain log uses the verified read route in ' + mode, async () => {
+    const f = await fixture({
+      mode,
+      program: (_body, step, _actor, paths) =>
+        step
+          ? null
+          : { name: 'read_file', input: { path: join(paths.root, 'external.log'), limit: 1 } },
+    });
+    try {
+      writeFileSync(join(f.root, 'external.log'), 'APPROVED_LOG_MARKER\nnot selected');
+      await f.run();
+      const rows = (await f.store.listExecutions('s')).filter(
+        (r) => r.definitionId === 'files.read',
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.status).toBe('succeeded');
+      expect(JSON.stringify(rows[0]?.result)).toContain('APPROVED_LOG_MARKER');
+      expect(JSON.stringify(rows[0]?.result)).not.toContain('not selected');
+    } finally {
+      await f.close();
+    }
+  }, 20000);

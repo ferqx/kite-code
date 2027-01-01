@@ -39,6 +39,7 @@ async function fixture(
   responses: ModelEvent[][],
   startFailure = false,
   gates?: { job: Promise<void>; beforeModel: (index: number) => Promise<void> },
+  compactedJob?: Promise<void>,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-reference-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
@@ -58,6 +59,17 @@ async function fixture(
     },
     async *observe(): AsyncIterable<JobEvent> {
       if (gates) await gates.job;
+      if (compactedJob) {
+        yield { type: 'output', stream: 'stdout', content: 'PREFIX-ONCE\n' };
+        await compactedJob;
+        yield { type: 'output', stream: 'stderr', content: 'AFTER-COMPACT-TAIL\n' };
+        yield {
+          type: 'terminal',
+          supervision: 'ended',
+          result: { outcome: 'failed', content: 'fixture_failed', details: { exitCode: 7 } },
+        };
+        return;
+      }
       yield {
         type: 'terminal',
         result: startFailure
@@ -91,6 +103,20 @@ async function fixture(
       },
     },
     modelId: 'fixed',
+    ...(compactedJob
+      ? {
+          compressor: {
+            id: 'fixture.summary',
+            version: '1',
+            async prepare() {
+              return { instructions: 'Summarize the fixture.', snapshot: {} };
+            },
+            async validateSummary() {
+              return true;
+            },
+          },
+        }
+      : {}),
     permissions: {
       async authorize() {
         return { allowed: true, revision: 'test' };
@@ -474,3 +500,87 @@ test('a failure reading local reference storage stays unknown in the actual Runt
     await f.close();
   }
 });
+
+test('a selected background job preserves delivered output and the late exit code after actual compression', async () => {
+  const done = Promise.withResolvers<void>();
+  const f = await fixture(
+    [
+      calls(['exec_command', { cmd: 'test delayed exit', background: true }]),
+      [finish],
+      [{ type: 'text_delta', text: 'Synthetic summary without the original output.' }, finish],
+      calls(['poll_command', { session_id: 1, wait_ms: 0 }]),
+      [finish],
+    ],
+    false,
+    undefined,
+    done.promise,
+  );
+  try {
+    await f.run();
+    const initial = f.model.requests[1]!.messages.find((m) => m.role === 'tool')!;
+    expect(initial.content).toContain('PREFIX-ONCE');
+    // Desktop asks for lightweight state before sending the manual command.
+    // It needs only the original dispatch fact, never job input or authorization data.
+    const state = await f.runtime.getSessionState('s');
+    const active = state.executions.find(
+      (e) => e.kind === 'job' && e.definitionId === 'shell.command',
+    );
+    expect(active).toMatchObject({
+      status: 'running',
+      runId: null,
+      authorization: { dispatched: true },
+      cancelRequestedAt: null,
+    });
+    expect(active?.parentExecutionId).toBe(
+      state.executions.find((e) => e.definitionId === 'shell.execute')?.id,
+    );
+    expect(active?.input).toBeUndefined();
+    const base = {
+      expectedStoreId: (await f.store.getMetadata()).storeId,
+      sessionId: 's',
+      subjectId: 'owner',
+    };
+    await f.runtime.compressContext({
+      ...base,
+      commandId: 'compact',
+      expectedContextSelectionId: (await f.store.getSession('s'))!.contextSelectionId,
+    });
+    await f.runtime.waitForCommand('compact');
+    const selection = await f.store.getSelectedContext({
+      expectedStoreId: base.expectedStoreId,
+      sessionId: 's',
+    });
+    expect(selection.compression?.id).toBeTruthy();
+    done.resolve();
+    const deadline = Date.now() + 4000;
+    while (
+      !(await f.store.listExecutions('s')).some((e) => e.kind === 'job' && e.status === 'failed')
+    ) {
+      if (Date.now() > deadline) throw Error('missing terminal');
+      await Bun.sleep(10);
+    }
+    await f.runtime.submitCommand({
+      ...base,
+      commandId: 'next',
+      request: { kind: 'run.start', content: 'read the remaining output' },
+    });
+    await f.runtime.waitForCommand('next');
+    const next = f.model.requests[3]!,
+      last = f.model.requests[4]!;
+    expect(next.messages.some((m) => m.role === 'tool')).toBe(false);
+    const note = next.messages.find((m) => m.role === 'user' && m.content.includes('session_id'));
+    const poll = last.messages.find((m) => m.role === 'tool');
+    expect({
+      note: note?.content,
+      output: poll?.content && JSON.parse(poll.content).output,
+    }).toMatchObject({
+      note: expect.stringContaining('"exit_code":7'),
+      output: 'AFTER-COMPACT-TAIL\n',
+    });
+    expect(note?.content).not.toContain('PREFIX-ONCE');
+    expect(f.counts().starts).toBe(1);
+  } finally {
+    done.resolve();
+    await f.close();
+  }
+}, 20000);

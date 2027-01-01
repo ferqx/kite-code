@@ -229,12 +229,14 @@ export async function searchMcpCatalogue(
   for (const row of ranked.slice(start)) {
     signal.throwIfAborted();
     const size = Buffer.byteLength(JSON.stringify(row));
-    if (size + 2 > 256 * 1024) {
+    // Permit a complete single definition up to the normal inline result budget.
+    // Never split a schema, skip the row at a page boundary or load a truncated one.
+    if (size + 2 > 1024 * 1024) {
       omittedMatches++;
       next++;
       continue;
     }
-    if (bytes + size + (items.length ? 1 : 0) > 256 * 1024) break;
+    if (items.length && bytes + size + 1 > 256 * 1024) break;
     bytes += size + (items.length ? 1 : 0);
     page.add(row.modelName);
     if (!row.available) loaded.set(row.modelName, !!row.serverId);

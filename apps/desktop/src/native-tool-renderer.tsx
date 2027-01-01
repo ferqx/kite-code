@@ -117,18 +117,20 @@ export function AgentMessageDetails({
   const followUp = fact.definitionId === 'task.follow_up';
   const followUpBody = fact.agentAssignment;
   const preview =
-    fact.agentMessageBody ??
+    (fact.mcpSavedText ? { text: undefined, truncated: true } : fact.agentMessageBody) ??
     (followUp && followUpBody !== undefined ? { text: followUpBody, truncated: false } : undefined);
-  const bodyLabel = !followUp
-    ? uiText('originalMessage')
-    : control?.kind === 'follow_up'
-      ? control.mode === 'steer'
-        ? uiText('originalSteeringInstruction')
-        : uiText('originalFollowUpInstruction')
-      : uiText('originalTaskInstruction');
+  const bodyLabel = fact.mcpSavedText
+    ? uiText('toolResult')
+    : !followUp
+      ? uiText('originalMessage')
+      : control?.kind === 'follow_up'
+        ? control.mode === 'steer'
+          ? uiText('originalSteeringInstruction')
+          : uiText('originalFollowUpInstruction')
+        : uiText('originalTaskInstruction');
   return (
     <div aria-busy={reading || undefined}>
-      {!followUp && !fact.agentMessageRecipient && !fact.target && (
+      {!fact.mcpSavedText && !followUp && !fact.agentMessageRecipient && !fact.target && (
         <p className="tool-detail-status">{uiText('recipientUnconfirmed')}</p>
       )}
       {fact.agentDispatchAcceptanceUnknown && (
@@ -801,6 +803,7 @@ export function renderNativeToolGroup(
           if (!model) return false;
           const fact = factFor(model);
           if (fact?.planWriteFile) return false;
+          if (fact?.mcpSavedText && options.readAgentMessageBody) return true;
           if (fact?.shellOutputError || options.renderShellOutput?.(model, fact, false))
             return true;
           return !model.agentWait && !model.shell && !model.webFetchBatch
@@ -811,6 +814,14 @@ export function renderNativeToolGroup(
           const model = messageId === undefined ? undefined : originals.get(messageId);
           if (model && factFor(model)?.planWriteFile) return null;
           const fact = model && factFor(model);
+          if (fact?.mcpSavedText && options.readAgentMessageBody)
+            return (
+              <AgentMessageDetails
+                key={fact.executionId + ':' + fact.resultRevision}
+                fact={fact}
+                readBody={options.readAgentMessageBody}
+              />
+            );
           // Pause reads on close, but keep the same output until the disclosure unmounts.
           const shellOutput = model && options.renderShellOutput?.(model, fact, open);
           if (shellOutput) return shellOutput;

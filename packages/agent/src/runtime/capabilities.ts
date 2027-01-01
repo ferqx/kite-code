@@ -42,10 +42,7 @@ export function getLifecycleState(this: AgentRuntime): RuntimeLifecycleState {
   if (
     [...this.runBindingLeases.values()].some(({ binding }) => !deferredBindings.has(binding)) ||
     [...this.reportBindings.entries()].some(([id]) => !this.deferredReports.has(id)) ||
-    this.reportRecoveryCleanupFailed ||
-    this.jobReconcileCleanupFailed ||
-    this.runResumeCleanupFailed ||
-    this.preparationCleanupFailed ||
+    this.hasUnconfirmedCleanup() ||
     this.titleCleanupFailures.size ||
     this.ownerReleaseFailures.size ||
     (this.closing && this.lifecycleState !== 'closed')

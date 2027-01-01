@@ -5,6 +5,7 @@ import { markBudgetedToolPresentation } from '../../../src/context-estimate';
 import { selectedSkillReads } from '../../../src/context-skill-receipts';
 import type { ScopedBindings } from '../../../src/execution';
 import type { ToolDefinition } from '../../../src/extensions';
+import { createTaskExtension } from '../../../src/extensions/task';
 import {
   createMcpToolsSearchTool,
   presentMcpSearch,
@@ -1212,4 +1213,104 @@ test('trusted new-result normalization cannot be overwritten by a cold sealed ra
   const result = prefix.append([system, ...next], next);
   expect(result).toEqual([system, user, assistant, fresh]);
   expect(original.content).toContain('legacy image as raw base64');
+});
+
+test('an original v1 mailbox stays usable on a new turn without rewriting history or accepting unrelated drift', () => {
+  const extension = createTaskExtension({
+    roles: [{ id: 'general', configurationId: 'general', description: 'General' }],
+  });
+  const message = extension.tools!.find((t) => t.id === 'task.message')!;
+  const bindings: ScopedBindings = {
+    extensions: [extension],
+    tools: new Map([[message.id, message]]),
+    jobs: new Map(),
+    retain: () => async () => {},
+  };
+  const request: ModelRequest = {
+    modelId: 'fixture',
+    requestId: 'm',
+    messages: [],
+    tools: [
+      {
+        id: message.id,
+        description: message.description,
+        definitionVersion: message.version,
+        inputSchema: message.inputSchema,
+      },
+    ],
+  };
+  const live = createModelToolSurface(request, bindings.tools);
+  function previous(tool: ModelRequest['tools'][number], field: string) {
+    const inputSchema = structuredClone(tool.inputSchema);
+    delete (inputSchema.properties as Record<string, unknown>)[field];
+    return {
+      ...tool,
+      inputSchema,
+      description:
+        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+    };
+  }
+  for (const drift of ['none', 'owner', 'description', 'schema']) {
+    const original = previous(request.tools[0]!, 'needsReply');
+    const advertised = previous(live.tools[0]!, 'needs_reply');
+    if (drift === 'description') original.description += ' changed';
+    if (drift === 'schema') (advertised.inputSchema as Record<string, unknown>).required = [];
+    const old = {
+      request: { ...request, tools: [original] },
+      metadata: {
+        assembly: {
+          tools: [{ id: message.id, extensionId: drift === 'owner' ? 'custom' : extension.id }],
+        },
+        context: { toolSurface: [advertised], toolBindingIds: [message.id] },
+      },
+    } as unknown as ModelInputSnapshot;
+    const copy = structuredClone(old);
+    const prefix = new SessionPrefix(true);
+    prefix.restore(old);
+    const current = prefix.surface(live, request, bindings);
+    const send = (args: object) =>
+      current.decode({ id: 'one', name: 'send_agent_message', arguments: JSON.stringify(args) });
+    const mail = send({ message: 'status' });
+    if (drift === 'none') {
+      expect(mail.name).toBe('task.message');
+      expect(JSON.parse(mail.arguments)).toEqual({ content: 'status' });
+      expect(current.tools).toEqual(live.tools);
+      expect(JSON.parse(send({ message: 'decision', needs_reply: true }).arguments)).toEqual({
+        content: 'decision',
+        needsReply: true,
+      });
+    } else expect(mail.model?.error).toBe('tool_not_available');
+    expect(old).toEqual(copy);
+  }
+});
+
+test('loss of discovery keeps still-bound deferred local tools reachable without importing unrelated declarations', () => {
+  const search: [string, string, string] = [
+    'mcp.tools.search',
+    'search_mcp',
+    'builtin.mcp.discovery',
+  ];
+  const graph: [string, string, string] = ['visualize', 'visualize', 'builtin.visualize'];
+  const file: [string, string, string] = ['files.write', 'write_file', 'builtin.files'];
+  const warm = new SessionPrefix();
+  const first = surface(warm, [graph, file, search]);
+  expect(first.result.tools.map((t) => t.id)).toEqual(['write_file', 'search_tools']);
+  const cold = new SessionPrefix();
+  cold.restore(first.snapshot);
+  for (const prefix of [warm, cold]) {
+    const reduced = surface(
+      prefix,
+      [graph, ['custom', 'invented', 'custom']],
+      undefined,
+      true,
+    ).result;
+    expect(reduced.tools.map((t) => t.id)).toEqual(['visualize']);
+    expect(
+      reduced.decode({ id: 'one', name: 'visualize', arguments: '{}' }).model?.error,
+    ).toBeUndefined();
+    expect(reduced.decode({ id: 'two', name: 'write_file', arguments: '{}' }).model?.error).toBe(
+      'tool_not_available',
+    );
+    expect(surface(prefix, [graph, file, search]).result.tools).toEqual(first.result.tools);
+  }
 });

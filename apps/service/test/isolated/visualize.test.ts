@@ -588,6 +588,14 @@ test('visualize fails closed on ambiguous versions, malformed parameters and mis
     publish({ ...composer, changes: [{ field: '__proto__', value: 'bad' }] }, [], 'x'),
   ).toThrow();
   expect(() => publish({ ...start('chart', '数量') }, [], 'x')).toThrow();
+  const data = [
+    { label: '<10', value: 1 },
+    { label: '>=10', value: 2 },
+  ];
+  expect(publish({ ...start('chart', '数量'), data }, [], 'comparison').data).toEqual(data);
+  expect(() =>
+    publish({ ...start('chart', '数量'), data: [{ label: '<script>', value: 1 }] }, [], 'html'),
+  ).toThrow();
   expect(
     publish({ ...start('chart', '数量'), data: [{ label: '周一', value: -4 }] }, [], 'c').data[0]
       ?.value,

@@ -44,7 +44,7 @@ MCP 子任务审批从冻结的父子策略交集中核对同一服务名和工�
 
 ## 交互设计稿
 
-[会话入口](../src/desktop/render-session-page.tsx)复用已确认的工具和轮次事实。[版本读取](../src/visualize/session.tsx)在发现已完成的视觉调用后分页读取。[主进程](../electron/caller/request.ts)以当前窗口的连接代次、选择和历史代次定位 Store、会话和主体，读取返回后再核对。[解码](../src/visualize/bridge.ts)仅接纳已知宿主、类型和闭合数据。渲染进程无法借此指定其他会话、文件路径或 HTML。[工具行](../../../packages/ui/src/desktop/ToolActivity.tsx)在处理过程中保留「可视化设计」图标、名称和执行状态，不提供展开入口，也不读取或展示原始 JSON 详情。读取失败、单稿材料无法核实或预览渲染异常时，保留这条工具记录和回复正文，不追加错误行、空画布或重试按钮。重新打开会话会再次读取。
+[会话入口](../src/desktop/render-session-page.tsx)复用已确认的工具和轮次事实。[版本读取](../src/visualize/session.tsx)在发现已完成的视觉调用后分页读取。[主进程](../electron/caller/request.ts)以当前窗口的连接代次、选择和历史代次定位 Store、会话和主体，读取返回后再核对。[预览范围](../electron/caller/session.ts)由主进程按数据来源选择。已保存设计稿只读会话制品，项目目录离线时仍可查看和导出。文件预览仍须核实目录。主体、权限、选择或历史代次变化会使旧请求失效。[解码](../src/visualize/bridge.ts)仅接纳已知宿主、类型和闭合数据。渲染进程无法借此指定其他会话、文件路径或 HTML。[工具行](../../../packages/ui/src/desktop/ToolActivity.tsx)在处理过程中保留「可视化设计」图标、名称和执行状态，不提供展开入口，也不读取或展示原始 JSON 详情。读取失败、单稿材料无法核实或预览渲染异常时，保留这条工具记录和回复正文，不追加错误行、空画布或重试按钮。重新打开会话会再次读取。
 
 [轮次输出](../src/desktop/session-panel-props.tsx)以当前会话和 Run ID 关联已发布稿件，与原有文件输出并存。Fork 的工具消息和最终回复沿用封存的原始轮次标识，当前会话、当前 Store 和原始 Store 均须匹配。版本由[服务端的来源校验](../../service/src/visualize/fork.ts)确定。同会话刷新暂停新读取，已核验预览在原位保留。试用状态按消息、对比侧和稿件分开管理。放大用原生顶层 dialog 提升原节点，退出时还原阅读位置。
 

@@ -33,6 +33,7 @@ const fail = (content: string): ToolResult => ({ outcome: 'failed', content });
 const messages: Record<string, string> = {
   base_required: '新建独立设计使用 create。修改或对比时，请在 sources 中指定一份匹配的基稿。',
   invalid_reference: '请指定参考稿，并把需要借鉴的同名字段设为 @reference。',
+  invalid_data: '请检查图表数据，标签须为 1 至 32 个字符的纯文本，数值须为有效数字。',
   missing_data: '请提供图表的真实数据。',
   duplicate_title: '同类设计已有这个名称。请向用户确认要修改的设计或使用独立名称。',
   comparison_only: '对比需要两份设计，不能包含修改。',

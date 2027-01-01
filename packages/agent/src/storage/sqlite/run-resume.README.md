@@ -68,7 +68,7 @@ Desktop 配套 Service 启动后，按当前 Store 与主体分页核查仍活�
 
 队首为已受理的 `result.include` 时，Store 保存原内容退役证明。新请求组装前，Runtime 沿已有输入队列按顺序应用原结果及后续引导。收到结果后再次冷开仍用原结果身份与版本，同一退役证明只保存一个后继。
 
-Host 在父 Loop 重入前把全部原操作登记到同一 operation 目录，共同启动 barrier 之后才进入观察，防止 ensure 再启动 queued carrier。恢复和普通执行共用 Run binding lease、Job 观察、ChildSlots、取消域与 disposer。父 Run 先结束时，已受理的直接子 Agent 与普通后台 Job 监督仍持有配置；恢复后的根任务交回同一个持 owner 的普通任务泵，后台 Job 继续运行期间，同会话新人类任务可以执行。原执行及其配置清理由 Host 原目录持有，包含恢复后按当前权限新建的普通后台 Job；全部落定才允许释放 root owner，终态子只读结果也释放其配置。普通及恢复路径统一在 owner 释放前核 Host 监督寿命和清理失败；晚到 disposer 失败保留原 root 锁并停止调度，不以 terminal ledger 代替清理确认。子 Run 离线时间不暂停 30 分钟期限，已经超期先取消结算，零新模型调用。
+Host 在父 Loop 重入前把全部原操作登记到同一 operation 目录，共同启动 barrier 之后才进入观察，防止 ensure 再启动 queued carrier。恢复和普通执行共用 Run binding lease、Job 观察、ChildSlots、取消域与 disposer。父 Run 先结束时，已受理的直接子 Agent 与普通后台 Job 监督仍持有配置；恢复后的根任务交回同一个持 owner 的普通任务泵，后台 Job 继续运行期间，同会话新人类任务可以执行。原执行及其配置清理由 Host 原目录持有，包含恢复后按当前权限新建的普通后台 Job；全部落定才允许释放 root owner，终态子只读结果也释放其配置。普通及恢复路径统一在 owner 释放前核 Host 监督寿命和清理失败；晚到 disposer 失败保留原 root 锁并停止调度，不以 terminal ledger 代替清理确认。已有持久期限的子 Run 在离线期间不暂停计时，已经超期先取消结算，零新模型调用。
 
 ## 持久 continuation 与历史成本
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { InteractionRecord } from '@kite-ai/agent/storage';
 import { readApprovalOptions } from '@kite-ai/client';
 import { routeId } from '../../src/user-configuration';
-import { fixture, type Paths } from './full-external-files.fixture';
+import { type Call, fixture, type Paths } from './full-external-files.fixture';
 
 for (const stopFirst of [false, true])
   test(`five project sessions retain two exact pending approvals each across reverse decisions, stop first=${stopFirst}`, async () => {
@@ -326,6 +326,33 @@ for (const scopeGrant of [false, true])
       }
       const options = readApprovalOptions(card.request);
       const option = scopeGrant ? options.find((o) => o.kind === 'scope')!.optionId : 'once';
+      // Keep an actual external approval pending, then change only the default from
+      // a sibling. The original pinned scope and its scheduled sibling still differ.
+      const own = { expectedStoreId: f.storeId, subjectId: 'owner' };
+      const pinned = await f.management.readMode({ ...own, sessionId: 's' });
+      expect(pinned.revision).not.toBe('0');
+      for (const id of ['other-mode', 'inheritor'])
+        await f.runtime.createSession({
+          ...own,
+          sessionId: id,
+          workspaceId: 'w',
+          commandId: 'create-' + id,
+          title: id,
+        });
+      const other = { ...own, sessionId: 'other-mode' };
+      const previous = await f.management.readMode(other);
+      await f.management.setMode({
+        ...other,
+        commandId: 'change-default',
+        mode: 'auto',
+        makeDefault: true,
+        ifRevision: previous.revision,
+        ifDefaultRevision: previous.defaultRevision,
+      });
+      const read = await f.management.readMode({ ...own, sessionId: 's' });
+      expect(read.defaultRevision).not.toBe(pinned.defaultRevision);
+      expect(read.mode).toBe('accept_edits');
+      expect((await f.management.readMode({ ...own, sessionId: 'inheritor' })).mode).toBe('auto');
       await answer(card, option, 'first-answer');
       if (!scopeGrant) {
         const next = await Promise.race([
@@ -652,6 +679,88 @@ test('manual ancestor mutation fences a descendant until the predecessor settles
     expect(existsSync(descendant(f))).toBe(false);
   } finally {
     if (run) void run.catch(() => {});
+    await f.close();
+  }
+}, 30000);
+
+test('an exact external read holds its card while trusted Shell and workspace reads finish', async () => {
+  let release = false;
+  const f = await fixture({
+    mode: 'accept_edits',
+    shellComparison: true,
+    program: (_body, step, _actor, paths): Call[] | null =>
+      step
+        ? null
+        : [
+            { name: 'read_file', input: { path: join(paths.root, 'external.log') } },
+            { name: 'exec_command', input: { cmd: 'wc -l sample.txt' } },
+            { name: 'read_file', input: { path: 'lane.log' } },
+          ],
+    batchAnswer() {
+      return release ? 'deny' : 'hold';
+    },
+  });
+  try {
+    writeFileSync(join(f.root, 'external.log'), 'NEVER_SENT');
+    writeFileSync(join(f.workspace, 'sample.txt'), 'sample\n');
+    writeFileSync(join(f.workspace, 'lane.log'), 'LANE_COMPLETE');
+    const done = f.run();
+    const end = Date.now() + 7000;
+    let independent = false;
+    while (Date.now() < end) {
+      const tools = (await f.store.listExecutions('s')).filter((row) => row.kind === 'tool');
+      if (
+        tools.filter((row) => row.status === 'succeeded').length === 2 &&
+        tools.some((row) => row.status === 'planned' && !row.authorization?.dispatched)
+      ) {
+        independent = true;
+        break;
+      }
+      await Bun.sleep(35);
+    }
+    const observation = (await f.store.listExecutions('s')).map((row) => [
+      row.definitionId,
+      row.status,
+      row.authorization?.dispatched,
+    ]);
+    release = true;
+    await done;
+    expect(independent, JSON.stringify(observation)).toBe(true);
+    expect(JSON.stringify(f.requests)).toContain('LANE_COMPLETE');
+    expect(JSON.stringify(f.requests)).not.toContain('NEVER_SENT');
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('a full pending window defers the next original without rejecting or dispatching it', async () => {
+  const ids = new Set<string>();
+  const f = await fixture({
+    mode: 'accept_edits',
+    program: (_body, step, _actor, paths) =>
+      step
+        ? null
+        : Array.from({ length: 65 }, (_, index) => ({
+            name: 'read_file',
+            input: { path: join(paths.root, 'outside-' + index + '.txt') },
+          })),
+    batchAnswer(card) {
+      ids.add(card.id);
+      return ids.size < 64 ? 'hold' : 'deny';
+    },
+  });
+  try {
+    for (let i = 0; i < 65; i++)
+      writeFileSync(join(f.root, 'outside-' + i + '.txt'), 'DO_NOT_READ');
+    await f.run();
+    const reads = (await f.store.listExecutions('s')).filter(
+      (row) => row.definitionId === 'files.read',
+    );
+    expect(ids.size).toBe(65);
+    expect(reads).toHaveLength(65);
+    expect(reads.every((row) => !row.authorization?.dispatched)).toBe(true);
+    expect(JSON.stringify(reads.map((row) => row.result))).not.toContain('interaction_limit');
+  } finally {
     await f.close();
   }
 }, 30000);

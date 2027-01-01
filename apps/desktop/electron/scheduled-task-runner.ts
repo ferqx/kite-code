@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/client';
 import type { NativeScheduledResult } from '../src/scheduled-bridge';
 import type {
+  ScheduledTask,
   ScheduledTaskRun,
   ScheduledTaskRunUpdate,
   ScheduledTaskSaveInput,
@@ -66,7 +67,7 @@ export class ScheduledTaskRunner {
   private timer?: unknown;
   private stopped = true;
   private claimsPaused = false;
-  private work?: Promise<void>;
+  private readonly checking = new Map<string, Promise<void>>();
   private readonly active = new Map<string, Promise<void>>();
   private readonly manual = new Set<Promise<unknown>>();
   private readonly deleted = new Set<string>();
@@ -288,26 +289,51 @@ export class ScheduledTaskRunner {
     this.stopped = true;
     if (this.timer !== undefined) this.clock.clearTimeout(this.timer);
     this.timer = undefined;
-    await this.work;
+    await Promise.allSettled(this.checking.values());
     await Promise.allSettled(this.manual);
     await Promise.all(this.active.values());
   }
   tick(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.work) return this.work;
-    if (this.timer !== undefined) this.clock.clearTimeout(this.timer);
-    this.timer = undefined;
-    this.work = this.cycle().finally(() => {
-      this.work = undefined;
-      this.arm();
-    });
-    return this.work;
+    return this.cycle(true);
+  }
+  private async cycle(joinPending: boolean): Promise<void> {
+    if (this.stopped) return;
+    // Re-arm independently of network waits. Each task joins at most one
+    // observation/claim, even when a later timer fires before an earlier GET.
+    this.arm();
+    this.syncLocalClock();
+    const pending = new Map(
+      this.data
+        .scheduledTaskRuns()
+        .filter((run) => !terminal(run) && run.task.storeId === this.client.serverInfo?.storeId)
+        .map((run) => [run.taskId, run]),
+    );
+    const checks: Promise<void>[] = [];
+    for (const task of this.data.scheduledTasks()) {
+      if (this.stopped) break;
+      if (task.storeId !== this.client.serverInfo?.storeId) continue;
+      const key = JSON.stringify([task.storeId, task.id]);
+      const existing = this.checking.get(key);
+      if (existing) {
+        // Timer ticks skip an in-flight observation, so a slow GET cannot
+        // accumulate one waiter per tick. An explicit tick can still join it.
+        if (joinPending) checks.push(existing);
+        continue;
+      }
+      const run = pending.get(task.id);
+      if (!run && (!task.enabled || task.nextRunAt === null || task.nextRunAt > this.clock.now()))
+        continue;
+      const work = this.checkTask(task, run).finally(() => this.checking.delete(key));
+      this.checking.set(key, work);
+      checks.push(work);
+    }
+    await Promise.all(checks);
   }
   private arm() {
     if (this.stopped || this.timer !== undefined) return;
     this.timer = this.clock.setTimeout(() => {
       this.timer = undefined;
-      void this.tick().catch(() => {});
+      void this.cycle(false).catch(() => {});
     }, this.options.pollMs ?? 1000);
   }
   private changed() {
@@ -318,31 +344,24 @@ export class ScheduledTaskRunner {
     this.changed();
     return result;
   }
-  private async cycle() {
-    this.syncLocalClock();
-    for (const run of this.data.scheduledTaskRuns().filter((run) => !terminal(run))) {
-      if (this.stopped) return;
-      // Restored records retain their original identity and are read-only history.
-      if (run.task.storeId !== this.client.serverInfo?.storeId) continue;
-      if (!this.active.has(run.id)) await this.observe(run);
-    }
-    // Observation yields to the host; refresh the binding before claiming due work.
-    this.syncLocalClock();
-    for (const task of this.data.scheduledTasks()) {
-      if (this.stopped || this.claimsPaused) return;
-      if (!task.enabled || task.nextRunAt === null || task.nextRunAt > this.clock.now()) continue;
-      if (task.storeId !== this.client.serverInfo?.storeId) continue;
-      if (this.pendingRemoval(task.storeId, task.modelId)) continue;
-      const run = this.data.claimScheduledTask(task.id, this.clock.now(), {
-        storeId: this.client.serverInfo?.storeId,
-      });
-      if (run) {
-        await this.launch(run);
-        // A launch also yields. The next claim rereads its task from storage, so
-        // rebinding here prevents the loop snapshot from authorizing stale work.
-        this.syncLocalClock();
-      }
-    }
+  private async checkTask(original: ScheduledTask, pending?: ScheduledTaskRun) {
+    if (pending) await (this.active.get(pending.id) ?? this.observe(pending));
+    if (this.stopped || this.claimsPaused) return;
+    // Claims re-read the current task after every observation. The transaction
+    // owns catch-up and non-overlap, including manual launches and unknown effects.
+    if (original.storeId !== this.client.serverInfo?.storeId) return;
+    if (pending) this.syncLocalClock();
+    const task = pending ? this.data.scheduledTasks().find((t) => t.id === original.id) : original;
+    if (
+      !task?.enabled ||
+      task.nextRunAt === null ||
+      task.nextRunAt > this.clock.now() ||
+      task.storeId !== this.client.serverInfo?.storeId ||
+      this.pendingRemoval(task.storeId, task.modelId)
+    )
+      return;
+    const run = this.data.claimScheduledTask(task.id, this.clock.now(), { storeId: task.storeId });
+    if (run) await this.launch(run);
   }
   private launch(run: ScheduledTaskRun) {
     const pending = this.active.get(run.id);
@@ -419,33 +438,19 @@ export class ScheduledTaskRunner {
       )
         throw Error('scheduled_identity_mismatch');
       if (!reservation) this.data.finish(run.createCommandId, 'created');
-      // A shutdown between effects must not start new model work. Recovery is GET-only.
-      if (this.stopped) {
+      // No run.start has been sent. Stop and setup failure share this evidence.
+      const permissionError =
+        !this.stopped && run.task.permissionMode !== undefined
+          ? await this.applyRunPermission(run, run.task.permissionMode)
+          : undefined;
+      this.assertStore(run.task.storeId);
+      if (permissionError || this.stopped) {
+        const error = permissionError ?? 'scheduled_stopped_before_start';
         if (tree) {
-          await tree.fail('scheduled_stopped_before_start');
+          await tree.fail(error);
           await this.observe(run);
-          return;
-        }
-        this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
+        } else this.update(run, { status: 'failed', error, settlementVersion: 1 });
         return;
-      }
-      if (run.task.permissionMode !== undefined) {
-        const error = await this.applyRunPermission(run, run.task.permissionMode);
-        this.assertStore(run.task.storeId);
-        if (tree && (error || this.stopped)) {
-          await tree.fail(error ?? 'scheduled_stopped_before_start');
-          await this.observe(run);
-          return;
-        }
-        if (this.stopped) {
-          this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
-          return;
-        }
-        if (error) {
-          // Regardless of the permission receipt, no run.start has been sent.
-          this.update(run, { status: 'failed', error, settlementVersion: 1 });
-          return;
-        }
       }
       this.update(run, { status: 'starting' });
       mutation = 'start';

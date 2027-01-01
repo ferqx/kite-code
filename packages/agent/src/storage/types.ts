@@ -361,7 +361,7 @@ export interface RunRecord {
   configuration: Json;
   requirements: RequirementRef[];
   createdAt: number;
-  /** Child activation + 30 minutes; root Runs have no total deadline. */
+  /** Original deadline when one was sealed. Fresh independent Runs have no implicit deadline. */
   deadlineAt: number | null;
   finishedAt: number | null;
   reason: string | null;

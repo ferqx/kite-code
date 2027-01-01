@@ -11,7 +11,6 @@ import {
 } from '@kite-ai/ui';
 import { Approval, type ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useRef, useState } from 'react';
 import { nativeFileEditBatchApproval } from './native-file-edit-batch-approval';
 import { nativeMcpApprovalAction } from './native-mcp-action-label';
 import { nativeKnownToolAction } from './native-tool-facts';
@@ -373,9 +372,7 @@ export function NativeApproval({
   interaction,
   disabled,
   onAnswer,
-  onCancelOperation,
-  cancellationPhase,
-  cancellationRejected,
+  cancellationPhase: stopPhase,
   completeContent,
   submission,
   presentationPhase,
@@ -390,44 +387,13 @@ export function NativeApproval({
   interaction: Interaction;
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
-  onCancelOperation?: (commandId: string) => Promise<'stopping' | 'unknown' | undefined>;
   cancellationPhase?: 'stopping' | 'unknown';
-  cancellationRejected?: (commandId: string) => boolean;
   completeContent?: string;
   submission?: InteractionSubmission;
   presentationPhase?: 'submitting' | 'unknown' | 'failed';
   attachment?: { phase: 'idle' | 'loading' | 'failed' | 'loaded'; retry?: () => void };
 }) {
   const uiText = useTranslation('activity');
-  const cancelling = useRef(false);
-  const [localCancellation, setLocalCancellation] = useState<{
-    commandId: string;
-    phase: 'submitting' | 'stopping' | 'unknown';
-  }>();
-  // A refresh can project a live submission as unknown. After the reply, a
-  // verified rejection of that exact command releases its local lock.
-  const stopPhase =
-    localCancellation?.phase === 'submitting'
-      ? 'stopping'
-      : (cancellationPhase ??
-        (localCancellation && !cancellationRejected?.(localCancellation.commandId)
-          ? localCancellation.phase
-          : undefined));
-  const cancelOperation = onCancelOperation
-    ? async () => {
-        if (cancelling.current || stopPhase || disabled || presentationPhase) return;
-        const commandId = crypto.randomUUID();
-        cancelling.current = true;
-        setLocalCancellation({ commandId, phase: 'submitting' });
-        try {
-          const phase = await onCancelOperation(commandId);
-          setLocalCancellation(phase ? { commandId, phase } : undefined);
-        } finally {
-          cancelling.current = false;
-        }
-      }
-    : undefined;
-
   let request = object(interaction.request);
   if (requiresInteractionAttachment(interaction)) {
     request = undefined;
@@ -813,13 +779,11 @@ export function NativeApproval({
           policy: verifiedPolicy,
         })}
         disabled={disabled || !!presentationPhase || !!stopPhase || !onAnswer}
-        onCancelOperation={cancelOperation ? () => void cancelOperation() : undefined}
         onDecide={(decision) => {
           if (
             disabled ||
             presentationPhase ||
             stopPhase ||
-            cancelling.current ||
             !onAnswer ||
             (decision !== null &&
               ((ordinaryMcp && !mcpSummary) ||

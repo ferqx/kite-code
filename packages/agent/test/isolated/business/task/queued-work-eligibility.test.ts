@@ -231,7 +231,7 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
         await eventually(async () => entered.has(4));
         const run = (await store.getView(targetSession!)).runs[0]!;
         expect(run.rootWorkCommandId).toBe('A');
-        expect(run.deadlineAt! - run.createdAt).toBe(30 * 60 * 1000);
+        expect(run.deadlineAt).toBeNull();
         expect(permissionReads).toBeGreaterThan(readsBefore);
         release[3]!.release();
         await eventually(async () => (await store.getExecution(targetId!))?.status === 'succeeded');

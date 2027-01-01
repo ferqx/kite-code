@@ -1,5 +1,9 @@
 # 本机 Agent Service
 
+[默认宿主](src/configuration/create-bindings.ts)在常规工具装配时读取系统临时根，向文件和 Shell 传同一只读范围。声明来源限宿主，项目设置、工具输入和命令内环境不能扩大它。注入权限的自定义宿主沿原策略。文件返回窗口参与拒绝判等，用户缩小读取范围后仍单独审核。
+
+本地会话执行根查询的可选 `executionId` 只供可信调用方选择原执行。Service 在原 Store、会话和工作区范围内验证记录中的目录代次与物理身份。用户级与工作区自定义 MCP 在新 Run 封存 `mcpSessionConnection`。连接按已核实的服务及声明身份提供一份会话授权，原连接结束后按需新建。每次启动仍核验本地父执行、配置、输入和来源快照。原有任务保留原许可边界。计划接续沿同一委派、模型配置和要求核实父轮。提前求助核实已接收的直属子任务邮件，完成报告核实已消费的结果版本，两者不能互作完成证明。已登记的 MCP 原结果读取不依赖工作目录和活动连接。
+
 [文件写入审核](test/isolated/file-write-review.test.ts)分别报告 UTF-8 字节数、逻辑行数、LF 和 CR 数量及末尾 LF。空正文为零行，末尾 LF 结束当前行。[工作区检查](src/file-checkpoint-configuration.ts)把原生相对路径及文件身份传给审核层。[Agent](../../packages/agent/src/execution/file-write-evidence.ts)核实原文比较和本轮副本回执。[桌面精简历史测试](test/isolated/workspace-write-review.test.ts)在回环 HTTP 端核对实发材料，macOS 同时执行独立的 Shell 文件比较。审核拒绝或返回无效时，即使原文和副本完全一致也不派发。 [真实备份和归档调用回归](test/isolated/compact-file-backup-evidence.test.ts)核实当前用户明确指定的同目录副本、原模型调用身份以及后续覆盖的独立审核。
 
 配对桌面调用交付文件解析接口时可用 `x-kite-slide-origin: 1` 请求 PPTX 来源。主进程在打开和定位交付文件时也可用 `x-kite-output-origin: 1` 请求各格式的工作区来源。[文档来源核验](src/configuration/document-origin.ts)复用工作区文档的生产执行、会话与执行根校验。匹配时同名响应头返回根身份摘要和编码后的相对路径。普通查询、无法核验的来源及非配对服务不返回该信息。交付内容和版本不变。
@@ -35,6 +39,8 @@ Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工
 Windows 用户主配置中的 `sandbox.enabled` 在 Service 启动时读取。桌面端通过[配对通道](src/paired.ts)读取同一状态，并在[生命周期路由](src/http/server/register-lifecycle.ts)校验 Store 后保存原生操作结果。客户端内启用成功时，保存后复核开关与租约，立即更新当前进程。拒绝安装时先清除当前进程的启用选择和租约，再保存关闭选择。其他用户恢复系统服务不会重新启用这个进程。手动编辑配置文件要重启客户端，服务失效仍实时生效。开关和沙箱服务仅控制 Auto 的可用性。[权限管理](src/permission-management.ts)在服务未就绪时将已保存或默认的 Auto 映射到 `accept_edits`，保留原选择。[权限配置](src/permission-configuration.ts)使用该有效模式，不根据沙箱服务状态追加人工审批。工作区内外的写入与服务恢复见[权限回归](test/isolated/permission-configuration.test.ts)。
 
 从[服务入口](src/index.ts)进入 [HTTP 服务](src/http/server/create-server.ts)。会话请求归[会话路由](src/http/server/register-sessions.ts)，资源归[资源路由](src/http/server/register-resources.ts)，服务启停归[生命周期](src/http/server/register-lifecycle.ts)。对外数据结构归[同源 schema](src/http/schema/index.ts)。请求行为见 [HTTP 回归](test/isolated/http.test.ts)。
+
+[单次运行绑定](src/configuration/create-run-binding.ts)在完整校验后封存所选模型及受信子角色明确指定的模型。恢复保留旧快照已有的额外模型约束。[模型传输](src/model-transport.ts)与实际请求共用路由选择，按目标及生效代理计算摘要。Bun 自行处理的环境代理和涉及多个账号端点的 Codex 仍核对完整输入。检索、审核及网页访问的独立绑定保留。
 
 [配置入口](src/configuration.ts)连接[配置构建](src/configuration/create-configuration.ts)与[单次运行绑定](src/configuration/create-run-binding.ts)。MCP 来源和本机插件分别从[来源配置](src/mcp-source-configuration.ts)和[插件存储](src/agent-plugin-store.ts)进入。
 
@@ -74,7 +80,7 @@ Windows 桌面开发制品和默认的 [Electron 桌面专用发行制品](../..
 
 内置应用 OAuth 写入或删除结果未知时，[原操作查询](src/plugin-authorization-handler.ts)在同一安装和账号锁下核对[凭据存储](../../packages/agent/src/config/README.md)的实际结果。确认后更新原回执并刷新或关闭连接。核对不重发授权或撤销请求，不能用本地记录推断远端撤销或资源清理成功。
 
-应用发现按批次读取一次已验证的安装记录。桌面应用按固定的 Marketplace 安装 ID 直接核对账号绑定，不扫描其他插件的 owner 文件。普通工具派发复核仅检查已有的应用连接，不重新枚举应用或发起连接。子 Agent 的本地 Shell 和文件读取保留任务归属与作用域检查。上下文采集优先使用执行核心绑定的 Run ID，同一批请求只有在会话、Run 和工作区均相同时才共用一次来源归属检查。实际 MCP 调用另行核对原来源、安装实例和凭据。
+应用发现按批次读取一次已验证的安装记录。桌面应用按固定的 Marketplace 安装 ID 直接核对账号绑定，不扫描其他插件的 owner 文件。[宿主](src/profile-app-connections.ts)可在新步骤后台预热连接。展示和派发复核只观察就绪连接，不等待在途握手。步骤开始后新增的应用工具留到下一步，已用连接失效仍会撤回。子 Agent 的本地 Shell 和文件读取保留任务归属与作用域检查。上下文采集优先使用执行核心绑定的 Run ID，同一批请求只有在会话、Run 和工作区均相同时才共用一次来源归属检查。实际 MCP 调用另行核对原来源、安装实例和凭据。
 
 标准 MCP 应用由[应用声明](../../packages/plugins/src/catalogue/standard-mcp.ts)生成目录和固定发布记录。[账号层](src/plugin-accounts.ts)按已核验安装绑定选择自动、OAuth 或 Bearer。自动模式下，未保存凭据时由[应用连接](src/profile-app-connections.ts)匿名握手，不构造令牌。服务返回 401 后，[认证处理](src/plugin-authorization-handler.ts)仅在用户的连接操作中使用挑战信息继续 OAuth。后台恢复不打开浏览器。匿名就绪与凭据存在分别报告，工具仍按调用权限执行。回归见[独立账号测试](test/isolated/plugin-authorization.fixture.ts)。
 
@@ -438,7 +444,7 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 [协议完整回归](test/isolated/session-model-protocol.test.ts)宿主4项／38断言通过，保首实际 Run 的协议锁、同族模型更换、准备失败、processing wrapper、本机连接默认值、坏历史与冷重开。原 HTTP400夹具在现有 SDK 会真实重试并随后完成；改用明确非重试401来验证原有首 Run failed 断言，生产重试规则未改。
 
-委派 MCP 工具时，[权限装配](src/permission-configuration.ts)在父、子策略各自所属的 Run 目录中按 kind、定义和版本查找工具。父策略核对自身登记项，执行身份仍来自原子任务。原任务链、来源快照和两级权限检查继续生效，见[子任务回归](test/isolated/mcp-source-default-child.test.ts)。
+委派 MCP 工具时，[宿主目录](src/mcp-configuration.ts)按执行 Run 保留当前登记，随绑定释放。父任务尚未连接时，默认 general 角色也可在已选来源内独立发现。派发前，[权限装配](src/permission-configuration.ts)按直接父子身份、根工作、工作区、声明摘要和配置摘要取出实际执行者的准确登记。父子分别应用自己的策略。已有读操作绑定还须保留原修订，变更后不能复用。详见[冷启动及跨轮验证](test/isolated/mcp-source-default-child.test.ts)和[授权版本对照](test/isolated/subagent-mcp-review.test.ts)。
 
 默认协作使用通用 child，可信宿主可登记可选 prompt 预设。普通 CLI/TUI/Native 宿主在 Task 扩展可用时默认登记协作工具，新 Run 的模型目录隐藏 `wait_agent`。最小嵌入宿主保持显式选择，可信宿主将 `child` 设为空数组时不加入 Task 默认项；用户明确禁用或移除仍在后续 Run 生效。[普通 paired 宿主回归](test/isolated/configuration.test.ts)核实际 SDK 工具目录与显式禁用，[源码外制品回归](test/isolated/task-packaged-default.test.ts)以仅模型配置验证默认目录、子任务完整结果排队和父轮接收。原内部 typed child、计划完成指导、MCP 发现／资源工具和 Provider 配置向导保持各自准确装配。业务行为由 Agent 对应模块实现；Service 仅选择身份、配置、公共响应和装配。Model 失败／重试响应只公开实际失败前驱的有限字段，不公开完整 decisionSource 或凭据。
 
@@ -756,6 +762,8 @@ Process assembler 把 source factory 绑定到真实 Runtime，macOS／Windows s
 同一 child Session 的显式追发使用 `input.follow_up`，来源继承通过 Store 已验证承载执行／前驱关系的 `RunRecord.carrierExecutionId` 定位原 Job；不能假设每轮都是首次 `child.start` 或从用户字符串猜 ID。父子 Session／Workspace／root work、冻结配置、来源摘要和 read-set 校验继续执行。[默认子来源回归](test/isolated/mcp-source-default-child.test.ts)同时核直接子 Agent 的首次、追发、独立连接审批、拒绝、漂移和冷读取；[真实模型入口](../../tests/e2e/live/model/README.md#全工具真实模型)另以同一 Agent 两轮实际结果证明默认装配可继续工作。
 
 同一正式 assembler 现按实际平台选包内 Windows stdio guardian，Source approval、原 SQL Job／parent input／capture digest、最后准入与 wire freshness 不另建路径。Windows executable 只收绝对 `.exe`＋原 argv；当前 `.cmd`／`.bat` 明确拒绝，无 COMSPEC／PATH fallback。原 Job／HANDLE／FILETIME、实际 guardian reap 与 observation close 的 v3 归[Agent MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，不借 Shell 权限或旧 Host carrier。本机[完整封装默认链](test/isolated/mcp-source-packaged-default.test.ts)核资产进入清单、实际默认来源／Tool／准确取消和 cold 原 Command／Execution／完整输出零 Provider／RPC；Windows 原生分支及 installed 维护／版本链仍待验，不将本机邻接计为资格。
+
+[来源选择](src/mcp-sources/create-selection.ts)对已选服务封存实际声明、传输、来源和批准及凭据记录的摘要。[运行时解析](src/mcp-sources/create-resolver.ts)按目标复核，显示名称只取自已选来源。父子分别检查真实归属及权限，新委派只沿用仍有效的交集。冷恢复保留原选择和身份，缺少逐项证据的旧运行继续比较原读集。见[并发连接](test/isolated/mcp-parallel-connect.test.ts)、[子任务握手](test/isolated/mcp-source-delegated.test.ts)和[续派](test/isolated/child-followup-current-binding.test.ts)。
 
 普通 `mcp.sources.list@1` 提供冻结原 Run 安全目录与完整分页，`builtin.mcp.sources/mcp.sources` Query 读取当前安全目录，二者均不连接或查询 vault。来源批准和凭据绑定分别通过普通 Action、原 question accepted decision 与 HostMutation 保存；它们不替代 Workspace trust 或 Tool grant。`mcp.connect` 创建真实 `mcp.source.connection@1` Job，连接 Tool、Job、远端 Tool 各自授权。Job input 只有原 Store、safe server/config/capture digest、原 parent Execution/input digest、operation key 和 bootstrap ID。源/变量/批准/credential binding 在实际 vault/DNS、HTTP request 或 guardian spawn 前复核；拒绝、取消与无法确认 handle 停止保持准确原事实。HTTP loopback 只在可信测试选项中开放，stdio 资格及公共制品仍按实际日志记录。
 

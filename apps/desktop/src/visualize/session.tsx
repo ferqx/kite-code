@@ -124,7 +124,6 @@ export function VisualSession({
     !!selection &&
     !selection.session.parentSessionId &&
     (!selection.permissionUnavailable || selection.viewLoading) &&
-    !selection.workspaceUnavailable &&
     selection.canReadExtensions === true;
   const available = !!visible && !selection?.viewLoading;
   useEffect(() => {

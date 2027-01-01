@@ -74,7 +74,7 @@ async function fixture(
   const rpc: string[] = [];
   let effects = 0;
   const remoteValue = options.remoteValue ?? 'exact';
-  const reviews: unknown[] = [];
+  const reviews: string[] = [];
   const remote = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -539,12 +539,16 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           ).interactions.find((card) => card.kind === 'approval') ?? null,
       );
     },
-    async approve(card: { id: string; revision: string }) {
+    async approve(card: { id: string; revision: string; request?: unknown }) {
       return client.answerInteraction('s', card.id, {
         expectedStoreId,
         commandId: `answer-${card.id}`,
         expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        answer: {
+          kind: 'approval',
+          decision: 'approve',
+          optionId: (card.request as { options: { optionId: string }[] }).options[0]!.optionId,
+        },
       });
     },
     async deny(card: { id: string; revision: string }) {
@@ -630,9 +634,17 @@ async function approveOpening(f: Awaited<ReturnType<typeof fixture>>) {
   const parent = await f.pending();
   expect(parent.definitionId).toBe('mcp.connect');
   await f.approve(parent);
-  const job = await f.pending();
-  expect(job.definitionId).toBe(mcpSourceConnectionJobId);
-  await f.approve(job);
+  const job = await until(async () => {
+    const row = (await f.store.listExecutions('s')).find(
+      (e) =>
+        e.definitionId === mcpSourceConnectionJobId && e.parentExecutionId === parent.executionId,
+    );
+    return row?.authorization?.dispatched ? row : null;
+  });
+  expect(job.authorization?.policy).toMatchObject({
+    reason: 'parent_review',
+    sourceExecutionId: parent.executionId,
+  });
   return { parent, job };
 }
 
@@ -866,7 +878,12 @@ test('default selected source recovery rejects changed raw source before Model c
     const session = (await f.runtime.getSession('s'))!;
     const workspace = (await f.runtime.getWorkspace('w'))!;
     const before = f.credentialReads;
-    writeFileSync(f.sourcePath, JSON.stringify(f.source, null, 2));
+    if (!('url' in f.source.mcpServers.owned)) throw Error('http_fixture_required');
+    const changed = structuredClone(f.source);
+    Object.assign(changed.mcpServers.owned, {
+      url: f.source.mcpServers.owned.url + '/new-endpoint',
+    });
+    writeFileSync(f.sourcePath, JSON.stringify(changed));
     let rejected: unknown;
     try {
       const unexpected = await f.host.resolveRecoveryRunConfiguration!({
@@ -886,7 +903,8 @@ test('default selected source recovery rejects changed raw source before Model c
     expect(JSON.stringify((await f.runtime.getRun(run.id))!.configuration)).toBe(
       originalProjection,
     );
-    writeFileSync(f.sourcePath, JSON.stringify(f.source));
+    // Reformatting alone keeps the target and its authority intact.
+    writeFileSync(f.sourcePath, JSON.stringify(f.source, null, 2));
     const reopened = await f.host.resolveRecoveryRunConfiguration!({
       command,
       run,
@@ -1638,6 +1656,19 @@ for (const decision of ['human', 'reviewer', 'blocked'] as const) {
         expect(remote[0]?.authorization?.human).toBeUndefined();
         expect(remote[0]?.authorization?.check?.decision).toBe('approve_once');
         expect(f.reviews).toHaveLength(1);
+        const source = f.reviews[0]!.split('\n').find((line) =>
+          line.includes('"operation":"mcp.sources.list"'),
+        );
+        const ref = source!.split(' ')[0];
+        const event = f.reviews[0]!.split('\n').find((line) =>
+          line.startsWith(ref + 'r tool_result '),
+        );
+        const record = JSON.parse(event!.slice(event!.indexOf('{')));
+        expect(record.actor).toBe('root_agent');
+        expect(record.observed).toEqual({
+          serverId: remote[0]!.definitionId.split('.')[1],
+          service: 'owned',
+        });
         const packet = JSON.stringify(f.reviews);
         expect(packet).not.toContain('owned-model-secret');
         expect(packet).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
@@ -1689,7 +1720,7 @@ test('one exact approved dynamic source connection reaches its single original S
     const { parent, job } = await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
     const executions = await f.store.listExecutions('s');
-    const child = executions.find((e) => e.id === job.executionId);
+    const child = executions.find((e) => e.id === job.id);
     expect(child?.parentExecutionId).toBe(parent.executionId);
     expect(child?.authorization?.dispatched).toBe(true);
     expect(child?.authorization?.check).toBeUndefined();
@@ -1793,12 +1824,11 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
   f.runtime.getExecution = async (...args: Parameters<typeof read>) => {
     const stack = new Error().stack ?? '';
     const execution = await read(...args);
-    // Omit only the parent metadata read before the approval card is presented.
+    // Withhold the actual opening proof during the first decision. A label alone is insufficient.
     if (
       execution?.definitionId === 'mcp.connect' &&
       !execution.authorization?.dispatched &&
-      stack.includes('connectionReviewContext') &&
-      !stack.includes('mcpConnectionReview')
+      stack.includes('connectionReviewContext')
     ) {
       omitted++;
       return null;
@@ -1807,17 +1837,15 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
   };
   try {
     await f.submit();
-    const parent = await f.pending();
-    expect(omitted).toBeGreaterThan(0);
-    expect(parent.definitionId).toBe('mcp.connect');
-    await f.approve(parent);
-    const job = await f.pending();
-    expect(job.definitionId).toBe(mcpSourceConnectionJobId);
-    await f.deny(job);
     await f.done();
+    expect(omitted).toBeGreaterThan(0);
+    f.runtime.getExecution = read;
     const executions = await f.store.listExecutions('s');
-    const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
-    expect(child?.authorization?.dispatched).toBe(false);
+    const opening = executions.find((e) => e.definitionId === 'mcp.connect');
+    expect(opening?.status).toBe('failed');
+    expect(opening?.authorization?.dispatched ?? false).toBe(false);
+    expect(opening?.interactionBinding).toBeFalsy();
+    expect(executions.some((e) => e.definitionId === mcpSourceConnectionJobId)).toBe(false);
     expect(() => f.stdioRpc()).toThrow();
   } finally {
     f.runtime.getExecution = read;
@@ -1825,7 +1853,7 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
   }
 }, 25000);
 
-test('a fresh independent root gets its own approved connect even for the same captured source', async () => {
+test('a new turn reconnects the same source without another user decision', async () => {
   const f = await fixture({
     registrationMode: 'auto',
     connectionOnly: true,
@@ -1836,7 +1864,6 @@ test('a fresh independent root gets its own approved connect even for the same c
     await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
     await f.submit('second-connect');
-    await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
     const executions = await f.store.listExecutions('s');
     const parents = executions.filter((e) => e.definitionId === 'mcp.connect');
@@ -1850,7 +1877,10 @@ test('a fresh independent root gets its own approved connect even for the same c
     for (const child of children) {
       const parent = parents.find((e) => e.id === child.parentExecutionId);
       expect(parent?.rootWorkCommandId).toBe(child.rootWorkCommandId);
-      expect(child.authorization?.human).toBeDefined();
+      expect(child.authorization?.policy).toMatchObject({
+        reason: 'parent_review',
+        sourceExecutionId: parent?.id,
+      });
       expect(child.authorization?.check).toBeUndefined();
     }
     expect(f.stdioRpc().filter((rpc) => rpc.method === 'server/discover')).toHaveLength(2);

@@ -45,12 +45,13 @@ export function deliveryPlan(sources: readonly LocalImageSource[], facts: Facts)
     batches.flatMap((b) => b.members.map(imageMemberKey)).filter((k) => !received.has(k)),
   );
   const standalone = new Set<string>();
+  const refused = new Set<string>();
   for (const rejection of facts.rejected) {
     if (!rejection.members.some((m) => active.has(imageMemberKey(m)))) continue;
     if (rejection.members.length === 1) {
       const key = imageMemberKey(rejection.members[0]!);
-      if (rejection.kind === 'observation') throw new AgentError('image_member_provider_limit');
-      standalone.add(key);
+      if (rejection.kind === 'observation') refused.add(key);
+      else standalone.add(key);
     } else {
       const bytes = rejection.members.reduce((n, m) => n + m.size, 0);
       if (bytes > 1) budget = Math.min(budget, Math.max(1, Math.floor(bytes / 2)));
@@ -58,8 +59,15 @@ export function deliveryPlan(sources: readonly LocalImageSource[], facts: Facts)
   }
   try {
     return {
-      ...planImageWindow(batches, new Set(received.keys()), budget, localImageBudget, standalone),
+      ...planImageWindow(
+        batches,
+        new Set([...received.keys(), ...refused]),
+        budget,
+        localImageBudget,
+        standalone,
+      ),
       received,
+      refused,
     };
   } catch (error) {
     if (error instanceof ImageWindowPlanError)
@@ -206,6 +214,7 @@ export function businessProjection(
   business: readonly ImageWindowMember[],
   confirmed: Facts['confirmed'],
   pixels: NonNullable<ModelMessage['images']>,
+  refused: ReadonlySet<string> = new Set(),
 ): ModelRequest {
   const got = new Map(confirmed.map((x) => [imageMemberKey(x), x]));
   const inFrame = new Map<string, NonNullable<ModelMessage['images']>[number][]>();
@@ -225,7 +234,13 @@ export function businessProjection(
         members = membersOf(source),
         images = inFrame.get(id);
       if (images && images.length !== members.length) throw new AgentError('tool_images_invalid');
-      if (!images && members.some((c) => !got.has(imageMemberKey(c))))
+      const unavailable = members
+        .filter((c) => refused.has(imageMemberKey(c)))
+        .map((c) => source.root.ordinals[c.ordinal - 1]);
+      if (
+        !images &&
+        members.some((c) => !got.has(imageMemberKey(c)) && !refused.has(imageMemberKey(c)))
+      )
         throw new AgentError('image_delivery_unconfirmed');
       const notes = members.flatMap((c) => {
         const n = got.get(imageMemberKey(c))?.note;
@@ -238,9 +253,15 @@ export function businessProjection(
         locator: source.root.locator,
         ordinals: source.root.ordinals,
         sourceCount: source.root.sourceCount,
-        current: images
-          ? 'complete original tool result in this request'
-          : 'previously delivered; some members may have been seen only by a separate read-only observer, not together or by this business model',
+        ...(unavailable.length && {
+          unavailableOrdinals: unavailable,
+          reason: 'image_member_provider_limit',
+        }),
+        current: unavailable.length
+          ? 'Provider rejected the listed images even in isolation. Their pixels were not delivered. Only confirmed observations, if present, are available.'
+          : images
+            ? 'complete original tool result in this request'
+            : 'previously delivered; some members may have been seen only by a separate read-only observer, not together or by this business model',
         ...(notes.length ? { observerNotes: notes } : {}),
       };
       let content: string;

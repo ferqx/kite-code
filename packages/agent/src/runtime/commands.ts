@@ -259,8 +259,7 @@ export async function dispatchLiveControl(
     !request ||
     typeof request !== 'object' ||
     Array.isArray(request) ||
-    request.kind !== 'extension.invoke' ||
-    this.hasUnconfirmedCleanup()
+    request.kind !== 'extension.invoke'
   )
     return undefined;
   const definition = this.extensions
@@ -287,7 +286,7 @@ export async function dispatchLiveControl(
       work.originStoreId === command.originStoreId &&
       !work.controller.signal.aborted,
   );
-  if (!live) return undefined;
+  if (!live || this.hasUnconfirmedCleanup(live.owner.sessionId)) return undefined;
   const revocation = isBrowserRevocation(definition, request.input as Json);
   if (this.liveControlCommands.size >= 32) {
     if (!revocation) return undefined;
@@ -355,7 +354,7 @@ export async function dispatchLiveControl(
       ...(!revocation && { actionCommandId: command.id }),
     });
     if (state.actionBlocked) return;
-    if (this.hasUnconfirmedCleanup() || state.hasUncommittedAction)
+    if (this.hasUnconfirmedCleanup(live.owner.sessionId) || state.hasUncommittedAction)
       throw new AgentError('session_recovery_required');
     const source = await browserContinuationSource(definition, command);
     if (!source) {
@@ -653,32 +652,7 @@ export function watchControls(this: AgentRuntime) {
 
 export async function pollControls(this: AgentRuntime) {
   await this.changeWaits.poll();
-  await this.controlObservation.poll(async () => {
-    // Snapshot the handles, so a replacement registered during the read is checked on its own tick.
-    const commands = [
-      ...Array.from(this.active, ([id, live]) => [id, live.controller] as const),
-      ...this.jobReconcileControllers,
-      ...this.runResumeControllers,
-    ];
-    const executions = [...this.activeExecutions];
-    const models = new Map(this.steerableModels);
-    if (!commands.length && !executions.length && !models.size) return;
-    const cancelled = await this.options.store.readCancellationRequests({
-      commands: [...new Set(commands.map(([id]) => id))],
-      executions: executions.map(([id]) => id),
-      ...(models.size ? { steerableRuns: [...models.keys()] } : {}),
-    });
-    const commandIds = new Set(cancelled.commands);
-    const executionIds = new Set(cancelled.executions);
-    for (const [id, controller] of commands)
-      if (commandIds.has(id)) controller.abort(new AgentError('cancel_requested'));
-    for (const [id, live] of executions)
-      if (executionIds.has(id)) live.controller.abort(new AgentError('execution_cancel_requested'));
-    for (const id of cancelled.steeredRuns ?? []) {
-      const interrupt = models.get(id);
-      if (interrupt && this.steerableModels.get(id) === interrupt) interrupt();
-    }
-  });
+  await this.controlObservation.poll(() => this.observeOwnedCancellation(true));
   for (const [sessionId, purpose] of this.pendingSessions) {
     if (this.closing) return;
     if (this.tasks.has(sessionId) || (this.nextDispatchPoll.get(sessionId) ?? 0) > Date.now())
@@ -707,7 +681,7 @@ export async function pollControls(this: AgentRuntime) {
 
 export function schedule(this: AgentRuntime, sessionId: string) {
   if (this.closing) return;
-  if (this.hasUnconfirmedCleanup()) {
+  if (this.hasUnconfirmedCleanup(sessionId)) {
     this.wakeups.delete(sessionId);
     this.stopDispatchPolling(sessionId, new AgentError('shutdown_cleanup_unconfirmed'));
     return;
@@ -744,16 +718,6 @@ export function stopDispatchPolling(this: AgentRuntime, sessionId: string, error
   this.dispatchFailures.set(sessionId, { code, instanceId: this.instanceId });
 }
 
-export function hasUnconfirmedCleanup(this: AgentRuntime): boolean {
-  return (
-    this.preparationCleanupFailed ||
-    this.runResumeCleanupFailed ||
-    this.jobReconcileCleanupFailed ||
-    this.reportRecoveryCleanupFailed ||
-    this.extensionHost.hasUnconfirmedCleanup
-  );
-}
-
 export async function releaseOwner(
   this: AgentRuntime,
   owner: OwnerRef,
@@ -762,7 +726,7 @@ export async function releaseOwner(
   // A terminal ledger cannot prove that hot configuration cleanup has ended.
   // Host retains this owner until its operations and their disposers have settled.
   if (
-    this.hasUnconfirmedCleanup() ||
+    this.hasUnconfirmedCleanup(owner.sessionId) ||
     this.extensionHost.hasActiveOperations(owner.sessionId) ||
     [...this.titleModelOwners.values()].some(
       (held) =>

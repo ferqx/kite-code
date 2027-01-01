@@ -688,10 +688,10 @@ export class UnifiedExecution {
       const fileReview = reviewAdmission?.review;
       // The target fence still waits for unclassified predecessors, path
       // dependencies and earlier non-file tools. No resource is held here.
-      const effectWait = fileReview?.releasedTarget
-        ? fileReview.targets
-        : directRead
-          ? undefined
+      const effectWait = directRead
+        ? undefined
+        : fileReview?.releasedTarget
+          ? fileReview.targets
           : reviewAdmission;
       onJobDiagnosticPhase?.('policyResolved');
       let releaseAdmission: (() => void) | undefined;

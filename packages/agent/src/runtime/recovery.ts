@@ -273,6 +273,7 @@ export async function readResumeModelSource(
 
 export async function recoveryParentBindings(
   this: AgentRuntime,
+  rootSessionId: string,
   runId: string,
   execution: ExecutionRecord,
   binding: RunBinding,
@@ -281,7 +282,7 @@ export async function recoveryParentBindings(
   originalRun?: RunRecord,
   leaseKey = runId,
 ): Promise<ScopedBindings> {
-  const bindings = this.scopedRunBinding(leaseKey, binding);
+  const bindings = this.scopedRunBinding(leaseKey, binding, rootSessionId);
   if (!binding.readStepCapabilities) return bindings;
   const run = originalRun ?? (await this.options.store.getRun(runId));
   const session = run && (await this.options.store.getSession(run.sessionId));

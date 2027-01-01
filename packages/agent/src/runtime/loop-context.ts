@@ -56,6 +56,7 @@ import {
   type RunRecord,
 } from '../storage/types';
 import { isChildCapacityNotice } from './capabilities';
+import { type CapabilityFacts, independentCatalogueChange } from './catalogue-change';
 import { readMeasuredContinuationOutputs } from './context-estimates';
 import {
   type FileBatch,
@@ -111,6 +112,7 @@ export function createLoopContext(
       checkpoint: () => Promise<void>;
       bindings: ScopedBindings;
     };
+    capabilityFacts: CapabilityFacts | undefined;
     capabilityFingerprint: string | undefined;
     readCapabilities: (
       originalSnapshot?: Json,
@@ -199,6 +201,7 @@ export function createLoopContext(
     isSkillRead,
   } = liveRun;
   let fileOrder: ReturnType<typeof fileCallOrder>;
+  let decisionBatch: object | undefined;
   const loopContext: LoopContext = {
     toolFailureStreak: failureStreak,
     checkpoint: resumed?.loop,
@@ -226,6 +229,7 @@ export function createLoopContext(
     beginToolBatch: (calls, signal, cancel) => {
       liveRun.toolBatchActive = true;
       liveRun.toolBatchSize = calls.length;
+      decisionBatch = {};
       fileOrder = fileCallOrder(calls, scope.bindings);
       fileBatches.clear();
       if (!recoveredResponse || recoveredResponse.response.toolCalls !== calls) {
@@ -269,6 +273,34 @@ export function createLoopContext(
         })
           ? new Set(calls.map((call) => call.id))
           : undefined;
+      // The selected server is the lifetime owner of its connection and
+      // catalogue. A rejected/malformed call has no effect and grants no slot.
+      const slots = new Map<string, string>();
+      if (
+        calls.length > 1 &&
+        !recoveredResponse &&
+        scope.bindings.extensions.some(
+          (e) =>
+            e.id === 'builtin.mcp' &&
+            e.version === '1' &&
+            e.tools?.some((t) => t.id === 'mcp.connect' && t.version === '1'),
+        )
+      ) {
+        for (const call of calls) {
+          if (call.name !== 'mcp.connect' || call.model?.error) continue;
+          try {
+            const value = JSON.parse(call.arguments);
+            if (
+              typeof value?.serverId === 'string' &&
+              value.serverId &&
+              Object.keys(value).length === 1
+            )
+              slots.set(call.id, JSON.stringify(['mcp', value.serverId]));
+          } catch {
+            // Argument validation owns its normal result.
+          }
+        }
+      }
       const current = orderedToolAdmission
         ? createToolDispatchBatch(
             calls.map((call) => call.id),
@@ -278,6 +310,7 @@ export function createLoopContext(
             reads,
             fileOrder?.observeCreation,
             fileOrder?.observations,
+            slots,
           )
         : undefined;
       const restoredRetirements =
@@ -536,7 +569,7 @@ export function createLoopContext(
           localImages,
         );
       }
-      let imageReplans = 0;
+      const rejectedFrames = new Set<string>();
       while (true) {
         let wireWindow: ImageWindowScope | undefined;
         let selectedForRequest: LocalImageSource[] = [];
@@ -696,7 +729,14 @@ export function createLoopContext(
                 signal,
               );
               if (!fragment) {
-                actual = businessProjection(current, localImages, members, facts.confirmed, pixels);
+                actual = businessProjection(
+                  current,
+                  localImages,
+                  members,
+                  facts.confirmed,
+                  pixels,
+                  plan.refused,
+                );
                 wireWindow = members.length
                   ? { version: 1, kind: 'business', route: query.route, members }
                   : undefined;
@@ -970,9 +1010,9 @@ export function createLoopContext(
                 'model_request_body_too_large'
             )
               throw error;
-            if (wireWindow.members.length === 1 && wireWindow.kind === 'observation')
-              throw new AgentError('image_member_provider_limit');
-            if (++imageReplans > 8) throw new AgentError('image_delivery_limit');
+            const frame = JSON.stringify([wireWindow.kind, wireWindow.members]);
+            if (rejectedFrames.has(frame)) throw new AgentError('image_delivery_limit');
+            rejectedFrames.add(frame);
             signal.throwIfAborted();
             current = {
               ...current,
@@ -1063,6 +1103,7 @@ export function createLoopContext(
         decisionRequests.set(`${call.name}:${await semanticDigest(request.input)}`, request);
         const decisionInputVersion = liveRun.capturedInputVersion;
         const decisionCapabilities = liveRun.capabilityFingerprint;
+        const decisionFacts = liveRun.capabilityFacts;
         const decisionBindings = scope.bindings;
         const decisionSelection = liveRun.sourceSelection;
         const definition = decisionBindings.tools.get(call.name);
@@ -1200,147 +1241,20 @@ export function createLoopContext(
         };
         const checkToolSources = async (executionId?: string) => {
           const capabilities = await readCapabilities(undefined, true);
-          if (capabilities && capabilities.fingerprint !== decisionCapabilities) {
-            // An independently approved MCP connection may remain pending while a
-            // sibling connection publishes its catalogue. Keep the exact original
-            // model/call/approval: only an unrelated catalogue change is tolerated.
-            // The normal dispatch authorization (including its current policy read
-            // set) and the source connection adapter still validate the effect.
-            if (executionId && definition?.id === 'mcp.connect' && definition.version === '1') {
-              const original = decisionBindings.capabilitySnapshot as
-                | Record<string, Json>
-                | undefined;
-              const fresh = capabilities.snapshot as Record<string, Json> | undefined;
-              const before = original?.catalogue as Record<string, Json> | undefined;
-              const after = fresh?.catalogue as Record<string, Json> | undefined;
-              const { serverId } = request.input as Record<string, Json>;
-              const target = (
-                catalogue: Record<string, Json> | undefined,
-                key: 'selected' | 'cached',
-              ) => {
-                const rows = catalogue?.[key];
-                return Array.isArray(rows)
-                  ? rows.filter((entry) => {
-                      const row = entry as Record<string, Json>;
-                      return row && (key === 'selected' ? row.id : row.serverId) === serverId;
-                    })
-                  : undefined;
-              };
-              const withoutCache = (snapshot: Record<string, Json> | undefined) => {
-                if (
-                  !snapshot ||
-                  !snapshot.catalogue ||
-                  typeof snapshot.catalogue !== 'object' ||
-                  Array.isArray(snapshot.catalogue)
-                )
-                  return null;
-                const { cached: _cached, ...catalogue } = snapshot.catalogue as Record<
-                  string,
-                  Json
-                >;
-                return { ...snapshot, catalogue };
-              };
-              const oldTarget = target(before, 'selected');
-              const newTarget = target(after, 'selected');
-              const oldCache = target(before, 'cached');
-              const newCache = target(after, 'cached');
-              const oldBehavior = decisionBindings.toolBehaviors?.find(
-                ({ capability }) =>
-                  capability.kind === 'tool' &&
-                  capability.definitionId === definition.id &&
-                  capability.definitionVersion === definition.version,
-              );
-              const newBehavior = capabilities.selected.toolBehaviors.find(
-                ({ capability }) =>
-                  capability.kind === 'tool' &&
-                  capability.definitionId === definition.id &&
-                  capability.definitionVersion === definition.version,
-              );
-              if (
-                typeof serverId === 'string' &&
-                oldTarget?.length === 1 &&
-                newTarget?.length === 1 &&
-                typeof (oldTarget[0] as Record<string, Json>).configDigest === 'string' &&
-                canonicalJson(oldTarget) === canonicalJson(newTarget) &&
-                oldCache?.length === 0 &&
-                newCache?.length === 0 &&
-                withoutCache(original) !== null &&
-                canonicalJson(withoutCache(original)) === canonicalJson(withoutCache(fresh)) &&
-                canonicalJson(before?.cached ?? null) !== canonicalJson(after?.cached ?? null) &&
-                capabilities.selected.extensionIds.get(definition.id) === 'builtin.mcp' &&
-                decisionBindings.extensions.some(
-                  (extension) =>
-                    extension.id === 'builtin.mcp' &&
-                    extension.version === '1' &&
-                    extension.tools?.some(
-                      (tool) => tool.id === definition.id && tool.version === definition.version,
-                    ),
-                ) &&
-                capabilities.selected.definitions.get(definition.id)?.version ===
-                  definition.version &&
-                canonicalJson(
-                  capabilities.selected.definitions.get(definition.id)?.inputSchema ?? null,
-                ) === canonicalJson(definition.inputSchema) &&
-                oldBehavior &&
-                newBehavior &&
-                canonicalJson(this.reviewBinding(oldBehavior) as unknown as Json) ===
-                  canonicalJson(this.reviewBinding(newBehavior) as unknown as Json)
-              ) {
-                const [model, planned] = await Promise.all([
-                  this.options.store.getExecution(source),
-                  this.options.store.getExecution(executionId),
-                ]);
-                const interactionId = planned?.interactionBinding?.interactionId;
-                const approval = interactionId
-                  ? await this.options.store.getInteraction({
-                      expectedStoreId: liveRun.run.originStoreId,
-                      sessionId: liveRun.run.sessionId,
-                      interactionId,
-                    })
-                  : null;
-                if (
-                  model?.kind === 'model' &&
-                  model.status === 'succeeded' &&
-                  model.modelDispatched === true &&
-                  model.runId === liveRun.run.id &&
-                  model.sessionId === liveRun.run.sessionId &&
-                  model.originStoreId === liveRun.run.originStoreId &&
-                  model.stepId === stepId &&
-                  planned?.kind === 'tool' &&
-                  (planned.status === 'planned' ||
-                    (['dispatching', 'running'].includes(planned.status) &&
-                      planned.authorization?.dispatched === true &&
-                      planned.interactionBinding?.decisionRevision != null &&
-                      planned.interactionBinding.decisionRevision ===
-                        approval?.acceptedDecisionRevision)) &&
-                  planned.cancelRequestedAt === null &&
-                  planned.runId === liveRun.run.id &&
-                  planned.sessionId === liveRun.run.sessionId &&
-                  planned.originStoreId === liveRun.run.originStoreId &&
-                  planned.stepId === stepId &&
-                  planned.callId === call.id &&
-                  planned.definitionId === definition.id &&
-                  planned.definitionVersion === definition.version &&
-                  canonicalJson(planned.input) === canonicalJson(request.input) &&
-                  (planned.decisionSource as Record<string, Json>).modelExecutionId === model.id &&
-                  canonicalJson(
-                    (model.decisionSource as Record<string, Json>).capabilitySnapshot ?? null,
-                  ) === canonicalJson(original ?? null) &&
-                  approval?.kind === 'approval' &&
-                  approval.runId === planned.runId &&
-                  approval.state === 'answered' &&
-                  approval.executionId === executionId &&
-                  approval.attempt === planned.attempt &&
-                  approval.definitionId === definition.id &&
-                  approval.definitionVersion === definition.version &&
-                  approval.inputDigest === (await semanticDigest(request.input)) &&
-                  approval.answer?.kind === 'approval' &&
-                  approval.answer.decision === 'approve' &&
-                  approval.answer.optionId === 'once'
-                )
-                  return;
-              }
-            }
+          if (
+            capabilities &&
+            capabilities.fingerprint !== decisionCapabilities &&
+            !(
+              decisionFacts &&
+              definition &&
+              independentCatalogueChange(
+                decisionFacts,
+                capabilities.facts,
+                definition.id,
+                request.input,
+              )
+            )
+          ) {
             // A saved Web approval still binds this exact network effect when
             // its original project disappears. New decisions use fresh capabilities.
             const extensionId = decisionBindings.extensions.find((extension) =>
@@ -1545,6 +1459,7 @@ export function createLoopContext(
           checkFreshness: checkToolDecision,
           checkAcceptedChildFreshness: checkToolSources,
           onRequirementsRegistered,
+          decisionBatch,
           fileCaptureGroup: fileOrder?.captureGroup(call.id),
           ...(cancelledFileDependency ? { fileDependencyCancelled: true as const } : {}),
           toolAdmission: liveRun.toolAdmission?.forCall(call.id),

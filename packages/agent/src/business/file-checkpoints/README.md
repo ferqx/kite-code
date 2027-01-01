@@ -1,5 +1,7 @@
 # Files mutation checkpoint business leaf
 
+原生提交回执中的路径和基线证明写入结果。检查点直接保存该版本，后续恢复预览和发布仍核实当前文件及完整前像。捕获和恢复共用版本读取。已知版本的字节数只约束分配，目标变长、消失或本应缺失的路径已存在都按版本冲突处理。原版本本身超过明确的宿主上限时仍按容量限制处理。发布已确认后若日志写入失败，成功回执携带 `fileCheckpointError`，未完成的日志不可恢复。原生发布未确认时仍返回未知。
+
 `@kite-ai/agent/files` 的 `createFileCheckpointing` 显式选择原 Workspace、有限 `maxBytes` 和三个可信读取 callback，创建 `builtin.files@1` Extension，复用当前 `files.read`、`files.write`、`files.edit` 的 Tool IDs/version。它替换同一装配里的旧 Files Extension，不能重复注册同名 namespace/Tool 或在冷恢复中替换原 manifest 实现。普通 `createFileTools(files)` 未注入 capture 时行为保持。
 
 当前实现包括 Files capture、完整 Artifact、原 namespace records、只读列表/详情/预览、独立 code-only restore Action与跨 Fork 的封存业务时间线。默认 Service 和 Web只读消费者已有实际资格；CLI/TUI/Native 开发路径已有三种范围的持久两步骤 caller 和各自真实窗口；正式入口与完整 Native 发行安装继续按对应 owner 核验。code-only不修改 context selection、不发 Model或Shell，不引入Git broker或整个目录snapshot。
@@ -28,7 +30,7 @@ immutable `checkpoint/<id>/point` 保存原 boundary 与物理 root device/inode
 
 `files.write@3` 新建文件可补齐缺失的工作区父目录；before 的缺失目标仍封存为 null preimage，成功后记录实际完整文件。恢复删除新文件时保留父目录，目录不在文件 journal 范围，也不因失败自动回滚。原 byte restore 不创建父目录；目录取得／关闭未知继续保留 unknown/pending，不把它当成无效果失败。
 
-mutable head 在 journal 前置 pending，成功 idle，未知保留 unknown/pending。所有写采用原 expectedRevision CAS；readPoint 在完整 path 分页前后核 head revision/value，漂移返回 checkpoint_refresh_required。不是跨记录单事务，任何中间封存失败保不可恢复事实。文件已发布后的 capture/seal/CAS failure 使用 file_publish_outcome_unknown/Tool outcome_unknown，不能说无效果 failed。
+mutable head 在 journal 前置 pending，成功 idle，未知保留 unknown/pending。所有写采用原 expectedRevision CAS；readPoint 在完整 path 分页前后核 head revision/value，漂移返回 checkpoint_refresh_required。不是跨记录单事务，任何中间封存失败保不可恢复事实。原生发布已确认后，检查点封存或版本核对失败只影响恢复资格。只有发布本身的效果仍无法核实时才使用 `file_publish_outcome_unknown`。
 
 ## 选定分支与只读接口
 

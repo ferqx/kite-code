@@ -45,14 +45,14 @@ function verifyBatchFetch(web: Json | undefined) {
     throw new AgentError('recovery_configuration_changed');
 }
 
-/** New admissions retain the two checks until the installed-client stdio and drift matrix qualifies. */
+/** New runs can bind an admitted custom stdio Job to its own exact approved parent. Frozen runs retain their original contract. */
 export function selectMcpHumanConnectionHandoff(
   continuing: boolean,
   saved: Json | undefined,
   recovered?: boolean,
 ) {
   if (recovered !== undefined) return recovered;
-  return continuing && saved === 1;
+  return !continuing || saved === 1;
 }
 
 /** Decode the same saved Service binding after each caller verifies its own outer identity. */
@@ -91,6 +91,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.mcpConnectionReviewHandoff !== true ||
     snapshot.shellReviewEquivalence !== 1 ||
     snapshot.shellReviewWorktree !== 1 ||
+    (snapshot.mcpSessionConnection !== undefined && snapshot.mcpSessionConnection !== true) ||
     (snapshot.mcpHttpHandoff !== undefined && snapshot.mcpHttpHandoff !== true) ||
     (snapshot.mcpHumanConnectionReviewHandoff !== undefined &&
       snapshot.mcpHumanConnectionReviewHandoff !== 1) ||
@@ -109,6 +110,18 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      // Older manifests may have bound more models. Recovery must reproduce them.
+      modelIds: Array.isArray(configuration.models)
+        ? configuration.models.flatMap((model) =>
+            model &&
+            typeof model === 'object' &&
+            !Array.isArray(model) &&
+            typeof model.id === 'string'
+              ? [model.id]
+              : [],
+          )
+        : [],
+      mcpSessionConnection: snapshot.mcpSessionConnection === true,
       mcpHttpHandoff: snapshot.mcpHttpHandoff === true,
       mcpHumanConnectionReviewHandoff: snapshot.mcpHumanConnectionReviewHandoff === 1,
       workspaceUnavailable: snapshot.workspaceUnavailable === true,

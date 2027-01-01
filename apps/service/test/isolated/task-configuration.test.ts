@@ -12,6 +12,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
+import { readBoundJobReportParent } from '../../src/planning-configuration';
 import { createTaskConfiguration } from '../../src/task-configuration';
 import { routeId } from '../../src/user-configuration';
 
@@ -56,6 +57,7 @@ function endpoint(
   secondChildFinal?: Promise<void>,
   capacityProbe?: CapacityProbe,
   rejectFirstChild = false,
+  childQuestion?: Promise<void>,
 ) {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
@@ -121,6 +123,13 @@ function endpoint(
       } else if (child && !results.length) {
         call = { name: 'read_file', input: { path: secondChild ? 'usage.txt' : 'input.txt' } };
       }
+      if (child && childQuestion && results.length === 1) {
+        await childQuestion;
+        call = {
+          name: 'send_agent_message',
+          input: { message: 'NEED_PARENT_CHOICE', needs_reply: true },
+        };
+      }
       if (child && !call) {
         await (secondChild ? secondChildFinal : childFinal);
         // An access denial settles the child; a generic 400 enters provider reconnect.
@@ -175,6 +184,7 @@ async function fixture(
     omitWaitTool?: boolean;
     capacityProbe?: CapacityProbe;
     rejectFirstChild?: boolean;
+    childQuestion?: Promise<void>;
   } = {},
 ) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-default-task-')));
@@ -192,6 +202,7 @@ async function fixture(
       options.secondChildFinal,
       options.capacityProbe,
       options.rejectFirstChild,
+      options.childQuestion,
     ),
     b = endpoint();
   const configurationPath = join(profile.profilePath, 'config.jsonc');
@@ -252,7 +263,13 @@ async function fixture(
               definitionVersion: '1',
             },
             { kind: 'tool' as const, definitionId: 'files.read', definitionVersion: '5' },
-            ...['task.spawn', 'task.list', 'task.events', 'task.interrupt']
+            ...[
+              'task.spawn',
+              'task.list',
+              'task.events',
+              'task.interrupt',
+              ...(options.childQuestion ? ['task.message'] : []),
+            ]
               .filter((id) => id !== (options.deny === 'task' ? 'task.spawn' : options.deny))
               .map((id) => ({ kind: 'tool' as const, definitionId: id, definitionVersion: '1' })),
             ...(options.deny === 'carrier'
@@ -1083,7 +1100,7 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
     expect(
       tools.find((tool) => tool.function.name === 'send_agent_message')?.function.description,
     ).toBe(
-      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
     );
     expect(tools.find((tool) => tool.function.name === 'follow_up_agent')?.function).toMatchObject({
       description: expect.stringContaining('Pass only target and message.'),
@@ -1432,3 +1449,65 @@ test('Service waits for staggered child results before starting one automatic pa
     await f.close();
   }
 }, 15000);
+
+test('an acknowledged blocking message and a later completion both reach the original service binding', async () => {
+  const ask = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  const f = await fixture({
+    defaultRole: 'explore',
+    childFinal: finish.promise,
+    childQuestion: ask.promise,
+    childReportText: 'SERVICE_CHILD_FINISHED',
+  });
+  try {
+    await f.submit();
+    await f.done();
+    ask.resolve();
+    const mail = await until(async () =>
+      (await f.store.listAgentMessages(f.base)).items.find(
+        (m) => m.kind === 'message' && m.state === 'received',
+      ),
+    );
+    const run = await f.store.getRun(mail.receivedRunId!);
+    await f.done(run!.originCommandId);
+    expect(await f.store.getRun(run!.id)).toMatchObject({ status: 'completed', reason: null });
+    expect(
+      f.a.requests.filter((r) =>
+        (r.messages as SdkMessage[]).some(
+          (m) => m.role === 'user' && m.content?.includes('NEED_PARENT_CHOICE'),
+        ),
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await f.store.listAgentMessages(f.base)).items.filter((m) => m.kind === 'result'),
+    ).toHaveLength(0);
+    finish.resolve();
+    const { report } = await f.childReport();
+    expect(report.receivedRunId).not.toBe(run!.id);
+    expect((await f.store.getRun(report.receivedRunId!))?.status).toBe('completed');
+    const command = (await f.store.getCommand(run!.originCommandId))!;
+    const identity = {
+      sessionId: 's',
+      runId: (command.request as { parentRunId: string }).parentRunId,
+    };
+    const mismatched = Object.create(f.runtime, {
+      getCommand: {
+        value: async (id: string) => {
+          const saved = await f.store.getCommand(id);
+          return saved && id === mail.id ? { ...saved, sessionId: 'unrelated-child' } : saved;
+        },
+      },
+    }) as typeof f.runtime;
+    const failure = await readBoundJobReportParent(
+      mismatched,
+      f.base.expectedStoreId,
+      identity,
+      run!,
+    ).catch((error) => error);
+    expect(failure).toMatchObject({ code: 'planning_run_scope_unavailable' });
+  } finally {
+    ask.resolve();
+    finish.resolve();
+    await f.close();
+  }
+}, 25000);

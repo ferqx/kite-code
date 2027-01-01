@@ -61,29 +61,24 @@ type SelectedSources =
   | ReturnType<McpSources['unboundSelection']>
   | Awaited<ReturnType<McpSources['deriveChildSelection']>>;
 function connectionOffer(
-  rootSessionId: string,
-  rootWorkCommandId: string,
-  rootWorkSeq: string,
   serverId: string,
   identity: string,
-  liveOwnerExecutionId: string,
+  legacy?: {
+    liveOwnerExecutionId: string;
+    task: { rootSessionId: string; rootWorkCommandId: string; rootWorkSeq: string };
+  },
 ) {
   const grant = {
     ruleId: 'builtin.mcp.connection',
-    contractId: 'builtin.mcp.task-connection',
-    scope: {
-      serverId,
-      identity,
-      liveOwnerExecutionId,
-      task: { rootSessionId, rootWorkCommandId, rootWorkSeq },
-    },
+    contractId: legacy ? 'builtin.mcp.task-connection' : 'builtin.mcp.session-connection',
+    scope: { serverId, identity, ...legacy },
     bindings: [{ kind: 'tool' as const, definitionId: 'mcp.connect', definitionVersion: '1' }],
   };
   return {
     ...grant,
     scopeDigest: createHash('sha256').update(mcpCanonical(grant)).digest('hex'),
     presentation: {
-      label: '允许后续执行',
+      label: legacy ? '允许后续执行' : '允许连接',
       details: [],
     },
   };
@@ -131,6 +126,7 @@ export function directoryIndependentTool(id: string) {
     'visualize',
     'files.read',
     'files.view_images',
+    'mcp.result.read',
     'web_fetch',
     webSearchToolId,
     imageGenerationToolId,
@@ -334,7 +330,11 @@ export function createDefaultPermissionConfiguration(options: {
         revision: root.epoch,
       },
       { kind: 'permission.mode', scope: `session:${mode.scopeSessionId}`, revision: mode.revision },
-      { kind: 'permission.mode', scope: 'user', revision: mode.defaultRevision },
+      // A session selection shadows the user default. The local revision also
+      // protects the transition back to inheritance at the dispatch transaction.
+      ...(mode.revision === '0'
+        ? [{ kind: 'permission.mode' as const, scope: 'user', revision: mode.defaultRevision }]
+        : []),
       ...(trustRevision !== undefined
         ? [{ kind: 'workspace.trust' as const, scope, revision: trustRevision }]
         : []),
@@ -617,6 +617,7 @@ export function createDefaultPermissionConfiguration(options: {
     mcpConnectionReviewHandoff?: boolean;
     mcpHumanConnectionReviewHandoff?: boolean;
     mcpHttpHandoff?: boolean;
+    mcpSessionConnection?: boolean;
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
     reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
@@ -664,17 +665,14 @@ export function createDefaultPermissionConfiguration(options: {
     function sameConnectionApproval(facts: Record<string, Json>) {
       const transport = facts.transport;
       if (!transport || typeof transport !== 'object' || Array.isArray(transport)) return false;
-      // A host-managed identity or an authenticated remote connection has
-      // its own consent. Never infer that authority from a matching name.
-      return (
-        (input.mcpHumanConnectionReviewHandoff &&
-          facts.selectionOrigin === 'workspace' &&
-          transport.kind === 'stdio') ||
-        (['user', 'workspace'].includes(String(facts.selectionOrigin)) &&
-          input.mcpHttpHandoff === true &&
-          transport.kind === 'http' &&
-          facts.directHttp === true)
-      );
+      // Origin determines source admission. Once admitted, an exact custom
+      // opening has the same effects regardless of where it was declared.
+      if (facts.selectionOrigin !== 'user' && facts.selectionOrigin !== 'workspace') return false;
+      return transport.kind === 'stdio'
+        ? input.mcpHumanConnectionReviewHandoff === true
+        : transport.kind === 'http' &&
+            input.mcpHttpHandoff === true &&
+            (facts.directHttp === true || input.mcpSessionConnection === true);
     }
     async function mcpConnectionReview(request: AuthorizationRequest) {
       if (!mcpConnectionJob || !selectedMcp.connectionIdentity(request)) return;
@@ -887,23 +885,37 @@ export function createDefaultPermissionConfiguration(options: {
       )
         return description;
       const evidence = await mcpConnectionReview(request);
-      if (!evidence || (!sameConnectionApproval(evidence.facts) && policy.mode !== 'auto'))
+      if (!evidence) {
+        const source = selectedMcp.connectionIdentity(request)?.sourceKind;
+        // An obsolete source cannot be repaired by another approval.
+        if (
+          input.mcpSessionConnection &&
+          request.kind === 'tool' &&
+          (source === 'workspace' || source === 'user')
+        )
+          return { ...description, hardAllowed: false, denialReason: 'mcp_source_stale' };
         return description;
-      // An explicit refusal covers this endpoint in the same work even when
-      // another actor supplies its own local connection key. Never use this
-      // digest to approve anything or correlate authenticated connections.
+      }
+      if (!sameConnectionApproval(evidence.facts) && policy.mode !== 'auto') return description;
+      // All callers of the same service see one refusal for this work. This
+      // effect digest cannot authorize a connection or a business operation.
+      const session = input.mcpSessionConnection && sameConnectionApproval(evidence.facts);
       const bound =
-        request.kind === 'tool' && evidence.facts.directHttp === true
+        request.kind === 'tool' && (session || evidence.facts.directHttp === true)
           ? {
               ...description,
               mcpEffectProof: createHash('sha256')
                 .update(
-                  mcpCanonical([
-                    'anonymous-mcp-connection',
-                    evidence.serverId,
-                    evidence.facts.selectionOrigin,
-                    evidence.facts.configDigest,
-                  ]),
+                  mcpCanonical(
+                    session
+                      ? ['mcp-session-open', evidence.sessionIdentity]
+                      : [
+                          'anonymous-mcp-connection',
+                          evidence.serverId,
+                          evidence.facts.selectionOrigin,
+                          evidence.facts.configDigest,
+                        ],
+                  ),
                 )
                 .digest('hex'),
             }
@@ -951,26 +963,25 @@ export function createDefaultPermissionConfiguration(options: {
       }
       if (policy.mode === 'full' && (!evidence.shareIdentity || request.kind !== 'tool'))
         return bound;
+      const offer =
+        request.kind === 'tool' && request.rootWorkCommandId && request.rootWorkSeq
+          ? session
+            ? connectionOffer(evidence.serverId, evidence.sessionIdentity)
+            : evidence.shareIdentity
+              ? connectionOffer(evidence.serverId, evidence.shareIdentity, {
+                  liveOwnerExecutionId: request.executionId,
+                  task: {
+                    rootSessionId: request.sessionId,
+                    rootWorkCommandId: request.rootWorkCommandId,
+                    rootWorkSeq: request.rootWorkSeq,
+                  },
+                })
+              : undefined
+          : undefined;
       return {
         ...bound,
         ...(policy.mode === 'full' ? { requiresApproval: true as const } : {}),
-        ...(request.kind === 'tool' &&
-        evidence.shareIdentity &&
-        request.rootWorkCommandId &&
-        request.rootWorkSeq
-          ? {
-              grantOffers: [
-                connectionOffer(
-                  request.sessionId,
-                  request.rootWorkCommandId,
-                  request.rootWorkSeq,
-                  evidence.serverId,
-                  evidence.shareIdentity,
-                  request.executionId,
-                ),
-              ],
-            }
-          : {}),
+        ...(offer ? { grantOffers: [offer] } : {}),
         // Bind both checkpoints to the union of their effects. The parent consent
         // must cover the same unknown stdio opening risk as the worker.
         effects: (policy.mode === 'auto'
@@ -998,7 +1009,8 @@ export function createDefaultPermissionConfiguration(options: {
       const entry = actual.get(key(request.kind, request.definitionId, request.definitionVersion));
       if (request.kind === 'model') return entry?.description ?? null;
       if (!entry) {
-        if (input.workspaceUnavailable?.()) return null;
+        if (input.workspaceUnavailable?.() && request.definitionId !== 'mcp.result.read')
+          return null;
         const mcpDescription = mcpSources.describe(request) ?? selectedMcp.describe(request);
         return mcpDescription
           ? withMcpConnectionReview(mcpToolPermissionDescription(mcpDescription), request, policy)
@@ -1060,6 +1072,7 @@ export function createDefaultPermissionConfiguration(options: {
         description.hardAllowed &&
         !description.requiresApproval &&
         !description.safeRead &&
+        !description.approvalExempt &&
         !description.readOnlyShellHandoff &&
         !(behavior.autoReview === 'none' && policy?.mode === 'auto' && !worktreeEvidence)
           ? await behavior.grantOffers(
@@ -1304,26 +1317,11 @@ export function createDefaultPermissionConfiguration(options: {
         readPolicy: async (request) => {
           const unavailable = input.workspaceUnavailable?.();
           const webTool = ownsWebTool(request);
-          // Connection approval is bound to one selected source. Catalogues
-          // published by independent connections do not change that approval's
-          // policy revision; its own target, connection and host controls remain.
-          const connection =
-            request.kind === 'tool' &&
-            request.definitionId === 'mcp.connect' &&
-            request.definitionVersion === '1'
-              ? selectedMcp.connectionIdentity(request)
-              : undefined;
+          // The shared policy binds the requested capability and all grant
+          // members. Admission must still see the complete selected catalogue.
           const allowed = [
             ...[...actual.values()].map((entry) => entry.description),
-            ...selectedMcp
-              .listCapabilities()
-              .filter(
-                (entry) =>
-                  !connection ||
-                  entry.kind !== 'tool' ||
-                  !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(entry.definitionId) ||
-                  entry.definitionId.startsWith(`mcp.${connection.serverId}.`),
-              ),
+            ...selectedMcp.listCapabilities(request),
             ...mcpSources.listCapabilities(),
           ].map(({ kind, definitionId, definitionVersion }) => ({
             kind,
@@ -1517,8 +1515,8 @@ export function createDefaultPermissionConfiguration(options: {
           selectedSources.admissionError(request, admissionInput) ??
           selectedMcp.admissionError(request, admissionInput);
         if (error) return { allowed: false, revision: 'mcp-selected-server-1', reason: error };
-        // Each policy checks its own catalogue. A delegated execution is still
-        // checked against both policies and the original Store-bound task lineage.
+        // Both policies inspect the executing actor's registration. Each still
+        // enforces its own selection and the original Store-bound task lineage.
         const names = selectedMcp.approvalNames(request, planningRun);
         // Prefix form can identify what to reject, not what to classify or permit.
         // A remote-shaped Tool must still have the original scoped registry fact.
@@ -1532,16 +1530,14 @@ export function createDefaultPermissionConfiguration(options: {
             revision: 'mcp-registered-tool-1',
             reason: 'tool_not_available',
           };
-        const authorized = await withDecisionRoot(options.readRuntime(), request, () =>
+        const decision = await withDecisionRoot(options.readRuntime(), request, () =>
           planningPermissions.authorize(request),
         );
-        const decision = authorized;
+        if (!decision.approval) return decision;
         const serverIdentity = selectedMcp.connectionIdentity(request);
-        const sourceFacts =
-          decision.approval && serverIdentity
-            ? (await mcpSources.connectionReviewContext(request))?.facts
-            : undefined;
-        const sourceKind = (sourceFacts ?? serverIdentity?.sourceFacts)?.selectionOrigin;
+        // Approval labels describe the selected source. Re-reading live
+        // connection evidence here would run discovery waits a second time.
+        const sourceKind = serverIdentity?.sourceKind;
         const connection =
           serverIdentity &&
           (sourceKind === 'user' ||
@@ -1554,7 +1550,7 @@ export function createDefaultPermissionConfiguration(options: {
                 sourceKind,
               }
             : undefined;
-        if ((!names && !connection) || !decision.approval) return decision;
+        if (!names && !connection) return decision;
         const policyRequest = decision.approval.request;
         if (!policyRequest || typeof policyRequest !== 'object' || Array.isArray(policyRequest))
           return decision;

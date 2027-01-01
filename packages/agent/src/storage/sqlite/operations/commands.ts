@@ -647,6 +647,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
     case 'consumeJobResult':
     case 'includeResult':
     case 'getModelContext':
+    case 'readCoveredShellReceipts':
     case 'readRunSkillReceipts':
     case 'getExpandedContext':
     case 'readSelectedToolLocators':

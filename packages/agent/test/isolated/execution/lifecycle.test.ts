@@ -919,3 +919,66 @@ test('unconfirmed Job retains binding until real stop/dispose without requesting
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('cancelling one live root never waits for another root command body', async () => {
+  const first = gate(),
+    second = gate(),
+    otherRead = gate();
+  const f = await fixture({
+    modelConcurrency: 2,
+    model: {
+      async *stream(req, opt) {
+        const other = req.messages.some((m) => m.content === 'independent');
+        (other ? second : first).release();
+        if (!opt.signal.aborted)
+          await new Promise<void>((resolve) =>
+            opt.signal.addEventListener('abort', () => resolve(), { once: true }),
+          );
+        opt.signal.throwIfAborted();
+        yield finish;
+      },
+    },
+  });
+  const base = { expectedStoreId: f.expectedStoreId, subjectId: 'owner' };
+  try {
+    await f.runtime.createSession({
+      ...base,
+      sessionId: 'other',
+      workspaceId: f.sessionId,
+      commandId: 'create-other',
+      title: 'separate',
+    });
+    await f.submit('first');
+    await first.promise;
+    await f.runtime.submitCommand({
+      ...base,
+      commandId: 'other-work',
+      sessionId: 'other',
+      request: { kind: 'run.start', content: 'independent' },
+    });
+    await second.promise;
+    const get = f.original.getCommand.bind(f.original);
+    let stalled = false;
+    f.original.getCommand = async (id, ...args) => {
+      if (id === 'other-work') {
+        stalled = true;
+        await otherRead.promise;
+      }
+      return get(id, ...args);
+    };
+    const stop = f.runtime.cancelCommand({
+      ...base,
+      commandId: 'stop',
+      sessionId: f.sessionId,
+      targetCommandId: 'first',
+    });
+    expect(
+      await Promise.race([stop.then((c) => c.status), Bun.sleep(1200).then(() => 'blocked')]),
+    ).toBe('applied');
+    expect(stalled).toBe(false);
+    expect((await get('other-work'))!.cancelRequestedAt).toBeNull();
+  } finally {
+    otherRead.release();
+    await f.close();
+  }
+}, 15000);

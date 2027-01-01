@@ -1778,3 +1778,75 @@ test('MCP approval uses the same concrete action name as original tool-message r
     await f.close();
   }
 });
+
+test('one connection decision keeps the child binding and cannot become a business grant', async () => {
+  const f = fixture();
+  const target = { definitionId: 'mcp.connect', definitionVersion: '1' };
+  const optionId = 'family-' + 'a'.repeat(64);
+  const original = {
+    ...card,
+    ...target,
+    sessionId: 'child',
+    presentationSessionId: 'root',
+    request: {
+      ...target,
+      input: { serverId: 'owned' },
+      policy: {
+        mcpConnectionApproval: {
+          serverName: 'Synthetic service',
+          serverId: 'owned',
+          sourceKind: 'workspace',
+        },
+      },
+      options: [
+        {
+          kind: 'scope',
+          contractId: 'builtin.mcp.session-connection',
+          ruleId: 'builtin.mcp.connection',
+          optionId,
+          scopeDigest: 'b'.repeat(64),
+          scope: { serverId: 'owned', identity: 'c'.repeat(64) },
+          bindings: [{ kind: 'tool', ...target }],
+          presentation: { label: '允许连接', details: [] },
+        },
+      ],
+    },
+  } as Interaction;
+  const answers: unknown[] = [];
+  const render = async (disabled: boolean) =>
+    act(async () => {
+      f.root.render(
+        <NativeApproval
+          interaction={original}
+          disabled={disabled}
+          onAnswer={(source, answer) => {
+            answers.push({ source, answer });
+          }}
+          embedded
+        />,
+      );
+    });
+  try {
+    await render(false);
+    const buttons = () => [...f.host.querySelectorAll('button')];
+    expect(buttons().map((b) => b.textContent)).toEqual(['拒绝', '允许连接']);
+    expect(f.host.textContent).toContain('Synthetic service');
+    expect(f.host.querySelector('[aria-haspopup=menu]')).toBeNull();
+    await act(async () => buttons()[1]!.click());
+    expect(answers).toEqual([
+      { source: original, answer: { kind: 'approval', decision: 'approve', optionId } },
+    ]);
+    await render(true);
+    expect(buttons()[1]!.disabled).toBeTrue();
+    await act(async () => buttons()[1]!.click());
+    expect(answers).toHaveLength(1);
+    await render(false);
+    await act(async () => buttons()[0]!.click());
+    expect(answers[1]).toMatchObject({
+      source: original,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+  } finally {
+    await f.close();
+  }
+});

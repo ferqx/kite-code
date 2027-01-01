@@ -1,13 +1,13 @@
 # 子 Agent 协作
 
-[子 Agent MCP 权限与连接复用](../../../../../docs/plans/2026-12-30-subagent-mcp-permissions.md)的角色上限由 Service 在当前父目录和每次派发上分别执行。
+[子 Agent MCP 权限与连接复用](../../../../../docs/plans/2026-12-30-subagent-mcp-permissions.md)的角色上限由 Service 在来源选择与派发时执行。默认 general 继承父任务已选的有效来源，可以独立请求宿主连接。首次发现按[动态定义规则](../../mcp/README.md#同轮申请和子任务借用)核验，已发布工具仍受原定义约束。
 
 本模块只注册六个当前工具，没有旧 Task 工具、别名或执行兼容入口。产品行为归[执行手册](../../../../../docs/handbook/features/execution.md)，运行证据归[测试 owner](../../../test/isolated/business/task/README.md)。
 
 | 模型名称 | 内部 ID | 行为 |
 | --- | --- | --- |
 | `spawn_agent(task_name,message,agent_type?)` | `task.spawn` | 创建并启动子 Run，返回稳定 `target` 和原派发标识 |
-| `send_agent_message(message,target?)` | `task.message` | 给直接协作者或直接父级只转告事实、交接信息或阻塞问题。入队回执只确认消息受理，空闲收件人保持空闲 |
+| `send_agent_message(message,target?,needs_reply?)` | `task.message` | 给直接协作者或直接父级转告事实、交接信息或阻塞问题。入队仅表示受理。v1 的可选布尔字段 `needs_reply` 仅供子任务向父级明确求助，省略或为假时不唤醒空闲收件人 |
 | `follow_up_agent(target,message)` | `task.follow_up` | 用户要求原子 Agent 实际工作时直接提交，消息包含具体工作和新材料。在安全边界引导活动子 Run，或让空闲协作者在原 Session 开始新轮 |
 | `wait_agent` | `task.events` | 冻结的旧父轮与可信嵌入仍可使用。无参等待当前父轮已派发的直接子工作，`dispatch_ids` 等待所选派发，`timeout_ms` 有限观察父邮箱 |
 | `list_agents()` | `task.list` | 用单行文本列出每个直接子 Agent 的名称、稳定目标和当前状态 |
@@ -68,6 +68,10 @@ Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Ru
 [迟到消息](../../runtime/confirmed-mail.ts)只处理已承诺发给活动子轮的内置 `task.message`。发送成功时，原轮仍活动就由原检查点收件。原轮正常结束且未收件时，沿当前角色、权限和容量准备同一子会话的后继轮。实际启动和[收件](../../storage/sqlite/agent-mail-operations.ts)复核原发送者、原接收轮、已完成的载体、选择与停止状态。消息正文仍由原 Artifact 核验，保留父级来源和低信任身份。并发消息由同一后继轮逐封接收。若前一封唤起的轮次也已结束，仍可按原轮来源继续。原发送意图为空闲投递时保留原双水位约束。
 
 发送已提交但调度前退出时，原父轮接续只交接已确认、未收取的原消息，复用原控制命令身份。旧轮已收、失败、已停止和来源变化时不补发。见[投递回归](../../../test/isolated/business/task/collaboration-surface/messages.cases.ts)、[强杀续作](../../../test/isolated/business/task/late-mail-resume.test.ts)、[权限撤销后接收](../../../../../apps/service/test/isolated/child-followup-current-binding.test.ts)及[投递取舍](../../../../../.agents/notes/implemented/architecture/2026-10-23-unified-message-reception.md)。
+
+既有会话在新请求中仅对来源、版本及内外两份声明均符合原 v1 的工具投影可选字段。旧请求、旧回执和省略字段时的语义保持不变。其他声明差异继续阻止绑定。
+
+仍在工作的直属子任务向主会话发出需答复的消息时，原发送确认与接续申请一同保存。活动父轮沿原检查点接收，空闲父会话按原派发的接续资格和当前许可接收一次。该消息不结算子任务，不消费最终报告。
 
 普通消息持久排队。使用 `send_agent_message` 发给父级时，省略 `target` 与显式 `target: "parent"` 等价，按原子任务的执行归属定位并核验直接父会话。主 Agent 必须指定直接子 Agent，缺少或无效目标不会入队；同级不能直发。Store 在入队事务内记录实际活动父轮，已确认且未收的邮件可由同一选择下的后继父轮接收。父发子邮件优先交给入队时的活动子轮。空闲入队的邮件在明确续作时同时核对入队和发送确认的截止位置。已绑定活动子轮的在途邮件按上文的迟到规则接收。Runtime 为子模型提供角色说明。父发子的模型邮件携带 `sender.relation: "parent"` 和 `content`。子发父携带 `sender.relation: "child"`、发送者 `name` 和按父会话首次委派顺序分配的 `ordinal`，以及原邮件和发送执行的来源字段。模型消息保留原 source IDs。公开会话显示原正文和发送者名称。[双向模型输入回归](../../../test/isolated/business/task/mailbox.test.ts)
 

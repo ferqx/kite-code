@@ -155,6 +155,7 @@ test('in-flight duplicate shares one exact intent; late lost receipt only looks 
   let writes = 0;
   f.client.setPermissionMode = async (...args) => {
     writes++;
+    if (args[0] === 'other') return actual(...args);
     barrier.enter();
     await barrier.promise;
     await actual(...args);
@@ -168,11 +169,16 @@ test('in-flight duplicate shares one exact intent; late lost receipt only looks 
     await barrier.entered;
     await f.desktop.selectSession('other');
     const other = f.desktop.snapshot!;
-    expect(
-      await errorCode(
-        f.desktop.setPermissionMode('accept_edits', false, other.permissions!.observationId),
-      ),
-    ).toBe('permission_intent_pending');
+    const second = await f.desktop.setPermissionMode(
+      'accept_edits',
+      false,
+      other.permissions!.observationId,
+    );
+    expect(second.state).toBe('applied');
+    expect(f.desktop.observedPermissionSubmissions().map((row) => row.phase)).toEqual([
+      'submitting',
+      'applied',
+    ]);
     barrier.release();
     expect(await outcome).toBe('network_outcome_unknown');
     expect(f.desktop.snapshot).toBe(other);
@@ -180,15 +186,17 @@ test('in-flight duplicate shares one exact intent; late lost receipt only looks 
     expect(saved.sessionId).toBe('s');
     expect(saved.intent.expectedStoreId).toBe(f.storeId);
     expect(saved.phase).toBe('unknown');
+    expect((await f.desktop.refreshPermissions())?.permissions?.mode.mode).toBe('accept_edits');
+    await f.desktop.selectSession('s');
     expect(await errorCode(f.desktop.refreshPermissions())).toBe('permission_intent_pending');
     const read = f.desktop.lookupPermissionMutation(saved.intent.commandId);
     expect(f.desktop.lookupPermissionMutation(saved.intent.commandId)).toBe(read);
     expect((await read).state).toBe('applied');
-    expect(writes).toBe(1);
+    expect(writes).toBe(2);
     expect(f.desktop.permissionSubmissions[0]!.intent.commandId).toBe(saved.intent.commandId);
     expect((await f.client.getPermissionMode('s', { storeId: f.storeId })).mode).toBe('full');
     expect((await f.client.getPermissionMode('other', { storeId: f.storeId })).mode).toBe(
-      other.permissions!.mode.mode,
+      'accept_edits',
     );
     expect(await errorCode(f.desktop.setPermissionMode('auto', false, observation))).toBe(
       'permission_observation_changed',
@@ -198,6 +206,39 @@ test('in-flight duplicate shares one exact intent; late lost receipt only looks 
     await f.close();
   }
 });
+for (const shared of ['default', 'trust'] as const)
+  test(`an unresolved shared ${shared} still affects another root in the same project`, async () => {
+    const f = await fixture();
+    try {
+      const id = f.desktop.snapshot!.permissions!.observationId;
+      f.client.setPermissionMode = async () => {
+        throw new ClientError('network_outcome_unknown');
+      };
+      f.client.setWorkspaceTrust = async () => {
+        throw new ClientError('network_outcome_unknown');
+      };
+      expect(
+        await errorCode(
+          shared === 'default'
+            ? f.desktop.setPermissionMode('auto', true, id)
+            : f.desktop.setWorkspaceTrust(true, id),
+        ),
+      ).toBe('network_outcome_unknown');
+      await f.desktop.selectSession('other');
+      expect(await errorCode(f.desktop.refreshPermissions())).toBe('permission_intent_pending');
+      expect(
+        await errorCode(
+          f.desktop.setPermissionMode(
+            'accept_edits',
+            false,
+            f.desktop.snapshot!.permissions!.observationId,
+          ),
+        ),
+      ).toBe('permission_intent_pending');
+    } finally {
+      await f.close();
+    }
+  });
 test('real competing CAS retains failed choice and requires re-read and a fresh explicit choice', async () => {
   const f = await fixture();
   try {

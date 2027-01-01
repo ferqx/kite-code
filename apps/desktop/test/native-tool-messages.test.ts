@@ -833,3 +833,46 @@ for (const outputReadable of [true, false])
     });
     expect(rendered.shell?.exitCode).toBeUndefined();
   });
+
+test('original MCP body is loaded only on disclosure, from the exact saved artifact without an RPC', async () => {
+  const f = fixture();
+  f.add('saved', 'succeeded', 'saved', 'mcp.resources.read');
+  const e = f.executions.get('execution-saved')!;
+  e.authorization = { dispatched: true };
+  const text = 'FIRST' + '界'.repeat(12000) + 'LAST';
+  const ref = {
+    id: 'saved-output',
+    mediaType: 'text/plain; charset=utf-8',
+    scope: { kind: 'execution', id: e.id },
+    size: String(Buffer.byteLength(text)),
+  };
+  e.result = {
+    outcome: 'succeeded',
+    content: 'original-saved',
+    details: { mcpDelivery: 1, truncated: true, bodyArtifactId: ref.id },
+    artifactRefs: [ref],
+  };
+  let reads = 0;
+  f.client.readArtifact = (async (sessionId: string, input: unknown) => {
+    expect(sessionId).toBe('s');
+    expect(input).toEqual({ expectedStoreId: 'store', scope: ref.scope, refId: ref.id });
+    reads++;
+    return { content: Buffer.from(text) };
+  }) as unknown as typeof f.client.readArtifact;
+  expect((await f.list(['saved'])).entries[0]?.mcpSavedText).toBe(true);
+  expect(reads).toBe(0);
+  const read = () =>
+    f.manager.list({
+      method: 'toolMessages.list',
+      generation: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      messageIds: ['saved'],
+      includeMcpBody: true,
+      readId: crypto.randomUUID(),
+    });
+  expect((await read()).entries[0]?.mcpFullBody).toBe(text);
+  ref.scope.id = 'unrelated';
+  expect((await read()).entries[0]?.mcpFullBody).toBeUndefined();
+  expect(reads).toBe(1);
+});

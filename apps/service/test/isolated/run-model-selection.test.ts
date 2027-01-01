@@ -590,6 +590,16 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
     ).toEqual({ reasoningEffort: 'high' });
     const session = (await f.store.getSession('s'))!;
     const workspace = (await f.store.getWorkspace('w'))!;
+    writeFileSync(
+      f.file,
+      JSON.stringify(
+        f.document(
+          f.config.models.map((m) =>
+            m.provider === 'deepseek' ? { ...m, options: { ...m.options, temperature: 0.25 } } : m,
+          ),
+        ),
+      ),
+    );
     binding = await f.host.resolveRecoveryRunConfiguration!({
       command,
       run,

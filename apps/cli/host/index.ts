@@ -257,6 +257,7 @@ async function printOriginalAnswer(
   sessionId: string,
   commandId: string,
   write: (line: string) => void,
+  report?: Awaited<ReturnType<AgentClient['getRun']>>,
   signal?: AbortSignal,
 ) {
   const command = await client.getCommand(commandId, { signal });
@@ -264,8 +265,9 @@ async function printOriginalAnswer(
     throw new CLIHostError('command_identity_mismatch');
   const application = await readOrdinaryCommandApplication(client, command, { signal });
   if (!application) throw new CLIHostError('command_receipt_unavailable');
-  const runId = application.run.id;
-  const originCommandId = application.run.originCommandId;
+  const answerRun = report ?? application.run;
+  const runId = answerRun.id;
+  const originCommandId = answerRun.originCommandId;
   if (
     !client.serverInfo?.capabilities.includes('model_inputs') ||
     !client.serverInfo.capabilities.includes('model_outputs')
@@ -430,11 +432,19 @@ export async function runSelectedCLI(input: {
       }
       return outcome.exitCode;
     };
+    let report: Awaited<ReturnType<AgentClient['getRun']>> | undefined;
+    const followAgentReports =
+      connection.mode === 'paired'
+        ? (run: Awaited<ReturnType<AgentClient['getRun']>>) => {
+            report = run;
+          }
+        : undefined;
     let outcome = await (submit ? run : observeCommand)(sessionId, intent, {
       client: connection.client,
       caller,
       write,
       signal: input.signal,
+      followAgentReports,
       answerInteraction: interaction.answerInteraction,
     });
     if (outcome.status === 'failed') {
@@ -501,6 +511,7 @@ export async function runSelectedCLI(input: {
         client,
         caller,
         answerIntent: savedAnswer,
+        followAgentReports,
         answerInteraction: interaction.answerInteraction,
         // Once cancellation was attempted, subsequent recovery only reads its actual outcome.
         ...(cancellationObserved ? {} : { signal: input.signal }),
@@ -516,7 +527,7 @@ export async function runSelectedCLI(input: {
     }
     if (outcome.status !== 'outcome_unknown' && outcome.status !== 'waiting_interaction') {
       try {
-        await printOriginalAnswer(client, storeId, sessionId, commandId, write);
+        await printOriginalAnswer(client, storeId, sessionId, commandId, write, report);
       } catch {
         write('Original Model output unavailable');
       }

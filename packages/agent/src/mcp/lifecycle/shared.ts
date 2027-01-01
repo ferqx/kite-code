@@ -185,8 +185,8 @@ export type McpPublicationReservation = {
   ): Promise<'ended' | 'unknown'>;
 };
 export interface McpScopedSourceResolution {
-  /** A waiter only observes the original Tool. It can never cancel its owner. */
-  awaitOpening?(signal: AbortSignal): Promise<void>;
+  /** Host-selected declaration, independent of the live transport identity. */
+  readonly rawEntryDigest?: string;
   /** Match one active, approved root connection to an actual direct child Run. */
   borrow?(
     consumer: {
@@ -322,7 +322,6 @@ export type Ticket = {
   holderEpoch?: number;
   holderRef?: string;
   newEntry?: Entry;
-  openingSource?: McpScopedSourceResolution;
   mode: 'opening' | 'replacing' | 'publishing' | 'quarantined';
   bootstrapId?: string;
   bootstrapExecutionId?: string;

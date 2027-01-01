@@ -314,6 +314,12 @@ function familyId(execution: Row, subject: string, option: ScopeOption) {
       Object.keys(option.scope).sort().join(',') !== 'boundary,mcpReadProof,registration'
     )
       return;
+  } else if (option.contractId === 'builtin.mcp.session-connection') {
+    if (
+      !object(option.scope) ||
+      option.scope.serverId !== JSON.parse(String(execution.intent_json)).serverId
+    )
+      return;
   } else if (!sessionScope(option) || String(execution.adapter_id).startsWith('mcp.')) return;
   return (
     'family-' +
@@ -489,7 +495,7 @@ function matchesReader(issuer: Row, earlier: ScopeOption, target: Row, local: Sc
 // already bind their exact reusable operation in the scope digest.
 export function familyMatch(row: Row, grant?: ScopeOption) {
   const alias = grant ? 'g' : 'i';
-  if (String(row.definition_id).startsWith('mcp.'))
+  if (row.definition_id !== 'mcp.connect' && String(row.definition_id).startsWith('mcp.'))
     return {
       sql: `${alias}.definition_id=? AND ${alias}.definition_version=? AND ${alias}.input_digest=?`,
       args: [row.definition_id!, row.definition_version!, row.input_digest!],

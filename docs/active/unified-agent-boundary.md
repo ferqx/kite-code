@@ -57,6 +57,8 @@ Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desk
 
 [应用与自定义 MCP](../../apps/service/src/mcp-connection-manager.ts)共享连接生命周期和认证选择，各自保留授权主体、请求校验和执行边界。自定义 HTTP 可以显式声明无需认证或 OAuth。HTTPS 默认执行证书校验，旧指纹和手动导入的证书不提供额外信任。只有桌面用户在当前 Profile 和 Store 显式开启跳过校验时，应用和自定义 MCP 可忽略目标证书验证。代理与 OAuth 不继承此设置，来源无权声明该例外。
 
+[服务级来源证据](mcp-config-management.md)用于连接、工具调用、结果确认及子任务交接。子任务续派按本次工作重新核对父子身份和可继承的来源。恢复已开始的工作必须重现原选择、模型和有效传输。原配置写入与重连的并发控制不变。
+
 标准 MCP 应用沿用已安装应用的来源核验与连接所有权。自动认证的匿名连接可以在握手后获得安装回执，不能据此推导持有凭据、工作区批准或工具执行权限。只有用户明确发起的连接可以转入交互授权；登录续连不重放业务工具。见 [Service](../../apps/service/README.md)。
 
 应用表单由安装声明决定认证方式。地址和密钥同版本保存，不按应用名称选择协议或转换 REST。[Service](../../apps/service/README.md)仅对已核验安装的应用账号连接和工具预览允许用户明确指定的本机回环地址直连，端口限 1024–65535。域名解析到回环、内网目标、公开预览及普通自定义 MCP 均不继承该权限。回环 HTTPS 遵守同一证书开关，不自动降级。
@@ -86,6 +88,10 @@ Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史
 内置 [computer-use](../../packages/agent/src/skills/README.md) 由 Agent 将平台说明和通用步骤合成一份知识文档。原生程序由 [Service 构建](../../apps/service/scripts/build-desktop-assets.ts)分发，Agent 提供技能说明和独立的 [computer.execute](../../packages/agent/src/tools/computer.ts)。Windows x64 桌面端的[技能](../../packages/agent/assets/skills/computer-use/windows.md)依赖 `computer.execute`。Service 为每次调用创建独立的 [QuickJS WASM 环境](../../apps/service/src/windows-computer-executor.ts)，[原生适配器](../../packages/agent/src/tools/windows-computer.ts)直接启动校验过的程序，不提交 Shell Job。Windows 浏览器脚本也使用[独立 WASM 环境](../../apps/service/src/windows-browser-executor.ts)，通过配对通道访问获准的 Electron 页面。macOS 计算机脚本与浏览器脚本共享进程隔离实现，使用各自的宿主 API 和独立进程。非 Windows 宿主在校验程序后允许桌面技能依赖 `shell.execute`，各平台都须与本轮工具和调用者能力相交。macOS 桌面操作通过电脑工具的内部 Job [按应用授权](authorization.md#内置桌面应用操作)，普通 Shell 不增加系统服务访问权限，技能开关不能隔离系统桌面。目录读取不会启动原生程序或请求辅助功能授权。
 
 Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.md#http-oauth-与原认证结果)读取用户配置，不获取当前 Session／Workspace、扫描项目或创建隐藏实体。Skills 目录读取 metadata，本地技能导入与用户安装项卸载由桌面 Main 在固定用户目录内处理；MCP 使用现有 HostMutation 的闭合 user marker 与明确 user transport owner 管理认证和设置连接，协议白名单不执行工具。原 Session Action、来源批准与实际 Tool／Job 权限保持，DB7 以显式记录版本保原 ID 的只读恢复，冷启动不重 POST。当前产品范围归[桌面手册](../handbook/clients/desktop/README.md)，长期理由归[用户级设置决定](../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。
+
+批量工具准入可由宿主提供已知资源身份。同批独立 MCP 连接只等待各自的先行操作，不能跨越未知依赖，授权仍由最终派发核实。轻量会话状态为有原父执行的运行中 Job 提供派发位，不附加命令正文或完整授权。手动压缩不会重启已派发的后台 Job。原始 Shell 回执离开可见窗口后，按选中的压缩边界和已交付记录恢复游标及退出信息。
+
+Runtime 按实际持有资源的根会话保留清理失败。同根不重放，其他根仍可接收、调度和恢复。共享资源故障仍作用于整个实例，关闭检查汇总全部未确认清理。取消与常规轮询共用原命令和执行身份的批量观察，停止请求不依赖无关命令正文。
 
 Native 消息历史在完整基线之后，可按 `message_changes` 能力用持久 `change_event` 游标接续。消息序号只标记顺序。SSE 目标游标唤醒读取，基线取自同一 View，只有整批候选页完成后才按原消息 ID 原子合并并推进已处理游标。同窗口重新打开会话时，Main 独立核实其已读完整基线、当前选择和观察 epoch 后，才允许 Renderer 接续旧快照。缓存回收、连接失效和超预算读数沿原完整分页恢复。正常正文事件跳过 View 全读，Run、权限及执行事实独立核验，元数据变化仍覆盖展示依赖。消息可带内联思考的字节数，思考详情按原执行身份读取。
 
@@ -165,7 +171,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 [统一 v1 回执](../../packages/agent/src/authorization-check-output.ts)在完整 EOF、stop、零 ToolCall 后由选中解释器产生。Worker 核目标／attempt／inputDigest、Run 冻结行为、sealed input、完整 ModelOutput 和私有 owner 来源，再消费通用 answer。默认 Shell 复用 Core 任务来源并单独封存有界上下文。仅可信登记的 Shell 审核行为取得这份材料，审核模型请求转交时仍需真实人工决定。同会话精确命令和同用户同工作区持久前缀只免去重复人工确认，须同时核对新的审核依据和原授权。默认 Shell 的超时停止要求进入原检查，截止后禁止成功结算、人工兜底或派发依据。准确父 Tool→自身 Job 复用原审核或有效批准；macOS 请求批准的准确附着 Shell 复核原 Tool 的默认人工批准，不重复出卡，范围与最终派发约束见[授权契约](authorization.md)。旧超时依据仍可按原合同读取。具体边界归 [Store owner](../../packages/agent/src/storage/README.md#只读授权观察)。
 
-统一 options／optionId 和结构化 grant 复用原 Interaction 接纳、Session epoch 和 markDispatching 事务，领域范围由 Shell／Files／worktree owner 提供，所有参与策略精确 AND 稳定绑定。当前硬限制、独立 checker、必要条件、控制、owner 与每次真实文件／Git 条件继续核；worktree 固定 commit／父锚点失配零 mutation且不能降级单次。当前 Store major=1 与本轮独立 reviewed baseline 在 preflight 拒绝不匹配的历史结构，不转换或改写旧用户库；公开 API 保持 `/v1` 原位替换审批字段，旧格式 reader／双答案不进入新版路径。原通用执行、取消和 unknown 零重放合同保持。验证归[非内置格式](../../packages/agent/test/isolated/execution/tool-behavior-review.test.ts)、[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)与[worktree 实际桥](../../packages/agent/test/isolated/execution/worktree-authorization.test.ts)。
+统一 options／optionId 和结构化 grant 复用原 Interaction 接纳和 markDispatching 事务。消费核对具体授权签发序号与撤销状态，Session epoch 保留给目录和清除操作，领域范围由 Shell／Files／worktree owner 提供，所有参与策略精确 AND 稳定绑定。当前硬限制、独立 checker、必要条件、控制、owner 与每次真实文件／Git 条件继续核；worktree 固定 commit／父锚点失配零 mutation且不能降级单次。当前 Store major=1 与本轮独立 reviewed baseline 在 preflight 拒绝不匹配的历史结构，不转换或改写旧用户库；公开 API 保持 `/v1` 原位替换审批字段，旧格式 reader／双答案不进入新版路径。原通用执行、取消和 unknown 零重放合同保持。验证归[非内置格式](../../packages/agent/test/isolated/execution/tool-behavior-review.test.ts)、[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)与[worktree 实际桥](../../packages/agent/test/isolated/execution/worktree-authorization.test.ts)。
 
 [模型工具投影](../../packages/agent/src/model-tools.README.md)在 Agent 的实际 `ModelAdapter` 边界完成：内部 ModelRequest／ToolCall 保留原定义 ID/version 和规范参数，leaf 的纯 `ToolDefinition.model` 仅描述公开名、声明字段映射与隐藏资格。完整模型调用先按本轮准确目录校验、转回内部参数，再进入原来源、权限、资源、计划、派发与终态链路；未知工具、坏参数和碰撞不得形成效果。声明字段可转 snake_case，任意业务 JSON 与动态 MCP 原 schema/arguments 不改写；baseline、操作 key 和去重身份保留。持久 `ToolCall.model` 保存原公开名称、MCP 调用目标名、精简字段路径及必要错误，后继模型历史不借当前定义重解释原调用；`metadata.context.toolSurface` 封存当时公开工具，公开 Inspector 使用该原快照并保持既有完整正文与 scope 核验。旧名称不增加新调用别名。恢复继续核对原封存目录与能力快照。常规 Service 的新父轮目录包含 `spawn_agent/send_agent_message/follow_up_agent/list_agents/interrupt_agent`，按原邮箱完成通知续跑。内置 `task.events@1` 由 Service 从新模型目录隐藏，原 Run 恢复时遵循原封存目录和恢复校验。原本可见时，无参等待父轮已派发的直接子工作，`dispatch_ids` 选择所需派发，`timeout_ms` 有限观察父邮箱。Runtime 按原会话和上下文续读，位置取自已提交且有对应工具消息的回执。跨层实现归 [Execution](../../packages/agent/src/execution/index.ts)、[Model metadata](../../packages/agent/src/model-snapshot.ts)和上述 owner，具体验证以本轮实际测试范围为准。
 
@@ -307,7 +313,7 @@ Core 为内置 `shell.command@1` 跳过历史描述符中的 `process` 许可，
 
 可信 runless Action/Tool 的 child 仍核宿主精确角色、模型与实际父工具上限。MCP 空目录只有在真实无 Run 祖先、原 Command/准备摘要和 child carrier/manifest 闭合时，才保存 `parentRunId:null` 血缘供后代验证；它不生成 source read-set、连接或凭据许可。省略真实父 Run 不能制造这种血缘，非空来源与篡改证明继续拒绝。装配与准确拒绝证据归[Service owner](../../apps/service/README.md)。
 
-长期执行不设主 Run 总期限、累计用量、来源数量或隐式 Shell 总超时。暂时性模型故障只在已确认关闭的原失败之后重连。现有 `maxAttempts:null` 表示无本地次数上限，`attempt` 与 `previousExecutionId` 保留实际计数及原失败前驱。每次暂时性传输失败结算后，[Runtime](../../packages/agent/src/model-attempt.ts) 在原取消域内等待 5 秒再派发。显式冷恢复保留计数，已准备的原尝试按原身份接管，旧有限上界和空回复的有限重试记录继续可读。Service 通过既有授权观察字段提供 Model 重试是否已派发的证据。Desktop 根据派发事实在原轮次追加一条重连记录。失败原因仅来自已确认的实际失败。AI 提供有限错误分类，Execution 保存脱敏枚举，Desktop 将其映射为原 Turn 内的易读原因和建议。原日志、地址及错误对象留在诊断边界内。子 Run 的 30 分钟期限从实际激活开始。完整纯文本的 Provider 长度分段继续同一 Run，截断工具批次不派发，截断摘要不发布。默认 Service 在原 Loop 安全边界进行可重复自动压缩，已知失败不永久关闭后续压缩；存储／来源／取消／unknown 不由重试机制放宽。实现与验证归[Agent](../../packages/agent/README.md)、[AI](../../packages/ai/README.md)和[Desktop](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)。
+长期执行不设主 Run 总期限、累计用量、来源数量或隐式 Shell 总超时。暂时性模型故障只在已确认关闭的原失败之后重连。现有 `maxAttempts:null` 表示无本地次数上限，`attempt` 与 `previousExecutionId` 保留实际计数及原失败前驱。每次暂时性传输失败结算后，[Runtime](../../packages/agent/src/model-attempt.ts) 在原取消域内等待 5 秒再派发。显式冷恢复保留计数，已准备的原尝试按原身份接管，旧有限上界和空回复的有限重试记录继续可读。Service 通过既有授权观察字段提供 Model 重试是否已派发的证据。Desktop 根据派发事实在原轮次追加一条重连记录。失败原因仅来自已确认的实际失败。AI 提供有限错误分类，Execution 保存脱敏枚举，Desktop 将其映射为原 Turn 内的易读原因和建议。原日志、地址及错误对象留在诊断边界内。新子 Run 无固定总时限。完整纯文本的 Provider 长度分段继续同一 Run，截断工具批次不派发，截断摘要不发布。默认 Service 在原 Loop 安全边界进行可重复自动压缩，已知失败不永久关闭后续压缩；存储／来源／取消／unknown 不由重试机制放宽。实现与验证归[Agent](../../packages/agent/README.md)、[AI](../../packages/ai/README.md)和[Desktop](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)。
 
 恢复交接后、重新进入循环前已确认取消时，[Runtime](../../packages/agent/src/runtime/recovery.ts)只为已核验检查点中派发未结的原工具调用写入结果未知的配对消息，沿用原 owner 及执行 ID。未派发调用由原停止事务结算，子任务按各自记录收尾。[并发恢复与取消](../../packages/agent/test/isolated/recovery/run-resume-group-runtime.test.ts)
 
@@ -321,7 +327,7 @@ Core 为内置 `shell.command@1` 跳过历史描述符中的 `process` 许可，
 
 单次 Skill 选择属于原 `run.start/input.follow_up` Command，不属于 daemon 启动状态。HTTP/Client 只传递有限数组并核 `run_skill_selection`；该能力来自 Runtime 的显式 resolver 支持声明。Core 保持请求摘要与幂等，只由 Service 解析当前可信目录。子配置继承真实父 Run 封存的准确配置 ID，名称不重新匹配，缺失父 marker 或目录项拒绝；Runtime 沿同原 Store/Session/rootWork 的有限实际执行链提供最近父 Run，不猜当前活动 Run。Skill 选择不增加工具、可信 root 或权限，冷历史与原回执只读不重新装配。 无祖先 Run 的 Action 在原派发 scope 捕获实际静态宿主绑定；后代仍按这个集合和原权限限制，不能回退到后来每 Run 配置中的更大工具目录。
 
-可信 child fresh resolver 使用 Store 中的实际 Workspace 与父 Step 范围；父子权限为准确调用的交集，Ask 与 Review 同时适用时必须保留两份实际 proof。child 在 actual activation 持久固定 30 分钟期限，Root 无总期限；timer 与 SQL 最后派发核同一依据。期限信号独立于在途取消写入停止 Runtime 的本地工作，最终 Run 结算仍等待准确取消与作用域核验。attached 取消、已激活独立 child 与 detached Job 的域分别核实，迟到事实不授权新工作。原 operation key 的历史查回不重新装配或恢复执行。
+可信 child fresh resolver 使用 Store 中的实际 Workspace 与父 Step 范围；父子权限为准确调用的交集，Ask 与 Review 同时适用时必须保留两份实际 proof。新 child 与 Root 都无默认总期限。原来已有期限时，timer 与 SQL 最后派发核同一依据。期限信号独立于在途取消写入停止 Runtime 的本地工作，最终 Run 结算仍等待准确取消与作用域核验。attached 取消、已激活独立 child 与 detached Job 的域分别核实，迟到事实不授权新工作。原 operation key 的历史查回不重新装配或恢复执行。
 
 [Task](../../packages/agent/src/extensions/task/README.md) 的目录按真实 carrier/Operation Command 查询有界摘要，固定 Decimal64 上界与每页最多 200 项，不拉取正文、不重新 ensure。精确 interrupt 在最终事务核原 Store、主体、直接 child、carrier 和当前 targetRunId，不能因旧 Run 结束就转向后来新 Run。wait-any 使用持久变化唤醒与真实目标事实，已存在审批或准确 child ancestry 下的卡片也可早醒；普通 operation wait 继续等待终态。
 

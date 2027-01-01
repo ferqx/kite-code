@@ -75,7 +75,7 @@ export function createSourceEntries(
   } = sourceContext;
   const {
     original,
-    assertSnapshot,
+    currentSources,
     acceptsRegistrationApproval,
     acceptedMetadata,
     deriveChildSelection,
@@ -109,14 +109,11 @@ export function createSourceEntries(
       )
         throw new McpAdapterError('operation_unverifiable');
       const state = await original(source, own);
-      for (const id of state.snapshot.selection.serverIds)
-        assertSnapshot(
-          source,
-          state.snapshot,
-          id,
-          context.signal,
-          'derivations' in state && Array.isArray(state.derivations) ? state.derivations : [],
-        );
+      context.signal.throwIfAborted();
+      const members = currentSources(source, state.snapshot, state.capture);
+      const currentIds = new Set(members.map((server) => server.id));
+      if (state.snapshot.servers.length && !members.length)
+        throw new McpAdapterError('mcp_source_stale');
       return {
         outcome: 'succeeded',
         content: JSON.stringify({
@@ -131,11 +128,14 @@ export function createSourceEntries(
                 ? (context.mcpSearch?.query ?? '').trim().toLowerCase()
                 : '';
             const catalogue = object(context.mcpDirectorySnapshot).catalogue;
-            const raw = new Map(state.snapshot.servers.map((server) => [server.id, server]));
+            const raw = new Map(members.map((server) => [server.id, server]));
             const servers =
               catalogue === undefined
-                ? state.snapshot.servers.map(({ id, name }) => ({ id, name, connected: false }))
-                : discoveryServers(catalogue);
+                ? members.map(({ id, name }) => ({ id, name, connected: false }))
+                : discoveryServers(catalogue).filter(
+                    ({ id }) =>
+                      !state.snapshot.selection.serverIds.includes(id) || currentIds.has(id),
+                  );
             const descriptions = options.pluginDescriptions?.(source.workspace.id);
             const filter = context.mcpSearch?.source;
             // Live workspace metadata explains why a named source cannot be used. It is
@@ -144,7 +144,7 @@ export function createSourceEntries(
             const pending = new Map<string, 'needs_source_approval' | 'source_approval_declined'>();
             if (filter !== 'plugin') {
               try {
-                const { capture } = observe(source);
+                const { capture } = state;
                 const identity = capture.readSet?.workspace?.identity;
                 if (identity) {
                   for (const item of capture.servers) {

@@ -10,7 +10,14 @@ let validators: { input: ReturnType<Ajv['compile']>; output?: ReturnType<Ajv['co
 workerChannel.receive<Request>(async ({ data }) => {
   try {
     if (data.kind === 'compile') {
-      const options = { strict: false, allErrors: false, validateFormats: false };
+      // Each descriptor is a complete standalone schema. An $id in another tool
+      // must neither register an implicit dependency nor collide with this one.
+      const options = {
+        addUsedSchema: false,
+        strict: false,
+        allErrors: false,
+        validateFormats: false,
+      };
       const legacy = new Ajv(options);
       let modern: Ajv2020 | undefined;
       const compile = (schema: object) => {

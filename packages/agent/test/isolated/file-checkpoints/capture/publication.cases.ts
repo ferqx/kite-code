@@ -530,7 +530,7 @@ export function registerPublicationTests() {
     }
   }, 15000);
 
-  test('actual publication followed by capture failure remains unknown with ineligible pending journal', async () => {
+  test('actual publication remains confirmed while failed recovery metadata stays ineligible', async () => {
     const f = await fixture('after-fail');
     try {
       await f.run();
@@ -538,9 +538,12 @@ export function registerPublicationTests() {
         bytesDigest(Buffer.from('middle\r\n')),
       );
       const executions = await f.store.listExecutions('s');
-      expect(executions.find((execution) => execution.definitionId === 'files.write')!.status).toBe(
-        'outcome_unknown',
-      );
+      expect(
+        executions.find((execution) => execution.definitionId === 'files.write'),
+      ).toMatchObject({
+        status: 'succeeded',
+        result: { details: { fileCheckpointError: 'checkpoint_capture_unconfirmed' } },
+      });
       const points = await f.read.records.list({ contentType: 'builtin.files.checkpoint' });
       const id = (points[0]!.value as { id: string }).id;
       const saved = await f.checkpoint.readPoint(f.read, id);
@@ -553,7 +556,7 @@ export function registerPublicationTests() {
     }
   }, 15000);
 
-  test('actual competing namespace revision after publication rejects CAS and preserves unknown/incomplete', async () => {
+  test('a competing checkpoint revision leaves a confirmed publication and incomplete recovery metadata', async () => {
     const f = await fixture('after-cas');
     try {
       await f.run();
@@ -563,7 +566,10 @@ export function registerPublicationTests() {
       const tool = (await f.store.listExecutions('s')).find(
         (execution) => execution.definitionId === 'files.write',
       )!;
-      expect(tool.status).toBe('outcome_unknown');
+      expect(tool.status).toBe('succeeded');
+      expect(tool.result).toMatchObject({
+        details: { fileCheckpointError: 'checkpoint_capture_unconfirmed' },
+      });
       const points = await f.read.records.list({ contentType: 'builtin.files.checkpoint' });
       const id = (points[0]!.value as { id: string }).id;
       const value = await f.checkpoint.readPoint(f.read, id);

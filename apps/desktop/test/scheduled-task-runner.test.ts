@@ -1210,3 +1210,59 @@ test('a queued human turn cannot settle unfinished scheduled Tool work or admit 
     rmSync(root, { recursive: true, force: true });
   }
 }, 20000);
+
+test('a blocked observation does not delay a different due task or overlap its own occurrence', async () => {
+  const f = fixture(),
+    c = fakeClient(f);
+  f.data.saveScheduledTask(
+    {
+      id: 'independent',
+      name: 'Second',
+      prompt: 'Exact prompt 中文🙂',
+      workspaceId: 'workspace',
+      modelId: 'fixed',
+      storeId: 'store',
+      enabled: true,
+      schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
+    },
+    f.clock.now(),
+  );
+  const runner = new ScheduledTaskRunner(c.client, f.data, {
+    clock: f.clock,
+    timeZone: () => 'UTC',
+  });
+  const gate = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>();
+  try {
+    runner.start();
+    await runner.tick();
+    await runner.runNow('task');
+    const original = runner.list().runs[0]!;
+    const read = c.client.getCommand.bind(c.client);
+    let observed = 0;
+    c.client.getCommand = async (id, ...rest) => {
+      if (id === original.startCommandId) {
+        observed++;
+        started.resolve();
+        await gate.promise;
+      }
+      return read(id, ...rest);
+    };
+    const slow = runner.tick();
+    await started.promise;
+    f.advance(60000);
+    const due = runner.tick();
+    for (let i = 0; i < 8 && c.posts.length !== 4; i++) await Bun.sleep(2);
+    expect(c.posts).toEqual(['create', 'start', 'create', 'start']);
+    expect(observed).toBe(1);
+    expect(f.data.scheduledTaskRuns('task')).toHaveLength(1);
+    expect(f.data.scheduledTaskRuns('independent')).toHaveLength(1);
+    gate.resolve();
+    await Promise.all([slow, due]);
+    expect(f.timers.size).toBe(1);
+  } finally {
+    gate.resolve();
+    await runner.stop();
+    f.db.close();
+  }
+});

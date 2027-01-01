@@ -131,6 +131,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
     'commandOffsets',
     'executionIds',
     'includeAgentMessageBody',
+    'includeMcpBody',
   ],
   'toolMessages.runs': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'toolMessages.close': ['readId'],

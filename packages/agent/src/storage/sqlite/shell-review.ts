@@ -293,7 +293,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         const denied = db.row(
           `SELECT 1 FROM shell_review r JOIN execution e ON e.id=r.execution_id
           WHERE r.state='reject' AND r.action_domain IS NOT NULL AND r.action_effect=? AND r.user_evidence=?
-          AND (r.action_domain<>'mcp' OR (r.ended_at IS NOT NULL AND json_type(r.assessment_json)='object'))
+          AND r.ended_at IS NOT NULL AND json_type(r.assessment_json)='object'
           AND e.origin_store_id=? AND e.root_work_command_id=? AND e.root_session_id=? LIMIT 1`,
           effect,
           evidence,
@@ -352,6 +352,10 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         );
       return {
         state: 'reserved' as const,
+        proposedBy:
+          target.session_id === target.root_session_id
+            ? ('root_agent' as const)
+            : ('child_agent' as const),
         context,
         ...(history?.length ? { history } : {}),
         ...(precedingFileCreation ? { precedingFileCreation } : {}),

@@ -320,7 +320,8 @@ export async function runInternalModel(
       });
       throw new AgentError('session_title_cleanup_unconfirmed');
     }
-    this.preparationCleanupFailed = true;
+    if (live) this.cleanupFailures.add(live.owner.sessionId);
+    else this.sharedCleanupFailed = true;
   };
   try {
     const parent = await this.options.store.getExecution(input.parentExecutionId);

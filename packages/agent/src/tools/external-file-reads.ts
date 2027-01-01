@@ -6,15 +6,16 @@ import type { AuthorizationRequest, ToolDefinition, ToolResult } from '../extens
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { temporaryTarget } from '../permissions/temporary-paths';
 import { AgentError, type Json } from '../storage/types';
 import type { FileSnapshot } from './files';
 import {
+  checkWorkspaceTextProbeBytes,
   hasPdfHeader,
-  isEngineeringTextPath,
-  pdfHeaderSearchBytes,
+  textReadMode,
   unsupportedFileRead,
 } from './files/read-scope';
-import { fileReadRange, selectTextWindow } from './files/text-window';
+import { createTextWindow, fileReadRange } from './files/text-window';
 import { createFileReadResult, createMissingFileReadResult } from './files-tools';
 
 const normalized = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
@@ -27,9 +28,6 @@ function codeOf(error: unknown) {
     ? error.code
     : 'file_read_failed';
 }
-
-const readableText = (selected: { path: string; actual: string }) =>
-  isEngineeringTextPath(selected.path) && isEngineeringTextPath(selected.actual);
 
 /** Scheduling only. Ordinary read and grant rules don't require a unique link. */
 export async function uniqueNativeFileTarget(path: string) {
@@ -80,6 +78,7 @@ export async function externalReadTarget(path: string, workspace: string, signal
  */
 export function withExternalFileReads(options: {
   tools: readonly ToolDefinition[];
+  temporaryRoots?: readonly string[];
   workspaceRoot(
     request: Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>,
   ): Promise<string>;
@@ -110,7 +109,8 @@ export function withExternalFileReads(options: {
   ): Promise<{ path: string; value: Omit<FileSnapshot, 'baseline'> | null } | null> {
     const selected = await target(request, input);
     if (!selected) return null;
-    if (selected.exists && !readableText(selected)) throw unsupportedFileRead();
+    if (selected.exists && textReadMode(selected.path, selected.actual) === 'unsupported')
+      throw unsupportedFileRead();
     const parameters = input as Record<string, Json>;
     const range = fileReadRange(parameters);
     request.signal.throwIfAborted();
@@ -131,7 +131,16 @@ export function withExternalFileReads(options: {
       request.signal.throwIfAborted();
       return { path: selected.path, value: null };
     }
-    let bytes: Buffer;
+    const window = createTextWindow(range);
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const probeText = textReadMode(selected.path, selected.actual) === 'probe';
+    const decode = (chunk?: Uint8Array) => {
+      try {
+        window.accept(decoder.decode(chunk, { stream: !!chunk }));
+      } catch {
+        throw new AgentError('file_encoding_invalid');
+      }
+    };
     try {
       const before = await file.stat({ bigint: true });
       const current = await target(request, input);
@@ -145,10 +154,21 @@ export function withExternalFileReads(options: {
         before.ino !== actual.ino
       )
         throw new AgentError('file_changed');
-      const signature = Buffer.alloc(pdfHeaderSearchBytes);
-      const probe = await file.read(signature, 0, signature.length, 0);
-      if (hasPdfHeader(signature.subarray(0, probe.bytesRead))) throw unsupportedFileRead();
-      bytes = await file.readFile({ signal: request.signal });
+      const buffer = Buffer.alloc(64 * 1024);
+      let count = 0;
+      for (;;) {
+        request.signal.throwIfAborted();
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, count);
+        if (!bytesRead) break;
+        const bytes = buffer.subarray(0, bytesRead);
+        if (!count && hasPdfHeader(bytes)) throw unsupportedFileRead();
+        if (probeText) checkWorkspaceTextProbeBytes(bytes);
+        if (bytes.includes(0)) throw new AgentError('file_binary');
+        count += bytesRead;
+        if (BigInt(count) > before.size) throw new AgentError('file_changed');
+        decode(bytes);
+      }
+      decode();
       const after = await file.stat({ bigint: true });
       if (
         before.dev !== after.dev ||
@@ -156,7 +176,7 @@ export function withExternalFileReads(options: {
         before.size !== after.size ||
         before.mtimeNs !== after.mtimeNs ||
         before.ctimeNs !== after.ctimeNs ||
-        BigInt(bytes.byteLength) !== after.size
+        BigInt(count) !== after.size
       )
         throw new AgentError('file_changed');
       const finished = await target(request, input);
@@ -171,16 +191,8 @@ export function withExternalFileReads(options: {
     } finally {
       await file.close();
     }
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      throw new AgentError('file_encoding_invalid');
-    }
-    if (bytes.subarray(0, 8192).includes(0)) throw new AgentError('file_binary');
-    const window = selectTextWindow(text, range);
     request.signal.throwIfAborted();
-    return { path: selected.path, value: { path: selected.path, ...window } };
+    return { path: selected.path, value: { path: selected.path, ...window.finish() } };
   }
   return {
     readSnapshot,
@@ -261,7 +273,8 @@ export function withExternalFileReads(options: {
       try {
         const selected = await target(request, request.input);
         if (!selected) return null;
-        const refusal = selected.exists && !readableText(selected);
+        const refusal =
+          selected.exists && textReadMode(selected.path, selected.actual) === 'unsupported';
         const nativeFileTarget =
           selected.exists && !refusal && selected.actual === selected.path
             ? await uniqueNativeFileTarget(selected.path)
@@ -272,6 +285,9 @@ export function withExternalFileReads(options: {
           revision: revision(selected, request.input),
           effects: refusal ? ['read'] : ['read', 'external'],
           safeRead: refusal,
+          ...(!refusal && temporaryTarget(selected.actual, options.temporaryRoots)
+            ? { approvalExempt: 'builtin.files.temporary' as const }
+            : {}),
           hardAllowed: true,
         };
       } catch (error) {

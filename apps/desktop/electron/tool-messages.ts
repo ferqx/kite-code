@@ -30,6 +30,7 @@ import {
 } from '../src/tool-messages-bridge';
 import { nativePluginSkillTargetId, nativeToolRequestTarget } from '../src/tool-request-target';
 import { NativeMcpToolLabelBudget, nativeMcpToolLabel } from './mcp-tool-label';
+import { nativeMcpImageReceipt } from './tool-images';
 import {
   nativeAgentDisplayName,
   nativeAgentSpawnBeforeStart,
@@ -619,8 +620,9 @@ export class NativeToolMessages {
     input: Extract<NativeToolMessageRequest, { method: 'toolMessages.list' }>,
   ): Promise<NativeToolMessagePage> {
     if (
-      input.includeAgentMessageBody !== undefined &&
-      (input.includeAgentMessageBody !== true ||
+      (input.includeAgentMessageBody !== undefined || input.includeMcpBody !== undefined) &&
+      ((input.includeAgentMessageBody !== undefined && input.includeMcpBody !== undefined) ||
+        (input.includeAgentMessageBody ?? input.includeMcpBody) !== true ||
         input.executionIds !== undefined ||
         input.commandOffsets !== undefined ||
         input.messageIds.length !== 1)
@@ -838,6 +840,50 @@ export class NativeToolMessages {
           includeAgentMessageBody: input.includeAgentMessageBody,
         });
         if (fact) {
+          if (
+            execution.originStoreId === scope.storeId &&
+            execution.sessionId === scope.sessionId &&
+            !message.originMessage &&
+            nativeMcpImageReceipt(execution)
+          ) {
+            const result = object(execution.result);
+            const details = object(result?.details);
+            const refs = Array.isArray(result?.artifactRefs) ? result.artifactRefs.map(object) : [];
+            const body = refs.find((ref) => ref && ref.id === details?.bodyArtifactId);
+            if (
+              details?.truncated === true &&
+              body &&
+              typeof body.id === 'string' &&
+              body.mediaType === 'text/plain; charset=utf-8' &&
+              typeof body.size === 'string' &&
+              object(body.scope)?.kind === 'execution' &&
+              object(body.scope)?.id === execution.id
+            ) {
+              fact.mcpSavedText = true;
+              if (input.includeMcpBody) {
+                const { content } = await this.client.readArtifact(
+                  scope.sessionId,
+                  {
+                    expectedStoreId: scope.storeId,
+                    refId: body.id,
+                    scope: { kind: 'execution', id: execution.id },
+                  },
+                  {
+                    signal: lease.abort.signal,
+                    expectedReference: {
+                      size: body.size,
+                      mediaType: body.mediaType,
+                      storeId: scope.storeId,
+                    },
+                  },
+                );
+                this.check(lease);
+                if (String(content.byteLength) !== body.size)
+                  throw new ClientError('tool_message_identity_mismatch');
+                fact.mcpFullBody = new TextDecoder('utf-8', { fatal: true }).decode(content);
+              }
+            }
+          }
           const control = fact.agentControl;
           if (control && execution.originStoreId === scope.storeId) {
             const id = control.childSessionId;

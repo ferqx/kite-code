@@ -183,7 +183,21 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       ...source.sourceOptions,
       variables: options.variables?.() ?? {},
     });
+    const decisions: Record<string, string> = {};
+    const approvals = object(state.approvals.value?.records);
     const servers = state.entries.map((entry) => {
+      // Registry admission already fails closed for a missing declaration,
+      // ambiguous shadow, unreadable required proof, or invalid credential.
+      if (entry.binding && entry.server.admitted) {
+        // Bind only this source's effective proof, including replacement and
+        // revocation. No credential material enters the public source table.
+        decisions[entry.server.id] = hash([
+          entry.server.source.kind === 'workspace'
+            ? (approvals[hash(entry.binding)] ?? null)
+            : null,
+          entry.credentialBinding ?? entry.userCredentialBinding ?? null,
+        ]);
+      }
       const transport = configuration(entry, source.root);
       let server = {
         ...entry.server,
@@ -204,6 +218,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       scopeDigest: state.readSet.scopeDigest,
       readSet: state.readSet,
       registryRevision: hash({ revision: state.registry.revision, servers }),
+      decisionDigests: decisions,
       servers,
     });
     return { state, capture };
@@ -436,7 +451,9 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
   function oauthTarget(
     source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
-    readSet: McpSourceReadSet,
+    // Explicit account management is a full document transaction. Runtime
+    // openings use the same selected-source check as the transport itself.
+    authority: McpSourceReadSet | ((signal: AbortSignal) => ReturnType<typeof observe>),
     owner: 'workspace' | 'user' = 'workspace',
   ): McpOAuthTarget & {
     ownedScope: OwnedCredentialScope;
@@ -507,10 +524,11 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
         hash({ root, dev: stat.dev, ino: stat.ino }) !== source.identity
       )
         throw new McpOAuthSessionError('mcp_oauth_scope_changed');
-      const current = observe(source),
+      const current = typeof authority === 'function' ? authority(signal) : observe(source),
         actual = current.state.entries.find((value) => value.server.id === entry.server.id);
       if (
-        mcpCanonical(current.capture.readSet) !== mcpCanonical(readSet) ||
+        (typeof authority !== 'function' &&
+          mcpCanonical(current.capture.readSet) !== mcpCanonical(authority)) ||
         !actual ||
         mcpCanonical(actual.binding) !== mcpCanonical(entry.binding) ||
         oauthPolicy(actual) !== policy ||

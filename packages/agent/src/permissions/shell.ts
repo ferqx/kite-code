@@ -110,6 +110,7 @@ import {
   observeCheckoutCreation,
   type ShellCreationLookup,
 } from './shell-worktree';
+import { temporaryShellScope } from './temporary-shell';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
@@ -140,6 +141,7 @@ export async function createShellConfiguration(input: {
   desktopEnabled?: () => boolean;
   desktopAccess?: () => Promise<boolean>;
   workspaceRoot: string;
+  temporaryRoots?: readonly string[];
   /** Host-selected repository anchor for non-authorizing review evidence only. */
   reviewProjectRoot?: string;
   hasShellCreation?: ShellCreationLookup;
@@ -411,6 +413,35 @@ export async function createShellConfiguration(input: {
         value.executionScope = { ...value.executionScope, network: 'internet' };
         if (inferred === 'localhost' && !windows) value.access = { network: 'localhost' };
       }
+      if (
+        host &&
+        input.temporaryRoots?.length &&
+        !native &&
+        !managedShell(value) &&
+        !classified.hardDenied &&
+        !value.gui &&
+        !inferred &&
+        !value.access &&
+        !value.permissions &&
+        defaultShellScope(value.executionScope)
+      ) {
+        const scope = temporaryShellScope(
+          input.temporaryRoots,
+          path,
+          classified.fileOperands,
+          classified.hazards,
+          cwd,
+        );
+        if (scope && (!windows || scope.windowsRoots.length + (gitWrites?.length ?? 0) <= 2)) {
+          classified.temporary = scope;
+          if (classified.powerShell)
+            classified.powerShell = {
+              ...classified.powerShell,
+              outsideWrite: false,
+              uncertain: false,
+            };
+        }
+      }
       return { classified, inferred };
     }
     async function planCommand(
@@ -525,7 +556,7 @@ export async function createShellConfiguration(input: {
         return rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
       };
       let scopeChange = false;
-      if (unattended && !confinedScratch) {
+      if (unattended && !confinedScratch && !classified.temporary) {
         if (managed) {
           const sameTask =
             value.access?.network === 'localhost' &&
@@ -598,6 +629,7 @@ export async function createShellConfiguration(input: {
         !checkout &&
         !value.gui &&
         !confinedScratch &&
+        !classified.temporary &&
         (!candidate || 'operands' in candidate || scopeChange) &&
         actions?.length
           ? await shellRiskFacts(
@@ -698,6 +730,7 @@ export async function createShellConfiguration(input: {
         definitionVersion: request.definitionVersion,
         configurationId: options.configurationId,
         command: value.command,
+        ...(classified?.temporary ? { temporary: classified.temporary } : {}),
         ...(value.access ? { access: value.access, parents } : {}),
         ...documents.fingerprint(delivery.proof),
         ...(bound?.checkout ? { checkout: bound.checkout } : {}),
@@ -1220,6 +1253,7 @@ export async function createShellConfiguration(input: {
             let selectedJob =
               checkout ||
               parsed.access ||
+              classified.temporary?.writes.length ||
               broker ||
               testView ||
               readOnly ||
@@ -1234,7 +1268,13 @@ export async function createShellConfiguration(input: {
                     omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
                     checkout: checkout ?? undefined,
                     inspection: readOnly ? verifiedRead?.inspection : undefined,
-                    worktreeRoots: readOnly && verifiedRead?.linkedGitRead ? linkedReads : roots,
+                    worktreeRoots:
+                      readOnly && verifiedRead?.linkedGitRead
+                        ? linkedReads
+                        : classified.temporary?.windowsRoots.length
+                          ? [...(roots ?? []), ...classified.temporary.windowsRoots]
+                          : roots,
+                    temporaryWrites: classified.temporary?.writes,
                     scratchOnly,
                     publicationTarget: publication?.target,
                     outputCollection: documents.collection(
@@ -1810,6 +1850,7 @@ export async function createShellConfiguration(input: {
                     (projectCopy || (scratch && (usesManagedScratch(value) || publication)))))
               ? { autoReview: 'none' as const }
               : {}),
+          ...(classified.temporary ? { autoReview: 'none' as const } : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),
           ...(ps && !ps.readOnly && !plan?.officeCli
             ? {

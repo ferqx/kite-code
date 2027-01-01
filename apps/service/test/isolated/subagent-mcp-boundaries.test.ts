@@ -18,6 +18,7 @@ const isRemote = (id: string) => /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(id);
 
 type Kind =
   | 'shared'
+  | 'cold-siblings'
   | 'separate'
   | 'clear'
   | 'deny'
@@ -77,11 +78,14 @@ async function exercise(kind: Kind) {
         expect(rpc.params?.arguments).toEqual({ query: 'exact' });
         result = { content: [{ type: 'text', text: 'result 17' }] };
       }
-      return Response.json({
-        jsonrpc: '2.0',
-        id: rpc.id,
-        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
-      });
+      return Response.json(
+        {
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...result },
+        },
+        kind === 'separate' ? { headers: { 'mcp-session-id': 'fixture' } } : undefined,
+      );
     },
   });
   const stagger = kind === 'later' || kind === 'revoke-read';
@@ -118,7 +122,13 @@ async function exercise(kind: Kind) {
       const calls: { name: string; input: unknown }[] = [];
       if (!child) {
         const step = counts.parent++;
-        if (!step && pendingOwner) {
+        if (!step && kind === 'cold-siblings') {
+          for (let i = 0; i < total; i++)
+            calls.push({
+              name: 'spawn_agent',
+              input: { task_name: 'record ' + i, message: assignment },
+            });
+        } else if (!step && pendingOwner) {
           for (let i = 0; i < total; i++)
             calls.push({
               name: 'spawn_agent',
@@ -136,6 +146,7 @@ async function exercise(kind: Kind) {
           calls.push({ name, input: { query: 'exact' } });
         } else if (
           !pendingOwner &&
+          kind !== 'cold-siblings' &&
           (step === (kind === 'parent-first' ? 2 : 1) || (stagger && step === 2))
         ) {
           if (stagger && step === 2) {
@@ -309,6 +320,18 @@ async function exercise(kind: Kind) {
       const pending = (
         await runtime.listInteractions({ ...base, state: 'pending' })
       ).interactions.filter((c) => !answered.has(c.id));
+      if (kind === 'cold-siblings' && !observed) {
+        if (pending.length < total) {
+          if (Date.now() > deadline) throw Error('missing_parallel_connections');
+          await Bun.sleep(25);
+          continue;
+        }
+        expect(
+          pending.every((c) => c.definitionId === 'mcp.connect' && c.sessionId !== 'parent'),
+        ).toBeTrue();
+        expect(wire).toHaveLength(0);
+        observed = true;
+      }
       if (pendingOwner && !observed && pending.length) {
         const jobs = (await store.listExecutions('parent')).filter((e) => e.childSessionId);
         const attempts = (
@@ -379,7 +402,8 @@ async function exercise(kind: Kind) {
           )
             continue;
         }
-        const share = options.find((o) => o.contractId === 'builtin.mcp.task-connection');
+        const share = options.find((o) => o.contractId === 'builtin.mcp.session-connection');
+        if (kind === 'cold-siblings' && share && cards.includes('mcp.connect')) continue;
         if (kind === 'clear' && remoteCall && !cleared) {
           const grants = await store.listPermissionGrants(base);
           await store.clearPermissionGrants({
@@ -393,9 +417,7 @@ async function exercise(kind: Kind) {
           ? ['clear', 'deny', 'once'].includes(kind)
             ? undefined
             : reuse
-          : kind === 'separate'
-            ? undefined
-            : share;
+          : share;
         cards.push(remoteCall && selected ? 'reuse' : card.definitionId);
         answered.add(card.id);
         await runtime.answerInteraction({
@@ -453,7 +475,7 @@ async function exercise(kind: Kind) {
     if (failure) throw failure;
     if (kind === 'shared') expect(checked).toBe(true);
     expect(cards.filter((id) => id === 'mcp.connect')).toHaveLength(
-      kind === 'separate' || kind === 'revoke-read' ? 3 : kind === 'other-source' ? 2 : 1,
+      kind === 'revoke-read' || kind === 'other-source' ? 2 : 1,
     );
     expect(cards).not.toContain('mcp.source.connection');
     expect(reads).toHaveLength(active);
@@ -462,7 +484,7 @@ async function exercise(kind: Kind) {
       approved ? active + (kind === 'parent-first' ? 1 : 0) : 0,
     );
     expect(wire.filter((m) => m === 'server/discover')).toHaveLength(
-      kind === 'separate' || kind === 'revoke-read' ? 3 : 1,
+      kind === 'cold-siblings' ? 2 : kind === 'separate' || kind === 'revoke-read' ? 3 : 1,
     );
     if (approved) {
       expect(cards.filter((x) => x === 'reuse')).toHaveLength(
@@ -479,6 +501,7 @@ async function exercise(kind: Kind) {
 }
 for (const kind of [
   'shared',
+  'cold-siblings',
   'separate',
   'clear',
   'deny',

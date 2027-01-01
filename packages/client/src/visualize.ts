@@ -152,7 +152,9 @@ export function validVisualData(data: unknown): data is VisualPoint[] {
       (point) =>
         visualObject(point) &&
         Object.keys(point).length === 2 &&
-        visualText(point.label, 32) &&
+        typeof point.label === 'string' &&
+        visualText(point.label.replace(/[<>]/g, '='), 32) &&
+        !/<[a-z!/?][^>]*>/i.test(point.label) &&
         typeof point.value === 'number' &&
         Number.isFinite(point.value) &&
         Math.abs(point.value) <= 1e15,

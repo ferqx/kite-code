@@ -300,7 +300,7 @@ for (const scenario of [
       mcpSources: {
         http: {
           allowLoopbackForTests: true,
-          isIsolatedEndpoint: (url) => url === remote.url.href,
+          isIsolatedEndpoint: (url) => scenario !== 'absent' && url === remote.url.href,
           readBindings: (_, url) =>
             url === remote.url.href && scenario !== 'untrusted' ? [{ ...scope, revision }] : [],
         },
@@ -391,7 +391,7 @@ for (const scenario of [
           if (!card) continue;
           const options = (card.request as { options: { contractId?: string; optionId: string }[] })
             .options;
-          const connection = options.find((o) => o.contractId === 'builtin.mcp.task-connection');
+          const connection = options.find((o) => o.contractId === 'builtin.mcp.session-connection');
           cards.push(card.definitionId);
           if (card.definitionId !== 'mcp.connect' && scenario === 'changed')
             revision = 'scope-changed';
@@ -411,7 +411,7 @@ for (const scenario of [
             answer: {
               kind: 'approval',
               decision: 'approve',
-              optionId: scenario === 'absent' ? 'once' : (connection?.optionId ?? 'once'),
+              optionId: connection?.optionId ?? 'once',
             },
           });
         }

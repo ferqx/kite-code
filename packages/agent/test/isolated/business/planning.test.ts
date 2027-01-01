@@ -1746,3 +1746,42 @@ test('requirement registration never absorbs earlier foreign context or later pl
     }
   }
 });
+
+for (const same of [false, true])
+  test('same model response publishes progress only for distinct steps, duplicate=' +
+    same, async () => {
+    const f = await fixture({ requirePlan: true }, async (step) => {
+      if (step === 0)
+        return call('write_plan', {
+          ...modelPlan(),
+          steps: [
+            { id: 'a', title: 'A' },
+            { id: 'b', title: 'B' },
+          ],
+        });
+      if (step === 1) return call('request_plan_review');
+      if (step === 2)
+        return [
+          call('update_plan_progress', { step_id: 'a', status: 'running' })[0]!,
+          ...call('update_plan_progress', { step_id: same ? 'a' : 'b', status: 'running' }),
+        ];
+      return [finish];
+    });
+    try {
+      await f.submit();
+      await f.answer({ kind: 'plan_review', decision: 'approve' });
+      await f.done();
+      const rows = (await f.store.listExecutions('s')).filter(
+        (r) => r.definitionId === 'planning.update',
+      );
+      expect(rows.filter((r) => r.status === 'succeeded')).toHaveLength(same ? 1 : 2);
+      if (same)
+        expect(JSON.stringify(rows.map((r) => r.result))).toContain('plan_progress_conflict');
+      else
+        expect(JSON.stringify(rows.map((r) => r.result))).not.toContain(
+          'plan_progress_reference_unavailable',
+        );
+    } finally {
+      await f.close();
+    }
+  }, 15000);

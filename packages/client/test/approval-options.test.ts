@@ -236,3 +236,54 @@ test('restored all-sites cards keep only the original verified origin in every c
     expect(readApprovalOptions({ ...request, options: [wildcard] }, card)).toEqual([]);
   }
 });
+
+test('MCP connection cards expose one verified session action and coalesce only an identical service', () => {
+  const target = { definitionId: 'mcp.connect', definitionVersion: '1' };
+  const card = (id: string, serverId: string, hash: string) => ({
+    id,
+    kind: 'approval',
+    state: 'pending',
+    ...target,
+    presentationSessionId: 'parent',
+    sessionId: id,
+    originStoreId: 'store',
+    executionId: 'open-' + id,
+    request: {
+      ...target,
+      input: { serverId },
+      policy: { mcpConnectionApproval: { serverName: 'Books', serverId, sourceKind: 'user' } },
+      options: [
+        {
+          kind: 'scope',
+          optionId: 'family-' + id.repeat(64),
+          contractId: 'builtin.mcp.session-connection',
+          ruleId: 'builtin.mcp.connection',
+          scopeDigest: hash.repeat(64),
+          scope: { serverId, identity: hash.repeat(64) },
+          bindings: [{ kind: 'tool', ...target }],
+          presentation: { label: '允许连接', details: [] },
+        },
+      ],
+    },
+  });
+  const a = card('a', 'owned', 'c'),
+    b = card('b', 'owned', 'c'),
+    changed = card('c', 'other', 'd');
+  expect(readApprovalOptions(a.request, a)).toEqual([
+    {
+      optionId: a.request.options[0]!.optionId,
+      kind: 'scope',
+      access: 'connection',
+      target: 'Books',
+      future: true,
+      presentation: { label: '允许连接', details: [] },
+    },
+  ]);
+  expect(
+    visibleApprovalCards([a, b, changed] as unknown as Interaction[]).map((x) => x.id),
+  ).toEqual(['a', 'c']);
+  expect(readApprovalOptions({ ...a.request, input: { serverId: 'other' } }, a)).toEqual([]);
+  expect(readApprovalOptions(a.request, { ...a, definitionId: 'mcp.source.connection' })).toEqual(
+    [],
+  );
+});

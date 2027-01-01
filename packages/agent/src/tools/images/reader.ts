@@ -10,6 +10,7 @@ import type { CapabilityDescription } from '../../permissions';
 import { actionRisk } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import { filePathHazards } from '../../permissions/file-path-hazards';
+import { temporaryTarget } from '../../permissions/temporary-paths';
 import type { InputFileImport } from '../../storage/input-file-imports';
 import { AgentError, type Json } from '../../storage/types';
 import { imagePaths } from '../../tool-image-paths';
@@ -23,6 +24,7 @@ const scratchPrefix = '$KITE_SCRATCH_DIR/';
 
 export function createImageFileReads(options: {
   profilePath: string;
+  temporaryRoots?: readonly string[];
   workspaceRoot(request: Request): Promise<string>;
   scratchRoot?(request: Request): Promise<{
     root: string;
@@ -257,7 +259,12 @@ export function createImageFileReads(options: {
       };
       try {
         const selected = await targets(request, imagePaths(request.input), savedAttachmentOnly);
-        const external = reviewExternal ? selected.filter((item) => item.kind === 'external') : [];
+        const external = reviewExternal
+          ? selected.filter(
+              (item): item is Extract<typeof item, { kind: 'external' }> =>
+                item.kind === 'external' && !temporaryTarget(item.actual, options.temporaryRoots),
+            )
+          : [];
         if (reviewExternal === 'manual' && external.length) {
           const stamp = revision(selected);
           const offer = {

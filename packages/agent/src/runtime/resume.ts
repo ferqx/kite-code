@@ -96,7 +96,7 @@ export async function resumeRun(
       if (!workspace) throw new AgentError('workspace_not_found');
       let resolved: RunConfiguration | undefined;
       if (this.options.resolveRecoveryRunConfiguration) {
-        resolved = await this.resolvePreparation(() =>
+        resolved = await this.resolvePreparation(state.session.rootSessionId, () =>
           this.options.resolveRecoveryRunConfiguration!({
             command: freeze(structuredClone(state.originalCommand)),
             run: freeze(structuredClone(state.run)),
@@ -271,7 +271,7 @@ export async function resumeRun(
           const resolve = this.options.resolveRecoveryRunConfiguration;
           const parentSession = await this.options.store.getSession(historicalParent.sessionId);
           if (!resolve || !parentSession) throw new AgentError('child_parent_binding_unavailable');
-          const historical = await this.resolvePreparation(() =>
+          const historical = await this.resolvePreparation(state.session.rootSessionId, () =>
             resolve({
               command: parentCommand,
               run: historicalParent,
@@ -289,7 +289,7 @@ export async function resumeRun(
           }
           parentLeaseKey = parentExecution.id;
           parentBinding = prepared.binding;
-          this.retainRunBinding(parentLeaseKey, parentBinding);
+          this.retainRunBinding(parentLeaseKey, parentBinding, state.session.rootSessionId);
           historicalBindings.set(parentLeaseKey, parentBinding);
         }
         const parent: StandaloneScope = {
@@ -298,6 +298,7 @@ export async function resumeRun(
           workspaceId: workspace.id,
           signal: recoveredControllers.get(child.parentRunId)!.signal,
           bindings: await this.recoveryParentBindings(
+            state.session.rootSessionId,
             child.parentRunId,
             parentExecution,
             parentBinding,
@@ -337,7 +338,7 @@ export async function resumeRun(
         if (child.state) {
           recoveredControllers.set(child.state.run.id, new AbortController());
           recoveredBindings.set(child.state.run.id, agent.binding);
-          this.retainRunBinding(child.state.run.id, agent.binding);
+          this.retainRunBinding(child.state.run.id, agent.binding, state.session.rootSessionId);
           if (child.state.run.isActive)
             recoveredChildren.at(-1)!.checkpoint = await this.prepareRunCheckpoint(
               child.state,
@@ -415,7 +416,8 @@ export async function resumeRun(
       // Host owns descendant supervision and its configuration leases. Rejoin ordinary
       // intake with this same owner; background children must not occupy the Session pump.
       await this.pumpOwned(input.sessionId, owner);
-      if (this.preparationCleanupFailed) throw new AgentError('shutdown_cleanup_unconfirmed');
+      if (this.hasUnconfirmedCleanup(state.session.rootSessionId))
+        throw new AgentError('shutdown_cleanup_unconfirmed');
     } catch (error) {
       rejectGroup(error);
       controller.abort(error);
@@ -423,7 +425,7 @@ export async function resumeRun(
       preparationError = error;
       if (!transferred && error instanceof ConfigurationPreparationCleanupError) {
         cleanupFailed = true;
-        this.runResumeCleanupFailed = true;
+        this.cleanupFailures.add(state.session.rootSessionId);
         this.stopDispatchPolling(input.sessionId, error);
       }
       fail(error);
@@ -439,10 +441,15 @@ export async function resumeRun(
         }
       } catch (error) {
         cleanupFailed = true;
-        this.runResumeCleanupFailed = true;
+        this.cleanupFailures.add(state.session.rootSessionId);
         this.stopDispatchPolling(
           input.sessionId,
-          this.preparationCleanupError(preparationError, error, preparationResources!),
+          this.preparationCleanupError(
+            state.session.rootSessionId,
+            preparationError,
+            error,
+            preparationResources!,
+          ),
         );
       }
       this.runResumeControllers.delete(input.commandId);
@@ -450,11 +457,11 @@ export async function resumeRun(
         try {
           await this.options.store.releaseRunResumeLease(lease);
         } catch (error) {
-          this.runResumeCleanupFailed = true;
+          this.cleanupFailures.add(state.session.rootSessionId);
           this.stopDispatchPolling(input.sessionId, error);
         }
       }
-      if (owner && !this.runResumeCleanupFailed && !this.preparationCleanupFailed)
+      if (owner && !this.hasUnconfirmedCleanup(state.session.rootSessionId))
         await this.releaseOwner(owner).catch((error) => {
           this.stopDispatchPolling(input.sessionId, error);
         });
@@ -462,8 +469,7 @@ export async function resumeRun(
   })().finally(() => {
     this.tasks.delete(input.sessionId);
     if (
-      !this.runResumeCleanupFailed &&
-      !this.preparationCleanupFailed &&
+      !this.hasUnconfirmedCleanup(state.session.rootSessionId) &&
       this.wakeups.delete(input.sessionId)
     )
       this.schedule(input.sessionId);
@@ -495,6 +501,7 @@ export async function reconcileJob(
   this.controlObservation.markDirty();
   this.watchControls();
   const task = (async () => {
+    let cleanupRoot = input.sessionId;
     let lease: import('../storage/types').JobRecoveryLease | null = null;
     let dispose: (() => Promise<void>) | undefined;
     let cleanupFailed = false;
@@ -506,6 +513,7 @@ export async function reconcileJob(
       const workspace = session && (await this.options.store.getWorkspace(session.workspaceId));
       if (!execution || !session || !workspace || !execution.recoveryManifest)
         throw new AgentError('job_reconciliation_unavailable');
+      cleanupRoot = session.rootSessionId;
       const manifest = freeze(structuredClone(execution.recoveryManifest));
       const origin = await this.options.store.getCommand(execution.originCommandId);
       const originalRequest = origin?.request as Record<string, Json> | undefined;
@@ -550,7 +558,7 @@ export async function reconcileJob(
       lease = begun.lease;
       let extension: Extension | undefined;
       if (this.options.resolveRecoveryJobConfiguration) {
-        const restored = await this.resolvePreparation(() =>
+        const restored = await this.resolvePreparation(cleanupRoot, () =>
           this.options.resolveRecoveryJobConfiguration!({
             execution: freeze(structuredClone(begun.execution)),
             session: freeze(structuredClone(session)),
@@ -724,7 +732,7 @@ export async function reconcileJob(
       preparationError = error;
       if (error instanceof ConfigurationPreparationCleanupError) {
         cleanupFailed = true;
-        this.jobReconcileCleanupFailed = true;
+        this.cleanupFailures.add(cleanupRoot);
         this.stopDispatchPolling(input.sessionId, error);
       }
       throw error;
@@ -733,10 +741,10 @@ export async function reconcileJob(
         await dispose?.();
       } catch (error) {
         cleanupFailed = true;
-        this.jobReconcileCleanupFailed = true;
+        this.cleanupFailures.add(cleanupRoot);
         this.stopDispatchPolling(
           input.sessionId,
-          this.preparationCleanupError(preparationError, error, preparationResources!),
+          this.preparationCleanupError(cleanupRoot, preparationError, error, preparationResources!),
         );
       } finally {
         this.jobReconcileControllers.delete(input.commandId);
@@ -744,7 +752,7 @@ export async function reconcileJob(
           try {
             await this.options.store.releaseJobRecoveryLease(lease);
           } catch (error) {
-            this.jobReconcileCleanupFailed = true;
+            this.cleanupFailures.add(cleanupRoot);
             this.stopDispatchPolling(input.sessionId, error);
           }
         }
@@ -861,7 +869,7 @@ export async function resumeJobReport(
         initializeRequirements: this.options.initializeRunRequirements,
       };
       if (this.options.resolveRecoveryRunConfiguration) {
-        const resolved = await this.resolvePreparation(() =>
+        const resolved = await this.resolvePreparation(input.sessionId, () =>
           this.options.resolveRecoveryRunConfiguration!({
             command: freeze(structuredClone(origin)),
             run: freeze(structuredClone(parent)),
@@ -988,7 +996,7 @@ export async function resumeJobReport(
       preparationError = error;
       if (!bindingTransferred && error instanceof ConfigurationPreparationCleanupError) {
         cleanupFailed = true;
-        this.reportRecoveryCleanupFailed = true;
+        this.cleanupFailures.add(input.sessionId);
         this.stopDispatchPolling(input.sessionId, error);
       }
       fail(error);
@@ -1000,10 +1008,15 @@ export async function resumeJobReport(
         // A failed release remains a local cleanup fact, never successful disposal.
         // Do not replay an arbitrary host disposer during shutdown.
         cleanupFailed = true;
-        this.reportRecoveryCleanupFailed = true;
+        this.cleanupFailures.add(input.sessionId);
         this.stopDispatchPolling(
           input.sessionId,
-          this.preparationCleanupError(preparationError, error, preparationResources!),
+          this.preparationCleanupError(
+            input.sessionId,
+            preparationError,
+            error,
+            preparationResources!,
+          ),
         );
       } finally {
         if (owner && !cleanupFailed)

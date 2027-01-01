@@ -12,11 +12,7 @@ import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import type { FileBaseline, FileSnapshot, WorkspaceFiles } from './files';
 import { formatFileReadResult } from './files/model-result';
-import {
-  canProbeWorkspaceText,
-  isEngineeringTextPath,
-  unsupportedFileRead,
-} from './files/read-scope';
+import { textReadMode, unsupportedFileRead } from './files/read-scope';
 import { fileReadRange } from './files/text-window';
 
 /** Optional trusted host capture. Tokens and evidence never come from Model input. */
@@ -301,29 +297,33 @@ export function createFileTools(
     input: { operation: 'write' | 'edit'; path: string; base: FileBaseline | null },
     context: ToolContext,
     execute: () => Promise<FileSnapshot>,
-  ): Promise<FileSnapshot> {
+  ): Promise<FileSnapshot & { fileCheckpointError?: string }> {
     if (!capture) return execute();
     const token = await capture.before(input, context);
-    let published = false;
+    let result: FileSnapshot;
     try {
       context.signal.throwIfAborted();
-      const result = await execute();
-      published = true;
-      await capture.after(token, result, context);
-      return result;
+      result = await execute();
     } catch (error) {
-      const reported = published
-        ? new AgentError(
-            'file_publish_outcome_unknown',
-            error instanceof Error ? error.message : String(error),
-          )
-        : error;
       try {
-        await capture.failed(token, reported, context);
+        await capture.failed(token, error, context);
       } catch {
         /* An incomplete capture stays ineligible. */
       }
-      throw reported;
+      throw error;
+    }
+    // Publication is already confirmed. Recovery bookkeeping cannot revoke that receipt.
+    try {
+      await capture.after(token, result, context);
+      return result;
+    } catch {
+      const fileCheckpointError = 'checkpoint_capture_unconfirmed';
+      try {
+        await capture.failed(token, new AgentError(fileCheckpointError), context);
+      } catch {
+        /* The pending journal also prevents restore. */
+      }
+      return { ...result, fileCheckpointError };
     }
   }
   const definitions: {
@@ -355,7 +355,7 @@ export function createFileTools(
       },
       call: (i, context) =>
         files.read(string(i.path), {
-          probeText: !isEngineeringTextPath(string(i.path)),
+          probeText: textReadMode(string(i.path)) === 'probe',
           ...fileReadRange(i),
           signal: context.signal,
         }),
@@ -549,8 +549,7 @@ export function createFileTools(
           if (
             d.name === 'read' &&
             typeof selected.path === 'string' &&
-            !isEngineeringTextPath(selected.path) &&
-            !canProbeWorkspaceText(selected.path)
+            textReadMode(selected.path) === 'unsupported'
           ) {
             const identity = await files.inspectIdentity(selected.path);
             context.signal.throwIfAborted();
@@ -572,8 +571,8 @@ export function createFileTools(
         }
         if (d.name === 'read') context.signal.throwIfAborted();
         if (d.name === 'read') return await createFileReadResult(value as FileSnapshot, context);
-        const mutationResult =
-          d.name === 'write' || d.name === 'edit' ? (value as FileSnapshot) : undefined;
+        const mutationResult = value as Awaited<ReturnType<typeof mutation>>;
+        const { fileCheckpointError } = mutationResult;
         let delivery: ArtifactRef | undefined;
         let fileOutputError: string | undefined;
         if (mutationResult && context.artifacts && options.snapshot !== false) {
@@ -594,6 +593,7 @@ export function createFileTools(
                 path: (value as { path: string }).path,
                 baseline: (value as { baseline: unknown }).baseline,
                 base_ref: modelReference('file', context.executionId),
+                ...(fileCheckpointError ? { fileCheckpointError } : {}),
                 ...(fileOutputError ? { fileOutputError } : {}),
                 ...(change
                   ? {
@@ -644,13 +644,18 @@ export function createFileTools(
           outcome: 'succeeded',
           content,
           ...(delivery ? { artifactRefs: [delivery] } : {}),
-          ...(change || delivery || fileOutputError || (d.name === 'edit' && context.fileEditBatch)
+          ...(change ||
+          delivery ||
+          fileCheckpointError ||
+          fileOutputError ||
+          (d.name === 'edit' && context.fileEditBatch)
             ? {
                 details: {
                   ...(d.name === 'edit' && context.fileEditBatch
                     ? { fileEditBatchDigest: context.fileEditBatch.digest }
                     : {}),
                   ...(change ? { fileChange: change } : {}),
+                  ...(fileCheckpointError ? { fileCheckpointError } : {}),
                   ...(fileOutputError ? { fileOutputError } : {}),
                   ...(delivery
                     ? { fileOutput: { path: mutationResult!.path, snapshot: delivery } }

@@ -49,6 +49,7 @@ interface BackendRequest {
   jobSignal?: AbortSignal;
   omitDesktop?: boolean;
   worktreeRoots?: MacosHostPaths['worktreeRoots'];
+  temporaryWrites?: readonly string[];
   checkout?: MacosHostPaths['checkout'];
   inspection?: MacosHostPaths['inspection'];
   checkoutMarkers?: MacosHostPaths['checkoutMarkers'];
@@ -87,6 +88,7 @@ export function createBackendFactory(binding: BackendBinding) {
     jobSignal,
     omitDesktop = false,
     worktreeRoots,
+    temporaryWrites,
     slotProof,
     checkout,
     inspection,
@@ -155,6 +157,7 @@ export function createBackendFactory(binding: BackendBinding) {
             ...host,
             ...(omitDesktop ? { desktopCli: undefined } : {}),
             workspaceRoot: inspection ? directory : cwd,
+            temporaryWrites,
             inspection,
             resourceRoot: binding.resourceRoot,
             selectedInputs: binding.selectedInputs,

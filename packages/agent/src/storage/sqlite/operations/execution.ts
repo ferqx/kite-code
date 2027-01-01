@@ -645,7 +645,10 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
             WHERE e.session_id=? AND e.kind='model' AND c.subject_id=? AND e.origin_store_id=?
             AND r.context_selection_id=? AND json_extract(e.decision_source_json,'$.imageWindow.route')=?
             AND ((e.state='succeeded' AND EXISTS (SELECT 1 FROM json_each(e.decision_source_json,'$.imageWindow.members') m JOIN json_each(?) ids ON json_extract(m.value,'$.executionId')=ids.value))
-              OR (e.state='failed' AND e.run_id=? AND json_extract(e.result_json,'$.code')='model_request_body_too_large'))`,
+              OR (e.state='failed' AND json_extract(e.result_json,'$.code')='model_request_body_too_large'
+                AND (e.run_id=? OR (json_extract(e.decision_source_json,'$.imageWindow.kind')='observation'
+                  AND json_array_length(e.decision_source_json,'$.imageWindow.members')=1
+                  AND json_extract(e.decision_source_json,'$.imageWindow.members[0].executionId') IN (SELECT value FROM json_each(?))))))`,
           input.sessionId,
           input.subjectId,
           input.expectedStoreId,
@@ -653,6 +656,7 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           input.route,
           JSON.stringify(input.executionIds),
           input.runId,
+          JSON.stringify(input.executionIds),
         )) {
           const ds = parse(row.decision_source_json) as Record<string, Json>;
           const iw = ds?.imageWindow as unknown as

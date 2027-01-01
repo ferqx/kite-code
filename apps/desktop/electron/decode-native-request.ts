@@ -1230,8 +1230,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (
     method === 'toolMessages.list' &&
-    input.includeAgentMessageBody !== undefined &&
-    (input.includeAgentMessageBody !== true ||
+    (input.includeAgentMessageBody !== undefined || input.includeMcpBody !== undefined) &&
+    ((input.includeAgentMessageBody !== undefined && input.includeMcpBody !== undefined) ||
+      (input.includeAgentMessageBody ?? input.includeMcpBody) !== true ||
       input.executionIds !== undefined ||
       input.commandOffsets !== undefined ||
       (input.messageIds as string[]).length !== 1)

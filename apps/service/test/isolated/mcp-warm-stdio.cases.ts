@@ -156,7 +156,7 @@ export function registerWarmStdioTests(
   }, 25000);
 
   for (const change of ['changed', 'stopped', 'removed'] as const) {
-    test('Auto warm STDIO does not reuse after source ' + change, async () => {
+    test('Auto STDIO reopens only an unchanged target after source ' + change, async () => {
       const f = await fixture({
         registrationMode: 'auto',
         connectionOnly: true,
@@ -193,7 +193,7 @@ export function registerWarmStdioTests(
           });
         }
         await f.submit('warm-connect');
-        if (change !== 'removed') {
+        if (change === 'changed') {
           const next = await f.pending();
           expect(next.definitionId).toBe('mcp.connect');
           await f.deny(next);
@@ -203,12 +203,13 @@ export function registerWarmStdioTests(
         const second = executions.find(
           (e) => e.definitionId === 'mcp.connect' && e.rootWorkCommandId === 'warm-connect',
         );
-        expect(second?.authorization?.dispatched ?? false).toBe(false);
+        const count = change === 'stopped' ? 2 : 1;
+        expect(second?.authorization?.dispatched ?? false).toBe(change === 'stopped');
         expect(executions.filter((e) => e.definitionId === mcpSourceConnectionJobId)).toHaveLength(
-          1,
+          count,
         );
-        expect(f.stdioRpc().filter((r) => r.method === 'server/discover')).toHaveLength(1);
-        expect(f.stdioRpc().filter((r) => r.method === 'tools/list')).toHaveLength(1);
+        expect(f.stdioRpc().filter((r) => r.method === 'server/discover')).toHaveLength(count);
+        expect(f.stdioRpc().filter((r) => r.method === 'tools/list')).toHaveLength(count);
       } finally {
         await f.close();
       }

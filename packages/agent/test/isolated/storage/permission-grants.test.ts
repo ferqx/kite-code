@@ -7,7 +7,7 @@ import { semanticDigest } from '../../../src/json';
 import { approvalOptions, grantDigest, grantScopeDigest } from '../../../src/permission-grants';
 import { openSqliteStore } from '../../../src/sqlite';
 
-test('grant directory has frozen keyset upper, preserves over 200 accepted facts and is cold-readable without replay', async () => {
+async function checkGrants(interleaved: boolean) {
   const dataRoot = temporaryDirectory('kite-grant-directory-');
   const profile = { dataRoot, profile: 'new' };
   let store = await openSqliteStore(profile);
@@ -118,6 +118,55 @@ test('grant directory has frozen keyset upper, preserves over 200 accepted facts
         requirements: [],
         freshness: { checked: true, source },
       });
+      return { binding, candidateOffer };
+    }
+    async function authorized(index: number) {
+      const { binding, candidateOffer } = await save(index);
+      const grant = (await store.getPermissionGrant({
+        expectedStoreId,
+        executionId: binding.executionId,
+        offers: [candidateOffer],
+      }))!;
+      return {
+        ...owned,
+        executionId: binding.executionId,
+        authorization: {
+          allowed: true as const,
+          revision: 'policy',
+          definitionVersion: '1',
+          inputDigest: binding.inputDigest,
+          interactionId: `interaction-${index}`,
+          decisionRevision: '2',
+          grant,
+        },
+        requirements: [],
+        freshness: { checked: true as const, source },
+      };
+    }
+    if (interleaved) {
+      const held = await authorized(0);
+      const revoked = await authorized(1);
+      await save(2);
+      expect((await store.markDispatching(held)).status).toBe('dispatching');
+      await store.finishExecution({
+        ...owned,
+        executionId: held.executionId,
+        status: 'succeeded',
+        result: { outcome: 'succeeded', content: 'ok' },
+      });
+      const directory = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
+      const current = await store.listPermissionGrants(directory);
+      await store.clearPermissionGrants({
+        ...directory,
+        commandId: 'clear',
+        ifRevision: current.revision,
+      });
+      const failure = await store.markDispatching(revoked).catch((e) => e);
+      expect(failure.code).toBe('permission_grant_changed');
+      expect((await store.getExecution(revoked.executionId))?.authorization?.dispatched).toBe(
+        false,
+      );
+      return;
     }
     for (let index = 0; index < 201; index++) await save(index);
     const query = { expectedStoreId, subjectId: 'owner', sessionId: 's', limit: 200 };
@@ -205,4 +254,11 @@ test('grant directory has frozen keyset upper, preserves over 200 accepted facts
     await store.close();
     rmSync(dataRoot, { recursive: true, force: true });
   }
-}, 15000);
+}
+test(
+  'grant directory has frozen keyset upper, preserves over 200 accepted facts and is cold-readable without replay',
+  () => checkGrants(false),
+  15000,
+);
+test('a final grant read survives unrelated issuance but never its own revocation', () =>
+  checkGrants(true));

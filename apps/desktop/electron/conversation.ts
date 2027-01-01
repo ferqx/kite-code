@@ -16,6 +16,7 @@ import type {
 } from '../src/native-bridge';
 import { chatEffortChoices } from '../src/native-model-preference-bridge';
 import { isProjectlessWorkspace, preparationWorkspaceId } from '../src/native-projectless';
+import { pendingPermissionFor } from '../src/operation-status';
 import { promptTextForSend } from '../src/prompt-text';
 import { type NativeRunFact, nativeRunFact } from '../src/tool-messages-bridge';
 import { callerDigest, type NativeCallerJournal } from './caller-journal';
@@ -995,9 +996,10 @@ export class NativeConversation {
       this.check(scope);
       for (const submission of this.controller.permissionSubmissions) {
         if (
-          submission.intent.expectedStoreId !== expectedStoreId ||
-          submission.workspaceId !== workspaceId ||
-          !['saved', 'submitting', 'unknown'].includes(submission.phase)
+          !pendingPermissionFor(submission, {
+            storeId: expectedStoreId,
+            session: { id: sessionId, workspaceId },
+          })
         )
           continue;
         const mutation = await this.controller.lookupPermissionMutation(

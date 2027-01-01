@@ -35,13 +35,17 @@ const request = (definitionId = 'fixture.edit', input = 'body'): AuthorizationRe
   input: { body: input },
   signal: new AbortController().signal,
 });
-function policy(mode: 'auto' | 'accept_edits' | 'full' = 'auto', control = '0') {
+function policy(
+  mode: 'auto' | 'accept_edits' | 'full' = 'auto',
+  control = '0',
+  allowed = bindings,
+) {
   return createPermissionPolicy({
     readPolicy: () => ({
       mode,
       workspaceTrust: true,
       revision: 'fixture.policy',
-      allowed: bindings,
+      allowed,
       controlReads: [{ kind: 'permission.mode', scope: 'session:s', revision: control }],
     }),
     describeCapability: (value) => ({
@@ -307,4 +311,18 @@ test('native Windows Jobs require exact consent even in Auto and preserve hard l
   expect((await policy.authorize(input)).allowed).toBeFalse();
   mode = 'full';
   expect((await policy.authorize(input)).allowed).toBeTrue();
+});
+
+test('unrelated catalogue additions preserve approval evidence while removing a bound capability denies it', async () => {
+  const original = await policy().authorize(request());
+  const expanded = await policy('auto', '0', [
+    ...bindings,
+    { kind: 'tool', definitionId: 'fixture.unrelated', definitionVersion: '1' },
+  ]).authorize(request());
+  expect(expanded.revision).toBe(original.revision);
+  expect(expanded.grantOffers).toEqual(original.grantOffers);
+  const removed = await policy('auto', '0', bindings.slice(1)).authorize(request());
+  expect(removed.allowed).toBe(false);
+  expect(removed.approval).toBeUndefined();
+  expect(removed.revision).not.toBe(original.revision);
 });

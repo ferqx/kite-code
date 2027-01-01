@@ -13,6 +13,8 @@
 
 全局来源位于用户主配置旁的 `~/.kite-code/mcp.json`，所有 Profile 共享文件与修改锁。项目来源为 `.kite-code/mcp.json`。两级主文件中的 agent.mcp 按[资源选择规则](../../packages/agent/src/config/resource-selection.ts)取交集。限定来源只确定候选，当前 Store、Profile、工作区的认证与准入仍独立复核。Profile 备份不覆盖共享声明。
 
+[自定义来源的运行时选择](../../apps/service/src/mcp-sources/create-selection.ts)按实际服务复核声明、规范化传输、物理来源、选中状态、批准与凭据绑定。项目来源须先确认声明。进入同一[连接审批](../../apps/service/src/permission-configuration.ts)后，准确匹配的用户级和项目级 stdio 启动都能承接同一次批准，远程业务调用另行授权。建立和维持普通连接不依赖其他服务的文件修订。无法读取项目批准或凭据记录时，依赖该记录的服务不可用。无凭据的用户级 stdio 仍核对其声明和项目同名遮蔽。修改配置、显式替换连接、缺少逐项证明的历史记录仍保留完整读集校验。
+
 新正式/default/CI已使用通用Service。trusted programmatic registry 提供 `mcp.servers` Query、`mcp.server.select` 普通 Action，以及准确原 live connection 的 `mcp.catalogue.refresh`；六字段 read-set 和实际 Workspace identity 进入文件锁/HostMutation复核，不由通用patch注册原始Server。默认用户来源是选定Profile/mcp.json，项目来源是canonical Workspace/.kite-code/mcp.json；同名项目声明即使disabled/invalid/pending/rejected仍遮蔽用户来源，不读旧全局home或转换旧数据。raw原文留宿主私人源，目录只保安全ID/transport/source/digest/status；批准来源、绑定凭据和实际连接分别是普通Action/Job，不授Tool权限。当前实现与实际三段Ask、漂移前零vault/RPC、默认源码外stdio及nested source child证据归[Service owner](../../apps/service/README.md)、[MCP owner](../../packages/agent/src/mcp/README.md)和[scoped提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)。OAuth/续期与四个普通认证Action已接入同一Vault，原申请及owned清理合同见[认证边界](mcp-authentication.md)。公开child冷恢复、系统浏览器/OAuth PTY及完整平台资格仍按实际证据核验。
 
 Windows 的项目来源发布在 host 明确选择的普通 Workspace scope 内通过原生 `writeScopeFile` 新建私有临时文件，持有原父 HANDLE，复核叶子 private ACL、单链接及路径身份并 Flush；不要求或修改工作区目录的私有 ACL。Profile 声明、批准／认证元数据和凭据继续采用私有父目录政策，工作区内容不因此成为授权。完整写入边界与反例归[配置 owner](../../packages/agent/src/config/README.md)和[Windows 路径 owner](../../packages/agent/src/platform/windows-path-security.README.md)。

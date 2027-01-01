@@ -312,7 +312,7 @@ test('partial catalogue failure retains fresh matches and explains incomplete se
   }
 });
 
-test('oversized matching schemas are explicitly omitted rather than reported as an empty complete search', async () => {
+test('a large matching schema occupies a single page without losing identity or invoking the tool', async () => {
   let invoked = 0;
   const remote: ToolDefinition = {
     id: 'actual.oversized',
@@ -329,17 +329,11 @@ test('oversized matching schemas are explicitly omitted rather than reported as 
   ]);
   for (const query of ['echo', remote.id]) {
     const result = await tool.execute({ query }, context());
-    expect(result.outcome).toBe('failed');
+    expect(result.outcome).toBe('succeeded');
     expect(JSON.parse(result.content)).toMatchObject({
-      complete: false,
-      items: [],
-      unavailableSources: [],
-      omittedMatches: 1,
-      error: { code: 'mcp_search_incomplete' },
+      items: [{ definitionId: remote.id }],
     });
-    expect(result.content).toContain('descriptors exceed the search response budget');
-    expect(result.content).toContain('not proof that no matching tool exists');
-    expect(result.content).not.toContain('OVERSIZED_SCHEMA_BODY');
+    expect(result.content).toContain('OVERSIZED_SCHEMA_BODY');
   }
   expect(invoked).toBe(0);
 });

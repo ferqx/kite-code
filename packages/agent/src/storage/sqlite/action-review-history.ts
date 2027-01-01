@@ -69,7 +69,7 @@ function filePaths(root: string, path: string) {
 }
 
 function fileScope(target: Row) {
-  if (!['files.write', 'files.read'].includes(String(target.adapter_id))) return;
+  if (!['files.write', 'files.edit', 'files.read'].includes(String(target.adapter_id))) return;
   const write = object(json(target.intent_json));
   const root = object(object(json(target.decision_source_json))?.executionRoot);
   if (
@@ -180,6 +180,20 @@ function toolItem(
     };
   } else if (remote === server && remote && row.query_tag) item.unresolvedQuery = true;
   if (typeof row.content !== 'string' || !success) return item;
+  // A search may load an existing catalogue or open its first connection.
+  // Only attest the returned definition, never receipt prose or authorization.
+  if (server && row.discovery_match) {
+    const match = object(json(row.discovery_match));
+    const publicName = (name: Json | undefined) =>
+      typeof name === 'string' && /^[\w.-]{1,128}$/.test(name) && !privateHistoryText(name)
+        ? name
+        : null;
+    item.service = server;
+    item.discovery = {
+      name: publicName(match?.modelName),
+      remoteName: publicName(match?.remoteName),
+    };
+  }
   if (remote) {
     const receipt = object(json(row.content.slice(row.content.lastIndexOf('\n') + 1)));
     if (receipt?.isError === true) return { ...item, status: 'failed' };
@@ -217,6 +231,18 @@ function toolItem(
   if (id === 'shell.launch') item.status = 'started';
   const data = object(json(row.content));
   if (!data) return item;
+  if (
+    server &&
+    id === 'mcp.sources.list' &&
+    data.source === 'local_mcp_metadata' &&
+    Array.isArray(data.items)
+  ) {
+    // Keep only the public routing pair for the requested service on this page.
+    const listed = data.items.map(object).find((source) => source?.id === server);
+    if (listed && typeof listed.name === 'string')
+      item.result = safeFields({ serverId: server, service: listed.name });
+    return item;
+  }
   item.result = safeFields(data);
   if (
     id === 'files.read' &&
@@ -579,6 +605,15 @@ export function actionReviewHistory(
       AND prior.action_domain='mcp' AND prior.attempt=e.attempt AND prior.state='approve_once'
       AND prior.context_digest GLOB 'history:query:*'
       AND prior.binding=json_extract(e.dispatch_authorization_json,'$.actionReviewBinding')) AS query_tag,
+    CASE WHEN ? IS NOT NULL AND e.adapter_id IN ('mcp.connect','mcp.tools.search') THEN
+      (SELECT json_object('modelName',json_extract(hit.value,'$.modelName'),
+                          'remoteName',json_extract(hit.value,'$.remoteName'))
+        FROM json_each(e.result_json,CASE e.adapter_id WHEN 'mcp.connect'
+          THEN '$.details.discovery.items' ELSE '$.details.items' END) hit
+        WHERE hit.type='object' AND json_extract(hit.value,'$.serverId')=?
+          AND json_extract(hit.value,'$.definitionId')=?
+          AND json_extract(hit.value,'$.definitionVersion')=?)
+    END AS discovery_match,
     CASE WHEN e.kind='tool' THEN e.intent_json END AS intent_json,
     CASE WHEN e.adapter_id GLOB 'mcp.*' THEN json_extract(p.decision_source_json,'$.capabilitySnapshot.catalogue') END AS catalogue,
     (SELECT value FROM json_each(p.result_json,'$.toolCalls') WHERE json_extract(value,'$.id')=e.call_id
@@ -611,9 +646,19 @@ export function actionReviewHistory(
         AND json_type(e.result_json,'$.modelContent') IS NULL
         AND EXISTS (SELECT 1 FROM json_each(p.decision_source_json,'$.toolBindings') b
            WHERE json_extract(b.value,'$.id')=e.adapter_id AND json_extract(b.value,'$.version')=e.definition_version
-             AND (e.adapter_id NOT IN ('files.read','files.write') OR json_extract(b.value,'$.extensionId')='builtin.files'))))
+             AND CASE e.adapter_id
+               WHEN 'mcp.sources.list' THEN json_extract(b.value,'$.extensionId')='builtin.mcp.sources'
+               WHEN 'mcp.tools.search' THEN json_extract(b.value,'$.extensionId')='builtin.mcp.discovery'
+               WHEN 'mcp.connect' THEN json_extract(b.value,'$.extensionId')='builtin.mcp'
+               WHEN 'files.read' THEN json_extract(b.value,'$.extensionId')='builtin.files'
+               WHEN 'files.write' THEN json_extract(b.value,'$.extensionId')='builtin.files'
+               ELSE 1 END)))
     ORDER BY m.seq DESC LIMIT 49`,
       effect ?? null,
+      server ?? null,
+      server ?? null,
+      target.adapter_id!,
+      target.definition_version!,
       session.context_selection_id!,
       model.subject_id!,
       visible,

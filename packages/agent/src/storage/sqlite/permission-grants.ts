@@ -513,9 +513,8 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
   );
   db.event(String(execution.session_id), String(interaction.id), 'permission.granted');
 }
-// A catalog change is not necessarily a change to this specific authorization.
-// Accept only an authentic earlier observation followed exclusively by additions.
-// The caller still verifies the exact live row, decision and current Shell review.
+// An invocation depends on its immutable issuance and current live proof.
+// Directory revisions remain the CAS for listing and clearing the whole scope.
 const desktopContract = 'builtin.shell.desktop-application';
 const queryContract = 'builtin.mcp.auto-query';
 export function verifyPermissionGrantDispatch(db: SqliteOperations, input: DispatchInput): void {
@@ -553,7 +552,10 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
   ) {
     throw new AgentError('permission_grant_changed');
   }
-  const row = db.row('SELECT * FROM permission_grant WHERE id=?', reference.grantId);
+  const row = db.row(
+    'SELECT *, CAST(seq AS TEXT) AS issued FROM permission_grant WHERE id=?',
+    reference.grantId,
+  );
   if (
     !row ||
     row.origin_store_id !== input.expectedStoreId ||
@@ -567,13 +569,7 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
       definitionVersion: String(value.execution.definition_version),
     }) ||
     isShellHandoffContract(offer.contractId) ||
-    reference.revision !==
-      epoch(
-        db,
-        String(row.origin_store_id),
-        String(value.command.subject_id),
-        String(value.execution.session_id),
-      )
+    reference.revision !== row.issued
   )
     throw new AgentError('permission_grant_changed');
   proof(db, row);
@@ -664,7 +660,7 @@ export function callPermissionGrant(
         parseGrantOffer(current);
         const rows = db.db
           .query(
-            `SELECT * FROM permission_grant WHERE origin_store_id=? AND subject_id=? AND ${visible}
+            `SELECT *,CAST(seq AS TEXT) AS issued FROM permission_grant WHERE origin_store_id=? AND subject_id=? AND ${visible}
               AND scope_digest=? AND revoked_seq IS NULL AND ${currentLifetime}
               ORDER BY (execution_id=?) DESC, seq DESC`,
           )
@@ -703,12 +699,7 @@ export function callPermissionGrant(
           if (isShellHandoffContract(offer.contractId)) continue;
           result = {
             grantId: String(row.id),
-            revision: epoch(
-              db,
-              input.expectedStoreId,
-              String(value.command.subject_id),
-              String(value.execution.session_id),
-            ),
+            revision: String(row.issued),
             acceptedRevision: String(row.decision_revision),
             offer,
             binding,
@@ -737,7 +728,7 @@ export function callPermissionGrant(
       const rows = db.db
         .query(
           `SELECT *,CAST(seq AS TEXT) AS page_seq,
-            CASE WHEN json_extract(payload_json,'$.contractId') IN ('builtin.mcp.session-tool','builtin.mcp.task-connection')
+            CASE WHEN json_extract(payload_json,'$.contractId') IN ('builtin.mcp.session-tool','builtin.mcp.task-connection','builtin.mcp.session-connection')
               THEN (SELECT json_extract(i.request_json,'$.policy') FROM interaction i WHERE i.id=permission_grant.id AND json_type(i.request_json,'$.policy')='object')
             END AS mcp_policy, CASE WHEN ${familyMember}
             THEN (SELECT root_id FROM session WHERE id=permission_grant.session_id) END AS family_root_id FROM permission_grant

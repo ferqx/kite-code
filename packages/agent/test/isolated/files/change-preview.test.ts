@@ -102,7 +102,7 @@ test('presentation is explicitly bounded on UTF-8 boundaries while complete writ
   }
 });
 
-test('failed baselines and uncertain post-publication capture never save a successful file preview', async () => {
+test('a confirmed publication survives checkpoint failure while a failed baseline stays failed', async () => {
   const f = fixture();
   try {
     const tool = createFileTools(f.files, {
@@ -117,16 +117,18 @@ test('failed baselines and uncertain post-publication capture never save a succe
       },
     }).find((tool) => tool.id === 'files.write')!;
     const context = { signal: new AbortController().signal } as Parameters<typeof tool.execute>[1];
-    const unknown = await tool.execute(
+    const published = await tool.execute(
       { path: 'published', base: null, content: 'actual published' },
       context,
     );
-    expect(unknown.outcome).toBe('outcome_unknown');
-    expect(unknown.details).toMatchObject({
-      code: 'file_publish_outcome_unknown',
-      path: 'published',
+    expect(published.outcome).toBe('succeeded');
+    expect(published.details).toMatchObject({
+      fileCheckpointError: 'checkpoint_capture_unconfirmed',
     });
-    expect(unknown.content).toContain('Do not repeat the write');
+    expect(JSON.parse(published.content)).toMatchObject({
+      path: 'published',
+      fileCheckpointError: 'checkpoint_capture_unconfirmed',
+    });
     expect(readFileSync(join(f.root, 'published'), 'utf8')).toBe('actual published');
     const failed = await tool.execute(
       { path: 'published', base: null, content: 'must not replace' },
@@ -188,7 +190,7 @@ test('a stale edit reports its own rejected effect without claiming the historic
         async failed() {},
       },
     }).find((item) => item.id === 'files.edit')!;
-    const unknown = await captured.execute(
+    const published = await captured.execute(
       {
         path: 'shared',
         base: { ...current.baseline },
@@ -198,9 +200,11 @@ test('a stale edit reports its own rejected effect without claiming the historic
       },
       { signal: new AbortController().signal } as Parameters<typeof captured.execute>[1],
     );
-    expect(unknown.outcome).toBe('outcome_unknown');
-    expect(unknown.details).toMatchObject({ code: 'file_publish_outcome_unknown', path: 'shared' });
-    expect(unknown.content).not.toContain('did not publish');
+    expect(published.outcome).toBe('succeeded');
+    expect(published.details).toMatchObject({
+      fileCheckpointError: 'checkpoint_capture_unconfirmed',
+    });
+    expect(published.content).not.toContain('did not publish');
     expect(readFileSync(join(f.root, 'shared'), 'utf8')).toBe('A=1\r\nB=1\r\n');
   } finally {
     await f.close();

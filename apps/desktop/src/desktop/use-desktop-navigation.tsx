@@ -324,7 +324,12 @@ export function useDesktopNavigation(
         ])
       : undefined,
     eligible: permissionHistoryReady && !pending && !permissionChanging && !hasUnresolvedPermission,
-    ready: permissionSwitchReady && !pending && !writing.current && !permissionWriting.current,
+    ready:
+      permissionSwitchReady &&
+      !pending &&
+      !writing.current &&
+      !!permissionScope &&
+      !permissionWriting.current.has(permissionScope),
     unavailable:
       !!sessionUnavailable ||
       (!selection?.viewLoading && !permissionFacts) ||
@@ -345,7 +350,7 @@ export function useDesktopNavigation(
       !selection ||
       !permissionSwitchReady ||
       writing.current ||
-      permissionWriting.current ||
+      permissionWriting.current.has(permissionScope) ||
       selected.current !== selection.session.id ||
       mode === composerPermission
     )
@@ -356,7 +361,7 @@ export function useDesktopNavigation(
       nonce === viewIntent.current &&
       selection.session.id === selected.current &&
       state?.generation === generation.current;
-    permissionWriting.current = true;
+    permissionWriting.current.add(permissionScope);
     setPermissionChoice(choice);
     showOperationMessage();
     try {
@@ -394,7 +399,7 @@ export function useDesktopNavigation(
       // Read Main's failure if the normal notification has not arrived yet.
       await refresh().catch(() => {});
     } finally {
-      permissionWriting.current = false;
+      permissionWriting.current.delete(permissionScope);
     }
   }
   async function stopCurrentRun() {

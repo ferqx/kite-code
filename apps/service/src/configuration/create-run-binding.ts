@@ -25,6 +25,7 @@ import {
 import { ProjectPublicationScope } from '@kite-ai/agent/jobs/shell';
 import {
   createMcpResourceModelSource,
+  McpAdapterError,
   mcpReadToolIds,
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
@@ -56,6 +57,7 @@ import {
 } from '../installed-user-skills';
 import { mcpSourceRegistrationToolId } from '../mcp-source-configuration';
 import { pluginReferenceSource } from '../mcp-sources/discovery';
+import { matchesSourceSelection } from '../mcp-sources/shared';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
 import {
   isSupportedModelProvider,
@@ -228,6 +230,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         recovery?.mcpHumanConnectionReviewHandoff,
       );
       // Existing Runs keep their original connection consent boundary.
+      const mcpSessionConnection =
+        recovery?.mcpSessionConnection ??
+        (!existingRunIdentity || activeSnapshot?.mcpSessionConnection === true);
       const mcpHttpHandoff =
         recovery?.mcpHttpHandoff ??
         (!existingRunIdentity || activeSnapshot?.mcpHttpHandoff === true);
@@ -459,6 +464,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined,
       );
       signal?.throwIfAborted();
+      // A Codex binding also uses account endpoints. Preserve its full transport,
+      // and retain the old representation for an unchanged legacy manifest.
+      const modelRoute =
+        selected.provider === 'codex'
+          ? modelTransport.snapshot
+          : modelTransport.snapshotFor(selected.baseURL);
+      const transportSnapshot = isDeepStrictEqual(
+        recovery?.modelTransportSnapshot ?? activeSnapshot?.modelTransport,
+        modelTransport.snapshot,
+      )
+        ? modelTransport.snapshot
+        : modelRoute;
       if (selection?.modelOnly) {
         if (selection?.titleSource) {
           const manifest = selection.titleSource.configuration as {
@@ -475,8 +492,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             !Array.isArray(saved.configuration) &&
             createConfigurationSnapshot(saved.configuration).digest === saved.digest;
           const transportMatches =
-            planningSnapshotDigest(saved?.modelTransport ?? null) ===
-            planningSnapshotDigest(modelTransport.snapshot);
+            isDeepStrictEqual(saved?.modelTransport, modelRoute) ||
+            isDeepStrictEqual(saved?.modelTransport, modelTransport.snapshot);
           if (
             manifest.modelId !== selected.id ||
             !savedValid ||
@@ -487,7 +504,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         }
         const snapshot = {
           ...createConfigurationSnapshot({ ...effective, tools: [], skills: [] }),
-          modelTransport: modelTransport.snapshot,
+          modelTransport: transportSnapshot,
           ...(workspaceUnavailable
             ? {
                 workspaceUnavailable: true,
@@ -602,6 +619,21 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             (!workspaceUnavailable || directoryIndependentTool(tool.id)),
         )
         .map((tool) => tool.id);
+      // This host-owned reader survives losing the checkout or all live transports.
+      // It still requires the original successful registration and scoped artifact.
+      const localReader = 'mcp.result.read';
+      if (
+        processBindings.policyRuntime &&
+        mcp.tools.has(localReader) &&
+        !selection?.readOnlyTask &&
+        !recovery?.pendingWebApprovalTools &&
+        allowedTool(localReader) &&
+        !toolIds.includes(localReader) &&
+        (!selection?.toolIds || selection.toolIds.includes(localReader)) &&
+        !effective.tools?.some((t) => t.id === localReader && t.enabled === false) &&
+        (!existingRunIdentity || hasFrozenTool(localReader, 'builtin.mcp'))
+      )
+        toolIds.push(localReader);
       if (searchBinding.extension) toolIds.push('web.search');
       if (imageExtension) toolIds.push(imageGenerationToolId);
       if (visualExtension) toolIds.push(visualTool);
@@ -809,19 +841,26 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         mcpSources.pluginAuthorization.connections,
         {
           readOnly: readOnlyMcp,
+          delegation:
+            selection?.inheritDynamicMcp && toolIds.includes('mcp.connect')
+              ? selectedSources.snapshot.inheritance
+              : undefined,
           recipient: contextTokenModelBindingDigest,
           readBindings: selectedSources.readBindings,
-          allowed(serverId, id, version) {
+          allowed(extensionId, id, version) {
             return (
-              !readOnlyMcp ||
-              (allowedTool(id) &&
-                !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
-                parentCatalogue.some(
-                  (tool) =>
-                    tool.id === id &&
-                    tool.version === version &&
-                    tool.extensionId === 'builtin.mcp.remote.' + serverId,
-                ))
+              allowedTool(id) &&
+              !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
+              (!readOnlyMcp
+                ? !selection?.toolIds ||
+                  selection.toolIds.includes(id) ||
+                  selection.inheritDynamicMcp === true
+                : parentCatalogue.some(
+                    (tool) =>
+                      tool.id === id &&
+                      tool.version === version &&
+                      tool.extensionId === extensionId,
+                  ))
             );
           },
         },
@@ -858,6 +897,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           signal?.throwIfAborted();
         }
         return createShellConfiguration({
+          temporaryRoots: processBindings.temporaryRoots,
           reviewComputer: defaultAutoReview === 'dangerous_shell',
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
@@ -1156,6 +1196,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const dispose = () =>
         (disposal ??= Promise.allSettled([
           Promise.resolve().then(async () => {
+            selectedMcp.dispose();
             projectPublication.closePublication();
             for (const runId of ownedRuns)
               if (runFileBindings.get(runId)?.owner === fileOwner) runFileBindings.delete(runId);
@@ -1202,8 +1243,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           assembly.extensions.push(webBinding.extension);
         }
         // The original selection and parent fence narrow the catalogue before credential reads.
+        const modelIds = new Set([
+          selected.id,
+          ...processBindings.childRoles.map((role) => role.modelId),
+          ...(recovery?.modelIds ?? []),
+        ]);
         const snapshot = createConfigurationSnapshot({
           ...effective,
+          models: effective.models!.filter((model) => modelIds.has(model.id)),
           ...(workspaceUnavailable
             ? { tools: effective.tools?.filter((tool) => toolIds.includes(tool.id)), mcp: [] }
             : {}),
@@ -1262,7 +1309,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               planningSnapshotDigest(shellSnapshot) ===
                 planningSnapshotDigest(recovery.shellSnapshot),
             transport:
-              planningSnapshotDigest(modelTransport.snapshot) ===
+              planningSnapshotDigest(transportSnapshot) ===
               planningSnapshotDigest(recovery.modelTransportSnapshot),
             web:
               (pendingWeb && !pendingWeb.includes('web_fetch')) ||
@@ -1287,8 +1334,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   planningSnapshotDigest(recovery.planningSnapshot.binding ?? null)),
             mcp:
               !!pendingWeb ||
-              planningSnapshotDigest(selectedSources.snapshot as unknown as Json) ===
-                planningSnapshotDigest(recovery.mcpSourceSnapshot),
+              matchesSourceSelection(selectedSources.snapshot, recovery.mcpSourceSnapshot),
           };
           const changed = Object.entries(matches)
             .filter(([, same]) => !same)
@@ -1329,6 +1375,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           recoveryRunIdentity: existingRunIdentity,
           mcpConnectionReviewHandoff,
           mcpHumanConnectionReviewHandoff,
+          mcpSessionConnection,
           mcpHttpHandoff,
           shellReviewEquivalence,
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
@@ -1462,6 +1509,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
                 mcpConnectionReviewHandoff,
                 mcpHumanConnectionReviewHandoff,
+                mcpSessionConnection,
                 mcpHttpHandoff,
                 shellReviewEquivalence,
                 ...(defaultAutoReview ? { defaultAutoReview } : {}),
@@ -1669,10 +1717,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               toolIds: [
                 ...bundle.assembly.toolIds,
                 ...(discoverMcp || mcpResourceSource || selectedMcp.snapshot.servers.length
-                  ? [
-                      'mcp.result.read',
-                      ...(options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds),
-                    ].filter(
+                  ? (options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds).filter(
                       (id) =>
                         allowedTool(id) &&
                         !bundle.assembly.toolIds.includes(id) &&
@@ -1680,15 +1725,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                         (!selection?.toolIds || selection.toolIds.includes(id)),
                     )
                   : []),
-                ...(step.toolIds ?? []).filter(
-                  (id) =>
-                    allowedTool(id) &&
-                    (!selection?.toolIds ||
-                      selection.toolIds.includes(id) ||
-                      selection.inheritDynamicMcp === true ||
-                      (readOnlyMcp && parentCatalogue.some((tool) => tool.id === id))) &&
-                    !effective.tools?.some((tool) => tool.id === id && tool.enabled === false),
-                ),
+                ...(step.toolIds ?? []),
               ],
               snapshot: {
                 catalogue: step.snapshot,
@@ -1765,6 +1802,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
             mcpConnectionReviewHandoff: true,
+            ...(mcpSessionConnection ? { mcpSessionConnection: true } : {}),
             ...(mcpHttpHandoff ? { mcpHttpHandoff: true } : {}),
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             shellReviewEquivalence: 1,
@@ -1777,7 +1815,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             authorizationCheckPreset,
             defaultAutoReview: defaultAutoReview ?? null,
             ...(readOnlyTaskSource ? { readOnlyTaskSource } : {}),
-            modelTransport: modelTransport.snapshot,
+            modelTransport: transportSnapshot,
             skillSelection: {
               requested: selection
                 ? (selection.skillSelection?.requested ?? null)
@@ -1791,7 +1829,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(agentCompletionBatchStatus ? { agentCompletionBatchStatus: true } : {}),
             mcp: {
               ...selectedMcp.snapshot,
-              sources: selectedSources.snapshot,
+              sources: recovery?.mcpSourceSnapshot ?? selectedSources.snapshot,
               ...(toolLabels.length ? { toolLabels } : {}),
             },
             shell: shellSnapshot,
@@ -1847,7 +1885,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         });
       if (error instanceof AgentError) throw error;
       throw new AgentError(
-        error instanceof ConfigurationError || error instanceof WebFetchError
+        error instanceof ConfigurationError ||
+          error instanceof WebFetchError ||
+          (error instanceof McpAdapterError &&
+            [
+              'mcp_source_scope_invalid',
+              'mcp_source_capture_unavailable',
+              'mcp_source_stale',
+            ].includes(error.code))
           ? error.code
           : 'configuration_unavailable',
       );

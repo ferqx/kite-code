@@ -697,7 +697,7 @@ export function activateChildRun(
       throw new AgentError('session_busy');
     const runId = randomUUID();
     const activatedAt = Date.now();
-    if (!Number.isSafeInteger(activatedAt + 30 * 60 * 1000)) throw new AgentError('invalid_clock');
+    if (!Number.isSafeInteger(activatedAt)) throw new AgentError('invalid_clock');
     db.run(
       "INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,requirements_json,started_at,deadline_at,context_selection_id) VALUES(?,?,?,?,?,?,'running',1,?,?,?,?,?)",
       runId,
@@ -709,7 +709,7 @@ export function activateChildRun(
       canonicalJson(input.configuration),
       canonicalJson(refs as unknown as Json),
       activatedAt,
-      activatedAt + 30 * 60 * 1000,
+      null,
       db.row('SELECT context_selection_id FROM session WHERE id=?', job.child_session_id!)!
         .context_selection_id,
     );

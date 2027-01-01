@@ -597,3 +597,25 @@ test('Shell authorization is only saved Tool/Job check, human and policy facts, 
   delete job.authorization;
   expect(Object.hasOwn(await materialize(tool, job), 'authorization')).toBe(false);
 });
+
+test('cancelled evidence counts confirmed zero-dispatch separately from missing proof and dispatched calls', async () => {
+  const ids = ['before', 'after', 'unknown'];
+  const evidence = await childToolEvidence(
+    ids.flatMap((id) => pair(id)),
+    identity,
+    async (id) =>
+      record(id, lookup(), {
+        status: 'cancelled',
+        result: { outcome: 'cancelled', content: 'cancelled' },
+        ...(id !== 'unknown' ? { authorization: { dispatched: id === 'after' } } : {}),
+      }),
+  );
+  expect(evidence?.tools).toEqual([
+    {
+      tool: 'lookup',
+      definitionVersion: '3',
+      outcomes: { cancelled: 3 },
+      cancelledBeforeDispatch: 1,
+    },
+  ]);
+});

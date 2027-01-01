@@ -511,6 +511,7 @@ export interface PowerShellAssessment {
 }
 
 export interface PowerShellClassification extends PowerShellAssessment {
+  readonly fileOperands?: readonly { path: string; write: boolean }[];
   hazards?: ShellAction[];
   operandCommands?: string[][];
   readonly entryScript?: string;
@@ -722,6 +723,7 @@ export function createPowerShellCommandPolicy(
         if (redirect.value === null) uncertain = true;
         else paths.push({ value: redirect.value, use: 'write' });
       }
+      const knownPaths = !uncertain && !network;
       let writes = false;
       for (const input of paths) {
         const value = pathText(input.value);
@@ -786,6 +788,18 @@ export function createPowerShellCommandPolicy(
         uncertain,
         network,
         outsideWrite,
+        ...(knownPaths &&
+        !network &&
+        !denial &&
+        paths.length &&
+        paths.every((item) => !/[?*[\]]/u.test(item.value))
+          ? {
+              fileOperands: paths.map((item) => ({
+                path: pathText(item.value),
+                write: item.use !== 'read',
+              })),
+            }
+          : {}),
         denial,
         readOnly,
         ...(syntax.entryScript ? { entryScript: syntax.entryScript } : {}),

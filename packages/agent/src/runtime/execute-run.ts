@@ -93,7 +93,7 @@ export async function executeRunWithThread(
     typeof run.configuration === 'object' &&
     !Array.isArray(run.configuration) &&
     run.configuration.toolDispatchOrder === 'model';
-  let { release: releaseBinding } = this.retainRunBinding(run.id, binding);
+  let { release: releaseBinding } = this.retainRunBinding(run.id, binding, owner.sessionId);
   const release = this.trackLive(command, owner, controller, run.id);
   let completionLifecycleDispatched = false;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -363,16 +363,16 @@ export async function executeRunWithThread(
       workspaceId: session.workspaceId,
       signal: controller.signal,
       checkpoint,
-      bindings: this.scopedRunBinding(run.id, binding),
+      bindings: this.scopedRunBinding(run.id, binding, owner.sessionId),
     };
     const activateModelBinding = async (updated: RunRecord, next: RunBinding) => {
       const priorRelease = releaseBinding;
       run = updated;
       binding = next;
-      ({ release: releaseBinding } = this.retainRunBinding(run.id, binding, true));
+      ({ release: releaseBinding } = this.retainRunBinding(run.id, binding, owner.sessionId, true));
       ({ model, modelId } = binding);
       scope.run = run;
-      scope.bindings = this.scopedRunBinding(run.id, binding);
+      scope.bindings = this.scopedRunBinding(run.id, binding, owner.sessionId);
       selectedCompressor = compressorFor(binding);
       windowBudget = selectedCompressor?.windowBudget;
       sourceRequests.set('model', {
@@ -401,10 +401,14 @@ export async function executeRunWithThread(
       : null;
     const readCapabilities = (saved?: Json, verify = false) =>
       this.readRunCapabilities(command, run, session, binding, controller.signal, saved, verify);
+    let capabilityFacts:
+      | NonNullable<Awaited<ReturnType<typeof readCapabilities>>>['facts']
+      | undefined;
     const selectCapabilities = async (originalSnapshot?: Json) => {
       const current = await readCapabilities(originalSnapshot);
       if (!current) return;
       capabilityFingerprint = current.fingerprint;
+      capabilityFacts = current.facts;
       scope.bindings = {
         nativeWebSearch: binding.nativeWebSearch,
         extensions: current.selected.extensions,
@@ -416,7 +420,7 @@ export async function executeRunWithThread(
         conditions: current.conditions,
         executionRoot: current.executionRoot,
         capabilitySnapshot: current.snapshot,
-        retain: this.retainRunBinding(run.id, binding).retain,
+        retain: this.retainRunBinding(run.id, binding, owner.sessionId).retain,
       };
     };
     const checkCapabilities = async (fingerprint: string | undefined) => {
@@ -1149,6 +1153,9 @@ export async function executeRunWithThread(
         toolBatchActive = value;
       },
       scope,
+      get capabilityFacts() {
+        return capabilityFacts;
+      },
       get capabilityFingerprint() {
         return capabilityFingerprint;
       },
@@ -1412,6 +1419,7 @@ export async function executeRunWithThread(
               [],
               facts.confirmed,
               [],
+              plan.refused,
             ).messages,
           ];
         }
@@ -1906,7 +1914,7 @@ export async function executeRunWithThread(
     try {
       await thread.close();
     } catch {
-      this.runLoopCleanupFailed = true;
+      this.cleanupFailures.add(owner.sessionId);
     }
     await expiry?.catch(() => {});
     const extensions = binding.extensions ?? this.extensions;
@@ -1927,9 +1935,6 @@ export async function executeRunWithThread(
       }
     }
     release();
-    await releaseBinding().catch((error) => {
-      if (resumed) this.runResumeCleanupFailed = true;
-      return Promise.reject(error);
-    });
+    await releaseBinding();
   }
 }

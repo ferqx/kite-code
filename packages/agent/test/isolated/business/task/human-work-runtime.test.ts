@@ -549,3 +549,78 @@ test('direct ordinary admission still rejects a foreign subject before saving in
     await f.close();
   }
 });
+
+test('explicit parent reply request wakes once before a child finishes and never fabricates completion', async () => {
+  const send = gate(),
+    finishChild = gate();
+  let childCalls = 0;
+  const child: ModelAdapter = {
+    async *stream() {
+      if (childCalls++ === 0) {
+        await send.promise;
+        yield {
+          type: 'tool_call',
+          id: 'blocking',
+          name: 'send_agent_message',
+          arguments: JSON.stringify({ message: 'PARENT_DECISION_NEEDED', needs_reply: true }),
+        };
+        yield { ...finish, reason: 'tool_calls' };
+      } else {
+        await finishChild.promise;
+        yield { type: 'text_delta', text: 'CHILD_FINISHED' };
+        yield finish;
+      }
+    },
+  };
+  const f = await fixture(
+    async function* (_request, index) {
+      if (index === 1) {
+        yield {
+          type: 'tool_call',
+          id: 'spawn',
+          name: 'spawn_agent',
+          arguments: JSON.stringify({ task_name: 'Check palette', message: 'Check palette' }),
+        };
+        yield { ...finish, reason: 'tool_calls' };
+      } else {
+        yield { type: 'text_delta', text: 'Acknowledged.' };
+        yield finish;
+      }
+    },
+    child,
+    ['task.message'],
+  );
+  try {
+    await f.start('A', 'Check palette');
+    await f.runtime.waitForCommand('A', { timeoutMs: 5000 });
+    send.release();
+    await until(async () => f.requests.length >= 3).catch((error) => {
+      throw Error(
+        JSON.stringify(f.db.query('select kind,status,receipt_json from command').all()) +
+          String(error),
+      );
+    });
+    const mail = (await f.store.listAgentMessages(f.scope)).items.filter(
+      (m) => m.kind === 'message',
+    );
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.state).toBe('received');
+    expect(
+      f.requests[2]!.messages.filter((m) => m.content.includes('PARENT_DECISION_NEEDED')),
+    ).toHaveLength(1);
+    expect((await f.store.listExecutions('root')).find((e) => e.childSessionId)?.status).not.toBe(
+      'succeeded',
+    );
+    finishChild.release();
+    await until(async () =>
+      f.requests.some((r) => r.messages.some((m) => m.content.includes('CHILD_FINISHED'))),
+    );
+    expect(
+      (await f.store.listAgentMessages(f.scope)).items.filter((m) => m.kind === 'message'),
+    ).toHaveLength(1);
+  } finally {
+    send.release();
+    finishChild.release();
+    await f.close();
+  }
+}, 18000);

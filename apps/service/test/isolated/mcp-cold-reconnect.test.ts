@@ -486,6 +486,11 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         wire: wire.length,
         resolutions: readLog('resolution.jsonl').length,
       }).toEqual(before);
+      // Reformatting an unchanged declaration cannot invalidate this target.
+      if (key === 'replacement') {
+        const declaration = JSON.parse(readFileSync(sourcePath, 'utf8'));
+        writeFileSync(sourcePath, JSON.stringify(declaration, null, 2), { mode: 0o600 });
+      }
       await approve(client, 's', job.id);
       const completed = await terminal(client, action);
       expect(completed.status).toBe('succeeded');
@@ -645,9 +650,10 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         effects: effects.length,
         resolutions: readLog('resolution.jsonl').length,
       };
-      const bytes = readFileSync(sourcePath);
+      const changed = JSON.parse(readFileSync(sourcePath, 'utf8'));
+      changed.mcpServers.owned.url += '/changed-target';
       assertOpen();
-      writeFileSync(sourcePath, Buffer.concat([bytes, Buffer.from('\n')]), { mode: 0o600 });
+      writeFileSync(sourcePath, JSON.stringify(changed), { mode: 0o600 });
       await approve(cold.client, 'd', job.id);
       expect((await terminal(cold.client, job.id)).status).toBe('failed');
       expect((await terminal(cold.client, action)).status).toBe('failed');

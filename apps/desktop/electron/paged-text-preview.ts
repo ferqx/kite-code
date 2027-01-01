@@ -165,6 +165,33 @@ export async function createPagedTextPreview(
     );
     return { text, eof: position + last >= size };
   }
+  // Find the end of a long record without materializing a giant cell or
+  // treating line breaks inside a quoted field as record boundaries.
+  async function nextRecord(position: number, separator: string) {
+    let state: 'start' | 'quoted' | 'afterQuote' | 'plain' = 'start';
+    let cr = false;
+    while (position < size) {
+      const { text, eof } = await window(position, Math.min(size, position + pageBytes), false);
+      if (!text) return;
+      const at = (index: number) =>
+        position + (encoding === 'utf-8' ? Buffer.byteLength(text.slice(0, index)) : 2 * index);
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i]!;
+        if (cr) return at(i + Number(char === '\n'));
+        if (state === 'quoted') {
+          if (char === '"') state = 'afterQuote';
+        } else if (char === '\r') cr = true;
+        else if (char === '\n') return at(i + 1);
+        else if (char === separator) state = 'start';
+        else if (char === '"' && state !== 'plain') state = 'quoted';
+        else if (state === 'afterQuote') return;
+        else state = 'plain';
+      }
+      if (eof) return state === 'quoted' ? undefined : size;
+      position = at(text.length);
+    }
+    return;
+  }
   const navigation = (links: string[], position: string) =>
     `<nav class="preview-pages" aria-label="${nativeText('filePreviewNavigation')}">${links.join('')}<span>${position}</span></nav>`;
   const link = (entry: string, title: string) => `<a href="${entry}">${title}</a>`;
@@ -211,12 +238,16 @@ export async function createPagedTextPreview(
     const result = text === undefined ? undefined : readRows(text, separator!, eof);
     const sourceEntry = `text-${Math.min(total - 1, Math.floor((position - start) / pageBytes))}.html`;
     const consumed = result?.consumed ?? 0;
-    const more = !!consumed && (consumed < text!.length || !eof);
-    if (more && tableOffsets.length === index + 1) {
-      const byteLength =
-        encoding === 'utf-8' ? Buffer.byteLength(text!.slice(0, consumed)) : 2 * consumed;
-      tableOffsets.push(position + byteLength);
-    }
+    const oversizedEnd =
+      !consumed && result && !result.invalid && position < size
+        ? await nextRecord(position, separator!)
+        : undefined;
+    const next =
+      oversizedEnd ??
+      position +
+        (encoding === 'utf-8' ? Buffer.byteLength(text?.slice(0, consumed) ?? '') : 2 * consumed);
+    const more = next > position && next < size;
+    if (more && tableOffsets.length === index + 1) tableOffsets.push(next);
     const nextPage = `table-${index + 1}.html`;
     const links = [
       ...(index > 0 || more
@@ -237,9 +268,11 @@ export async function createPagedTextPreview(
           : '') +
         (size === start
           ? `<p>${nativeText('emptyFile')}</p>`
-          : result?.invalid || !consumed
-            ? `<p>${nativeText('cannotContinueInTableViewOpenTheSource')}</p>`
-            : ''),
+          : oversizedEnd
+            ? '<p>… ' + link(sourceEntry, nativeText('source')) + '</p>'
+            : result?.invalid || !consumed
+              ? `<p>${nativeText('cannotContinueInTableViewOpenTheSource')}</p>`
+              : ''),
       'table',
     );
   }

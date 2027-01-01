@@ -31,6 +31,7 @@ async function fixture(
   drift = false,
   permission: 'allow' | 'ask' | 'deny' | 'deny_job' = 'allow',
   zero = false,
+  rewriteDuringChildOpen = false,
 ) {
   const root = realpathSync(temporaryDirectory('kite-delegated-source-'));
   const workspace = join(root, 'workspace');
@@ -53,6 +54,8 @@ async function fixture(
       let result: unknown;
       if (rpc.method === 'server/discover') {
         opens++;
+        if (rewriteDuringChildOpen && opens === 2)
+          writeFileSync(sourcePath, readFileSync(sourcePath, 'utf8') + '\n');
         result = {
           resultType: 'complete',
           ttlMs: 0,
@@ -519,6 +522,23 @@ test(
   },
   process.platform === 'win32' ? 150000 : 20000,
 );
+
+test('rewriting unrelated metadata during a child handshake keeps the same source through result delivery', async () => {
+  const f = await fixture(false, false, 'allow', false, true);
+  try {
+    await f.run();
+    expect(f.wire).toEqual([
+      'server/discover',
+      'tools/list',
+      'server/discover',
+      'tools/list',
+      'tools/call',
+    ]);
+    expect(f.effects).toBe(1);
+  } finally {
+    await f.close();
+  }
+}, 20000);
 
 test(
   'source drift after child template capture and independent child denial have zero additional connection or effect',

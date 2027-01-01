@@ -144,7 +144,11 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
   /** Default exemption for trusted builtins, applied after site and action constraints. */
-  readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation' | 'builtin.task';
+  readonly approvalExempt?:
+    | 'builtin.browser'
+    | 'builtin.image-generation'
+    | 'builtin.task'
+    | 'builtin.files.temporary';
 }
 export interface AuthorizationCheckContext {
   /** Host contract: Core may project verified task inputs instead of the business Model window. */
@@ -376,6 +380,19 @@ function validDescription(description: CapabilityDescription) {
     (description.denialReason === undefined || text(description.denialReason)) &&
     (description.approvalExempt === undefined ||
       (description.approvalExempt === 'builtin.task' && validTaskExemption(description)) ||
+      (description.approvalExempt === 'builtin.files.temporary' &&
+        supportsAction(
+          'files',
+          description.kind,
+          description.definitionId,
+          description.definitionVersion,
+        ) &&
+        !description.requiresApproval &&
+        !description.actionRisk &&
+        !description.shellRisk &&
+        description.effects.every((effect) =>
+          ['read', 'workspace_write', 'external'].includes(effect),
+        )) ||
       (description.approvalExempt === 'builtin.image-generation' &&
         description.kind === 'tool' &&
         description.definitionId === 'image.generate' &&
@@ -422,8 +439,23 @@ function autoShell(policy: PermissionPolicySnapshot, description: CapabilityDesc
 }
 
 function revision(policy: PermissionPolicySnapshot, description: CapabilityDescription | null) {
-  // Reordering host sets is immaterial; semantic changes invalidate an old single-call approval.
+  // Bind the actual capability and any additional members the proposed grant can
+  // cover. Unrelated catalogue churn must not revoke an independent decision.
   const allowed = policy.allowed
+    .filter(
+      (entry) =>
+        !description ||
+        description.worktreeAuthorization ||
+        matches(entry, description) ||
+        description.grantOffers?.some((offer) =>
+          offer.bindings.some((binding) => matches(binding, entry)),
+        ) ||
+        (description.kind === 'tool' &&
+          description.definitionId.startsWith('shell.') &&
+          entry.kind === 'job' &&
+          entry.definitionId === 'shell.command' &&
+          entry.definitionVersion === '1'),
+    )
     .map((entry) => [entry.kind, entry.definitionId, entry.definitionVersion])
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return createHash('sha256')
@@ -524,7 +556,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       sameCapability(request, capability) &&
       facts.description.grantOffers?.some((offer) => offer.scopeDigest === candidate.scopeDigest);
     const connectionGrant =
-      candidate.contractId === 'builtin.mcp.task-connection' &&
+      (candidate.contractId === 'builtin.mcp.task-connection' ||
+        candidate.contractId === 'builtin.mcp.session-connection') &&
       request.kind === 'tool' &&
       request.definitionId === 'mcp.connect' &&
       request.definitionVersion === '1' &&
@@ -538,13 +571,19 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       typeof candidate.scope === 'object' &&
       !Array.isArray(candidate.scope) &&
       request.input.serverId === candidate.scope.serverId &&
-      (candidate.scope.liveOwnerExecutionId === undefined ||
-        candidate.scope.liveOwnerExecutionId === request.executionId) &&
-      grantTask(candidate)?.rootSessionId === request.sessionId &&
-      grantTask(candidate)?.rootWorkCommandId === request.rootWorkCommandId &&
-      grantTask(candidate)?.rootWorkSeq === request.rootWorkSeq &&
+      (candidate.contractId === 'builtin.mcp.session-connection' ||
+        ((candidate.scope.liveOwnerExecutionId === undefined ||
+          candidate.scope.liveOwnerExecutionId === request.executionId) &&
+          grantTask(candidate)?.rootSessionId === request.sessionId &&
+          grantTask(candidate)?.rootWorkCommandId === request.rootWorkCommandId &&
+          grantTask(candidate)?.rootWorkSeq === request.rootWorkSeq)) &&
       !!facts?.description?.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest);
-    if (candidate.contractId === 'builtin.mcp.task-connection' && !connectionGrant) return null;
+    if (
+      (candidate.contractId === 'builtin.mcp.task-connection' ||
+        candidate.contractId === 'builtin.mcp.session-connection') &&
+      !connectionGrant
+    )
+      return null;
     const appGrant =
       guiGrant ||
       (facts?.description?.desktopApplication &&
@@ -610,9 +649,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           identity: persistent ? 'workspace-prefix' : facts.policy.revision,
           mode: facts.policy.mode,
           workspaceTrust: facts.policy.workspaceTrust,
-          allowed: [...facts.policy.allowed].sort((a, b) =>
-            capabilityKey(a).localeCompare(capabilityKey(b)),
-          ) as unknown as Json,
+          allowed: facts.policy.allowed
+            .filter((entry) => candidate.bindings.some((binding) => sameCapability(entry, binding)))
+            .sort((a, b) => capabilityKey(a).localeCompare(capabilityKey(b))) as unknown as Json,
           controlReads: (facts.policy.controlReads ?? []).filter(
             (read) => !persistent || read.kind === 'workspace.trust',
           ) as unknown as Json,
@@ -1044,6 +1083,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       if (
         description.approvalExempt === 'builtin.browser' ||
         description.approvalExempt === 'builtin.task' ||
+        description.approvalExempt === 'builtin.files.temporary' ||
         description.approvalExempt === 'builtin.image-generation'
       )
         return { ...offerProof, allowed: true, revision: boundRevision };

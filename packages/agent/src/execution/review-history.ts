@@ -36,6 +36,7 @@ export type ReviewHistoryItem = { after: number; historyGap?: boolean; position?
       verifiedFile?: { file: string; body: string; parts: Record<string, string> };
       callTimeUnknown?: boolean;
       sameEffect?: boolean;
+      discovery?: { name: string | null; remoteName: string | null; exactQuery?: string };
       callPosition?: { after: number; position: number };
       operation: string;
       service?: string;
@@ -239,7 +240,16 @@ function selectEntries(
     ...(item.callTimeUnknown ? { timeUnknown: true } : {}),
     ...(item.sameEffect ? { sameRecordedEffect: true } : {}),
   };
-  const events: Json[] = [{ ...call, arguments: safeFields(item.facts) }];
+  const events: Json[] = [
+    {
+      ...call,
+      ...(item.discovery ? { publicOperation: 'search_tools' } : {}),
+      arguments: {
+        ...safeFields(item.facts),
+        ...(item.discovery?.exactQuery ? { query: item.discovery.exactQuery } : {}),
+      },
+    },
+  ];
   if (item.status) {
     const outcome = [
       'not_sent',
@@ -269,6 +279,9 @@ function selectEntries(
       outcome,
       dispatched: !!item.dispatched,
       observed,
+      ...(item.discovery && item.dispatched && outcome === 'succeeded'
+        ? { searchToolsResult: { returnedPendingDefinition: true, name: item.discovery.name } }
+        : {}),
       ...(item.unresolvedQuery ? { identityEvidence: 'incomplete' } : {}),
     });
   }
