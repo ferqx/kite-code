@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import { computerDeliveryLabel } from './ComputerToolStep';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -61,17 +62,68 @@ export function isComputerTraceStep(message: Message | undefined) {
   return !!(message?.role === 'tool' && message.toolName === 'computer_execute' && message.target);
 }
 
+export function withComputerReadback(step: Message, turn: readonly Message[] | undefined): Message {
+  const original = step.computerAction?.windowReceipt;
+  if (
+    !original ||
+    !(
+      (step.status === 'unknown' && original.kind === 'unknown') ||
+      (step.status === 'completed' && original.kind === 'delivered')
+    ) ||
+    !step.turnId ||
+    !isComputerTraceStep(step) ||
+    !step.settled ||
+    !canDisplayToolOutcome(step) ||
+    step.dispatchCommitted === false ||
+    step.computerAction?.kind !== 'click' ||
+    !/^[a-f0-9]{64}$/.test(original.identity) ||
+    !/^\d+$/.test(original.sequence)
+  )
+    return step;
+  const checked = turn?.some((later) => {
+    const read = later.computerAction?.windowReceipt;
+    return (
+      later.id !== step.id &&
+      isComputerTraceStep(later) &&
+      later.turnId === step.turnId &&
+      later.target === step.target &&
+      later.settled &&
+      canDisplayToolOutcome(later) &&
+      later.status === 'completed' &&
+      later.dispatchCommitted !== false &&
+      later.computerAction?.kind === 'snapshot' &&
+      read?.kind === 'read' &&
+      read.identity === original.identity &&
+      read.clock === original.clock &&
+      /^\d+$/.test(read.sequence) &&
+      BigInt(read.sequence) > BigInt(original.sequence)
+    );
+  });
+  return checked ? { ...step, computerRechecked: true } : step;
+}
+
 export function computerTraceIssue(steps: readonly Message[]) {
+  let delivered: string | undefined;
   for (let index = steps.length - 1; index >= 0; index--) {
     const step = steps[index]!;
     if (!isComputerTraceStep(step) || !step.settled || !canDisplayToolOutcome(step)) continue;
     if (step.approval?.state === 'rejected' || step.approval?.state === 'cancelled')
       return approvalLabel(step);
-    if (step.status === 'completed') continue;
+    if (step.status === 'completed') {
+      delivered ??= computerDeliveryLabel(step);
+      continue;
+    }
     const outcome = executionResult(step, false);
-    if (outcome.kind !== 'hidden') return outcome.label;
+    // An earlier failed lookup does not describe a later delivered action.
+    // Keep both facts in the group and the original failure in the timeline.
+    if (outcome.kind !== 'hidden' && step.status === 'failed' && delivered)
+      return [displayText('activity', 'partiallyFailed'), delivered].join(' · ');
+    if (outcome.kind !== 'hidden')
+      return step.computerRechecked && step.status === 'unknown'
+        ? [outcome.label, displayText('activity', 'computerWindowRechecked')].join(' · ')
+        : outcome.label;
   }
-  return undefined;
+  return delivered;
 }
 
 export const isConversationTraceStep = (message: Message) =>
@@ -186,6 +238,7 @@ export function ConversationTrace({
   showProgress,
   activeReasoning,
   interactionTitle,
+  statusDescription,
   summarizeTools,
   notice,
   processOpen,
@@ -210,6 +263,7 @@ export function ConversationTrace({
   showProgress: boolean;
   activeReasoning?: Message;
   interactionTitle?: string;
+  statusDescription?: string;
   summarizeTools: boolean;
   notice?: ReactNode;
   processOpen: boolean;
@@ -329,7 +383,7 @@ export function ConversationTrace({
           className="conversation-trace-trigger"
           aria-controls={panelId}
           aria-expanded={open}
-          aria-description={showProgress ? uiText('inProgress') : undefined}
+          aria-description={statusDescription ?? (showProgress ? uiText('inProgress') : undefined)}
           onClick={() => onToggle(id, !open)}
         >
           {summary}

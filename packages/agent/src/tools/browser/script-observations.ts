@@ -1,5 +1,11 @@
 import type { Json } from '../../extensions';
-import { roleText, snapshotTextPrefix } from './snapshot-text';
+import { roleText, scopedSnapshotLines, snapshotTextPrefix } from './snapshot-text';
+
+export type ObservationTree = {
+  scope?: { role: string; name?: string };
+  depth?: number;
+  compact?: boolean;
+};
 
 export function scriptPageMetadata(page: { url: string; title: string }): Record<string, Json> {
   const finalUrl = snapshotTextPrefix(page.url, 512);
@@ -21,9 +27,24 @@ export function scriptObservation(
   visibleText: string | undefined,
   imageOnly: boolean,
   prior?: string,
+  options: ObservationTree = {},
 ) {
-  const lines = roleText(view.snapshot, 'statictext');
-  const text = lines.join('\n');
+  const rows = view.snapshot.split('\n');
+  const { scope, depth, compact } = options;
+  const scoped = scope ? scopedSnapshotLines(rows, scope.role, scope.name) : rows;
+  const selected =
+    typeof scoped === 'string'
+      ? []
+      : scoped.filter((line) => depth === undefined || line.search(/\S/) <= depth * 2);
+  const visible = roleText(selected.join('\n'), 'statictext').join('\n');
+  // Tree comparisons use the checked snapshot and discard all live element aliases.
+  const text =
+    compact !== undefined || depth !== undefined
+      ? selected
+          .filter((line) => !compact || line.includes('"') || line.includes('[ref='))
+          .map((line) => line.replace(/ \[(?:ref|unavailable)=[^\]]+\]/g, ''))
+          .join('\n')
+      : visible;
   if (view.userAction) item.userAction = view.userAction;
   const reason =
     prior ??
@@ -31,9 +52,11 @@ export function scriptObservation(
       ? 'user_action_required'
       : view.truncated
         ? 'observation_truncated'
-        : visibleText && !text.includes(visibleText)
-          ? 'expected_text_missing'
-          : undefined);
+        : typeof scoped === 'string'
+          ? 'browser_locator_' + scoped
+          : visibleText && !visible.includes(visibleText)
+            ? 'expected_text_missing'
+            : undefined);
   if (!imageOnly || reason) {
     const available =
       Math.floor((2 * 1024 * 1024) / count) - Buffer.byteLength(JSON.stringify(item)) - 180;

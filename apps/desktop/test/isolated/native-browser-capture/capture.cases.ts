@@ -595,7 +595,13 @@ export function registerCaptureTests() {
       expect(await f.page.validateCapture!(proof.metadata.captureId)).toBe(true);
       f.contents.readMetrics = async () => ({ ...metrics, y: metrics.y + 1 });
       expect(await f.page.validateCapture!(proof.metadata.captureId)).toBe(false);
+      expect(await f.page.validateCapture!(proof.metadata.captureId, true)).toBe(true);
+      for (const delta of [{ width: metrics.width + 1 }, { dpr: metrics.dpr + 1 }, { x: NaN }]) {
+        f.contents.readMetrics = async () => ({ ...metrics, ...delta });
+        expect(await f.page.validateCapture!(proof.metadata.captureId, true)).toBe(false);
+      }
       f.state.phase = 'revoking';
+      expect(await f.page.validateCapture!(proof.metadata.captureId, true)).toBe(false);
       expect(f.page.captureMeta()).toEqual({ metadata: null, navigation: 0 });
     } finally {
       f.close();

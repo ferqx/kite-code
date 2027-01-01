@@ -42,6 +42,22 @@ function scriptValue(value: unknown) {
   return typeof value === 'string' && value.length ? value : JSON.stringify(value, null, 2);
 }
 
+export function computerDeliveryLabel(step: Message) {
+  if (
+    step.status !== 'completed' ||
+    !step.settled ||
+    !canDisplayToolOutcome(step) ||
+    step.dispatchCommitted === false ||
+    step.computerAction?.kind !== 'click' ||
+    step.computerAction.windowReceipt?.kind !== 'delivered'
+  )
+    return;
+  const label = displayText('activity', 'computerEffectUnconfirmed');
+  return step.computerRechecked
+    ? [label, displayText('activity', 'computerWindowRechecked')].join(' · ')
+    : label;
+}
+
 export function computerToolPresentation(step: Message) {
   if (!isComputerStep(step)) return;
   const result = completedResult(step);

@@ -1,0 +1,33 @@
+import { expect, test } from 'bun:test';
+import { pageActivity } from '../../electron/browser/page-activity';
+
+test('only requests from the same live page count toward the continuous idle window', () => {
+  let time = 0;
+  const a = pageActivity(() => time);
+  a.start(10);
+  a.start(20);
+  a.begin(10, 1);
+  a.begin(10, 1);
+  a.begin(10, 2);
+  time = 1000;
+  expect(a.idle(10)).toBe(false);
+  expect(a.idle(20)).toBe(true);
+  a.end({ id: 1 });
+  time = 3000;
+  expect(a.idle(10)).toBe(false);
+  a.end({ id: 2 });
+  time += 499;
+  expect(a.idle(10)).toBe(false);
+  time++;
+  expect(a.idle(10)).toBe(true);
+  a.begin(10, 8);
+  a.forget(10);
+  a.end({ id: 8 });
+  time += 1000;
+  expect(a.idle(10)).toBe(false);
+  a.start(10);
+  expect(a.idle(10)).toBe(false);
+  a.begin(10, NaN);
+  time += 1000;
+  expect(a.idle(10)).toBe(false);
+});

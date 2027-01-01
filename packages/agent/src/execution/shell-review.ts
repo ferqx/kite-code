@@ -687,7 +687,12 @@ export async function assessShellProposal(
       pageMarkers && value && typeof value === 'object' && !Array.isArray(value)
         ? { ...value, verifiedPageMarkers: pageMarkers }
         : value;
-    if (action?.domain === 'browser')
+    if (
+      action?.domain === 'browser' ||
+      (action?.domain === 'computer' &&
+        action.operation === 'click' &&
+        (input?.formComparison || input?.previousRow))
+    )
       proposal.observations = withPageMarkers(
         factsFor(actionObservations(action, request.input, context)),
       );

@@ -330,6 +330,28 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 ### 单工具脚本装配
 
+[页面驱动](src/browser-script/page-driver.ts)在 Main 原有租约下执行限定操作。[控件读取](src/browser-script/inspect.ts)只执行固定的隔离世界函数，表单值在原页比较，脚本收不到原文。[条件等待](src/browser-script/wait-condition.ts)先检查再订阅并复查，文字等待保留原监听顺序。控件等待按当前文档固定，URL 和加载条件允许沿同一页重新绑定。[子框架](src/browser-script/frame-observation.ts)最多八层，逐层检查父子来源、加载身份和读取前后的一致性，不颁发顶层输入引用。[框架操作](src/browser-script/frame-actions.ts)使用独立定位器，核对祖先链的视口、命中、文档和目标。样式及几何在子文档内取得。[打印检查](src/browser-script/page-pdf.ts)在读取前后核对挑战、导航和 PDF 内容。[条件测试](test/isolated/browser-wait-condition.test.ts)、[框架测试](test/isolated/browser-frame-observation.test.ts)及[打印测试](test/isolated/browser-page-pdf.test.ts)覆盖中断和替换。
+
+[框架发现](src/browser-script/frame-observation.ts)仅为同源、可复查的子框架给出最多 16 个不透明引用，拒绝敏感地址。只在读取后签发控件操作用的绑定，跨加载、换父、跨来源和过期都须重新观察。主文档和子框架分别保留至多 32 个当前编辑比对目标。按节点复查对应填写和选择，未见原操作返回未核实。原生选项点击走[实际所属控件检查](src/browser-script/inputs.ts)，禁止脱离原控件的选择。
+
+[焦点输入](src/browser-script/keyboard-input.ts)在隔离环境核实原节点、选区、焦点和输入结果。逐字输入用原元素合成按键事件和浏览器编辑命令，避免失焦时把字符送给别的字段。按键事件 `isTrusted` 为假。按键期间失焦、取消、导航或内容改变时停止，不能撤回已送达事件。按下触点后失去原目标只在原文档尝试取消，不向新页面补发。控件拖动可指定步数与时长。控件命中、第三方遮挡、滚动和高亮见[离线输入验证](../desktop/test/isolated/browser-keyboard-input.test.ts)。网络空闲依赖 Main 对当前页面的在途请求计数，不采集地址、头或内容。无障碍筛查使用[有限规则](src/browser-script/accessibility-audit.ts)，允许命名、标题、地标或文档分组，分别列出实际检查与跳过的项目。
+
+[页面证据](src/browser-script/page-outputs.ts)复核原页面和人工验证状态。元素截图在采集前后核同一节点的可见范围与命中点，位置变化或中心被遮挡时不交付。Main 负责[图像](../desktop/electron/browser-page-image.ts)与[上传确认](../desktop/electron/browser-page-transfer.ts)。[下载等待](src/browser-script/page-downloads.ts)在单次请求前绑定页面、导航和原链接，一次只允许一个等待者。1–20000 ms 等待超时不重发网络请求，原请求上限 15 秒，未领取结果最多保留 60 秒。关闭、撤权和取消清除待取数据，领取时重新核对原页。[下载测试](test/isolated/browser-downloads.test.ts)覆盖延迟完成、过期、取消及原页替换。 同源 Blob 与普通直接链接都要通过下载类型和体积检查。关闭临时标签通过原绑定单独派发。只有 Main 证实原 WebContents 已销毁，并在释放时再次核对相同身份，才能完成。
+
+[页面管理](../desktop/electron/browser/page-management.ts)只在原视图执行。新建标签可附加由 Main 逐次确认的窗口或网站能力。控制协议只提交已验证的结构化请求。网站工具发现返回筛选后名称和允许的字段名，调用结果仅保留原句柄、状态和可选短文本。查询和取消不能重新分派原操作。多选上传在同一目标选取并确认至多四个文件，合计 4 MiB，路径不交给脚本。
+
+[Windows 解释器](src/windows-computer-executor.ts)只暴露 [Agent 允许的方法](../../packages/agent/src/tools/browser/executor/computer-methods.ts)，实际命令由当前应用适配器构造。Windows x64 空闲桌面运行 `bun apps/service/test/isolated/windows-computer-native-controls.fixture.ts`，在独立 WinForms 窗口用真实随包程序核对控件、重复勾选、过期引用、属性、选项、密码过滤、窗口归属与等待。前台、指针或剪贴板发生变化时停止测试。2027-01-01 在 Windows x64 以 `7b2e3b374` 加本轮工作区改动和 Bun 1.4.4 实测通过。屏幕外窗口返回空显示区域。重复勾选没有再次改变控件，过期引用被拒绝。按动作和未选中状态筛选只得到一个结果，按文字出现次数等待分别读回 1 与 0。追加 `--placement` 在独立后台窗口分别审核移动与缩放，官方程序均回报已验证，实际坐标与尺寸随之改变，前台、指针和剪贴板没有变化。原生列表选中 Beta，WinForms 的 SelectedItem 仍为 Alpha，未收到选择事件，回执保留 `applicationEffect: unverified`。加 `--paced` 核实间隔输入。原生回执缺少最终值时，读取原控件重新核对，不能重复输入。未取得跨屏混合缩放和 macOS 的实机结论。平台差异和未开放能力见[方案](../../docs/plans/2026-12-31-browser-computer-api-parity.md#五电脑操控实施细节)。
+
+`--maximize`、`--minimize` 和 `--restore` 各使用独立、不主动激活且鼠标可穿透的测试窗口。Windows x64 实机均取得单次审核、官方程序送达验证和 WinForms 独立状态。最大化前为 (48, 48)，502 × 416，最大化后为 (−11, −11)，3862 × 2110。最小化读回 Minimized。还原从已最大化状态回到 (48, 48)，502 × 416。前台、鼠标和剪贴板未改变。最大化与最小化的准入条件是原生非激活样式，普通窗口不开放。还原核实 `IsZoomed`、`IsIconic`、`showCmd` 和正常位置。本机最大化时也返回标志位 2，按[微软窗口位置结构](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)仅在最小化状态解释该位。
+
+在空闲 Windows 桌面执行 `bun apps/desktop/test/windows-computer-visual.fixture.ts`。独立接收窗口记录定向拖动、停留、双轴滚轮和中途取消。一次实测未能完成拖动，原因未复现。补充取消通道保活和剩余时间检查后连续两次通过，300 ms 拖动实收 313 和 312 ms，150 ms 释放延迟实收 156 和 157 ms。两次主动取消均只收到一次按下和释放。
+
+Windows 可凭当前脚本最后一次完整含边界观察及 `visual:true`，对唯一普通原生按钮逐次审核后双击或右击。核对原进程、原窗口、按钮身份与位置，拒绝时不投递。双击只适用于声明双击通知的按钮。双轴滚动可带 Shift。实测独立原生接收窗口分别收到一次双击通知和一次上下文菜单消息。拒绝时未送达。Shift 滚轮收到对应标志，Ctrl 被拒绝。300 ms 拖动和 150 ms 停留本轮实收 312 和 156 ms，中断拖动只收到一对按下和释放。macOS 的定时拖动、双轴滚动、三击和窗口事件等待已覆盖参数、归属和回执测试，仍须在 macOS 检查实际效果。
+
+同一任务的[表单比较](../../packages/agent/src/tools/windows-computer-form.ts)从第一项核实编辑前开始，最多比较原窗口完整无障碍树 512 个节点。审批时提供对照范围和安全的控件名称，不发送表单原文。单项文本可按本次动作临时校验用户直接引用的内容。[按键与控件审核](../../packages/agent/src/tools/computer-review.ts)仍检查原授权、动作和目标，审核后重验窗口，出现其他改动不沿用证明。真实模型曾因无法区分改动字段而被拒绝。增加完整范围和字段比对后，库存和展厅两套窗口分别核实备注、保留原值、单次保存及独立业务回执。详见[实窗记录](../desktop/docs/browser.md#单工具脚本实机验证)。 普通空字段的正整数输入可由当前窗口的唯一静态记录佐证差值。保存时根据仍然连续的单个文本编辑和当前记录重新计算，仅传经筛选的标签关系。语义按钮提交前按同轮、同窗与原生标识短时防重。
+
+[Windows 脚本桥](src/windows-computer-executor.ts)和 macOS Worker 使用同一[批次入口](../../packages/agent/src/tools/browser/executor/computer-methods.ts)。原生窗口读取、控件查找、操作审核与效果核对由 [Agent](../../packages/agent/src/tools/computer-batch.ts) 调度。批次记录按会话保存在电脑工具所属扩展，与浏览器使用同一套状态转换和回执比较。原生程序、动作额度及公开工具版本保持不变。
+
 [开发构建](../../scripts/development/desktop-reload.ts)与正式构建使用同一脚本 Worker。执行器内置脚本解析器。页面由 Main 持有，模型脚本运行在隔离进程中，脚本不能直接访问宿主页面通道。
 
 该制品将脚本装配标识传给[页面控制器](../../packages/agent/src/tools/browser/controller.ts)。脚本切换标签或主动交还时，旧页的后台控制任务会结束。经宿主确认释放后，回执说明取消只涉及该页控制，原始任务状态仍保留。真实停止、启动失败和未确认的结果继续按原路径记录。 交给用户后，控制器给本任务实际绑定的保留页记录交还顺序。恢复时由 Agent 核对新的用户指令和原页身份，网页自行跳转不构成恢复信号。

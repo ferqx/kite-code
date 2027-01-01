@@ -5,6 +5,18 @@ import { browserScriptResultBytes } from './executor/limits';
 export const scriptResultBytes = browserScriptResultBytes;
 
 const recoveries: Record<string, string> = {
+  browser_batch_arguments:
+    'Check the batch plan against the browser skill. Inspect any existing progress before continuing.',
+  browser_batch_plan_changed:
+    'Read browser.batch.status(name). Resume only the original unchanged plan. Do not rename it to retry.',
+  browser_batch_document_changed:
+    'The original document changed. Check browser.batch.status(name) and observe the original destination. Never replay uncertain work.',
+  browser_batch_duplicate_input:
+    'This operation was already reserved. Inspect the original receipt without replaying.',
+  browser_batch_not_found:
+    'No checkpoint was found under this name. Do not infer that an action was not sent.',
+  browser_batch_write_required:
+    'Batch writes require explicit user authority and allowWrite. Do not repeat prior effects.',
   browser_user_action_required:
     'A verification step needs the user. Release the exact page with browser.handoff({result}) and wait for a new user message.',
   browser_page_observation_changed:
@@ -38,6 +50,8 @@ const recoveries: Record<string, string> = {
     'A dialog has paused the current input. List tab.dialogs() and answer only a currently authorized dialogRef before reading, switching tabs or releasing control. Do not repeat the input. If no decision is authorized, stop and report the pending decision.',
   browser_image_stale:
     'Observe the original tab again. Only a fresh screenshot can supply coordinates.',
+  browser_tab_filter_invalid:
+    'Invalid tab list filter. No page was opened or changed. Inspect browser.tabs.list() without a filter and match the exact original. Do not guess an address or replay input.',
   browser_capture_failed:
     'If still authorized, inspect the original tab with tab.snapshot(). The failed capture has no usable image.',
   browser_api_arguments: 'Check arguments against the scripted browser API before continuing.',
@@ -58,6 +72,7 @@ const refusedInputs = new Set([
   'browser_scroll_target_unavailable',
   'browser_user_action_required',
   'browser_element_not_editable',
+  'browser_element_not_interactive',
   'browser_element_not_checkable',
   'browser_element_unavailable',
   'browser_element_disabled',
@@ -65,6 +80,19 @@ const refusedInputs = new Set([
   'browser_control_arguments_invalid',
   'browser_control_not_owned',
   'browser_page_pointer_stale',
+  'browser_page_transfer_invalid',
+  'browser_page_upload_cancelled',
+  'browser_page_upload_dialog_failed',
+  'browser_page_upload_invalid',
+  'browser_page_upload_limit',
+  'browser_page_upload_sensitive',
+  'browser_tab_close_blocked',
+  'browser_tab_close_cancelled',
+  'browser_page_webmcp_denied',
+  'browser_page_webmcp_unavailable',
+  'browser_page_surface_blocked',
+  'browser_page_surface_declined',
+  'browser_page_background_required',
 ]);
 
 function record(value: Json | undefined) {
@@ -103,7 +131,26 @@ function inputKind(op: Record<string, Json> | undefined) {
   if (op.definitionId === 'browser.click') return 'click';
   if (op.definitionId === 'browser.fill') return 'fill';
   if (op.definitionId === 'browser.scroll') return 'scroll';
-  if (op.definitionId === 'browser.control' && op.action !== 'wait' && op.action !== 'dialogs')
+  if (
+    op.definitionId === 'browser.control' &&
+    ![
+      'wait',
+      'waitFor',
+      'inspect',
+      'highlight',
+      'webMcpList',
+      'webMcpResult',
+      'locate',
+      'frame',
+      'frameRead',
+      'pageImage',
+      'download',
+      'waitForDownload',
+      'a11y',
+      'pdf',
+      'dialogs',
+    ].includes(String(op.action))
+  )
     return typeof op.action === 'string' ? op.action : 'control';
   return undefined;
 }
@@ -131,7 +178,14 @@ export function scriptInputReceipt(operations: readonly Json[]) {
 
 export function scriptFailure(result: ToolResult): ToolResult {
   const details = record(result.details);
-  const code = record(details?.diagnostic)?.code ?? details?.code ?? result.content;
+  const original = record(details?.original);
+  const staleImage =
+    original?.adapterAttempted === false &&
+    original.code === 'permission_denied' &&
+    original.reason === 'browser_image_stale';
+  const code = staleImage
+    ? 'browser_image_stale'
+    : (record(details?.diagnostic)?.code ?? details?.code ?? result.content);
   const error =
     details?.failureKind === 'evaluation' && result.content !== 'browser_script_result_limit'
       ? 'browser_script_evaluation'
@@ -157,14 +211,37 @@ export function scriptFailure(result: ToolResult): ToolResult {
   const phase = details?.releaseConfirmed === true ? record(details.browserTask)?.phase : undefined;
   const released = phase === 'finish' || phase === 'handoff' || phase === 'ended';
   const waiting = error === 'browser_waiting_for_user' || phase === 'handoff';
+  const last = actions.at(-1);
+  const successfulRead = (op: ReturnType<typeof record>) =>
+    op?.outcome === 'succeeded' &&
+    (op.definitionId === 'browser.snapshot' ||
+      (op.definitionId === 'browser.control' &&
+        (op.action === 'frame' || op.action === 'frameRead')));
+  const invalidFrameRead =
+    error === 'browser_control_arguments_invalid' &&
+    last?.definitionId === 'browser.control' &&
+    last.action === 'frameRead' &&
+    last.outcome === 'failed' &&
+    actions.slice(0, -1).every(successfulRead);
+  const stoppedBeforeInput =
+    error === 'browser_execution_failed' &&
+    details?.executorStopped === true &&
+    details.releaseConfirmed !== true &&
+    record(details.browserTask)?.phase === 'active' &&
+    Array.isArray(details.operations) &&
+    actions.every(successfulRead);
   const recovery =
     unknown || uncertain || released || waiting || result.outcome !== 'failed'
       ? undefined
-      : error === 'browser_script_evaluation'
-        ? /^ReferenceError: .+ is not defined/.test(result.content)
-          ? 'Variables declared in a return cell or previous environment are out of scope. Use browser.tabs.list(), select the exact original tab and take a fresh snapshot. Continue only unfinished work.'
-          : 'Check the script error and confirmed results. Continue only unfinished work on the original tab.'
-        : recoveries[error];
+      : stoppedBeforeInput && !actionExecuted
+        ? 'This script stopped without dispatching input. Inspect the exact original tab with a fresh snapshot. Use the browser wait methods for pending content. Do not replay earlier inputs or reopen the page.'
+        : invalidFrameRead && !actionExecuted
+          ? 'The child read arguments were invalid. Inspect the same frame again. Child locators act directly in that document. They have no top-level ref. Continue only unfinished work. Never replay input.'
+          : error === 'browser_script_evaluation'
+            ? /^ReferenceError: .+ is not defined/.test(result.content)
+              ? 'Variables declared in a return cell or previous environment are out of scope. Use browser.tabs.list(), select the exact original tab and take a fresh snapshot. Continue only unfinished work.'
+              : 'Check the script error and confirmed results. Continue only unfinished work on the original tab.'
+            : recoveries[error];
   return {
     ...result,
     content: JSON.stringify({

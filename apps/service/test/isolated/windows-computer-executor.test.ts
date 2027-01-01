@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Json } from '@kite-ai/agent/extensions';
 import { buildTraceEngineAssets } from '../../src/trace-extensions/engine/build-assets';
 import { windowsComputerExecutor } from '../../src/windows-computer-executor';
 
@@ -21,7 +22,7 @@ test('isolated Windows computer calls return the final expression and expose no 
       const view = await computer.snapshot({windowId:'1'});
       await computer.click({ref:view.ref});
       view`,
-    async call(method, args) {
+    async call(method, args): Promise<Json> {
       calls.push({ method, args });
       return { ref: '@s:e1' };
     },
@@ -76,4 +77,46 @@ test('cancellation during a native wait seals the next action', async () => {
   expect(calls).toEqual(['status']);
   expect(await executor.close()).toEqual({ confirmed: true });
   expect(windowsComputerExecutor(join(root, 'missing'))).toBeUndefined();
+});
+test('Windows projects scoped control methods and rejects additional arguments before dispatch', async () => {
+  const executor = await windowsComputerExecutor(root)!.create('control-queries');
+  const methods: string[] = [];
+  const result = await executor.execute({
+    signal,
+    code: `
+    const {windows}=await computer.listWindows();
+    const {matches}=await computer.find({windowId:windows[0].id,role:'checkbox'});
+    const ref=matches[0].ref;
+    await computer.get({ref,property:'role'});
+    await computer.is({ref,property:'checked'});
+    await computer.waitFor({element:ref,predicate:'enabled'});
+    await computer.check({ref});
+    [typeof computer.open,typeof computer.save,typeof computer.toggle,typeof computer.type]`,
+    async call(method, args): Promise<Json> {
+      methods.push(method);
+      if (method === 'listWindows') return { windows: [{ id: 'w-1' }] };
+      if (method === 'find') {
+        expect(args).toEqual({ windowId: 'w-1', role: 'checkbox' });
+        return { matches: [{ ref: 'token' }] };
+      }
+      expect(JSON.stringify(args)).toContain('token');
+      return null;
+    },
+  });
+  expect(methods).toEqual(['listWindows', 'find', 'get', 'is', 'waitFor', 'check']);
+  expect(result.value).toEqual(['undefined', 'undefined', 'function', 'function']);
+  await executor.close();
+  const invalid = await windowsComputerExecutor(root)!.create('extra-args');
+  await expect(
+    invalid.execute({
+      signal,
+      code: 'try { await computer.listWindows({},{}); } catch {} await computer.launch()',
+      async call(method) {
+        methods.push(method);
+        return null;
+      },
+    }),
+  ).rejects.toThrow();
+  expect(methods).not.toContain('launch');
+  await invalid.close();
 });

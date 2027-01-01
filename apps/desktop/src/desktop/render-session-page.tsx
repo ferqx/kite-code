@@ -196,8 +196,6 @@ export function renderSessionPage(
     libraryPreview,
     inputQueue,
     executionOwner,
-    unfinishedJobs,
-    unknownJobs,
     activeInputRun,
     registerPlanDocument,
     preparedPermission,
@@ -1147,22 +1145,13 @@ export function renderSessionPage(
                   </DesktopButton>
                 </div>
               ))}
-              {((diagnostics && historyState.phase === 'complete') ||
-                selection.session.historyPurgedAt !== undefined) && (
+              {selection.session.historyPurgedAt !== undefined ? (
                 <p role="status">
-                  {selection.session.historyPurgedAt !== undefined
-                    ? displayText('activity', 'offlineMaintenanceClearedChatHistoryContentOriginal')
-                    : displayText('activity', 'historyLoadedThroughTheFixedUpperLimit')}
+                  {displayText('activity', 'offlineMaintenanceClearedChatHistoryContentOriginal')}
                 </p>
-              )}
-              {selection.runs
-                .filter(() => diagnostics)
-                .map((run) => (
-                  <p key={run.id}>
-                    {displayText('activity', 'renderSessionPageTurn')}
-                    {run.status}
-                  </p>
-                ))}
+              ) : historyState.phase === 'complete' ? (
+                <template data-native-history-ready="" />
+              ) : null}
               {executionUnconfirmed && (
                 <p role="status" aria-label={displayText('activity', 'chatExecutionUnconfirmed')}>
                   {executionOwner === 'unheld'
@@ -1172,22 +1161,6 @@ export function renderSessionPage(
                         'originalExecutorUnverifiableExecutionStatusUnconfirmed',
                       )}
                   {displayText('activity', 'historyRetainedUnconfirmedExecutionsWillNotRetry')}
-                </p>
-              )}
-              {diagnostics && (
-                <p
-                  role="status"
-                  aria-label={displayText('activity', 'backgroundStatusForThisChat')}
-                >
-                  {displayText('activity', 'renderSessionPageBackground')}
-                  {unfinishedJobs} {displayText('activity', 'unfinished')}
-                  {unknownJobs} {displayText('activity', 'renderSessionPageUnknown')}
-                  {executionUnconfirmed ? displayText('activity', 'executionUnconfirmed') : ''}
-                  {state?.selection?.viewLoading ||
-                  state?.selection?.permissionUnavailable ||
-                  state?.backgroundUnavailable
-                    ? displayText('activity', 'lastConfirmedStatus')
-                    : ''}
                 </p>
               )}
             </NativeDiagnostic>

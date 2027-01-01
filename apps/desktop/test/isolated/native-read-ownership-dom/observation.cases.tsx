@@ -701,9 +701,7 @@ export function registerObservationTests() {
       expect(
         f.calls.some((request) => request.method === 'messages' && request.sessionId === 'a'),
       ).toBe(true);
-      expect(f.dom.window.document.body.textContent).not.toContain(
-        '历史已完整读取至固定高水位；当前执行事实仍须核实。',
-      );
+      expect(f.dom.window.document.querySelector('[data-native-history-ready]')).toBeNull();
       expect(
         promptValue(
           f.dom.window.document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]'),

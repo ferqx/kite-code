@@ -52,6 +52,18 @@ test('Windows invalid and mismatched gestures never dispatch input', async () =>
     ['press', { key: 'Alt+F4' }],
     ['click', { x: -1, y: 1 }],
     ['drag', { x: 1, y: 1, toX: 320, toY: 4 }],
+    ...[119, 1001, 150.5, '300', null].map(
+      (durationMs) => ['drag', { x: 1, y: 60, toX: 2, toY: 80, durationMs }] as const,
+    ),
+    ...[-1, 501, 1.1, false].map(
+      (releaseDelayMs) => ['drag', { x: 1, y: 60, toX: 2, toY: 80, releaseDelayMs }] as const,
+    ),
+    ['scroll', { x: 1, y: 60, deltaX: 0, deltaY: 0 }],
+    ['scroll', { x: 1, y: 60, deltaX: -1001, deltaY: 1000 }],
+    ['scroll', { x: 1, y: 60, deltaY: 1.5 }],
+    ['scroll', { x: 1, y: 60, deltaX: 1, direction: 'up' }],
+    ['scroll', { x: 1, y: 60, deltaY: 1, amount: 1 }],
+    ['scroll', { x: 1, y: 60, deltaY: 1, modifiers: ['Ctrl'] as string[] }],
     ['scroll', { x: 1, y: 1, direction: 'left', amount: 2001 }],
   ] as const) {
     const { info } = await vision.capture(context, target, method);
@@ -72,4 +84,46 @@ test('Windows invalid and mismatched gestures never dispatch input', async () =>
     ).rejects.toThrow('computer_image_stale');
   }
   expect(count).toBe(0);
+});
+
+test('Windows timed drag and wheel vectors each consume one proof even on partial delivery', async () => {
+  const calls: Record<string, unknown>[] = [];
+  const vision = new WindowsVision(async (event) => {
+    if (event.action === 'capture') return capture;
+    calls.push(event);
+    return { error: 'computer_delivery_unknown' };
+  });
+  for (const [method, params, expected] of [
+    [
+      'drag',
+      { toX: 110, toY: 120, releaseDelayMs: 500 },
+      { coords: [20, 60, 110, 120], durationMs: 120, releaseDelayMs: 500 },
+    ],
+    ['drag', { toX: 110, toY: 120, durationMs: 1000 }, { durationMs: 1000, releaseDelayMs: 0 }],
+    [
+      'scroll',
+      { deltaX: -120, deltaY: 1880 },
+      { coords: [20, 60, 0, 0], deltaX: -120, deltaY: 1880 },
+    ],
+    ['scroll', { deltaY: -120 }, { deltaX: 0, deltaY: -120 }],
+    [
+      'scroll',
+      { deltaY: 120, modifiers: ['Shift'] as string[] },
+      { deltaX: 0, deltaY: 120, argument: 'Shift' },
+    ],
+  ] as const) {
+    const { info } = await vision.capture(context, target, method);
+    const run = () =>
+      vision.act(
+        context,
+        'Fixture',
+        method,
+        { imageRef: info.imageRef, x: 20, y: 60, ...params },
+        () => {},
+      );
+    expect(await run()).toEqual({ error: 'computer_delivery_unknown' });
+    expect(calls.at(-1)).toMatchObject({ ...expected, action: method, token: 'secret', amount: 0 });
+    await expect(run()).rejects.toThrow('computer_image_stale');
+  }
+  expect(calls).toHaveLength(5);
 });

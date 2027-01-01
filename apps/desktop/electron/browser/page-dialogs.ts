@@ -27,11 +27,11 @@ export function pageDialogs(
       const state = phase();
       if (!state || state === 'human' || state === 'armed')
         return native.call(contents, info, answer);
-      // Acquisition, revocation and an unsupported prompt cannot invite a
+      // Acquisition, revocation and an unsupported dialog cannot invite a
       // native response on behalf of either user or agent.
       if (
         state !== 'agent' ||
-        !['alert', 'confirm'].includes(info.dialogType) ||
+        !['alert', 'confirm', 'prompt'].includes(info.dialogType) ||
         pending ||
         dismissal
       ) {

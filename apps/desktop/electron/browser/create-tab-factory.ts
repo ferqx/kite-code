@@ -1,22 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as electron from 'electron';
 import { WebContentsView } from 'electron';
+import { nativeBrowserEventChannel } from '../../src/native-browser-bridge';
 import { createBrowserAnnotationStyle } from '../browser-annotation-style';
+import { withCapturePrivacy } from '../browser-capture-privacy';
 import { browserDecorationScript } from '../browser-decoration';
 import { createBrowserDocumentReady } from '../browser-document-ready';
 import type { BrowserPageScope } from '../browser-lease';
 import { browserLoadFailure } from '../browser-load-failure';
 import { createBrowserNavigation } from '../browser-navigation';
 import { BrowserPagePreflightError } from '../browser-page-host';
+import { captureBrowserPageImage } from '../browser-page-image';
+import { printBrowserPage } from '../browser-page-pdf';
+import { transferBrowserFile } from '../browser-transfer';
 import { browserTypingCursorScript } from '../browser-typing-cursor';
 import { nativeText } from '../native-copy';
 import { addNativeWindowView } from '../native-overlay-layer';
 import { isSiteIconPixels, readVisitedIcon, sourceIconOrigin } from '../visited-site-icons';
+import { closeTaskTab } from './close-task-tab';
 import type { createPageContext } from './create-page-context';
 import { pageDialogs } from './page-dialogs';
+import { createPageManagement } from './page-management';
 import { createPageMedia } from './page-media';
 import type { registerPages } from './register-pages';
 import { type BrowserTab, httpUrl, popupTarget } from './shared';
+import { createTaskSurface } from './task-surface';
 import { watchTextChanges } from './text-changes';
 
 export function createTabFactory(
@@ -45,11 +53,22 @@ export function createTabFactory(
     cancelMenu,
   } = pageContext;
 
-  const create = (id: string, grantedScope?: BrowserPageScope, draft?: string): BrowserTab => {
+  const create = (
+    id: string,
+    grantedScope?: BrowserPageScope,
+    draft?: string,
+    webMcpOrigin?: string,
+  ): BrowserTab => {
     if (tabs.has(id)) throw Error('browser_page_already_exists');
+    if (
+      webMcpOrigin &&
+      (!automation || !grantedScope || draft || new URL(webMcpOrigin).origin !== webMcpOrigin)
+    )
+      throw Error('browser_page_scope_denied');
     const view = new WebContentsView({
       webPreferences: {
         session: browsing,
+        ...(webMcpOrigin ? { enableBlinkFeatures: 'WebMCP' } : {}),
         contextIsolation: true,
         nodeIntegration: false,
         nodeIntegrationInSubFrames: false,
@@ -95,6 +114,8 @@ export function createTabFactory(
     };
     tabs.set(id, tab);
     const contents = view.webContents;
+    const ownsContents = () =>
+      tab.taskSurface?.owns() || electron.BrowserWindow.fromWebContents(contents) === window;
     const displayReady = () =>
       readyEpoch === documentEpoch && committedFrame === contents.mainFrame;
     const preview = createPageMedia(
@@ -155,7 +176,7 @@ export function createTabFactory(
         tabs.get(id) === tab &&
         !contents.isDestroyed() &&
         !window.isDestroyed() &&
-        electron.BrowserWindow.fromWebContents(contents) === window;
+        ownsContents();
       return (
         (await documentReady.wait(signal, current)) &&
         current() &&
@@ -283,6 +304,7 @@ export function createTabFactory(
       let painting = false,
         dirty = false;
       let attachment = 0,
+        debuggerEpoch = 0,
         captureSequence = 0;
       let captureMeta: {
         value: {
@@ -331,6 +353,77 @@ export function createTabFactory(
             if (dirty && !contents.isDestroyed()) paint();
           });
       };
+      const bindDocument = () => {
+        const binding = automation.state(id),
+          attached = attachment,
+          epoch = documentEpoch,
+          frame = committedFrame,
+          dialogSequence = dialogs?.sequence;
+        return () => {
+          const now = automation.state(id);
+          return (
+            !pageContext.disposed &&
+            tabs.get(id) === tab &&
+            tab.view.webContents === contents &&
+            contents !== window.webContents &&
+            !window.isDestroyed() &&
+            !contents.isDestroyed() &&
+            ownsContents() &&
+            contents.debugger.isAttached() &&
+            attached === attachment &&
+            !!frame &&
+            frame === committedFrame &&
+            displayReady() &&
+            epoch === documentEpoch &&
+            !contents.isLoadingMainFrame() &&
+            !tab.state.error &&
+            !tab.popupWindow &&
+            !!dialogs?.ready &&
+            dialogSequence === dialogs.sequence &&
+            binding?.phase === 'agent' &&
+            now?.phase === 'agent' &&
+            now.incarnation === binding.incarnation &&
+            now.sessionId === binding.sessionId &&
+            now.browserId === binding.browserId &&
+            now.navigation === binding.navigation
+          );
+        };
+      };
+      const surface = createTaskSurface(
+        tab,
+        window,
+        () => !pageContext.disposed && tabs.get(id) === tab,
+        () => {
+          captureMeta = null;
+          publish(tab);
+        },
+        () => automation.fail(id),
+        () => debuggerEpoch,
+      );
+      tab.taskSurface = surface;
+      const management = createPageManagement(
+        contents,
+        window,
+        electron.dialog,
+        surface,
+        () => {
+          const bound = bindDocument(),
+            selection = (options.grantScope ?? options.selectedScope)?.();
+          return () =>
+            bound() &&
+            !!selection &&
+            selection.generation !== undefined &&
+            selection.viewSelection !== undefined &&
+            pageContext.scopeCurrent(tab, {
+              ...selection,
+              generation: selection.generation,
+              viewSelection: selection.viewSelection,
+            });
+        },
+        webMcpOrigin,
+      );
+      const networkId = contents.id;
+      contents.once('destroyed', () => pageContext.activity.forget(networkId));
       tab.unregister = automation.add({
         id,
         scope: tab.scope,
@@ -338,6 +431,7 @@ export function createTabFactory(
         async attach() {
           if (!dialogs?.ready) throw Error('browser_page_dialog_guard_unavailable');
           ++attachment;
+          ++debuggerEpoch;
           captureMeta = null;
           if (automation.state(id)?.phase !== 'acquiring')
             throw Error('browser_page_control_denied');
@@ -349,17 +443,86 @@ export function createTabFactory(
           if (!inputShield.available() || automation.state(id)?.phase !== 'acquiring')
             throw Error('browser_input_shield_unavailable');
           if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+          pageContext.activity.start(networkId);
         },
+        idle: () => !contents.isLoading() && pageContext.activity.idle(networkId),
+        closeOwnedTab(origin, current, beforeClose, signal) {
+          const bound = bindDocument(),
+            token = pageToken(tab),
+            selected = (options.grantScope ?? options.selectedScope)?.();
+          const previous = pageContext.rendererState(tab);
+          return closeTaskTab(
+            contents,
+            window,
+            electron.dialog,
+            origin,
+            () =>
+              !!selected &&
+              bound() &&
+              current() &&
+              token === pageToken(tab) &&
+              selected.generation !== undefined &&
+              selected.viewSelection !== undefined &&
+              pageContext.scopeCurrent(tab, {
+                ...selected,
+                generation: selected.generation,
+                viewSelection: selected.viewSelection,
+              }),
+            beforeClose,
+            () => {
+              if (tabs.get(id) !== tab) return;
+              pageContext.close(id, true);
+              if (!owner.isDestroyed())
+                owner.send(nativeBrowserEventChannel, { ...previous, retired: true });
+            },
+            signal,
+          );
+        },
+        webMcp: management.webMcp,
+        manage: management.manage,
+        resetManaged: management.reset,
         dismissOnRevoke: dialogs?.dismissOnRevoke,
+        printPdf(beforePrint) {
+          return printBrowserPage(contents, bindDocument(), beforePrint);
+        },
+        pageImage(options, current) {
+          const bound = bindDocument();
+          return captureBrowserPageImage(
+            contents,
+            electron.nativeImage,
+            options,
+            () => current() && bound(),
+          );
+        },
+        transfer(input, current, dispatched) {
+          const bound = bindDocument();
+          return transferBrowserFile(
+            contents,
+            window,
+            input,
+            () => current() && bound(),
+            dispatched,
+            electron.dialog,
+          );
+        },
         async detach() {
+          // Retire every Agent read synchronously. Only cleanup may still use
+          // the original debugger connection to thaw the exact old document.
+          ++attachment;
+          pageContext.activity.forget(networkId);
+          management.reset();
           dialogs?.cancel();
           navigation.cancel();
-          ++attachment;
           documentReady.check();
           captureMeta = null;
           try {
-            await annotationStyle.clear();
+            try {
+              await management.settle();
+            } finally {
+              await annotationStyle.clear();
+            }
           } finally {
+            ++debuggerEpoch;
             captureMeta = null;
             if (!contents.isDestroyed() && contents.debugger.isAttached())
               contents.debugger.detach();
@@ -377,7 +540,7 @@ export function createTabFactory(
               tabs.get(id) === tab &&
               !contents.isDestroyed() &&
               !window.isDestroyed() &&
-              electron.BrowserWindow.fromWebContents(contents) === window &&
+              ownsContents() &&
               contents.debugger.isAttached() &&
               attached === attachment &&
               binding?.phase === 'agent' &&
@@ -402,7 +565,7 @@ export function createTabFactory(
               contents !== window.webContents &&
               !contents.isDestroyed() &&
               !window.isDestroyed() &&
-              electron.BrowserWindow.fromWebContents(contents) === window &&
+              ownsContents() &&
               contents.debugger.isAttached() &&
               attachment === attached &&
               binding?.phase === 'agent' &&
@@ -448,6 +611,12 @@ export function createTabFactory(
           return { navigation: expectedNavigation, current: completed };
         },
         async send(method, params) {
+          const waking = surface.wake();
+          if (waking) {
+            const current = bindDocument();
+            await waking;
+            if (!current()) throw Error('browser_page_read_stale');
+          }
           if (method === 'Page.handleJavaScriptDialog') {
             const binding = automation.state(id),
               attached = attachment,
@@ -459,7 +628,7 @@ export function createTabFactory(
                 tabs.get(id) === tab &&
                 !contents.isDestroyed() &&
                 !window.isDestroyed() &&
-                electron.BrowserWindow.fromWebContents(contents) === window &&
+                ownsContents() &&
                 contents.debugger.isAttached() &&
                 attached === attachment &&
                 dialogSequence === dialogs?.sequence &&
@@ -489,7 +658,7 @@ export function createTabFactory(
                 contents !== window.webContents &&
                 !contents.isDestroyed() &&
                 !window.isDestroyed() &&
-                electron.BrowserWindow.fromWebContents(contents) === window &&
+                ownsContents() &&
                 contents.debugger.isAttached() &&
                 attached === attachment &&
                 !!binding &&
@@ -527,7 +696,7 @@ export function createTabFactory(
                 tabs.get(id) === tab &&
                 tab.view.webContents === contents &&
                 !window.isDestroyed() &&
-                electron.BrowserWindow.fromWebContents(contents) === window &&
+                ownsContents() &&
                 !contents.isDestroyed() &&
                 contents.debugger.isAttached() &&
                 sequence === captureSequence &&
@@ -567,13 +736,18 @@ export function createTabFactory(
             // with captureBeyondViewport=false. Capture the untouched surface and
             // bound its pixels after capture so the user never sees that resize.
             const { clip: _clip, quality: _quality, ...captureParams } = params;
-            const captured = await contents.debugger.sendCommand(method, {
-              ...captureParams,
-              // Resize lossless pixels, then encode the requested format once.
-              format: 'png',
-              fromSurface: true,
-              captureBeyondViewport: false,
-            });
+            const capture = () =>
+              contents.debugger.sendCommand(method, {
+                ...captureParams,
+                // Resize lossless pixels, then encode the requested format once.
+                format: 'png',
+                fromSurface: true,
+                captureBeyondViewport: false,
+              });
+            const captured =
+              format === 'png'
+                ? await withCapturePrivacy(contents, decorationId, current, capture)
+                : await capture();
             assertCurrent();
             const image = electron.nativeImage.createFromBuffer(
               Buffer.from(captured.data, 'base64'),
@@ -636,7 +810,7 @@ export function createTabFactory(
             navigation: automation.state(id)?.navigation,
           };
         },
-        async validateCapture(captureId) {
+        async validateCapture(captureId, continuingSwipe = false) {
           const proof = captureMeta;
           if (!proof || proof.value.captureId !== captureId || !proof.current()) return false;
           const metrics = await contents.executeJavaScript(
@@ -649,19 +823,26 @@ export function createTabFactory(
             metrics.width === proof.value.width &&
             metrics.height === proof.value.height &&
             metrics.dpr === proof.metrics.dpr &&
-            metrics.x === proof.metrics.x &&
-            metrics.y === proof.metrics.y
+            // The active touch retains its original target as the page scrolls.
+            // Only the private continuation of that swipe may advance the offset.
+            Number.isFinite(metrics.x) &&
+            Number.isFinite(metrics.y) &&
+            (continuingSwipe || (metrics.x === proof.metrics.x && metrics.y === proof.metrics.y))
           );
         },
         watchText: (changed) => watchTextChanges(contents, changed),
         onEvent(listener) {
           const event = (_e: unknown, method: string, params: unknown, sessionId?: string) => {
+            if (method.startsWith('WebMCP.')) return;
             if (!sessionId && method === 'Page.javascriptDialogClosed')
               dialogs?.closed((params as { result?: unknown } | undefined)?.result);
             listener(method, params, sessionId);
           };
-          contents.debugger.on('message', event);
-          return () => contents.debugger.off('message', event);
+          // Getting the debugger from an already destroyed WebContents throws.
+          // The original emitter remains the only owner of this listener.
+          const emitter = contents.debugger;
+          emitter.on('message', event);
+          return () => emitter.off('message', event);
         },
         decorate(value) {
           // Only show a gesture that actually happened on this visible surface.
@@ -679,6 +860,7 @@ export function createTabFactory(
           paint();
         },
         changed() {
+          if (contents.isDestroyed()) return;
           documentReady.check();
           navigation.check();
           publish(tab);
@@ -758,6 +940,7 @@ export function createTabFactory(
       contents.debugger.on?.('detach', () => {
         dialogs?.cancel();
         ++attachment;
+        ++debuggerEpoch;
         documentReady.check();
         navigation.cancel();
       });

@@ -496,12 +496,7 @@ export function fixture(
   const host = dom.window.document.getElementById('root')!,
     root = createRoot(host);
   // WebCrypto completes on a later event-loop turn; wait for the actual committed text.
-  const waitForText = async (text: string) => {
-    for (let attempt = 0; attempt < 50 && !host.textContent?.includes(text); attempt++)
-      await act(async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      });
-  };
+  const waitForText = (text: string) => until(() => !!host.textContent?.includes(text));
   const click = (label: string) =>
     act(async () => {
       const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(

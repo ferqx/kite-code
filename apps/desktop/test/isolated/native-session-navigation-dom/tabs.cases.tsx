@@ -333,7 +333,7 @@ export function registerTabsTests() {
     }
   });
 
-  test('explicit test diagnostics retain scoped background counts and child read identities', async () => {
+  test('test diagnostics retain child read identities without adding history, turn or job rows to the footer', async () => {
     const f = fixture();
     const job = { ...backgroundItem(2).execution, result: null };
     f.executions([
@@ -348,12 +348,16 @@ export function registerTabsTests() {
     try {
       await f.render(true);
       await f.click('Original');
-      const aggregate = () => f.host.querySelector('[aria-label="当前会话后台状态"]');
-      expect(aggregate()?.textContent).toBe('后台状态：2 项未结束，1 项未知');
+      const verifyFooter = () => {
+        expect(f.host.querySelector('[aria-label="当前会话后台状态"]')).toBeNull();
+        expect(f.host.querySelector('.conversation-footer')?.textContent).not.toMatch(
+          /历史已完整读取至固定高水位|轮次：|后台状态：/,
+        );
+      };
+      verifyFooter();
       await f.backgroundUnavailable(true);
-      expect(aggregate()?.textContent).toBe(
-        '后台状态：2 项未结束，1 项未知 · 执行状态待核实 · 上次确认状态',
-      );
+      verifyFooter();
+      expect(f.host.textContent).toContain('执行状态待核实');
       await f.backgroundUnavailable(false);
       await f.open();
       await f.waitForText('Child prefix');

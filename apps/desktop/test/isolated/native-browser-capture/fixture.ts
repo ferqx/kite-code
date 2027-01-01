@@ -202,6 +202,7 @@ class FakeContents extends EventEmitter {
   }
   async executeJavaScriptInIsolatedWorld(_world: number, scripts: { code: string }[]) {
     if (scripts[0]?.code === 'document.readyState') return this.readDocumentState();
+    if (scripts[0]?.code.startsWith('/* formal capture privacy */')) return true;
     return this.paintWorld(scripts);
   }
   async removeInsertedCSS() {}
@@ -310,6 +311,7 @@ export const popup: { deferClose: boolean; buildError?: Error } = { deferClose: 
 
 export const pendingPopupCloses: (() => void)[] = [];
 mock.module('electron', () => ({
+  dialog: {},
   BrowserWindow: {
     fromWebContents: (contents: FakeContents) => windowOwners.get(contents) ?? null,
   },

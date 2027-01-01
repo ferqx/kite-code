@@ -80,6 +80,7 @@ export const nativeBrowserMenuChannel = 'kite:native:browser-menu';
 export const nativeBrowserMenuCancelChannel = 'kite:native:browser-menu-cancel';
 
 export interface NativeBrowserState {
+  readonly retired?: true;
   /** Opaque Main page/document and display-generation fence; never inferred from its URL. */
   readonly pageToken?: string;
   readonly display?: 'loading' | 'ready' | 'stopped' | 'failed';
@@ -568,8 +569,10 @@ export function isNativeBrowserState(value: unknown): value is NativeBrowserStat
         'pageToken',
         'siteIconPixels',
         'popup',
+        'retired',
       ].includes(key),
     ) &&
+    (state.retired === undefined || (state.retired === true && !!state.control)) &&
     (state.failure === undefined ||
       (state.error === 'load_failed' && isNativeBrowserLoadFailure(state.failure))) &&
     (state.control === undefined || isBrowserControl(state.control)) &&

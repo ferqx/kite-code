@@ -1,12 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   BrowserTransportError,
-  browserWaitMaximumMs,
+  type BrowserWaitCondition,
   type NativeBrowserTransport,
-  verificationPrompt,
 } from '@kite-ai/agent/browser';
 import type { Json } from '@kite-ai/agent/extensions';
 import { AccessibleDocument, type DocumentState } from './accessibility';
+import { highlightElement, scrollContainer } from './element-viewport';
+import { createFrameReader } from './frame-observation';
 import {
   denied,
   inputContext,
@@ -15,9 +16,17 @@ import {
   type SendCommand,
   scrollPoint,
 } from './inputs';
+import { inspectElement, locateElements } from './inspect';
+import { keyboardInput } from './keyboard-input';
+import { createPageDownloads } from './page-downloads';
+import { pageEvidence } from './page-evidence';
+import { type EvidenceRequest, pageOutput } from './page-outputs';
+import { waitForCondition } from './wait-condition';
 
 /** An internal port for one exact Main-owned document. Never serialized to the worker. */
 export interface OwnedDocumentPort {
+  idle?(navigation: number, signal: AbortSignal): Promise<boolean>;
+  evidence?(operation: EvidenceRequest, signal: AbortSignal): Promise<Json>;
   readonly changes?: EventTarget;
   watch?(navigation: number): () => void;
   read(signal: AbortSignal): Promise<DocumentState>;
@@ -61,64 +70,28 @@ const traverse = `function (delta) {
 
 /** An AX update is only a reason to read again. Bind every observation to
  * the original lease and navigation, including across missed notifications. */
-export async function waitForPageText(
+export function waitForPageText(
   port: OwnedDocumentPort,
   text: string,
   timeout: number,
   signal: AbortSignal,
 ) {
-  if (
-    typeof text !== 'string' ||
-    !text ||
-    text.length > 1024 ||
-    !Number.isInteger(timeout) ||
-    timeout < 1 ||
-    timeout > browserWaitMaximumMs
-  )
-    denied('browser_control_arguments_invalid');
-  const document = new AccessibleDocument();
-  const deadline = performance.now() + timeout;
-  const original = await port.read(signal);
-  const stopWatching = port.watch?.(original.navigation);
-  let changed = Promise.withResolvers<void>();
-  const notify = () => changed.resolve();
-  port.changes?.addEventListener('change', notify);
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const start = performance.now();
-      const raw = await port.send('Accessibility.getFullAXTree', {}, signal, original.navigation);
-      const current = await port.read(signal);
-      signal.throwIfAborted();
-      unchanged(original, current);
-      const data = document.observe(raw, current);
-      if (verificationPrompt(data.snapshot, data.title) || document.hasText(text)) return data;
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) return { ...data, waitExpired: true };
-      // Arm before the read so a change racing a snapshot is never lost.
-      // A quiet or unsupported page gets a periodic read and one at expiry.
-      const timer = setTimeout(notify, Math.min(remaining, 2000));
-      signal.addEventListener('abort', notify, { once: true });
-      try {
-        await changed.promise;
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', notify);
-      }
-      signal.throwIfAborted();
-      const throttle = Math.min(deadline, start + 250) - performance.now();
-      if (throttle > 0) await delay(throttle, undefined, { signal });
-      changed = Promise.withResolvers<void>();
-    }
-  } finally {
-    port.changes?.removeEventListener('change', notify);
-    stopWatching?.();
-  }
+  return waitForCondition(port, { kind: 'text', text }, timeout, signal);
 }
 
 export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTransport {
   const document = new AccessibleDocument();
+  const readFrame = createFrameReader(port);
+  // Only the last acknowledged fill on this lease can be checked. The guest
+  // cannot supply an expected string to probe for an existing value.
+  const edits = new Map<number, Json>();
+  let editGeneration: number | undefined;
+  function remember(id: number, value: Json) {
+    if (edits.size >= 32 && !edits.has(id)) edits.delete(edits.keys().next().value!);
+    edits.set(id, value);
+  }
   const stop = new AbortController();
+  const downloads = createPageDownloads(port, stop.signal);
   const completion = Promise.withResolvers<{ confirmed: boolean }>();
   const linked = (signal: AbortSignal) => AbortSignal.any([stop.signal, signal]);
   const commands =
@@ -132,7 +105,12 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       const result = await commands(signal, before.navigation)('Accessibility.getFullAXTree', {});
       unchanged(before, await port.read(signal));
       signal.throwIfAborted();
-      return document.observe(result, before);
+      const view = document.observe(result, before);
+      if (view.truncated || !/^\s*- iframe\b/im.test(view.snapshot)) return view;
+      const frames = await readFrame.discover(before, signal);
+      unchanged(before, await port.read(signal));
+      signal.throwIfAborted();
+      return frames.length ? { ...view, frames } : view;
     };
     const before = await port.read(signal);
     try {
@@ -226,12 +204,203 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
       return {};
     }
     if (action === 'snapshot') return snapshot(signal);
+    if (action === 'frameRead' || action === 'frameInput') {
+      const commandData = command.command;
+      if (
+        !commandData ||
+        typeof commandData !== 'object' ||
+        Array.isArray(commandData) ||
+        typeof command.token !== 'string' ||
+        typeof commandData.action !== 'string' ||
+        !(
+          action === 'frameRead'
+            ? [
+                'count',
+                'getText',
+                'getValue',
+                'getAttribute',
+                'isEnabled',
+                'isVisible',
+                'isChecked',
+                'getBox',
+                'getStyles',
+              ]
+            : ['fill', 'type', 'click', 'select', 'check', 'uncheck']
+        ).includes(commandData.action)
+      )
+        denied('browser_control_arguments_invalid');
+      document.clear();
+      return readFrame.action(command.token, command.locator!, commandData, signal);
+    }
+    if (action === 'frame') {
+      document.clear();
+      return { value: await readFrame(command.target!, signal) };
+    }
+    if (action === 'a11y') {
+      const options = command.options;
+      if (
+        options &&
+        typeof options === 'object' &&
+        !Array.isArray(options) &&
+        Object.hasOwn(options, 'frameToken')
+      ) {
+        const { frameToken, ...audit } = options;
+        if (typeof frameToken !== 'string') denied('browser_control_arguments_invalid');
+        return { value: await readFrame.audit(frameToken, audit, signal) };
+      }
+      return { value: await pageEvidence(port, 'a11y', signal, command.options) };
+    }
+    if (action === 'waitFor')
+      return waitForCondition(
+        port,
+        command.condition as BrowserWaitCondition,
+        command.timeout as number,
+        signal,
+      );
     if (action === 'wait')
       return waitForPageText(port, command.text as string, command.timeout as number, signal);
     const before = await port.read(signal);
     const send = commands(signal, before.navigation);
+    if (action === 'highlight') {
+      await highlightElement(
+        send,
+        document.readTarget(command.selector, before.navigation),
+        command.durationMs,
+        signal,
+        (method, params) => port.send(method, params, AbortSignal.timeout(1000), before.navigation),
+      );
+      unchanged(before, await port.read(signal));
+      signal.throwIfAborted();
+      return { value: true };
+    }
+    if (action === 'inspect' || action === 'locate') {
+      const node =
+        action === 'inspect' ? document.readTarget(command.selector, before.navigation) : undefined;
+      const expected =
+        node && editGeneration === before.navigation ? edits.get(node.backendNodeId) : undefined;
+      if (command.property === 'getValue' && node && expected === undefined)
+        return { value: { verified: false } };
+      const value = node
+        ? await inspectElement(
+            send,
+            node,
+            String(command.property),
+            typeof command.attribute === 'string' ? command.attribute : undefined,
+            command.property === 'getValue' ? expected : undefined,
+          )
+        : await locateElements(send, document, before.navigation, command.attribute, command.value);
+      unchanged(before, await port.read(signal));
+      signal.throwIfAborted();
+      return { value };
+    }
+    if (action === 'webMcpList')
+      return pageOutput(
+        port,
+        before,
+        { op: 'pageWebMcp', expectedNavigation: before.navigation },
+        signal,
+      );
+    if (action === 'pageImage') {
+      const { kind, format = 'png', quality, navigation } = command;
+      if (kind === 'element') {
+        if (format !== 'png' || quality !== undefined || navigation !== before.navigation)
+          denied('browser_control_arguments_invalid');
+        const node = document.readTarget(command.selector, before.navigation);
+        const clip = await inspectElement(send, node, 'captureBox');
+        const result = await pageOutput(
+          port,
+          before,
+          {
+            op: 'pageImage',
+            kind: 'viewport',
+            format: 'png',
+            expectedNavigation: before.navigation,
+          },
+          signal,
+        );
+        const after = await inspectElement(send, node, 'captureBox');
+        unchanged(before, await port.read(signal));
+        signal.throwIfAborted();
+        if (
+          JSON.stringify(clip) !== JSON.stringify(after) ||
+          !result ||
+          typeof result !== 'object' ||
+          Array.isArray(result) ||
+          !result.value ||
+          typeof result.value !== 'object' ||
+          Array.isArray(result.value)
+        )
+          denied('browser_page_observation_changed');
+        return { value: { ...result.value, clip } };
+      }
+      if (
+        (kind !== 'annotated' && kind !== 'full' && kind !== 'viewport') ||
+        (format !== 'png' && format !== 'jpeg') ||
+        (quality !== undefined &&
+          (format !== 'jpeg' ||
+            typeof quality !== 'number' ||
+            !Number.isInteger(quality) ||
+            quality < 1 ||
+            quality > 100)) ||
+        navigation !== before.navigation
+      )
+        denied('browser_control_arguments_invalid');
+      return pageOutput(
+        port,
+        before,
+        {
+          op: 'pageImage',
+          expectedNavigation: navigation,
+          kind,
+          format,
+          ...(quality !== undefined ? { quality } : {}),
+        },
+        signal,
+      );
+    }
+    if (action === 'waitForDownload') {
+      if (typeof command.downloadId !== 'string' || typeof command.timeoutMs !== 'number')
+        denied('browser_control_arguments_invalid');
+      return downloads.wait(before, command.downloadId, command.timeoutMs, signal);
+    }
+    if (action === 'upload' || action === 'download') {
+      const node = document.target(command.selector, before.navigation);
+      if (action === 'download') {
+        if (node.role !== 'link' || typeof command.timeoutMs !== 'number')
+          denied('browser_page_transfer_invalid');
+        return downloads.start(before, node.backendNodeId, command.timeoutMs, signal);
+      }
+      edits.clear();
+      document.clear();
+      return pageOutput(
+        port,
+        before,
+        {
+          op: 'pageTransfer',
+          expectedNavigation: before.navigation,
+          kind: action,
+          backendNodeId: node.backendNodeId,
+        },
+        signal,
+      );
+    }
+    if (editGeneration !== before.navigation) {
+      edits.clear();
+      editGeneration = before.navigation;
+    }
     let linkUrl: string | undefined;
-    if (action === 'press') {
+    if (action === 'keyboard' || action === 'type') {
+      const node = document.target(command.selector, before.navigation);
+      const prior = edits.get(node.backendNodeId);
+      edits.delete(node.backendNodeId);
+      document.clear();
+      await keyboardInput(send, node, command, signal);
+      if (action === 'type' && typeof command.value === 'string') {
+        if (command.clear === true) remember(node.backendNodeId, command.value);
+        else if (typeof prior === 'string' && prior.length + command.value.length <= 16384)
+          remember(node.backendNodeId, prior + command.value);
+      }
+    } else if (action === 'press') {
       const result = await pressKey(send, String(command.key), async (error) => {
         if (
           !(error instanceof BrowserTransportError) ||
@@ -250,6 +419,25 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
         document.clear();
         return result;
       }
+    } else if (action === 'wheel') {
+      const { dx, dy } = command;
+      if (
+        typeof dx !== 'number' ||
+        typeof dy !== 'number' ||
+        !Number.isInteger(dx) ||
+        !Number.isInteger(dy) ||
+        Math.abs(dx) > 2000 ||
+        Math.abs(dy) > 2000 ||
+        (!dx && !dy)
+      )
+        denied('browser_control_arguments_invalid');
+      const point = await scrollPoint(send, dy === 0);
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        ...point,
+        deltaX: dx,
+        deltaY: dy,
+      });
     } else if (action === 'scroll') {
       const direction = String(command.direction);
       const amount = Number(command.amount);
@@ -262,18 +450,62 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
         denied('browser_control_arguments_invalid');
       const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0;
       const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0;
+      if (command.selector !== undefined) {
+        const container = document.target(command.selector, before.navigation);
+        document.clear();
+        const sent = await scrollContainer(send, container, deltaX, deltaY);
+        return sent ? {} : { inputDispatched: false };
+      }
       const point = await scrollPoint(send, deltaX !== 0);
       await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX, deltaY });
     } else if (action === 'reload' || action === 'back' || action === 'forward')
       return history(action, before, signal);
     else if (
-      ['click', 'hover', 'fill', 'check', 'uncheck', 'select', 'setvalue'].includes(String(action))
+      [
+        'click',
+        'tap',
+        'hover',
+        'fill',
+        'check',
+        'uncheck',
+        'select',
+        'setvalue',
+        'dblclick',
+        'focus',
+        'scrollintoview',
+        'drag',
+      ].includes(String(action))
     ) {
       const node = document.target(command.selector, before.navigation);
-      const input = await operateElement(send, node, command);
+      const destination =
+        action === 'drag' ? document.target(command.target, before.navigation) : undefined;
+      if (action === 'tap' || action === 'drag') document.clear();
+      if (action === 'fill' || action === 'select') edits.delete(node.backendNodeId);
+      const input = await operateElement(send, node, command, destination, {
+        signal,
+        async cancelTouch() {
+          // A request cancellation must not leave the original touch held.
+          // Cleanup still requires this lease and the same Main navigation.
+          const cleanup = AbortSignal.timeout(1000);
+          unchanged(before, await port.read(cleanup));
+          await port.send(
+            'Input.dispatchTouchEvent',
+            { type: 'touchCancel', touchPoints: [] },
+            cleanup,
+            before.navigation,
+          );
+        },
+      });
+      if (action === 'select')
+        remember(node.backendNodeId, { values: command.values!, by: command.by ?? 'value' });
+      if (action === 'click' && node.optionOwner && node.role === 'option')
+        remember(node.optionOwner.backendNodeId, { values: [node.name], by: 'label' });
       if (!input.sent) {
         document.clear();
         return { inputDispatched: false };
+      }
+      if (action === 'fill' && typeof command.value === 'string') {
+        remember(node.backendNodeId, command.value);
       }
       if (
         input.linkUrl &&
@@ -284,7 +516,7 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
         linkUrl = input.linkUrl;
     } else denied('browser_api_unavailable');
     document.clear();
-    if ((action === 'click' || action === 'press') && !before.popupBlocked) {
+    if ((action === 'click' || action === 'tap' || action === 'press') && !before.popupBlocked) {
       // A notification is advisory only. Failure to read it after a confirmed
       // input cannot turn that input into a retryable action.
       const after = await port.read(signal).catch(() => undefined);
@@ -325,6 +557,9 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
     },
     async close() {
       stop.abort();
+      downloads.close();
+      readFrame.clear();
+      edits.clear();
       document.clear();
       completion.resolve({ confirmed: true });
       return completion.promise;

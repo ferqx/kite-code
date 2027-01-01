@@ -84,6 +84,9 @@ export class WindowsVision {
     )
       throw Error('computer_image_stale');
     const { x, y, toX, toY, direction, key, amount = 600 } = args;
+    const timed = method === 'drag' && ('durationMs' in args || 'releaseDelayMs' in args);
+    const axes = method === 'scroll' && ('deltaX' in args || 'deltaY' in args);
+    const { durationMs = 120, releaseDelayMs = 0, deltaX = 0, deltaY = 0 } = args;
     const keys =
       method === 'press'
         ? ['key']
@@ -91,10 +94,12 @@ export class WindowsVision {
             'x',
             'y',
             ...(method === 'drag'
-              ? ['toX', 'toY']
-              : method === 'scroll'
-                ? ['direction', 'amount']
-                : []),
+              ? ['toX', 'toY', 'durationMs', 'releaseDelayMs']
+              : axes
+                ? ['deltaX', 'deltaY', 'modifiers']
+                : method === 'scroll'
+                  ? ['direction', 'amount']
+                  : []),
           ];
     valid(Object.keys(args).every((k) => k === 'imageRef' || keys.includes(k)));
     const coords =
@@ -108,7 +113,34 @@ export class WindowsVision {
           v < (i % 2 ? p.height : p.width),
       ),
     );
-    if (method === 'scroll')
+    if (timed)
+      valid(
+        typeof durationMs === 'number' &&
+          Number.isInteger(durationMs) &&
+          durationMs >= 120 &&
+          durationMs <= 1000 &&
+          typeof releaseDelayMs === 'number' &&
+          Number.isInteger(releaseDelayMs) &&
+          releaseDelayMs >= 0 &&
+          releaseDelayMs <= 500,
+      );
+    if ('modifiers' in args)
+      valid(
+        axes &&
+          Array.isArray(args.modifiers) &&
+          args.modifiers.length === 1 &&
+          args.modifiers[0] === 'Shift',
+      );
+    if (axes)
+      valid(
+        typeof deltaX === 'number' &&
+          Number.isInteger(deltaX) &&
+          typeof deltaY === 'number' &&
+          Number.isInteger(deltaY) &&
+          (deltaX !== 0 || deltaY !== 0) &&
+          Math.abs(deltaX) + Math.abs(deltaY) <= 2000,
+      );
+    else if (method === 'scroll')
       valid(
         typeof direction === 'string' &&
           ['up', 'down', 'left', 'right'].includes(direction) &&
@@ -141,8 +173,9 @@ export class WindowsVision {
         action: method,
         coords,
         token: p.token,
-        argument: key ?? direction,
-        amount: method === 'scroll' ? amount : 0,
+        argument: args.modifiers ? 'Shift' : (key ?? direction),
+        amount: method === 'scroll' && !axes ? amount : 0,
+        ...(timed ? { durationMs, releaseDelayMs } : axes ? { deltaX, deltaY } : {}),
       },
       context.signal,
     );

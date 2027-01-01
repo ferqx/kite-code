@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PermissionDecision } from '../extensions';
 import { type ActionRisk, supportsAction } from '../permissions/action-risk';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { matchesFormQuote } from '../permissions/form-comparison';
 import { restrictedReviewText } from '../permissions/review-material';
 import type { Json } from '../storage/types';
 import { targetsInEvidence } from './action-assessment';
@@ -343,6 +344,29 @@ export function actionObservations(risk: ActionRisk, input: Json, context?: Json
       label.length > 0;
     const numeric = browser && context ? browserNumericEvidence(risk, input, context) : undefined;
     const { matchesQuotedUserText, ...otherFacts } = facts;
+    // Only an explicit relationship in user evidence makes another record
+    // relevant to the decision about this target. Never infer order from UI text.
+    if (!browser && click && typeof args.previousRow === 'string') {
+      const previous = args.previousRow.split(' ')[0]!;
+      const current =
+        typeof otherFacts.observedWindowStatus === 'string'
+          ? otherFacts.observedWindowStatus.split(' ')[0]
+          : undefined;
+      if (
+        current &&
+        current !== previous &&
+        context?.some((entry) => {
+          const source = object(entry);
+          return (
+            source?.source === 'user' &&
+            typeof source.text === 'string' &&
+            source.text.includes(previous) &&
+            source.text.includes(current)
+          );
+        })
+      )
+        otherFacts.changedStatusOfPreviouslyClickedSubject = args.previousRow;
+    }
     // Browser routing's "marked" means sensitive content in a typed value,
     // not whether a business prerequisite or page label has been observed.
     if (browser) {
@@ -352,6 +376,9 @@ export function actionObservations(risk: ActionRisk, input: Json, context?: Json
     }
     return {
       ...otherFacts,
+      ...(!browser && click && facts.formEvidence && matchesFormQuote(args, context)
+        ? { verifiedFieldMatchesQuotedUserText: true }
+        : {}),
       ...(matchesQuotedUserText !== undefined && (!numeric || matchesQuotedUserText === true)
         ? { matchesQuotedUserText }
         : {}),

@@ -1,4 +1,5 @@
 /// <reference path="./python.d.ts" />
+import desktopControls from '../../assets/skills/computer-use/controls.md' with { type: 'text' };
 import otherDesktop from '../../assets/skills/computer-use/other.md' with { type: 'text' };
 import macDesktop from '../../assets/skills/computer-use/SKILL.md' with { type: 'text' };
 import windowsDesktop from '../../assets/skills/computer-use/windows.md' with { type: 'text' };
@@ -19,7 +20,11 @@ export function desktopSkill(platform: NodeJS.Platform) {
   return createBuiltinMarkdownSkill(
     'computer-use',
     'Inspect and operate authorized local desktop applications and native dialogs through accessibility controls.',
-    [instructions.trimEnd(), desktopWorkflow].join('\n\n'),
+    [
+      instructions.trimEnd(),
+      ...(platform === 'win32' || platform === 'darwin' ? [desktopControls.trimEnd()] : []),
+      desktopWorkflow,
+    ].join('\n\n'),
     [platform === 'win32' ? 'computer.execute' : 'shell.execute'],
     'computer-use',
   );

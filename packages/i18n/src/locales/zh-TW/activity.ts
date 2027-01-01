@@ -34,6 +34,8 @@ export default {
   'computerAccess': '檢查輔助使用權限',
   'computerOperation': '電腦操作',
   'computerOperationFailed': '電腦操作失敗',
+  'computerEffectUnconfirmed': '已送出，效果尚未確認',
+  'computerWindowRechecked': '後續已重新檢查視窗',
   'computerDefaultBrowser': '預設瀏覽器',
   'computerIntent': '意圖：{0}',
   'computerNone': '未執行桌面操作',

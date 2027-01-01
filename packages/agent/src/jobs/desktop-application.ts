@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { JobContext, Json } from '../extensions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import worker from './desktop-app-worker.mjs' with { type: 'text' };
+import { axWrites, parseAxCommand } from './desktop-ax';
 import { launchIdentity } from './launch-identity';
 
 export const desktopGrant = 'builtin.shell.desktop-application';
@@ -23,18 +24,43 @@ export const visualKeys = [
   'Meta+0',
 ];
 export function parseDesktopCommand(command: string) {
+  const ax = parseAxCommand(command);
+  if (ax) return ax;
   const computer = command.startsWith('computer_execute ');
   const visual =
-    /^computer_execute (capture|point|drag|doubleClick|rightClick|scroll|press) --app '([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})' --window-id (w-\d{1,10}) --state ([a-f0-9]{12})(?: --pixels (\d{1,4},\d{1,4}(?:,\d{1,4},\d{1,4})?))?(?: --scroll (up|down|left|right) ([1-9]\d{0,3}))?(?: --key ([a-zA-Z0-9+]{1,20}))?$/u.exec(
+    /^computer_execute (capture|point|drag|doubleClick|tripleClick|rightClick|scroll|press) --app '([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})' --window-id (w-\d{1,10}) --state ([a-f0-9]{12})(?: --pixels (\d{1,4},\d{1,4}(?:,\d{1,4},\d{1,4})?))?(?: --scroll (up|down|left|right) ([1-9]\d{0,3}))?(?: --key ([a-zA-Z0-9+]{1,20}))?(?: --axes (0|-?[1-9]\d{0,3}) (0|-?[1-9]\d{0,3}))?(?: --timing ([1-9]\d{2,3}) (0|[1-9]\d{0,2}))?$/u.exec(
       command,
     );
   if (visual && visual[0] === command) {
-    const [, action, app, windowId, state, pixels, direction, amount, key] = visual;
+    const [
+      ,
+      action,
+      app,
+      windowId,
+      state,
+      pixels,
+      direction,
+      amount,
+      key,
+      dx,
+      dy,
+      duration,
+      release,
+    ] = visual;
     const points = pixels?.split(',').map(Number) ?? [];
     if (
       points.length !==
         (action === 'capture' || action === 'press' ? 0 : action === 'drag' ? 4 : 2) ||
-      (action === 'scroll') !== !!direction ||
+      (action === 'scroll') !== (!!direction || !!dx) ||
+      (dx &&
+        (direction ||
+          (Number(dx) === 0 && Number(dy) === 0) ||
+          Math.abs(Number(dx)) + Math.abs(Number(dy)) > 2000)) ||
+      (duration &&
+        (action !== 'drag' ||
+          Number(duration) < 120 ||
+          Number(duration) > 1000 ||
+          Number(release) > 500)) ||
       Number(amount) > 2000 ||
       (action === 'press') !== !!key ||
       (key && !visualKeys.includes(key))
@@ -49,6 +75,8 @@ export function parseDesktopCommand(command: string) {
       direction,
       amount: amount ? Number(amount) : undefined,
       key,
+      ...(dx ? { deltaX: Number(dx), deltaY: Number(dy) } : {}),
+      ...(duration ? { durationMs: Number(duration), releaseDelayMs: Number(release) } : {}),
       visual: true,
       name: undefined,
       file: undefined,
@@ -90,6 +118,7 @@ export function parseDesktopCommand(command: string) {
 }
 const extendedActions = new Map([
   ['doubleClick', '双击'],
+  ['tripleClick', '三击'],
   ['rightClick', '右键点击'],
   ['scroll', '滚动'],
   ['press', '向已在前台的窗口发送限定的导航和快捷键'],
@@ -108,6 +137,12 @@ export function desktopRiskMaterial(
   };
 }
 function desktopRiskScope(desktop: NonNullable<ReturnType<typeof desktopTarget>>) {
+  if ('ax' in desktop && axWrites.has(desktop.action))
+    return (
+      'Control a uniquely identified accessibility element in this application using ' +
+      desktop.action +
+      '. Recheck the window and control before delivery. No arbitrary commands.'
+    );
   return 'visual' in desktop
     ? extendedActions.has(desktop.action)
       ? 'Separate session permission for ' +
@@ -139,7 +174,17 @@ export function desktopTarget(command: string, gui: string | undefined, cli: str
   const extended = 'visual' in input && extendedActions.has(input.action);
   const digest = createHash('sha256')
     .update(
-      JSON.stringify([bundle, identity, cli, worker, extended ? input.action : 'visual' in input]),
+      JSON.stringify([
+        bundle,
+        identity,
+        cli,
+        worker,
+        'ax' in input && axWrites.has(input.action)
+          ? 'ax-' + input.action
+          : extended
+            ? input.action
+            : 'visual' in input,
+      ]),
     )
     .digest('hex');
   return { ...input, bundle, identity, cli, digest };

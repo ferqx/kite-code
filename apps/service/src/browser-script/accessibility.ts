@@ -20,6 +20,8 @@ export type PageNode = {
   name: string;
   disabled: boolean;
   checked?: boolean;
+  // Private AX ancestry, never a public reference or a script-supplied id.
+  optionOwner?: { backendNodeId: number; multiple: boolean; disabled: boolean };
 };
 
 const textControls = new Set(['textbox', 'searchbox', 'spinbutton', 'textfieldwithcombobox']);
@@ -62,13 +64,25 @@ export class AccessibleDocument {
   private byBackend = new Map<number, string>();
 
   target(selector: unknown, navigation: number) {
+    const node = this.readTarget(selector, navigation);
+    if (!interactive.has(node.role))
+      throw new BrowserTransportError('browser_element_not_interactive', false);
+    if (node.disabled) throw new BrowserTransportError('browser_element_disabled', false);
+    return node;
+  }
+
+  readTarget(selector: unknown, navigation: number) {
     const ref =
       typeof selector === 'string' && /^@e[1-9]\d*$/.test(selector) ? selector.slice(1) : '';
     const node = this.nodes.get(ref);
     if (!node || node.navigation !== navigation)
       throw new BrowserTransportError('browser_stale_element', false);
-    if (node.disabled) throw new BrowserTransportError('browser_element_disabled', false);
     return node;
+  }
+
+  observedRef(backendNodeId: number, navigation: number) {
+    const ref = this.byBackend.get(backendNodeId);
+    return ref && this.nodes.get(ref)?.navigation === navigation ? ref : undefined;
   }
 
   clear() {
@@ -93,11 +107,13 @@ export class AccessibleDocument {
     // AX responses need not be in reading order. Walk childIds, including
     // ignored structural nodes, without recursing down untrusted page depth.
     const root = raw.find((n) => text(n.role).toLowerCase() === 'rootwebarea') ?? raw[0]!;
-    const stack = [{ node: root, depth: 0 }];
+    const stack: { node: Node; depth: number; owner?: PageNode['optionOwner'] }[] = [
+      { node: root, depth: 0 },
+    ];
     let length = 0;
     let incomplete = false;
     while (stack.length) {
-      const { node, depth } = stack.pop()!;
+      const { node, depth, owner } = stack.pop()!;
       if (seen.has(node.nodeId)) {
         incomplete = true;
         continue;
@@ -114,6 +130,8 @@ export class AccessibleDocument {
       // Chromium can expose a contenteditable root as a generic AX node.
       // Treat its children as private text even when no explicit role is set.
       const role = editor ? 'textbox' : rawRole;
+      const optionOwner = role === 'option' ? owner : undefined;
+      let childOwner = role === 'combobox' || role === 'listbox' ? undefined : owner;
       const name = editor && text(node.name) === text(node.value) ? '' : text(node.name);
       const visible = !node.ignored && role && !['none', 'generic', 'inlinetextbox'].includes(role);
       if (visible) {
@@ -131,9 +149,10 @@ export class AccessibleDocument {
         let ref: string | undefined;
         // The public element label is bounded at 1000 UTF-16 units. Its
         // prefix must never become an exact match for the longer name.
-        if (interactive.has(role) && name.length > 1000) incomplete = true;
+        const addressable = interactive.has(role) || role === 'image' || role === 'img';
+        if (addressable && name.length > 1000) incomplete = true;
         else if (
-          interactive.has(role) &&
+          addressable &&
           backendNodeId &&
           Number.isSafeInteger(backendNodeId) &&
           backendNodeId > 0 &&
@@ -141,8 +160,19 @@ export class AccessibleDocument {
         ) {
           const oldRef = this.byBackend.get(backendNodeId);
           const old = oldRef && this.nodes.get(oldRef);
+          if (role === 'combobox' || role === 'listbox')
+            childOwner = {
+              backendNodeId,
+              disabled,
+              multiple: property('multiselectable') === true,
+            };
           ref =
-            old && old.navigation === document.navigation && old.role === role && old.name === name
+            old &&
+            old.navigation === document.navigation &&
+            old.role === role &&
+            old.name === name &&
+            old.optionOwner?.backendNodeId === optionOwner?.backendNodeId &&
+            old.optionOwner?.multiple === optionOwner?.multiple
               ? oldRef
               : `e${++this.next}`;
           byBackend.set(backendNodeId, ref);
@@ -153,6 +183,7 @@ export class AccessibleDocument {
             name,
             disabled,
             checked,
+            ...(optionOwner ? { optionOwner } : {}),
           });
           refs[ref] = { role, name };
         }
@@ -182,7 +213,7 @@ export class AccessibleDocument {
         continue;
       for (let i = (node.childIds?.length ?? 0) - 1; i >= 0; i--) {
         const child = tree.get(node.childIds![i]!);
-        if (child) stack.push({ node: child, depth: depth + (visible ? 1 : 0) });
+        if (child) stack.push({ node: child, depth: depth + (visible ? 1 : 0), owner: childOwner });
         else incomplete = true;
       }
     }

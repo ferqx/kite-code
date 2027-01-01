@@ -7,6 +7,7 @@ import type { NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { waitForNativeRun } from './native-run-state.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -186,9 +187,7 @@ try {
   );
   await page.getByText('当前模式：full；默认模式：auto', { exact: true }).waitFor();
   await page.getByText(/^工作区：w；信任状态：trusted；版本：/).waitFor();
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   await page.evaluate(() => {
     const events: string[] = [];
     Object.defineProperty(window, '__compressionInputEvents', { value: events });
@@ -238,7 +237,11 @@ try {
   );
   await fetch(`${control}/entered`);
   await fetch(`${control}/release`);
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  await waitForNativeRun(page, {
+    storeId,
+    sessionId: 's',
+    commandId: firstInputs[0]!.intent.commandId,
+  });
   eq(await count(), 1);
   // The formal compressor requires older settled user history to reduce.
   // Produce that history through the same actual Native input path.

@@ -11,6 +11,7 @@ import {
   observeNativeFixtureGeneration,
   waitForNativeFixtureSelection,
 } from './native-root-page.fixture';
+import { waitForNativeRun } from './native-run-state.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -310,11 +311,9 @@ try {
   // reach the original page within one full-output window, in either order.
   phase('automatic_full_read_begin');
   await Promise.all([
-    page
-      .locator('.conversation-footer')
-      .getByText('轮次：completed', { exact: true })
-      .waitFor({ timeout: 30000 })
-      .then(() => phase('run_completed')),
+    waitForNativeRun(page, { storeId, sessionId: 's', commandId: 'native-original' }, 30000).then(
+      () => phase('run_completed'),
+    ),
     page.getByText(outputTail, { exact: false }).waitFor({ timeout: 30000 }),
   ]);
   await assertCompleteOutput(page);

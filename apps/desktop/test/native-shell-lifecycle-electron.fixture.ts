@@ -229,9 +229,7 @@ async function launch() {
   });
   await page.getByRole('button', { name: 'Default Host Shell', exact: true }).click();
   await openSessionTools(page);
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   const selected = await until(
     state,
     (value) => value.selection?.session.id === 'native-shell' && !value.selection.viewLoading,
@@ -240,6 +238,32 @@ async function launch() {
   assert.equal(selected.selection!.storeId, storeId);
   await assertNormalUiErrorsAbsent('normal_launch_ready');
   stage('default_native_window', { mainPid, servicePid, storeId });
+}
+async function waitForJobCounts(unfinished: number) {
+  await until(
+    state,
+    (value) => {
+      const current = value.selection;
+      if (
+        !current ||
+        current.session.id !== 'native-shell' ||
+        current.viewLoading ||
+        value.backgroundUnavailable
+      )
+        return false;
+      const jobs = current.executions.filter(
+        (e) =>
+          e.kind === 'job' &&
+          e.originStoreId === current.storeId &&
+          e.sessionId === current.session.id,
+      );
+      return (
+        jobs.filter((e) => ['planned', 'dispatching', 'running'].includes(e.status)).length ===
+          unfinished && !jobs.some((e) => e.status === 'outcome_unknown')
+      );
+    },
+    'exact session job count ' + unfinished,
+  );
 }
 async function close() {
   if (!app) return;
@@ -465,10 +489,7 @@ try {
   await send('HOST FIRST', 1);
   const exact = await originalJob('exact'),
     main = await originalJob('main');
-  await page
-    .getByRole('status', { name: '当前会话后台状态', exact: true })
-    .filter({ hasText: /^后台状态：2 项未结束，0 项未知$/ })
-    .waitFor();
+  await waitForJobCounts(2);
   await card(exact.id)
     .getByRole('button', { name: `停止后台执行 · ${exact.id}`, exact: true })
     .click();
@@ -494,10 +515,7 @@ try {
   const other = (await state()).selection!.executions.find((entry) => entry.id === main.id)!;
   assert.equal(other.status, 'running');
   assert.equal(other.cancelRequestedAt, null);
-  await page
-    .getByRole('status', { name: '当前会话后台状态', exact: true })
-    .filter({ hasText: /^后台状态：1 项未结束，0 项未知$/ })
-    .waitFor();
+  await waitForJobCounts(1);
   await read('tree', { label: 'main' });
   const posts = await currentPhysical();
   const stops = posts.filter(

@@ -15,6 +15,7 @@ import type { NativeFrameObservation } from '../native-frame-readiness';
 import { addNativeWindowView } from '../native-overlay-layer';
 import type { NativeRootWindow as BrowserWindow } from '../native-root-window';
 import type { VisitedSiteIcons } from '../visited-site-icons';
+import { pageActivity } from './page-activity';
 import { type BrowserTab, httpUrl, matchesSelection, sameRectangle, webSocketUrl } from './shared';
 
 export function createPageContext(options: {
@@ -199,11 +200,15 @@ export function createPageContext(options: {
   window.on('blur', resetMenuInput);
   browsing.setPermissionRequestHandler((_contents, _permission, complete) => complete(false));
   browsing.setPermissionCheckHandler(() => false);
+  const activity = pageActivity();
+  browsing.webRequest.onCompleted?.(activity.end);
+  browsing.webRequest.onErrorOccurred?.(activity.end);
   browsing.webRequest.onBeforeRequest((details, complete) => {
     const allowed =
       httpUrl(details.url) ||
       (details.resourceType === 'webSocket' && webSocketUrl(details.url)) ||
       /^(?:data:|blob:|about:blank$)/i.test(details.url);
+    if (allowed && httpUrl(details.url)) activity.begin(details.webContentsId, details.id);
     complete({ cancel: !allowed });
   });
   // State lookups and late layout replies may outlive the selected session.
@@ -285,7 +290,9 @@ export function createPageContext(options: {
     delete tab.presentation;
     delete tab.nativeProjection;
     delete tab.resume;
-    if (tab.view.webContents?.isFocused() && !owner.isDestroyed()) owner.focus();
+    const contents = tab.view.webContents;
+    if (contents && !contents.isDestroyed() && contents.isFocused() && !owner.isDestroyed())
+      owner.focus();
     tab.view.setVisible(false);
     automation?.present(tab.state.id, false);
     if (active === tab.state.id) {
@@ -356,6 +363,7 @@ export function createPageContext(options: {
   const close = (id: string, force = false) => {
     const tab = tabs.get(id);
     if (!tab) return;
+    tab.taskSurface?.restore();
     withdraw(tab);
     if (!force && automation?.retained(id)) return;
     // Capture the contents before Electron can clear the View's getter. All
@@ -463,6 +471,7 @@ export function createPageContext(options: {
   return {
     tabs,
     browsing,
+    activity,
     automation,
     window,
     options,

@@ -34,6 +34,8 @@ export default {
   'computerAccess': '检查辅助功能权限',
   'computerOperation': '电脑操作',
   'computerOperationFailed': '电脑操作失败',
+  'computerEffectUnconfirmed': '已投递，效果未确认',
+  'computerWindowRechecked': '后续已复查窗口',
   'computerDefaultBrowser': '默认浏览器',
   'computerIntent': '意图：{0}',
   'computerNone': '未执行桌面操作',

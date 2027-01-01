@@ -12,6 +12,7 @@ import {
 } from '../src/native-mcp-auth-status';
 import { desktopShellFailure, shellJobDeniedBeforeStart } from '../src/native-shell-receipt';
 import {
+  computerWindowReceipt,
   mcpSnapshotLabel,
   type NativeShellInput,
   type NativeShellOutputPosition,
@@ -260,7 +261,8 @@ function callInput(
   )
     return undefined;
   try {
-    return object(JSON.parse(calls[0]!.call.arguments));
+    const input = object(JSON.parse(calls[0]!.call.arguments));
+    return input && { input, sequence: calls[0]!.candidate.seq };
   } catch {
     return undefined;
   }
@@ -1250,9 +1252,8 @@ export function nativeToolMessageFact({
     content,
   };
   const history = [...messages];
-  let call =
-    callInput(message, execution.definitionId, history, sessionId) ??
-    savedToolInput(execution, message, history, sessionId);
+  const request = callInput(message, execution.definitionId, history, sessionId);
+  let call = request?.input ?? savedToolInput(execution, message, history, sessionId);
   if (execution.toolCallId !== undefined && execution.toolCallId !== message.toolCallId)
     call = undefined;
   const originalTaskInput = object(execution.toolInput);
@@ -1285,9 +1286,41 @@ export function nativeToolMessageFact({
   const computerAction =
     execution.definitionId === 'computer.execute' &&
     execution.definitionVersion === '1' &&
-    execution.status === 'succeeded' &&
+    (execution.status === 'succeeded' || execution.status === 'outcome_unknown') &&
     call
       ? object(details?.computerAction)
+      : undefined;
+  const windowReceipt =
+    computerAction &&
+    call &&
+    execution.authorization?.dispatched !== false &&
+    storedResult.outcome === execution.status &&
+    storedResult.content === result.content &&
+    typeof expectedTarget === 'string' &&
+    expectedTarget === call.app &&
+    call.app === computerAction.app &&
+    typeof computerAction.windowId === 'string' &&
+    /^w-[1-9]\d{0,19}$/.test(computerAction.windowId) &&
+    typeof computerAction.windowIdentity === 'string' &&
+    /^[a-f0-9]{64}$/.test(computerAction.windowIdentity)
+      ? computerWindowReceipt(
+          computerAction,
+          execution.status,
+          message.seq,
+          request?.sequence,
+          createHash('sha256')
+            .update(
+              JSON.stringify([
+                execution.originStoreId,
+                execution.sessionId,
+                execution.runId,
+                call.app,
+                computerAction.windowId,
+                computerAction.windowIdentity,
+              ]),
+            )
+            .digest('hex'),
+        )
       : undefined;
   // Companion calls have their own receipt for the one atomic publication.
   const fileEditBatchMember =
@@ -1779,6 +1812,7 @@ export function nativeToolMessageFact({
       const op = object(entry);
       return (
         op?.outcome === 'succeeded' &&
+        op.inputDispatched !== false &&
         !!op.executionId &&
         ([
           'browser.open',
@@ -1789,7 +1823,20 @@ export function nativeToolMessageFact({
         ].includes(String(op.definitionId)) ||
           (op.definitionId === 'browser.control' &&
             typeof op.action === 'string' &&
-            !['wait', 'dialogs'].includes(op.action)))
+            ![
+              'wait',
+              'waitFor',
+              'inspect',
+              'locate',
+              'frame',
+              'frameRead',
+              'pageImage',
+              'download',
+              'waitForDownload',
+              'a11y',
+              'pdf',
+              'dialogs',
+            ].includes(op.action)))
       );
     })
       ? { browserActionReceipt: true }
@@ -1854,7 +1901,8 @@ export function nativeToolMessageFact({
       : {}),
     ...(execution.definitionId === 'computer.execute'
       ? {
-          ...(typeof computerAction?.kind === 'string' &&
+          ...((execution.status === 'succeeded' || windowReceipt?.kind === 'unknown') &&
+          typeof computerAction?.kind === 'string' &&
           typeof computerAction.target === 'string' &&
           computerAction.target.length <= 1024 &&
           [
@@ -1862,6 +1910,7 @@ export function nativeToolMessageFact({
             'click',
             'point',
             'doubleClick',
+            'tripleClick',
             'rightClick',
             'scroll',
             'press',
@@ -1874,7 +1923,13 @@ export function nativeToolMessageFact({
             'snapshot',
             'status',
           ].includes(computerAction.kind)
-            ? { computerAction: { kind: computerAction.kind, target: computerAction.target } }
+            ? {
+                computerAction: {
+                  kind: computerAction.kind,
+                  target: computerAction.target,
+                  ...(windowReceipt ? { windowReceipt } : {}),
+                },
+              }
             : {}),
           computerDescription: nativeComputerDescription(
             call,

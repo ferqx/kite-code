@@ -267,17 +267,6 @@ try {
     );
     assert.deepEqual(await readEntries(), expected);
   }
-  async function fitGroupedViewport() {
-    // The isolated bundle's status diagnostics squeeze the real conversation viewport.
-    await page.addStyleTag({
-      content: `
-        .conversation-footer .bottom-controls > p:not([class], [aria-label]):has(~ p[aria-label="当前会话后台状态"]),
-        .conversation-footer .bottom-controls > p[aria-label="当前会话后台状态"] {
-          display: none;
-        }
-      `,
-    });
-  }
   async function photographGrouped(turn: Locator, name: string) {
     await turn.evaluate(async (node) => {
       await new Promise(requestAnimationFrame);
@@ -458,9 +447,7 @@ try {
   }
   async function select() {
     await page.locator('button.session-row').first().click();
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     await until(
       state,
       (value) =>
@@ -1123,7 +1110,6 @@ try {
   const previousProcess = previousTurn.locator('button.agent-turn-summary');
   if ((await previousProcess.getAttribute('aria-expanded')) === 'true')
     await previousProcess.click();
-  await fitGroupedViewport();
   await delayGroupedChildDirectory();
   await observeGroupedCreation();
   const creationFrames = (finish = false) =>
@@ -1801,7 +1787,6 @@ try {
   );
   await assertCreationHistory(true);
   await page.screenshot({ path: join(home, '04-cold-reopened.png') });
-  await fitGroupedViewport();
   await assertFinishedGroupedTurn(true);
   log('grouped_cold_same_history_without_replay');
   await photographGrouped(

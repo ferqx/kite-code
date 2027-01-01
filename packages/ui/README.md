@@ -55,7 +55,7 @@
 
 右侧浏览面板为电脑操控保留一个按会话隔离的预览标签。新任务或切换目标应用时自动显示，后续帧更新不抢回已切走的标签。关闭预览不关闭原网页，也不取消任务。
 
-[电脑操控步骤](src/desktop/ComputerToolStep.tsx)只提供操作标题、已核实动作和结果内容，展开、审批、图标和详情沿用 [ToolActivity](src/desktop/ToolActivity.tsx)。[思维链](src/desktop/ConversationTrace.tsx)按同一轮内连续的目标应用独立折叠，中间的思考和已完成的只读文件检查保留自己的记录，不拆组。步骤使用本地化的“电脑操作”和动作描述。自动审核中和已批准的调用留在同一应用分组内，保留审核图标。默认浏览器使用本地化名称，失败和结果未知的记录独立展示，保留审核与恢复入口。只有已完成的结果才投影返回值和日志。每步通过 TraceCollapsible 与 DeferredProcessContent 默认折叠，展开时显示脚本返回值和日志，收起动画结束后卸载正文。只有宿主提供的动作事实能标记已核实的保存，脚本对象仅作结果显示。参见[分组回归](test/desktop-computer-tasks.test.tsx)。
+[电脑操控步骤](src/desktop/ComputerToolStep.tsx)只提供操作标题、已核实动作和结果内容，展开、审批、图标和详情沿用 [ToolActivity](src/desktop/ToolActivity.tsx)。[思维链](src/desktop/ConversationTrace.tsx)按同一轮内连续的目标应用独立折叠，中间的思考和已完成的只读文件检查保留自己的记录，不拆组。步骤使用本地化的“电脑操作”和动作描述。自动审核中和已批准的调用留在同一应用分组内，保留审核图标。默认浏览器使用本地化名称，分组只显示工具和应用名，步骤标题不附加执行状态或失败着色，保留审核与恢复入口。只有已完成的结果才投影返回值和日志。每步通过 TraceCollapsible 与 DeferredProcessContent 默认折叠，展开时显示脚本返回值和日志，收起动画结束后卸载正文。只有宿主提供的动作事实能标记已核实的保存，脚本对象仅作结果显示。参见[分组回归](test/desktop-computer-tasks.test.tsx)。 Windows 的送达与未知结果保留在原始记录和分组无障碍描述中。按同轮同窗口身份及先后顺序匹配独立只读复查。复查不能覆盖原始记录，不能据此声称业务操作成功。
 
 普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[AI 浏览器图标](src/desktop/ToolMessageIcon.tsx)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题使用「浏览器操作 · 操作描述」，优先取首条已确认或执行中且不以等待开头的操作说明，结果未知时摘要显示「浏览器操作 · 结果未知」，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。
 

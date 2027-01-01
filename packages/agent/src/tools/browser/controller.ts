@@ -16,6 +16,7 @@ import {
   type NativeBrowserTransport,
   type NativeBrowserTransportOptions,
 } from './native';
+import { nativePageCommand } from './native-page-command';
 import { browserPressKeyPattern, browserWaitMaximumMs } from './page-api';
 import { continuationSequence } from './script-handoff';
 import { linkNavigationReceipt } from './script-result';
@@ -1116,8 +1117,15 @@ export function createBrowserController(options: {
     // compatible, but deterministic, after the refs with known document order.
     for (const ref of [...byRef.keys()].sort()) ordered.add(ref);
     const elements = [...ordered].slice(0, 200).map((ref) => byRef.get(ref)!);
+    const frames = Array.isArray(data.frames)
+      ? data.frames.slice(0, 16).flatMap((item) => {
+          const ref = object(item).ref;
+          return typeof ref === 'string' && /^frame-[a-f0-9-]{36}$/.test(ref) ? [{ ref }] : [];
+        })
+      : [];
     return {
       elements,
+      ...(frames.length ? { frames } : {}),
       snapshot: data.snapshot.slice(0, 65536),
       truncated:
         data.truncated === true ||
@@ -1186,13 +1194,50 @@ export function createBrowserController(options: {
       if (state.recoveryObservationRequired && command.action !== 'snapshot')
         return failed('browser_page_observation_required');
       const element = 'ref' in command ? command.ref.replace(/^@/, '') : undefined;
+      const destination =
+        command.action === 'drag' ? command.targetRef.replace(/^@/, '') : undefined;
+      const inspecting =
+        command.action === 'inspect' ||
+        command.action === 'webMcpResult' ||
+        command.action === 'highlight' ||
+        command.action === 'locate' ||
+        command.action === 'a11y' ||
+        command.action === 'webMcpList' ||
+        command.action === 'frameRead' ||
+        command.action === 'pageImage' ||
+        command.action === 'download' ||
+        command.action === 'waitForDownload' ||
+        command.action === 'frame';
+      if (
+        !options.scripted &&
+        (inspecting ||
+          command.action === 'frameInput' ||
+          command.action === 'upload' ||
+          command.action === 'closeTab' ||
+          ['windowNew', 'tabKeep', 'webMcpInvoke', 'webMcpCancel'].includes(command.action) ||
+          command.action === 'keyboard' ||
+          command.action === 'wheel' ||
+          (command.action === 'click' && ('button' in command || 'modifiers' in command)) ||
+          (command.action === 'scroll' && 'ref' in command) ||
+          ['waitFor', 'dblclick', 'tap', 'type', 'scrollintoview', 'focus', 'drag'].includes(
+            command.action,
+          ) ||
+          (command.action === 'select' && command.by === 'label'))
+      )
+        return failed('browser_api_unavailable');
+      if (command.action === 'locate' && command.seq !== state.view.seq)
+        return failed('browser_stale_element');
+      if (destination && (!state.semanticRefs.has(destination) || destination === element))
+        return failed('browser_stale_element');
       if (
         element &&
         (('seq' in command && command.seq !== state.view.seq) || !state.refs.has(element))
       )
         return failed('browser_stale_element');
       const combined = AbortSignal.any([signal, state.abort.signal]);
-      const reading = ['snapshot', 'capture', 'wait', 'dialogs'].includes(command.action);
+      const reading =
+        inspecting ||
+        ['snapshot', 'capture', 'wait', 'waitFor', 'dialogs'].includes(command.action);
       let effectRequested = false;
       try {
         if (command.action === 'dialogs') {
@@ -1203,7 +1248,11 @@ export function createBrowserController(options: {
           state.surface = dialogs.length === 1 ? { dialog: { ...dialogs[0]! } } : undefined;
           return succeeded(asJson({ dialogs }));
         }
-        const checkInput = options.scripted && !human && !reading && command.action !== 'dialog';
+        const checkInput =
+          options.scripted &&
+          !human &&
+          !reading &&
+          !['dialog', 'webMcpCancel', 'tabKeep'].includes(command.action);
         if ((element && state.semanticRefs.has(element)) || checkInput) {
           // Refresh the fixed backend's ref map before it can apply its role/name
           // fallback to a replaced node. Never map an old host reference to a new id.
@@ -1213,11 +1262,26 @@ export function createBrowserController(options: {
             combined,
           );
           const latest = semanticSnapshot(refreshed);
-          if (checkInput && verificationPrompt(latest.snapshot, String(refreshed.title ?? ''))) {
+          if (
+            (checkInput || inspecting) &&
+            verificationPrompt(latest.snapshot, String(refreshed.title ?? ''))
+          ) {
             invalidate(state);
             return failed('browser_user_action_required');
           }
           const actual = latest.elements.find((value) => value.ref === `@${element}`);
+          const end =
+            destination && latest.elements.find((value) => value.ref === '@' + destination);
+          if (
+            (element && options.scripted && latest.truncated) ||
+            (destination &&
+              (!end ||
+                canonicalJson(asJson(end)) !==
+                  canonicalJson(asJson(state.semanticRefs.get(destination)))))
+          ) {
+            invalidate(state);
+            return failed('browser_stale_element');
+          }
           if (
             element &&
             state.semanticRefs.has(element) &&
@@ -1253,36 +1317,10 @@ export function createBrowserController(options: {
             ? succeeded(asJson(publicStatus(state.view)))
             : failed('browser_frame_unavailable');
         }
-        const native: Record<string, Json> =
-          command.action === 'navigate'
-            ? {
-                action: 'navigate',
-                url: command.url,
-                waitUntil: 'domcontentloaded',
-                ...(command.expectedPage ? { expectedPage: { ...command.expectedPage } } : {}),
-              }
-            : command.action === 'snapshot'
-              ? {
-                  action: 'snapshot',
-                  interactive: !(semantic || state.observationMode === 'on-demand'),
-                }
-              : command.action === 'scroll'
-                ? { action: 'scroll', direction: command.direction, amount: command.amount }
-                : command.action === 'fill'
-                  ? { action: 'fill', selector: `@${element}`, value: command.value }
-                  : command.action === 'click' || command.action === 'hover'
-                    ? { action: command.action, selector: `@${element}` }
-                    : command.action === 'check' || command.action === 'uncheck'
-                      ? { action: command.action, selector: `@${element}` }
-                      : command.action === 'setvalue'
-                        ? { action: 'setvalue', selector: `@${element}`, value: command.value }
-                        : command.action === 'select'
-                          ? { action: 'select', selector: `@${element}`, values: command.values }
-                          : command.action === 'press'
-                            ? { action: 'press', key: command.key }
-                            : command.action === 'wait'
-                              ? { action: 'wait', text: command.text, timeout: command.timeoutMs }
-                              : { action: command.action };
+        const native = nativePageCommand(
+          command,
+          !(semantic || state.observationMode === 'on-demand'),
+        );
         let data: Record<string, Json>;
         if (command.action === 'pointer') {
           if (!state.transport?.pointer) return failed('browser_pointer_unavailable');
@@ -1294,13 +1332,19 @@ export function createBrowserController(options: {
           if (!state.transport?.dialog) return failed('browser_dialog_unavailable');
           effectRequested = true;
           const reply = await state.transport.dialog(
-            { dialogRef: command.dialogRef, response: command.response },
+            {
+              dialogRef: command.dialogRef,
+              response: command.response,
+              ...(command.value !== undefined ? { value: command.value } : {}),
+            },
             combined,
           );
           data = reply?.dialogOpened ? { dialogOpened: true } : {};
         } else {
           effectRequested = !reading;
           data = await response(state, native, combined);
+          if (command.action === 'closeTab' && data.closed !== true)
+            throw Error('browser_tab_close_unconfirmed');
         }
         if (state.abort.signal.aborted)
           return reading
@@ -1311,10 +1355,39 @@ export function createBrowserController(options: {
           (get(sessionId, target) !== state || state.view.state !== (human ? 'human' : 'agent'))
         )
           return failed('browser_observation_stale');
+        if (
+          ['webMcpInvoke', 'webMcpResult', 'webMcpCancel', 'windowNew', 'tabKeep'].includes(
+            command.action,
+          )
+        ) {
+          if (!reading) {
+            invalidate(state);
+            state.view.frame = null;
+          }
+          const payload = object(data.value);
+          if (payload.status === 'outcome_unknown') {
+            lose(
+              state,
+              'browser_action_outcome_unknown',
+              undefined,
+              'browser_page_webmcp_unconfirmed',
+            );
+            return unknown('browser_action_outcome_unknown', 'browser_page_webmcp_unconfirmed');
+          }
+          return succeeded({ value: data.value! });
+        }
+        if (inspecting) {
+          if (!Object.hasOwn(data, 'value')) throw Error('browser_snapshot_invalid');
+          return succeeded({ value: data.value! });
+        }
         invalidate(state);
         if (state.observationMode === 'on-demand') state.view.frame = null;
         if (command.action === 'navigate') state.view.url = command.url;
-        if (options.scripted && command.action === 'wait' && typeof data.origin === 'string')
+        if (
+          options.scripted &&
+          (command.action === 'wait' || command.action === 'waitFor') &&
+          typeof data.origin === 'string'
+        )
           state.view.url = data.origin.slice(0, 8192);
         if (typeof data.url === 'string') state.view.url = data.url.slice(0, 8192);
         if (typeof data.title === 'string') state.view.title = data.title.slice(0, 512);
@@ -1358,7 +1431,8 @@ export function createBrowserController(options: {
               ? { inputDispatched: false }
               : {}),
             ...(options.scripted && data.popupBlocked === true ? { popupBlocked: true } : {}),
-            ...(command.action === 'wait' && data.waitExpired === true
+            ...((command.action === 'wait' || command.action === 'waitFor') &&
+            data.waitExpired === true
               ? { waitExpired: true }
               : {}),
             ...(snapshot
@@ -1375,7 +1449,9 @@ export function createBrowserController(options: {
             : failed(
                 transportCode(
                   error,
-                  command.action === 'wait' ? 'browser_wait_failed' : 'browser_snapshot_failed',
+                  command.action === 'wait' || command.action === 'waitFor'
+                    ? 'browser_wait_failed'
+                    : 'browser_snapshot_failed',
                 ),
               );
         }
@@ -1449,6 +1525,32 @@ export function createBrowserController(options: {
         combined.throwIfAborted();
         if (!current()) throw Error('browser_page_stale');
         return page ?? { url: state.view.url, title: state.view.title };
+      });
+    },
+    async pdf(sessionId, target, navigation, signal) {
+      const state = get(sessionId, target);
+      if (!state || !options.scripted) throw Error('browser_page_pdf_unavailable');
+      await state.ready;
+      return serial(state, async () => {
+        const active = AbortSignal.any([signal, state.abort.signal]);
+        active.throwIfAborted();
+        if (
+          get(sessionId, target) !== state ||
+          state.view.state !== 'agent' ||
+          state.recoveryObservationRequired ||
+          !state.transport?.capturePdf
+        )
+          throw Error('browser_page_pdf_unavailable');
+        const seq = state.view.seq;
+        const bytes = await state.transport.capturePdf(navigation, active);
+        active.throwIfAborted();
+        if (
+          get(sessionId, target) !== state ||
+          state.view.state !== 'agent' ||
+          seq !== state.view.seq
+        )
+          throw Error('browser_page_read_stale');
+        return bytes;
       });
     },
     async image(sessionId, target, signal) {
@@ -1561,17 +1663,22 @@ export function createBrowserController(options: {
         signal,
       ).catch(() => 0n);
     },
-    async refreshReleasedPage(scope, identity, signal) {
+    async refreshReleasedPage(scope, identity, signal, passive) {
       const pages = knownReleased(scope.sessionId);
       const prior = pages.find(
         ({ identity: candidate }) =>
           candidate?.pageId === identity.pageId && candidate.incarnation === identity.incarnation,
       );
-      if (!options.readReleasedPage || !prior || pages.some((page) => page.observationRequired))
+      if (
+        !options.readReleasedPage ||
+        !prior ||
+        pages.some((page) => page.observationRequired || (passive && page.handoffAfter))
+      )
         return null;
       const current = await options.readReleasedPage(scope, identity, signal);
       signal.throwIfAborted();
       if (knownReleased(scope.sessionId) !== pages) throw Error('browser_page_stale');
+      if (passive && !current) return null;
       if (!current) {
         // Trusted Main returned a definitive missing original (not a transport
         // error). Retire only this exact identity; do not create a replacement.
@@ -1588,6 +1695,7 @@ export function createBrowserController(options: {
       )
         throw Error('browser_page_existing_mismatch');
       const updated = { ...prior, url, title: current.title };
+      if (passive) return copyReleased(updated);
       releasedPages.set(
         scope.sessionId,
         pages.map((page) => (page === prior ? updated : page)),

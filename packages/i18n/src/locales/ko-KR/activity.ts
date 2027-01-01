@@ -39,6 +39,8 @@ export default {
   'computerAccess': '손쉬운 사용 권한 확인',
   'computerOperation': '컴퓨터 작업',
   'computerOperationFailed': '컴퓨터 작업 실패',
+  'computerEffectUnconfirmed': '전달됨, 효과 미확인',
+  'computerWindowRechecked': '이후 창 다시 확인함',
   'computerDefaultBrowser': '기본 브라우저',
   'computerIntent': '목적: {0}',
   'computerNone': '데스크톱 작업 없음',

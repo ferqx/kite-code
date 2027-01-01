@@ -49,6 +49,7 @@ export {
 export { createBrowserExecution } from './execute';
 export { browserHumanQuestion, createBrowserHumanRequest } from './human';
 export { createBrowserHumanCoordinator } from './human-async';
+export { matchesBrowserLocator } from './locator';
 export { browserPageReference } from './model-reference';
 export {
   BrowserTransportError,
@@ -59,6 +60,7 @@ export {
 } from './native';
 export { browserPressKeyPattern, browserWaitMaximumMs } from './page-api';
 export { verificationPrompt } from './script-verification';
+export type { BrowserWaitCondition } from './types';
 export {
   type BrowserAnnotation,
   type BrowserCommand,
@@ -285,7 +287,9 @@ export function createBrowserExtension(options: {
                 },
               }
             : {}),
-          ...(value.newPage === true ? { newPage: true as const } : {}),
+          ...(value.newPage === true || value.newPage === 'webMCP'
+            ? { newPage: value.newPage as true | 'webMCP' }
+            : {}),
         };
         const active = controller.view(context.sessionId);
         if (

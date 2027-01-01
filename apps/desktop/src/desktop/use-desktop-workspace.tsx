@@ -577,6 +577,10 @@ export function useDesktopWorkspace(
     return bridge.watchBrowser?.((page) => {
       const control = page.control;
       if (!control || control.sessionId !== selected.current) return;
+      if (page.retired) {
+        setBrowserLeaseRestore((value) => value + 1);
+        return;
+      }
       // A short task may already have released the page when Main coalesces
       // the first notification. Its tab still belongs to that exact turn.
       if (control.task) {
@@ -910,17 +914,6 @@ export function useDesktopWorkspace(
       !!activeExecutionRun &&
       (executionObservation.phase === 'unavailable' ||
         (executionOwner !== 'held' && !currentRuntimeCompacting)));
-  const jobs =
-    selection?.executions.filter(
-      (execution) =>
-        execution.kind === 'job' &&
-        execution.sessionId === selection.session.id &&
-        execution.originStoreId === selection.storeId,
-    ) ?? [];
-  const unfinishedJobs = jobs.filter((job) =>
-    ['planned', 'dispatching', 'running'].includes(job.status),
-  ).length;
-  const unknownJobs = jobs.filter((job) => job.status === 'outcome_unknown').length;
   const nextModelReady =
     resolvedChoice?.identity === choiceIdentity &&
     resolvedChoice.ready &&
@@ -1951,8 +1944,6 @@ export function useDesktopWorkspace(
     childDisplay,
     childReading,
     onEnvironmentVisibilityChange,
-    unfinishedJobs,
-    unknownJobs,
     planScope,
     draftViewReady,
     sessionLoading,

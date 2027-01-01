@@ -812,9 +812,7 @@ try {
   // Wait for the actual rendered original scope, not merely the Main reply.
   await page.getByText('当前模式：auto；默认模式：auto', { exact: true }).waitFor();
   await page.getByText(/^工作区：w；信任状态：trusted；版本：/).waitFor();
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   await page.evaluate(() => {
     const events: { type: string; focused: boolean }[] = [];
     Object.defineProperty(window, '__bundleInputEvents', { value: events });
@@ -1116,9 +1114,7 @@ try {
     .locator('.session-header .breadcrumb')
     .getByText('Native bundled', { exact: true })
     .waitFor();
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   await page.locator('.composer-context-usage[aria-description*="暂无缓存用量数据"]').waitFor();
   assert.equal(await page.locator('.composer-cache-rate').count(), 0);
   await originalSessionState(page, 's');

@@ -122,9 +122,7 @@ try {
     });
     if ((await workspace.getAttribute('aria-expanded')) !== 'true') await workspace.click();
     await selectNativeFixtureSession(page, name, sessionId);
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     const observed = await state();
     assert.equal(observed.selection?.storeId, storeId);
     assert.equal(observed.selection?.session.workspaceId, workspaceId);

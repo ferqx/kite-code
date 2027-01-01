@@ -56,10 +56,17 @@ export class ComputerPreview {
       key?: string;
       direction?: string;
       amount?: number;
+      deltaX?: number;
+      deltaY?: number;
+      durationMs?: number;
+      releaseDelayMs?: number;
     };
     const { app: application, windowId, bundle, storeId, sessionId, previewId, pid, coords } = t;
     const base = { app: application, storeId, sessionId, previewId };
     const { action, key, direction, amount } = t;
+    const { deltaX, deltaY, durationMs, releaseDelayMs } = t;
+    const axes = deltaX !== undefined || deltaY !== undefined;
+    const timed = durationMs !== undefined || releaseDelayMs !== undefined;
     const inputAction = action !== 'capture';
     const scope = JSON.stringify([base, bundle, windowId, pid]);
     const last = this.last;
@@ -75,9 +82,16 @@ export class ComputerPreview {
       pid < 1 ||
       pid > 0x7fffffff ||
       !Array.isArray(coords) ||
-      !['capture', 'point', 'drag', 'rightClick', 'doubleClick', 'press', 'scroll'].includes(
-        action,
-      ) ||
+      ![
+        'capture',
+        'point',
+        'drag',
+        'rightClick',
+        'doubleClick',
+        'tripleClick',
+        'press',
+        'scroll',
+      ].includes(action) ||
       coords.length !==
         (action === 'capture' || action === 'press' ? 0 : action === 'drag' ? 4 : 2) ||
       (action === 'press'
@@ -86,7 +100,25 @@ export class ComputerPreview {
             key,
           )
         : key !== undefined) ||
-      (action === 'scroll'
+      (timed &&
+        (action !== 'drag' ||
+          typeof durationMs !== 'number' ||
+          !Number.isInteger(durationMs) ||
+          durationMs < 120 ||
+          durationMs > 1000 ||
+          typeof releaseDelayMs !== 'number' ||
+          !Number.isInteger(releaseDelayMs) ||
+          releaseDelayMs < 0 ||
+          releaseDelayMs > 500)) ||
+      (axes &&
+        (action !== 'scroll' ||
+          typeof deltaX !== 'number' ||
+          typeof deltaY !== 'number' ||
+          !Number.isInteger(deltaX) ||
+          !Number.isInteger(deltaY) ||
+          (!deltaX && !deltaY) ||
+          Math.abs(deltaX) + Math.abs(deltaY) > 2000)) ||
+      (action === 'scroll' && !axes
         ? !direction ||
           !['left', 'right', 'up', 'down'].includes(direction) ||
           typeof amount !== 'number' ||
@@ -157,10 +189,32 @@ export class ComputerPreview {
                 'scroll',
                 x,
                 y,
-                direction === 'left' ? amount! : direction === 'right' ? -amount! : 0,
-                direction === 'up' ? amount! : direction === 'down' ? -amount! : 0,
+                axes
+                  ? -deltaX!
+                  : direction === 'left'
+                    ? amount!
+                    : direction === 'right'
+                      ? -amount!
+                      : 0,
+                axes
+                  ? -deltaY!
+                  : direction === 'up'
+                    ? amount!
+                    : direction === 'down'
+                      ? -amount!
+                      : 0,
               )
-            : stream(action === 'press' ? 'press:' + key : action, x, y, tx, ty);
+            : stream(
+                timed
+                  ? `drag:${durationMs}:${releaseDelayMs}`
+                  : action === 'press'
+                    ? 'press:' + key
+                    : action,
+                x,
+                y,
+                tx,
+                ty,
+              );
         if (status !== 1) return { error: status === 0 ? 'blocked' : 'unknown' };
         await delay(180);
         const after = active && !signal.aborted ? stream() : undefined;

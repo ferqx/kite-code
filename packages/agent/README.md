@@ -131,6 +131,14 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 ## 入口与职责
 
+[对标方案](../../docs/plans/2026-12-31-browser-computer-api-parity.md)已部分实施。[浏览器脚本](src/tools/browser/README.md#模型入口)继续使用 Electron 原页。[电脑脚本方法](src/tools/browser/executor/computer-methods.ts)由 Windows 隔离解释器和 macOS Worker 分别装配，首次授权继续按应用执行。浏览器在原文档核实输入、嵌套框架、临时窗口、单页调度与可复用步骤。网站工具只在用户单独启用的新标签上逐次确认，待定结果保留原句柄。电脑操控[动作记录](src/tools/computer-trace.ts)仅统计当次脚本，按需导出会话附件。诊断和模拟仅在单独测试页运行。 Windows 通过[表单变更](src/tools/windows-computer-form.ts)补充逐次审批的可观察事实。按钮送达后只读核对同一窗口，不自动重放或据此宣称保存。 对带连续编辑证据的原生按钮，派发前登记同轮同窗的按钮身份，防止跨脚本重复提交。 空字段的正整数输入还可由同一窗口唯一静态行佐证差值，审批不接收原始行或来源数值。 [浏览器批次](src/tools/browser/script-batch.ts)按会话记录逐项进度，支持受控并发读取、原计划续办、提交防重和迟到回执核查。
+
+[电脑批次](src/tools/computer-batch.ts)和浏览器共用[进度及回执记录](src/tools/batch-journal.ts)，各自沿用原工具执行权限、记录命名空间与目标身份。`computer.batch.windows(ids)` 在本应用核对最多八个指定窗口。Windows 以三路独立的原生只读会话观察，每组前后核实窗口归属，不签发操作引用。macOS 通过原生 Job 顺序观察。`computer.batch.read(name,items,{windowId})` 每次读取最多 20 个唯一静态行，默认只处理当前可见内容。翻页、滚动仍使用原有授权动作，重新观察新一页后分别读取。
+
+`computer.batch.run` 和 `resume` 在同一原生窗口处理最多 100 项的完整计划，按剩余动作预算分段，单段默认 5 项、最多 10 项。每项从精确起始行重新定位，至多 6 步，只允许普通空字段填写、Windows 复选框和一次具名按钮点击。`status` 返回累计进度，`review` 在原窗口只读核对回执。`computer.flows.save/list/steps/run` 只在同会话、同轮次和应用中复用最多 16 个步骤模板，保留 15 分钟，不保留填写值或权限。见[批次回归](test/isolated/tools/computer-batch.test.ts)。
+
+[Windows 控件](src/tools/windows-computer-controls.ts)在本次脚本的原生会话中持有真实引用。[macOS 内部命令](src/jobs/desktop-ax.ts)由[固定 Worker](src/jobs/desktop-app-worker.mjs)逐次重新解析，绑定应用、进程实例、界面和唯一控件身份，不跨 Job 携带原生编号。两个平台在完整快照上按状态、动作筛选，计算匹配总数及文字出现次数，裁剪前后分开判断，截断结果不带可写引用。控件属性和动作仍由随包程序执行。[Windows 窗口定位](src/tools/windows-computer-placement.ts)比对进程创建时刻、真实像素几何和系统工作区。两端的窗口变更和 macOS 控件聚焦都要[逐项审核](src/tools/computer-review.ts)，不会复用普通操作的自动允许。[Windows 测试](test/isolated/tools/windows-computer-controls.test.ts)与[macOS 测试](test/isolated/tools/computer-mac.test.ts)覆盖目标替换、输入回执和等待。
+
 2026-11-10，Windows x64／Bun1.4.4，本次命名、资源、元数据、owner交接、普通执行围栏和恢复15份完整文件共196项／2024断言通过；其中Runtime命名43项／477断言、发布24项／144断言。备份替换Store及旧reader兼容性归[Storage](src/storage/README.md#session-标题写入)。这些定向通过不覆盖下述原全量失败。本机原始证据已缺失。
 
 默认子 Agent 为 `general／explore`。常规 Service 新父轮通过完成通知接收子任务结果。`wait_agent` 仅可用于已封存为可见的父轮或显式选择该工具的可信嵌入父轮，子 Agent 不开放此工具。工具、任务指导及共享工作区边界归 [Task owner](src/extensions/task/README.md)。[Runtime](src/runtime.ts)保留同身份续作与冷恢复，严格核对父子 Tool／Job 身份和权限。空闲续作以当前父级授权和角色开启新 Run；当前工具目录和模型绑定可更新，历史快照不提供执行授权。原 Model 请求与冻结 Source 的严格核验属于原 Run 恢复。冷恢复只在原 Store／child Session／carrier／root work 全部核准后，向 Host resolver 提供冻结的 `originalRun`；原 initializer 不重跑，计划等 Host 绑定必须使用该原身份。不重建升级前旧角色目录或转换旧工具声明；定义变化时明确拒绝，不能用同名角色或历史快照扩大当前权限。已完成历史保持原身份只读，不清库、不改写；默认装配归 [Service owner](../../apps/service/README.md)。

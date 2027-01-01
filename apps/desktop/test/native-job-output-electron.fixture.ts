@@ -148,9 +148,7 @@ try {
     const state = await selectNativeFixtureSession(page, name, sessionId);
     assert.equal(state.selection?.storeId, storeId);
     await openSessionTools(page);
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   }
   async function open() {
     assert.equal(await details().count(), 1);

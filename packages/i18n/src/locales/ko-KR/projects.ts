@@ -241,9 +241,6 @@ export default {
   'checkOriginalQueueAction': '원래 대기열 작업 확인',
   'offlineMaintenanceClearedChatHistoryContentOriginal':
     '오프라인 유지 관리로 채팅 기록 본문을 삭제했습니다. 원래 작업 접수 기록과 실행 경계는 유지됩니다.',
-  'historyLoadedThroughTheFixedUpperLimit':
-    '고정 상한까지 기록을 읽었습니다. 현재 실행 상태는 확인이 필요합니다.',
-  'renderSessionPageTurn': '턴: ',
   'chatExecutionUnconfirmed': '채팅 실행 상태 미확인',
   'originalExecutorReleasedExecutionStatusUnconfirmed':
     '원래 실행자가 해제되었습니다. 실행 상태 미확인.',
@@ -251,12 +248,6 @@ export default {
     '원래 실행자를 확인할 수 없습니다. 실행 상태 미확인.',
   'historyRetainedUnconfirmedExecutionsWillNotRetry':
     '기록을 유지합니다. 결과가 미확인인 작업은 자동 재시도하지 않습니다.',
-  'backgroundStatusForThisChat': '현재 채팅 백그라운드 상태',
-  'renderSessionPageBackground': '백그라운드: ',
-  'unfinished': '개 미완료, ',
-  'renderSessionPageUnknown': '개 미확인',
-  'executionUnconfirmed': ' · 실행 상태 미확인',
-  'lastConfirmedStatus': ' · 마지막 확인 상태',
   'retryAttachmentRecovery': '첨부 파일 다시 복원',
   'keepDraft': '초안 유지',
   'readOnlyChildChat': '하위 채팅은 읽기 전용',

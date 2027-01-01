@@ -13,6 +13,7 @@ import {
 import type { JobContext, Json } from '@kite-ai/agent/extensions';
 import { InputDialog } from './browser-script/input-dialog';
 import { type OwnedDocumentPort, waitForPageText } from './browser-script/page-driver';
+import { readPagePdf } from './browser-script/page-pdf';
 import { type BridgeSocket, listenWebSocket } from './websocket-listener';
 
 export interface DesktopBrowserEndpoint {
@@ -185,17 +186,27 @@ function endpoint(input: DesktopBrowserEndpoint) {
 export function createDesktopBrowserClient(remote: DesktopBrowserEndpoint) {
   const address = endpoint(remote);
   return async function call(input: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
-    const ownerTimed = ['cdp', 'navigate', 'pointer'].includes(String(input.op));
+    const ownerTimed = [
+      'cdp',
+      'navigate',
+      'pointer',
+      'pagePdf',
+      'pageTransfer',
+      'pageImage',
+      'closeOwnedTab',
+      'pageManagement',
+    ].includes(String(input.op));
     if (ownerTimed && !signal) throw Error('desktop_browser_cdp_signal_required');
     // startNative supplies this exact attachment's pollStop signal. Its original
     // Native request deadline/cancellation closes the transport and aborts that
     // signal. Pointer dispatch can also be paused in Chromium until a later
     // script cell answers a synchronous dialog or the lease is revoked.
-    const requestSignal = ownerTimed
-      ? signal
-      : signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
-        : AbortSignal.timeout(10000);
+    const requestSignal =
+      ownerTimed || (input.op === 'commitGrant' && signal)
+        ? signal
+        : signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+          : AbortSignal.timeout(10000);
     const response = await fetch(address, {
       method: 'POST',
       redirect: 'error',
@@ -209,6 +220,9 @@ export function createDesktopBrowserClient(remote: DesktopBrowserEndpoint) {
     let length = 0;
     const maximum =
       input.op === 'computerVisual' ||
+      input.op === 'pagePdf' ||
+      input.op === 'pageTransfer' ||
+      input.op === 'pageImage' ||
       (input.op === 'cdp' && input.method === 'Page.captureScreenshot')
         ? 6 * 1024 * 1024
         : input.op === 'cdp' && input.method === 'Accessibility.getFullAXTree'
@@ -310,6 +324,7 @@ export function createDesktopBrowserTransport(
   let socketReceipt: { socket: BridgeSocket; closed: Promise<void>; finish(): void } | undefined;
   let pollStop: AbortController | undefined, poll: Promise<void> | undefined;
   let closingDestroyedPage: Lease | undefined;
+  let explicitClose: Lease | undefined;
   let paused = false,
     stopping = false,
     unknown = false,
@@ -628,6 +643,57 @@ export function createDesktopBrowserTransport(
         };
       },
       read: (request) => readOwnedPage(current, { op: 'pageState' }, request),
+      async idle(navigation, request) {
+        const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
+        const guard = () => {
+          active.throwIfAborted();
+          if (
+            lease !== current ||
+            stopping ||
+            paused ||
+            changing ||
+            unknown ||
+            inputDialog?.pending(current.leaseId)
+          )
+            throw new BrowserTransportError('browser_control_not_owned', false);
+        };
+        guard();
+        const answer = await retain(
+          call(
+            { op: 'pageIdle', leaseId: current.leaseId, expectedNavigation: navigation },
+            active,
+          ),
+        );
+        guard();
+        if (answer?.navigation !== navigation || typeof answer.idle !== 'boolean')
+          throw new BrowserTransportError('browser_page_read_stale', false);
+        return answer.idle;
+      },
+      async evidence(operation, request) {
+        const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
+        const guard = () => {
+          active.throwIfAborted();
+          if (
+            lease !== current ||
+            stopping ||
+            paused ||
+            changing ||
+            unknown ||
+            inputDialog?.pending(current.leaseId)
+          )
+            throw new BrowserTransportError('browser_control_not_owned', false);
+        };
+        guard();
+        const answer = await retain(call({ ...operation, leaseId: current.leaseId }, active));
+        try {
+          guard();
+        } catch (error) {
+          if (operation.op === 'pageTransfer' && operation.kind === 'upload')
+            throw new BrowserTransportError('browser_page_upload_unconfirmed', true);
+          throw error;
+        }
+        return answer;
+      },
       async send(method, params, request, expectedNavigation) {
         const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
         active.throwIfAborted();
@@ -743,9 +809,10 @@ export function createDesktopBrowserTransport(
           error instanceof DesktopBrowserRequestError &&
           error.kind === 'not_dispatched' &&
           ['browser_page_closed', 'browser_page_lease_stale'].includes(error.message)
-        )
+        ) {
           closingDestroyedPage = current;
-        else unknown = true;
+          if (explicitClose === current) return;
+        } else unknown = true;
         void close();
       }
     });
@@ -930,6 +997,83 @@ export function createDesktopBrowserTransport(
           throw new BrowserTransportError('browser_page_dialog_pending', false);
       };
       if (snapshotLease && dialogNotice === snapshotLease) await checkModal(snapshotLease);
+      if (
+        ['windowNew', 'tabKeep', 'webMcpInvoke', 'webMcpResult', 'webMcpCancel'].includes(
+          String(command.action),
+        )
+      ) {
+        const current = lease;
+        if (
+          !current ||
+          !('driver' in options) ||
+          changing ||
+          unknown ||
+          explicitClose ||
+          !Number.isSafeInteger(command.navigation)
+        )
+          throw new BrowserTransportError('browser_control_not_owned', false);
+        const stop = AbortSignal.any([signal, context.signal, ownedStop.signal]);
+        const { navigation, ...request } = command;
+        const answer = await retain(
+          call(
+            {
+              op: 'pageManagement',
+              leaseId: current.leaseId,
+              expectedNavigation: navigation,
+              request,
+            },
+            stop,
+          ),
+        );
+        if (
+          lease !== current ||
+          paused ||
+          changing ||
+          unknown ||
+          stopping ||
+          stop.aborted ||
+          answer?.navigation !== navigation ||
+          !answer.value ||
+          typeof answer.value !== 'object' ||
+          Array.isArray(answer.value)
+        )
+          throw new BrowserTransportError('browser_page_observation_changed', true);
+        return { success: true, data: { value: answer.value as Json } } as Json;
+      }
+      if (command.action === 'closeTab') {
+        const current = lease;
+        if (
+          !current ||
+          !('driver' in options) ||
+          changing ||
+          unknown ||
+          explicitClose ||
+          !Number.isSafeInteger(command.navigation) ||
+          Object.keys(command).length !== 2
+        )
+          throw new BrowserTransportError('browser_tab_close_blocked', false);
+        explicitClose = current;
+        try {
+          const answer = await retain(
+            call(
+              {
+                op: 'closeOwnedTab',
+                leaseId: current.leaseId,
+                expectedNavigation: command.navigation,
+              },
+              AbortSignal.any([signal, context.signal, ownedStop.signal]),
+            ),
+          );
+          if (current !== lease || !confirmsDestroyedPage(answer?.closure, current))
+            throw new BrowserTransportError('browser_tab_close_unconfirmed', true);
+          closingDestroyedPage = current;
+          return { success: true, data: { closed: true } };
+        } catch (error) {
+          explicitClose = undefined;
+          if (closingDestroyedPage === current) void close();
+          throw error;
+        }
+      }
       if (command.action === 'url' || command.action === 'title') {
         if (Object.keys(command).length !== 1 || !Object.hasOwn(command, 'action'))
           throw new BrowserTransportError('desktop_browser_metadata_arguments_invalid', false);
@@ -942,6 +1086,24 @@ export function createDesktopBrowserTransport(
               : { title: state.title };
           return { success: true, data };
         }, true);
+      }
+      if (command.action === 'waitFor' && documentPort && 'driver' in options) {
+        const timeout = command.timeout;
+        if (
+          typeof timeout !== 'number' ||
+          !Number.isInteger(timeout) ||
+          timeout < 1 ||
+          timeout > browserWaitMaximumMs
+        )
+          throw new BrowserTransportError('desktop_browser_wait_arguments_invalid', false);
+        const watching = AbortSignal.any([
+          signal,
+          context.signal,
+          ownedStop.signal,
+          pollStop!.signal,
+          AbortSignal.timeout(timeout + (options.requestTimeoutMs ?? 35000)),
+        ]);
+        return nativeResult(() => retain(inner!.request(command, watching)), true);
       }
       if (command.action === 'wait' && documentPort) {
         const port = documentPort;
@@ -1013,12 +1175,29 @@ export function createDesktopBrowserTransport(
                       signal,
                       context.signal,
                       ownedStop.signal,
-                      AbortSignal.timeout(options.requestTimeoutMs ?? 35000),
+                      ...(['upload', 'download', 'waitForDownload'].includes(String(command.action))
+                        ? []
+                        : [AbortSignal.timeout(options.requestTimeoutMs ?? 35000)]),
                     ]),
                   ),
                 )
               : inner!.request(command, signal),
-          ['snapshot', 'url', 'title', 'wait'].includes(String(command.action)),
+          [
+            'snapshot',
+            'url',
+            'title',
+            'wait',
+            'inspect',
+            'highlight',
+            'webMcpList',
+            'locate',
+            'frame',
+            'frameRead',
+            'pageImage',
+            'download',
+            'waitForDownload',
+            'a11y',
+          ].includes(String(command.action)),
           command.action === 'launch' &&
             command.headless === true &&
             command.engine === 'chrome' &&
@@ -1026,7 +1205,17 @@ export function createDesktopBrowserTransport(
           typeof command.selector === 'string' && /^@e[1-9][0-9]*$/.test(command.selector),
         );
       const input = [
+        'upload',
+        'keyboard',
+        'wheel',
+        'frameInput',
         'click',
+        'dblclick',
+        'tap',
+        'drag',
+        'focus',
+        'scrollintoview',
+        'type',
         'press',
         'fill',
         'check',
@@ -1110,6 +1299,57 @@ export function createDesktopBrowserTransport(
         })),
       };
     },
+    async capturePdf(navigation, signal) {
+      await ready;
+      assertOpen(signal);
+      const current = lease,
+        port = documentPort;
+      if (
+        !current ||
+        !port ||
+        !('driver' in options) ||
+        paused ||
+        stopping ||
+        changing ||
+        unknown ||
+        inputDialog?.pending(current.leaseId)
+      )
+        throw new BrowserTransportError('browser_control_not_owned', false);
+      const active = AbortSignal.any([
+        context.signal,
+        signal,
+        ownedStop.signal,
+        pollStop!.signal,
+        AbortSignal.timeout(25000),
+      ]);
+      const pdf = await nativeResult(
+        () =>
+          readPagePdf(port, navigation, active, () =>
+            retain(
+              call(
+                {
+                  op: 'pagePdf',
+                  leaseId: current.leaseId,
+                  expectedNavigation: navigation,
+                },
+                active,
+              ),
+            ),
+          ),
+        true,
+      );
+      active.throwIfAborted();
+      if (
+        lease !== current ||
+        paused ||
+        stopping ||
+        changing ||
+        unknown ||
+        inputDialog?.pending(current.leaseId)
+      )
+        throw new BrowserTransportError('browser_page_read_stale', false);
+      return pdf;
+    },
     async capturePng(signal) {
       await ready;
       const current = lease;
@@ -1152,6 +1392,9 @@ export function createDesktopBrowserTransport(
               kind: input.kind,
               from: input.from,
               ...(input.to ? { to: input.to } : {}),
+              ...(input.steps !== undefined
+                ? { steps: input.steps, durationMs: input.durationMs }
+                : {}),
             },
             signal,
           ),

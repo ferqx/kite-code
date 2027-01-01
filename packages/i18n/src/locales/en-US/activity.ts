@@ -41,6 +41,8 @@ export default {
   'computerAccess': 'Check accessibility access',
   'computerOperation': 'Computer action',
   'computerOperationFailed': 'Computer action failed',
+  'computerEffectUnconfirmed': 'Delivered, effect unconfirmed',
+  'computerWindowRechecked': 'Window checked again later',
   'computerDefaultBrowser': 'Default browser',
   'computerIntent': 'Intent: {0}',
   'computerNone': 'No desktop action',

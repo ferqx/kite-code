@@ -1,7 +1,7 @@
 import type { Json } from '../../extensions';
 import type { BrowserCodeResult } from './execute';
 import { browserBatchImageLimit, browserUrl, sameObservationPage } from './page-api';
-import { scriptObservation, scriptPageMetadata } from './script-observations';
+import { type ObservationTree, scriptObservation, scriptPageMetadata } from './script-observations';
 import type { BrowserObservationPage } from './types';
 
 export type BrowserPageOperation =
@@ -31,7 +31,10 @@ type Snapshot = {
   url: string;
   truncated?: boolean;
 };
-type PageObservation = {
+type PageObservation = ObservationTree & {
+  fullPage?: boolean;
+  waitUntil?: string;
+  timeoutMs?: number;
   url: string;
   observe: 'snapshot' | 'screenshot' | 'both';
   expect?: { final_url?: string; visible_text?: string };
@@ -61,6 +64,8 @@ export type BrowserPageState = {
   stoppedReason?: string;
   elements: Map<string, Element>;
   tabIds: Map<string, string>;
+  labels?: Map<string, string>;
+  webMcpPending?: { page: string; navigation: number; handle: string };
 };
 function requireValue<T>(value: T | undefined, code: string): T {
   if (value === undefined) throw Error(code);
@@ -113,6 +118,15 @@ export async function runPageOperation(input: {
     };
   };
   const fresh = async () => show(await capture());
+  const waitForLoad = async (loadState: Json | undefined, timeout: Json | undefined) => {
+    if (!loadState) return;
+    state.elements.clear();
+    await action('waitFor', { kind: 'load', state: loadState }, timeout!);
+  };
+  const afterLoad = async () => {
+    await waitForLoad(args.waitUntil, args.timeoutMs);
+    return fresh();
+  };
   const bind = async (tab: Tab, resume = false) => {
     if (tab.waitingForUser && (!resume || !tab.resumeAvailable))
       throw Error('browser_waiting_for_user');
@@ -132,8 +146,10 @@ export async function runPageOperation(input: {
         const listed = await tabs();
         if (args.action === 'new') {
           if (state.active) await action('switchAway');
-          state.active = String(await call('open', { url: args.url!, newPage: true }));
-          result = await fresh();
+          state.active = String(
+            await call('open', { url: args.url!, newPage: args.webMCP === true ? 'webMCP' : true }),
+          );
+          result = await afterLoad();
         } else if (args.action === 'list') {
           result = {
             tabs: listed.map((tab) => ({
@@ -167,7 +183,7 @@ export async function runPageOperation(input: {
       case 'navigate':
         if (state.active) await action('navigate', args.url!);
         else state.active = String(await call('open', { url: args.url! }));
-        result = await fresh();
+        result = await afterLoad();
         break;
       case 'observe_pages': {
         const requested = args.items as PageObservation[];
@@ -220,6 +236,7 @@ export async function runPageOperation(input: {
               continue;
             }
           } else state.active = String(await call('open', { url: item.url }));
+          await waitForLoad(item.waitUntil, item.timeoutMs);
           const before = await observationPage();
           const snapshot =
             item.observe !== 'screenshot' || item.expect ? await capture() : undefined;
@@ -243,6 +260,7 @@ export async function runPageOperation(input: {
               visibleText,
               item.observe === 'screenshot',
               reason,
+              item,
             );
           }
           if (reason) {
@@ -251,13 +269,29 @@ export async function runPageOperation(input: {
             continue;
           }
           if (item.observe !== 'snapshot') {
-            const image = (await action('screenshot', { ...after })) as unknown as
+            if (item.fullPage && after.navigation === undefined) throw Error('browser_image_stale');
+            const image = (item.fullPage
+              ? await action('pageImage', {
+                  kind: 'full',
+                  format: 'png',
+                  navigation: after.navigation!,
+                })
+              : await action('screenshot', { ...after })) as unknown as
               | { imageRef: string }
               | { changedPage: BrowserObservationPage };
-            if ('changedPage' in image) {
+            const changedPage =
+              'changedPage' in image
+                ? image.changedPage
+                : item.fullPage
+                  ? await observationPage()
+                  : undefined;
+            if (
+              'changedPage' in image ||
+              (changedPage && !sameObservationPage(after, changedPage))
+            ) {
               observations.push({
                 index,
-                ...metadata(image.changedPage),
+                ...metadata(changedPage!),
                 status: 'stopped',
                 reason: 'observation_page_changed',
               });
@@ -273,18 +307,23 @@ export async function runPageOperation(input: {
         break;
       }
       case 'snapshot':
-        result = await fresh();
+        result = await afterLoad();
         break;
       case 'dialog':
         result =
           args.action === 'list'
             ? await action('dialogs')
-            : await action('dialog', args.target!, args.action!);
+            : await action(
+                'dialog',
+                args.target!,
+                args.action!,
+                ...(args.value === undefined ? [] : [args.value]),
+              );
         break;
       case 'history':
         state.elements.clear();
         await action(String(args.action));
-        result = await fresh();
+        result = await afterLoad();
         break;
       case 'pointer': {
         state.elements.clear();
@@ -293,6 +332,7 @@ export async function runPageOperation(input: {
           kind: args.action!,
           from: args.from!,
           ...(args.to ? { to: args.to } : {}),
+          ...(args.steps !== undefined ? { steps: args.steps, durationMs: args.durationMs! } : {}),
         });
         result = openedDialog(receipt) ? { dialogOpened: true } : await fresh();
         break;

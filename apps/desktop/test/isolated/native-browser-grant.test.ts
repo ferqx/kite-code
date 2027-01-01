@@ -19,7 +19,14 @@ const retainedIdentity = (host: NativeBrowserPageHost, pageId: string) => ({
   pageId,
   incarnation: host.state(pageId)!.incarnation,
 });
-function fixture() {
+function fixture(
+  closeOwnedTab?: BrowserPagePort['closeOwnedTab'],
+  management?: {
+    confirmWebMcp?: (origin: string, signal: AbortSignal) => Promise<boolean>;
+    manage?: BrowserPagePort['manage'];
+    webMcp?: BrowserPagePort['webMcp'];
+  },
+) {
   const host = new NativeBrowserPageHost();
   let selected = { ...scope, generation: 1, viewSelection: 1 };
   const pages = new Map<string, { title: string; url: string; attached: number; remove(): void }>();
@@ -38,6 +45,9 @@ function fixture() {
       id,
       scope: owner,
       alive: () => pages.has(id),
+      closeOwnedTab,
+      manage: management?.manage,
+      webMcp: management?.webMcp,
       attach() {
         row.attached++;
         row.onAttach?.();
@@ -60,6 +70,7 @@ function fixture() {
   };
   const dispose = host.configureGrantContext({
     selectedScope: () => selected,
+    confirmWebMcp: management?.confirmWebMcp,
     describe: (id) => pages.get(id),
     create(id, owner) {
       created.push(id);
@@ -161,6 +172,145 @@ test('a trusted retained identity selects the original hidden page among duplica
     expect(f.sent).toEqual([]);
   } finally {
     f.dispose();
+  }
+});
+
+test('a close belongs to a fresh explicit task tab, needs current consent and proves destruction', async () => {
+  for (const mode of [
+    'existing',
+    'implicit',
+    'cancel',
+    'navigate',
+    'unproven',
+    'confirmed',
+  ] as const) {
+    let confirmations = 0,
+      sent = 0;
+    let pageId = '';
+    const f = fixture(async (origin, current, beforeClose) => {
+      confirmations++;
+      expect(origin).toBe('https://example.test');
+      expect(current()).toBe(true);
+      if (mode === 'cancel') return false;
+      if (mode === 'navigate') f.host.navigate(pageId);
+      beforeClose();
+      sent++;
+      if (mode === 'confirmed') {
+        f.pages.get(pageId)!.remove();
+        f.pages.delete(pageId);
+      }
+      return true;
+    });
+    try {
+      if (mode === 'existing') f.add('user');
+      const explicit = mode !== 'existing' && mode !== 'implicit';
+      const grant = await f.prepare(undefined, 'open', {
+        taskRunId: 'task',
+        ...(explicit ? { newPage: true } : {}),
+      });
+      await f.commitAuthorized(grant.requestId);
+      const acquired = (await f.acquire(grant.requestId)) as {
+        pageId: string;
+        leaseId: string;
+        navigation: number;
+        incarnation: string;
+      };
+      const { leaseId, navigation, incarnation } = acquired;
+      pageId = acquired.pageId;
+      f.pages.get(pageId)!.url = 'https://example.test/destination';
+      await f.host.request({ op: 'confirm', leaseId });
+      const input = { op: 'closeOwnedTab', leaseId, expectedNavigation: navigation };
+      if (mode === 'confirmed') {
+        expect(await f.host.request(input)).toEqual({
+          closure: { kind: 'page_destroyed', leaseId, pageId, incarnation },
+        });
+        await expect(f.host.request(input)).rejects.toThrow('browser_page_closed');
+        expect(
+          await f.host.request({ op: 'release', leaseId, channelRevoked: true }),
+        ).toMatchObject({ confirmed: true, detached: true });
+      } else {
+        const error = await f.host.request(input).catch((error: unknown) => error);
+        expect(serializeBrowserPageFailure(error, input)?.kind).toBe(
+          mode === 'unproven' ? 'effect_unknown' : 'not_dispatched',
+        );
+        expect(f.pages.has(pageId)).toBe(true);
+      }
+      expect(confirmations).toBe(explicit ? 1 : 0);
+      expect(sent).toBe(mode === 'unproven' || mode === 'confirmed' ? 1 : 0);
+    } finally {
+      f.dispose();
+    }
+  }
+});
+
+test('site tool activation is distinct from site consent and cannot outlive a changed selection', async () => {
+  for (const mode of [
+    'deny',
+    'switched',
+    'ordinary',
+    'changed-before-dispatch',
+    'accepted',
+  ] as const) {
+    let confirmations = 0,
+      dispatched = 0;
+    const f = fixture(undefined, {
+      async confirmWebMcp(origin) {
+        expect(origin).toBe('https://example.test');
+        confirmations++;
+        if (mode === 'switched') f.selected = { ...f.selected, viewSelection: 2 };
+        return mode !== 'deny';
+      },
+      async webMcp(current, _signal, allowed) {
+        expect(current()).toBe(true);
+        return { invocable: allowed };
+      },
+      async manage(_request, _origin, current, mark) {
+        expect(current()).toBe(true);
+        if (mode === 'changed-before-dispatch') f.selected = { ...f.selected, viewSelection: 2 };
+        mark();
+        dispatched++;
+        return { status: 'pending' };
+      },
+    });
+    try {
+      const grant = await f.prepare(undefined, 'open', {
+        taskRunId: 'task',
+        newPage: mode === 'ordinary' ? true : 'webMCP',
+      });
+      const commit = f.commitAuthorized(grant.requestId);
+      if (mode === 'deny' || mode === 'switched') {
+        await expect(commit).rejects.toThrow(
+          mode === 'deny' ? 'browser_page_webmcp_declined' : 'browser_page_grant_changed',
+        );
+        expect(f.created).toEqual([]);
+        expect(confirmations).toBe(1);
+        continue;
+      }
+      await commit;
+      const { pageId, leaseId, navigation } = (await f.acquire(grant.requestId)) as {
+        pageId: string;
+        leaseId: string;
+        navigation: number;
+      };
+      f.pages.get(pageId)!.url = 'https://example.test/destination';
+      await f.host.request({ op: 'confirm', leaseId });
+      const binding = { leaseId, expectedNavigation: navigation };
+      expect(await f.host.request({ op: 'pageWebMcp', ...binding })).toMatchObject({
+        value: { invocable: mode !== 'ordinary' },
+      });
+      const command = {
+        op: 'pageManagement',
+        ...binding,
+        request: { action: 'webMcpInvoke', name: 'sample', input: {} },
+      };
+      const result = await f.host.request(command).catch((e: unknown) => e);
+      if (mode === 'accepted') expect(result).toMatchObject({ value: { status: 'pending' } });
+      else expect(serializeBrowserPageFailure(result, command)?.kind).toBe('not_dispatched');
+      expect(dispatched).toBe(mode === 'accepted' ? 1 : 0);
+      expect(confirmations).toBe(mode === 'ordinary' ? 0 : 1);
+    } finally {
+      f.dispose();
+    }
   }
 });
 

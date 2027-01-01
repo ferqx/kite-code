@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Json } from '@kite-ai/agent/extensions';
 import { createBrowserConfiguration } from '../../src/browser-configuration';
 import { createPageDriver } from '../../src/browser-script/page-driver';
 import { createDesktopBrowserTransport } from '../../src/desktop-browser';
@@ -20,9 +21,16 @@ test('Windows browser scripts preserve private cells and expose only the validat
   const executor = await windowsComputerExecutor(root)!.browser('session');
   try {
     const calls: string[] = [];
-    const call = async (method: string) => {
+    const call = async (method: string): Promise<Json> => {
       calls.push(method);
       if (method === 'open') return 'page';
+      if (method === 'frame')
+        return {
+          token: 'scoped',
+          url: 'https://example.org/terms',
+          title: 'Terms',
+          snapshot: '- statictext "Fare 028"',
+        };
       if (method === 'snapshot') return { snapshot: '- statictext "Receipt 024"', elements: [] };
       return null;
     };
@@ -40,6 +48,12 @@ test('Windows browser scripts preserve private cells and expose only the validat
     expect((await run('const tab=1; return tab')).value).toBe(1);
     expect((await run('tab.id')).value).toBe('page');
     expect(calls).toEqual(['open', 'snapshot', 'click']);
+    expect(
+      await run(
+        'const child=await tab.frame({name:"terms"});const terms=await child.snapshot();[terms.text,child.main().id,"token" in terms]',
+      ),
+    ).toEqual({ value: ['Fare 028', 'page', false], output: '' });
+    expect(calls.slice(-2)).toEqual(['frame', 'frame']);
   } finally {
     expect(await executor.close()).toEqual({ confirmed: true });
   }

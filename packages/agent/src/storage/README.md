@@ -60,6 +60,10 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 ## 当前会话执行根
 
+[浏览器打印和同源下载](sqlite/browser-pdf-output.ts)随 [output-collection](sqlite/output-collection.ts) 登记。只接纳原模型决策绑定的内置 `browser.execute` 成功结果。每种输出各限一份，必须按原执行、扩展和用途重新推导制品标识，核实名称、媒体类型和大小。即使下载内容也是 PDF，也要区分 download.pdf 与 page.pdf。会话、Run 和文档库沿用原读取范围，普通截图不会被登记成 PDF，脚本返回同名字段也不能生成文件。[持久化测试](../../test/isolated/artifacts/browser-pdf-output.test.ts)核对原始字节、混合输出、跨主体和错误目标。
+
+[电脑动作轨迹](sqlite/computer-trace-output.ts)只接受原 `computer.execute` 成功执行的唯一 `computer-trace.json`，按原会话、执行、`builtin.shell` 与固定用途重算标识，限定 JSON 及 16 KiB 上限。脚本返回同名字段、历史记录或截图都不能充当该附件。[制品测试](../../test/isolated/artifacts/computer-trace-output.test.ts)覆盖来源、用途、重复引用与失败结果。
+
 [桌面存储删除](sqlite/startup-worktree.ts)保留已接纳的首发状态，在原创建记录的 evidence 中以 revision 比对写入删除令牌。预约事务检查注册工作区和[会话执行根占用](sqlite/session-execution-root.ts)，阻止并发登记与执行根切换。桌面删除忽略空闲会话当前根，检查创建会话的版本和运行状态。仍核对运行中的共享根、预约核对会话修订和序号，期间阻止该组分配新序号。只有携带会话授权的预约在 Git 移除成功时才在同一事务内调用[会话删除](sqlite/session-management-operations.ts)，旧预约、失败和未知结果均保留会话。完成后按同一令牌登记已移除或未知，不改写首发回执和历史根。中断预约由后台扫描交还配套服务核对原 Worker。见[配套服务回归](../../../../apps/service/test/isolated/desktop-startup-worktree.test.ts)。
 
 [工作树创建记录](sqlite/worktree-ownership.ts)对 macOS Shell 只读检查单独核实原 Store、会话和根任务。成功且已派发的创建 Job 在监管结束后记录检出身份摘要。查询须匹配原人工审批、实际派发的批准版本、目标路径和当前登记身份。缺少摘要的旧记录按普通权限处理。此分支不参与受管工作树归属和删除判断。

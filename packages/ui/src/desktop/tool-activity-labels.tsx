@@ -290,7 +290,13 @@ export function toolTitle(message: Message): string {
 function toolActionTitle(message: Message): string {
   if (message.toolName === 'computer_execute')
     return message.status === 'unknown'
-      ? [TOOL_LABELS.computer_execute, displayText('activity', 'outcomeUnknown')].join(' · ')
+      ? [
+          TOOL_LABELS.computer_execute,
+          displayText('activity', 'outcomeUnknown'),
+          ...(message.computerRechecked
+            ? [displayText('activity', 'computerWindowRechecked')]
+            : []),
+        ].join(' · ')
       : TOOL_LABELS.computer_execute!;
   if (
     message.toolName &&

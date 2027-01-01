@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { isBrowserOrchestrator } from '../../browser-tool-identity';
+import type { ToolResult } from '../../extensions';
 import {
   generatedImageName,
   imageGenerationExtensionId,
@@ -19,6 +21,8 @@ import { outputCollectionLimits } from '../../output-files';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
 import { artifactReferenceInTransaction, assertArtifactSessionScope } from './artifact-operations';
+import { browserOutputReferences } from './browser-pdf-output';
+import { computerTraceReferences } from './computer-trace-output';
 import { actualRoot } from './execution-group-safety';
 import { forkSourceProjection } from './fork-readonly-sources';
 import { controlRevision } from './host-mutation-operations';
@@ -1250,13 +1254,16 @@ export function outputArtifactForExecution(
   );
 }
 
-function generatedImageOutput(
+function modelToolOutputs(
   db: SqliteOperations,
   input: OutputScope,
   executionId: string,
-): OutputFileRecord | null {
-  // Check the model decision's exact binding. A third party tool with the same name
-  // or an arbitrary image artifact cannot publish a conversation delivery.
+  producer: 'browser' | 'computer' | 'image',
+): OutputFileRecord[] {
+  const browser = producer === 'browser',
+    computer = producer === 'computer',
+    image = producer === 'image';
+  // Only the original model's exact builtin binding can publish a delivery.
   const row = db.row(
     `SELECT tool.result_json,tool.run_id FROM execution tool
      JOIN execution model ON model.id=json_extract(tool.decision_source_json,'$.modelExecutionId')
@@ -1273,82 +1280,91 @@ function generatedImageOutput(
     executionId,
     input.sessionId,
     input.expectedStoreId,
-    imageGenerationToolId,
-    imageGenerationExtensionId,
+    browser ? 'browser.execute' : computer ? 'computer.execute' : imageGenerationToolId,
+    browser ? 'builtin.browser' : computer ? 'builtin.shell' : imageGenerationExtensionId,
   );
-  if (!row) return null;
-  const result = JSON.parse(String(row.result_json));
-  const ref = result.artifactRefs?.[0];
-  if (
-    result.outcome !== 'succeeded' ||
-    !Array.isArray(result.artifactRefs) ||
-    result.artifactRefs.length !== 1 ||
-    ref?.scope?.kind !== 'execution' ||
-    ref.scope.id !== executionId ||
-    ref.mediaType !== 'image/png'
-  )
-    throw new AgentError('output_reference_invalid');
-  const reference = artifactReferenceInTransaction(db, {
-    ...input,
-    refId: ref.id,
-    scope: ref.scope,
+  if (!row) return [];
+  const result = JSON.parse(String(row.result_json)) as ToolResult;
+  const outputs = browser
+    ? browserOutputReferences(result, executionId, input)
+    : computer
+      ? computerTraceReferences(result, executionId, input)
+      : [{ name: generatedImageName(executionId), ref: result.artifactRefs?.[0] }];
+  return outputs.map(({ name, ref }) => {
+    if (
+      result.outcome !== 'succeeded' ||
+      !Array.isArray(result.artifactRefs) ||
+      (image && (result.artifactRefs.length !== 1 || ref?.mediaType !== 'image/png')) ||
+      ref?.scope?.kind !== 'execution' ||
+      ref.scope.id !== executionId
+    )
+      throw new AgentError('output_reference_invalid');
+    const reference = artifactReferenceInTransaction(db, {
+      ...input,
+      refId: ref.id,
+      scope: ref.scope,
+    });
+    if (
+      !reference ||
+      reference.mediaType !== ref.mediaType ||
+      reference.size !== ref.size ||
+      json({ ...reference, ...ref }) !== json(reference)
+    )
+      throw new AgentError('output_reference_invalid');
+
+    return {
+      fileId: hash([input.expectedStoreId, input.sessionId, executionId, reference.id]),
+      ...(image ? { generatedImage: true as const } : {}),
+      collectionId: null,
+      sourceRunId: String(row.run_id),
+      sourceExecutionId: executionId,
+      name,
+      relativePath: name,
+      mediaType: reference.mediaType,
+      size: reference.size,
+      reference,
+      publishedAt: '',
+    };
   });
-  if (
-    !reference ||
-    reference.mediaType !== ref.mediaType ||
-    reference.size !== ref.size ||
-    json({ ...reference, ...ref }) !== json(reference)
-  )
-    throw new AgentError('output_reference_invalid');
-  const name = generatedImageName(executionId);
-  return {
-    fileId: hash([input.expectedStoreId, input.sessionId, executionId, reference.id]),
-    generatedImage: true,
-    collectionId: null,
-    sourceRunId: String(row.run_id),
-    sourceExecutionId: executionId,
-    name,
-    relativePath: name,
-    mediaType: reference.mediaType,
-    size: reference.size,
-    reference,
-    publishedAt: '',
-  };
 }
 export function registerToolOutputAtTerminal(db: SqliteOperations, executionId: string): void {
   const e = db.row(
     'SELECT e.*,c.subject_id FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.id=?',
     executionId,
   );
-  if (
-    e?.kind !== 'tool' ||
-    e.state !== 'succeeded' ||
-    e.run_id === null ||
-    e.adapter_id !== imageGenerationToolId
-  )
-    return;
+  if (e?.kind !== 'tool' || e.state !== 'succeeded' || e.run_id === null) return;
+  const browser = isBrowserOrchestrator(String(e.adapter_id), String(e.definition_version));
+  const computer = e.adapter_id === 'computer.execute' && e.definition_version === '1';
+  if (!browser && !computer && e.adapter_id !== imageGenerationToolId) return;
   const input = {
     expectedStoreId: String(e.origin_store_id),
     sessionId: String(e.session_id),
     subjectId: String(e.subject_id),
   };
-  const r = generatedImageOutput(db, input, executionId);
-  if (!r) return;
+  const outputs = modelToolOutputs(
+    db,
+    input,
+    executionId,
+    browser ? 'browser' : computer ? 'computer' : 'image',
+  );
+  if (!outputs.length) return;
   const run = db.row(
     'SELECT c.seq FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=?',
     e.run_id!,
   );
   if (!run) return;
-  const key = `delivery/${seq(String(run.seq))}/${executionId}/${r.fileId}`;
-  if (!get(db, input.sessionId, key))
-    write(
-      db,
-      input.sessionId,
-      key,
-      'builtin.files.delivery',
-      { ...r, publishedAt: new Date().toISOString() },
-      input.expectedStoreId,
-    );
+  for (const r of outputs) {
+    const key = `delivery/${seq(String(run.seq))}/${executionId}/${r.fileId}`;
+    if (!get(db, input.sessionId, key))
+      write(
+        db,
+        input.sessionId,
+        key,
+        'builtin.files.delivery',
+        { ...r, publishedAt: new Date().toISOString() },
+        input.expectedStoreId,
+      );
+  }
 }
 
 /** Exact host collection intake, valid before the short Action is planned.

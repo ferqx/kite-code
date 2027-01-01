@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import type { selectProfile } from '@kite-ai/agent/profile';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../scripts/development/node-runtime';
@@ -37,6 +37,7 @@ export async function buildNativePermissionFixture(
     { testDiagnostics: true, nodeService: true },
   );
   // The loose app is outside the checkout, where the profile helper normally resolves Koffi.
-  directoryLink(join(repository, 'packages/agent/node_modules'), join(app, 'node_modules'));
+  if (!root.startsWith(join(repository, 'apps/desktop/.cache') + sep))
+    directoryLink(join(repository, 'packages/agent/node_modules'), join(app, 'node_modules'));
   return { app, electron, serviceEntry };
 }

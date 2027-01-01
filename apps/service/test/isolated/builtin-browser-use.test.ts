@@ -64,6 +64,7 @@ test('the same packaged browser-use skill is discoverable in different workspace
       expect(loaded.content).toContain('Never paste an old id, reopen or refresh');
       expect(loaded.content).toContain('Never repeat completed or unknown effects');
       expect(loaded.content).toContain('Answer from the matching evidence');
+      expect(loaded.content).toContain('tab.getByLabel(');
       const resourcePath = 'references/browser-api.md';
       const bodyReceipt = loaded.details as { version: string; catalogueDigest: string };
       const directory = systemSkills.directory('browser-use', bodyReceipt.version);
@@ -76,6 +77,49 @@ test('the same packaged browser-use skill is discoverable in different workspace
       expect(resource.content).not.toContain('page.requestHuman');
       expect(resource.content).toContain('match a unique original and select its current id');
       expect(resource.content).toContain('If the original cannot be identified, stop.');
+      for (const call of [
+        'getByPlaceholder(',
+        'tab.keyboard.type(',
+        'tab.keyboard.insertText(',
+        'locator.highlight(',
+        'tab.flows.run(',
+        'tab.close()',
+        'newTab:true',
+        'tab.webMCP.list()',
+        'tab.webMCP.invoke(',
+        'tab.webMCP.result(',
+        'tab.webMCP.cancel(',
+        'child.frame(',
+        'child.a11y(',
+        'up to four files',
+        'synthetic key events',
+        'maxLinks',
+        'waitUntil',
+        'networkidle',
+        'ifChanged:',
+        'tab.swipe(',
+        'locator.tap()',
+        'exact:false',
+        'scope:{role:"main"}',
+        'delta:true',
+        'urlsIncomplete',
+        'isChecked()',
+        'selectOption(',
+        'waitForURL(',
+        'diffScreenshot(',
+        'tab.pdf()',
+        'tab.a11y()',
+        'child.getByLabel(',
+        '.upload()',
+        '.download({timeoutMs:',
+        'tab.waitForDownload(',
+        'fullPage:true',
+        '}).screenshot()',
+        'annotate:true',
+        'format:"jpeg"',
+      ])
+        expect(resource.content).toContain(call);
+      expect(resource.content).toContain('Crops are evidence only');
       const resourceId = skillKnowledgeSourceId('browser-use', resourcePath);
       const after = await assembly.sources.capture(request, {
         skillReads: [
@@ -342,6 +386,7 @@ test('desktop knowledge requires both host and caller desktop capability and sta
           expect(loaded.body).toContain('snapshot --app');
           expect(loaded.body).toContain('STALE_REF');
           expect(loaded.body).not.toContain('computer_execute');
+          expect(loaded.body).not.toContain('computer.find(');
           continue;
         }
         expect(loaded.body).toContain('computer_execute');

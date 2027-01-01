@@ -160,9 +160,7 @@ try {
   }
   async function select(title: string, id: string) {
     await page.getByRole('button', { name: title, exact: true }).click();
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     await until(
       state,
       (value) => value.selection?.session.id === id && !value.selection.viewLoading,

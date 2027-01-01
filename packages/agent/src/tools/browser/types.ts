@@ -76,27 +76,132 @@ export const browserOpenPageProperties: Record<string, Json> = {
     },
     additionalProperties: false,
   },
-  newPage: { const: true },
+  newPage: { enum: [true, 'webMCP'] },
 };
 export type BrowserOpenIntent = {
   key: string;
   url: string;
   existingPage?: BrowserSharedPageIdentity;
-  newPage?: true;
+  newPage?: true | 'webMCP';
 };
+export type BrowserWaitCondition =
+  | { kind: 'url'; url: string }
+  | { kind: 'load'; state: 'domcontentloaded' | 'load' | 'networkidle' }
+  | { kind: 'delay'; ms: number }
+  | {
+      kind: 'element';
+      state: 'visible' | 'hidden' | 'attached' | 'detached';
+      locator: {
+        role?: string;
+        name?: string;
+        kind?: 'label' | 'text' | 'title' | 'alt' | 'placeholder' | 'data-testid';
+        exact?: boolean;
+        value?: string;
+        index?: number;
+      };
+    };
+
 export type BrowserControlOperation =
-  | { action: 'snapshot' | 'capture' | 'back' | 'forward' | 'reload' | 'dialogs' }
+  | {
+      action: 'pageImage';
+      kind: 'element';
+      format: 'png';
+      navigation: number;
+      ref: string;
+      seq: string;
+    }
+  | {
+      action: 'pageImage';
+      navigation: number;
+      kind: 'viewport' | 'annotated' | 'full';
+      format: 'png' | 'jpeg';
+      quality?: number;
+    }
+  | { action: 'upload'; ref: string; seq: string }
+  | { action: 'download'; ref: string; seq: string; timeoutMs: number }
+  | { action: 'waitForDownload'; downloadId: string; timeoutMs: number }
+  | import('./frame-action').FrameOperation
+  | {
+      action: 'frame';
+      target:
+        | { name: string; parentToken?: string }
+        | { url: string; parentToken?: string }
+        | { token: string };
+    }
+  | { action: 'snapshot' | 'capture' | 'back' | 'forward' | 'reload' | 'dialogs' | 'webMcpList' }
+  | {
+      action: 'a11y';
+      options?: {
+        scope?: { role: string; name?: string };
+        rules?: string[];
+        tags?: string[];
+        frameToken?: string;
+      };
+    }
+  | { action: 'windowNew'; navigation: number }
+  | {
+      action: 'tabKeep';
+      navigation: number;
+      mode: 'live' | 'throttled' | 'frozen';
+      timeoutMs: number;
+    }
+  | { action: 'webMcpInvoke'; navigation: number; name: string; input: Record<string, string> }
+  | {
+      action: 'webMcpResult' | 'webMcpCancel';
+      navigation: number;
+      handle: string;
+      timeoutMs: number;
+    }
   | { action: 'press'; key: string }
-  | { action: 'hover'; ref: string; seq: string }
+  | { action: 'closeTab'; navigation: number }
+  | { action: 'hover' | 'focus' | 'scrollintoview' | 'tap'; ref: string; seq: string }
+  | {
+      action: 'click' | 'dblclick';
+      ref: string;
+      seq: string;
+      button?: 'left' | 'middle' | 'right';
+      modifiers?: string[];
+    }
+  | {
+      action: 'keyboard';
+      ref: string;
+      seq: string;
+      mode: 'type' | 'insert';
+      value: string;
+      delayMs?: number;
+    }
+  | { action: 'highlight'; ref: string; seq: string; durationMs: number }
+  | { action: 'wheel'; dx: number; dy: number }
+  | {
+      action: 'scroll';
+      ref: string;
+      seq: string;
+      direction: 'up' | 'down' | 'left' | 'right';
+      amount: number;
+    }
+  | { action: 'type'; ref: string; seq: string; value: string; clear?: boolean; delayMs?: number }
+  | {
+      action: 'drag';
+      ref: string;
+      seq: string;
+      targetRef: string;
+      steps?: number;
+      durationMs?: number;
+    }
+  | { action: 'inspect'; ref: string; seq: string; property: string; attribute?: string }
+  | { action: 'locate'; seq: string; attribute: string; value: string }
+  | { action: 'waitFor'; condition: BrowserWaitCondition; timeoutMs: number }
   | { action: 'check' | 'uncheck'; ref: string; seq: string }
   | { action: 'setvalue'; ref: string; seq: string; value: string }
-  | { action: 'select'; ref: string; seq: string; values: string[] }
+  | { action: 'select'; ref: string; seq: string; values: string[]; by?: 'label' | 'value' }
   | { action: 'wait'; text: string; timeoutMs: number }
-  | { action: 'dialog'; dialogRef: string; response: 'accept' | 'dismiss' }
+  | { action: 'dialog'; dialogRef: string; response: 'accept' | 'dismiss'; value?: string }
   | {
       action: 'pointer';
       imageRef: string;
-      kind: 'click' | 'drag';
+      kind: 'click' | 'drag' | 'move' | 'tap' | 'swipe';
+      steps?: number;
+      durationMs?: number;
       from: { x: number; y: number };
       to?: { x: number; y: number };
     };
@@ -151,6 +256,7 @@ export interface BrowserController {
     scope: { storeId: string; sessionId: string },
     identity: BrowserSharedPageIdentity,
     signal: AbortSignal,
+    passive?: true,
   ): Promise<BrowserReleasedPage | null>;
   /** Host-only identity of the current, exactly bound page. */
   activePageIdentity?(
@@ -181,6 +287,12 @@ export interface BrowserController {
   ): Promise<BrowserObservationPage>;
   /** Host-only note capture; human mode remains unavailable to model DOM reads. */
   captureNote?(sessionId: string, target: BrowserTarget, signal: AbortSignal): Promise<ToolResult>;
+  pdf?(
+    sessionId: string,
+    target: BrowserTarget,
+    navigation: number,
+    signal: AbortSignal,
+  ): Promise<Uint8Array>;
   image?(
     sessionId: string,
     target: BrowserTarget,

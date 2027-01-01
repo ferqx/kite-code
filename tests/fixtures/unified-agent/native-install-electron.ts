@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { NativeState } from '../../../apps/desktop/src/native-bridge';
 import { selectNativeFixtureModel } from '../../../apps/desktop/test/native-model-selection.fixture';
 import { nativeRootPage } from '../../../apps/desktop/test/native-root-page.fixture';
+import { nextNativeRun } from '../../../apps/desktop/test/native-run-state.fixture';
 import { nativeServicePids } from './native-service-process';
 
 type ElectronApplication = Parameters<typeof nativeRootPage>[0];
@@ -154,8 +155,9 @@ try {
   assert.equal((await query('uninstall')).blocked, true);
   await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('real installed Native task');
+  const submittedRun = await nextNativeRun(page, 's');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  await submittedRun.completed();
   assert.equal((await query('count')).providerCalls, 1);
   const upgraded = await query('upgrade');
   assert.equal(upgraded.previousCandidateId, (await query('identity')).firstId);

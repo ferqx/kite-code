@@ -94,10 +94,7 @@ try {
   phase('initial_read_begin');
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
   await readLastStoredSegment(page);
-  await page
-    .locator('[role="status"]')
-    .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   assert.ok((await page.locator('article').count()) < 5051);
   await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
@@ -125,9 +122,7 @@ try {
       title: 'Native A',
     });
   });
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor({ state: 'hidden' });
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'detached' });
   eq(await page.locator('article').count(), 5051);
   eq((await page.locator('main').textContent())!.includes('LARGE_HISTORY_TAIL_5051'), true);
   eq(await page.getByRole('button', { name: '发送明确的新轮次' }).isEnabled(), false);
@@ -136,10 +131,7 @@ try {
   phase('failure_original_body_retained');
   phase('reload_begin');
   await app.evaluate('globalThis.__historyFail=false');
-  await page
-    .locator('[role="status"]')
-    .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   await readFirstStoredMessage(page);
   phase('reload_complete');
   phase('held_refresh_begin');
@@ -174,17 +166,11 @@ try {
   await page.locator('.session-header').getByText('Native B', { exact: true }).waitFor();
   await openSessionTools(page);
   await app.evaluate('globalThis.__historyRelease();globalThis.fetch=globalThis.__historyOriginal');
-  await page
-    .locator('[role="status"]')
-    .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   eq(await page.locator('article').count(), 0);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
   await readLastStoredSegment(page);
-  await page
-    .locator('[role="status"]')
-    .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
   eq(Number(await (await fetch(`${control}/count`)).text()), 0);
@@ -283,19 +269,13 @@ try {
     phase(`${gap}_ready_begin`);
     await until(`globalThis.__nativeHistoryNetwork.ready>${before.ready}`);
     phase(`${gap}_ready_complete`);
-    await page
-      .locator('[role="status"]')
-      .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     if (switchDuringRead) {
       eq(await page.locator('article').count(), 0);
       eq((await page.locator('main').textContent())!.includes('LARGE_HISTORY_TAIL_5051'), false);
       await page.getByRole('button', { name: 'Native A gap two', exact: true }).click();
       await readLastStoredSegment(page);
-      await page
-        .locator('[role="status"]')
-        .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-        .waitFor();
+      await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     }
     await readFirstStoredMessage(page);
     eq(await page.locator('article').count(), 5051);
@@ -353,10 +333,7 @@ try {
     .getByText('Native A after physical gap', { exact: true })
     .waitFor();
   await openSessionTools(page);
-  await page
-    .locator('[role="status"]')
-    .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   eq((await network()).posts.length, beforeLive.posts.length + 1);
   eq((await network()).posts.length, beforeGap.posts.length + 3);
   eq(

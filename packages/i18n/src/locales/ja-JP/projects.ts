@@ -247,9 +247,6 @@ export default {
   'checkOriginalQueueAction': '元のキュー操作を確認',
   'offlineMaintenanceClearedChatHistoryContentOriginal':
     'オフライン保守で履歴本文を削除しました。元の操作の受領記録と実行境界は保持されています。',
-  'historyLoadedThroughTheFixedUpperLimit':
-    '固定上限までの履歴を取得しました。現在の実行状態は要確認です。',
-  'renderSessionPageTurn': 'ターン：',
   'chatExecutionUnconfirmed': 'チャットの実行状態は未確認です',
   'originalExecutorReleasedExecutionStatusUnconfirmed':
     '元の実行元は解放されました。実行状態は未確認です。',
@@ -257,12 +254,6 @@ export default {
     '元の実行元を確認できません。実行状態は未確認です。',
   'historyRetainedUnconfirmedExecutionsWillNotRetry':
     '履歴は保持されています。結果未確認の実行は自動再試行されません。',
-  'backgroundStatusForThisChat': 'このチャットのバックグラウンド状態',
-  'renderSessionPageBackground': 'バックグラウンド：',
-  'unfinished': ' 件が未完了、',
-  'renderSessionPageUnknown': ' 件が不明',
-  'executionUnconfirmed': ' · 実行状態未確認',
-  'lastConfirmedStatus': ' · 最後に確認した状態',
   'retryAttachmentRecovery': '添付の復元を再試行',
   'keepDraft': '下書きを保持',
   'readOnlyChildChat': '子チャットは読み取り専用です',

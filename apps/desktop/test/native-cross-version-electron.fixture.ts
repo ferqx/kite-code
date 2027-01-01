@@ -248,9 +248,7 @@ async function launch(index: number) {
     await failure.getByText('draft_storage_unavailable', { exact: true }).waitFor();
     await failure.getByRole('button', { name: '确定', exact: true }).click();
   }
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   assert.equal((await state(page)).selection?.storeId, expected.storeId);
   const server = await app.evaluate(async () => await (globalThis as Globals).versionServer!);
   assert.equal(server.buildId, `native-${candidate.id}`);
@@ -527,9 +525,7 @@ async function run(page: Page, index: number) {
   assert.equal(calibrated.inputSubmissions[0]!.command!.id, currentCaller.request.commandId);
   assert.equal(calibrated.inputSubmissions[0]!.phase, 'terminal');
   assert.equal(calibrated.inputSubmissions[0]!.command!.status, 'applied');
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   assert.equal((await query<Facts>('snapshot')).providerCalls, index + 1);
   return await read(page, index + 1);
 }

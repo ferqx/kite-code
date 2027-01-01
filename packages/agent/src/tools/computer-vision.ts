@@ -25,7 +25,14 @@ export type DesktopVisual = (
   sent?: boolean;
 }>;
 
-export const visualGestures = ['drag', 'press', 'scroll', 'rightClick', 'doubleClick'];
+export const visualGestures = [
+  'drag',
+  'press',
+  'scroll',
+  'rightClick',
+  'doubleClick',
+  'tripleClick',
+];
 export function observationArgs(method: string, args: Json) {
   if (!args || typeof args !== 'object' || Array.isArray(args))
     throw Error('invalid_computer_arguments');
@@ -82,11 +89,41 @@ export class ComputerVision {
     const allowed = ['imageRef', ...keys];
     let key: string | undefined;
     let scroll: { direction: string; amount: number } | undefined;
+    let axes: { deltaX: number; deltaY: number } | undefined;
+    let timing: { durationMs: number; releaseDelayMs: number } | undefined;
     if (method === 'press') {
       if (typeof args.key !== 'string' || !visualKeys.includes(args.key))
         throw Error('invalid_computer_key');
       key = args.key;
       allowed.push('key');
+    } else if (method === 'drag' && ('durationMs' in args || 'releaseDelayMs' in args)) {
+      const { durationMs = 120, releaseDelayMs = 0 } = args;
+      if (
+        typeof durationMs !== 'number' ||
+        !Number.isInteger(durationMs) ||
+        durationMs < 120 ||
+        durationMs > 1000 ||
+        typeof releaseDelayMs !== 'number' ||
+        !Number.isInteger(releaseDelayMs) ||
+        releaseDelayMs < 0 ||
+        releaseDelayMs > 500
+      )
+        throw Error('invalid_computer_drag');
+      timing = { durationMs, releaseDelayMs };
+      allowed.push('durationMs', 'releaseDelayMs');
+    } else if (method === 'scroll' && ('deltaX' in args || 'deltaY' in args)) {
+      const { deltaX = 0, deltaY = 0 } = args;
+      if (
+        typeof deltaX !== 'number' ||
+        typeof deltaY !== 'number' ||
+        !Number.isInteger(deltaX) ||
+        !Number.isInteger(deltaY) ||
+        (!deltaX && !deltaY) ||
+        Math.abs(deltaX) + Math.abs(deltaY) > 2000
+      )
+        throw Error('invalid_computer_scroll');
+      axes = { deltaX, deltaY };
+      allowed.push('deltaX', 'deltaY');
     } else if (method === 'scroll') {
       const { direction, amount = 600 } = args;
       if (
@@ -100,7 +137,7 @@ export class ComputerVision {
         throw Error('invalid_computer_scroll');
       scroll = { direction, amount };
       allowed.push('direction', 'amount');
-    } else if (!['click', 'drag', 'doubleClick', 'rightClick'].includes(method))
+    } else if (!['click', 'drag', 'doubleClick', 'tripleClick', 'rightClick'].includes(method))
       throw Error('invalid_computer_action');
     if (Object.keys(args).some((k) => !allowed.includes(k)))
       throw Error('invalid_computer_arguments');
@@ -116,7 +153,7 @@ export class ComputerVision {
       return n;
     });
     this.latest = undefined;
-    return { basis, coords, action, key, scroll };
+    return { basis, coords, action, key, scroll, axes, timing };
   }
   async perform(
     context: ToolContext,
@@ -134,6 +171,10 @@ export class ComputerVision {
       `computer_execute ${action} --app '${app}' --window-id ${windowId} --state ${state}` +
       (coords.length ? ' --pixels ' + coords.join(',') : '') +
       (gesture?.key ? ' --key ' + gesture.key : '') +
+      (gesture?.axes ? ` --axes ${gesture.axes.deltaX} ${gesture.axes.deltaY}` : '') +
+      (gesture?.timing
+        ? ` --timing ${gesture.timing.durationMs} ${gesture.timing.releaseDelayMs}`
+        : '') +
       (gesture?.scroll
         ? ' --scroll ' + gesture.scroll.direction + ' ' + gesture.scroll.amount
         : '');
@@ -161,6 +202,8 @@ export class ComputerVision {
         coords,
         action,
         ...(gesture?.scroll ?? {}),
+        ...gesture?.axes,
+        ...gesture?.timing,
         ...(gesture?.key ? { key: gesture.key } : {}),
         token: gesture?.basis.token,
       },
@@ -175,6 +218,8 @@ export class ComputerVision {
           window: windowId,
           coordinates: coords,
           ...(gesture.scroll ?? {}),
+          ...gesture.axes,
+          ...gesture.timing,
           ...(gesture.key ? { key: gesture.key } : {}),
           delivery: 'sent_unverified',
           verify: 'Read a new snapshot to verify before any more input.',

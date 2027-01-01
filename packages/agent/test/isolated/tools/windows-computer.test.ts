@@ -26,24 +26,29 @@ test('Windows control uses only fresh controls on the selected window', () => {
         button,
         field,
         { ...button, name: 'Close' },
-        { ...field, value: 'existing' },
+        { ...field, ref_id: '@s12:e3', value: 'existing' },
         { ...field, states: ['protected'], value: 'private' },
       ],
     },
   };
   const view = windowsView(snapshot, '1');
-  expect(view.controls).toHaveLength(2);
+  expect(view.controls).toHaveLength(3);
+  expect(view.controls[2]!.actions).toEqual([]);
+  expect(JSON.stringify(view)).not.toContain('@s12:');
+  const buttonRef = view.controls[0]!.ref;
+  const fieldRef = view.controls[1]!.ref;
+  expect(() => windowsTarget(view, 'click', { ref: button.ref_id })).toThrow();
   expect(view.text).not.toContain('private');
-  const guarded = { ref: button.ref_id, windowId: view.window, state: view.state };
+  const guarded = { ref: buttonRef, windowId: view.window, state: view.state };
   expect(windowsTarget(view, 'click', guarded).name).toBe('Test');
   for (const invalid of [
     { ...guarded, state: 'old' },
     { ...guarded, windowId: 'another' },
-    { ref: button.ref_id, windowId: view.window },
+    { ref: buttonRef, windowId: view.window },
     { ...guarded, name: 'Test' },
   ])
     expect(() => windowsTarget(view, 'click', invalid)).toThrow();
-  expect(windowsTarget(view, 'click', { ref: button.ref_id }).name).toBe('Test');
+  expect(windowsTarget(view, 'click', { ref: buttonRef }).name).toBe('Test');
   expect(
     windowsTarget(view, 'setValue', {
       windowId: '1',
@@ -51,15 +56,15 @@ test('Windows control uses only fresh controls on the selected window', () => {
       name: 'Input',
       text: 'a\nb',
     }).ref,
-  ).toBe(field.ref_id);
+  ).toBe(fieldRef);
   expect(() => windowsView(snapshot, '2')).toThrow();
-  expect(() => windowsTarget(undefined, 'click', { ref: button.ref_id })).toThrow();
-  expect(() => windowsTarget(view, 'click', { ref: button.ref_id, app: 'other' })).toThrow();
+  expect(() => windowsTarget(undefined, 'click', { ref: buttonRef })).toThrow();
+  expect(() => windowsTarget(view, 'click', { ref: buttonRef, app: 'other' })).toThrow();
   expect(() => windowsTarget(view, 'click', { ref: '@x:e1' })).toThrow();
   expect(() =>
     windowsTarget(view, 'click', { windowId: '1', state: 'old', name: 'Test' }),
   ).toThrow();
-  expect(() => windowsTarget(view, 'setValue', { ref: button.ref_id, text: 'no' })).toThrow();
+  expect(() => windowsTarget(view, 'setValue', { ref: buttonRef, text: 'no' })).toThrow();
 });
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
@@ -116,6 +121,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     const result = await run(digest);
     expect(result.outcome).toBe('succeeded');
     expect(result.content).toContain('accessibility');
+    for (const method of ['version', 'permissions', 'listWindows', 'listApps']) {
+      const query = await run(digest, true, false, method);
+      expect(query.outcome).toBe('succeeded');
+      expect(query.content).not.toContain('state_root');
+      if (method === 'listApps')
+        expect(JSON.parse(query.content).value).toEqual({ apps: [], complete: true });
+    }
     const absent = await run(digest, true, false, 'snapshot');
     expect(absent.outcome).toBe('succeeded');
     expect(absent.content).toContain('windows');

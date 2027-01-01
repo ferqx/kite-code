@@ -1,26 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import variant from '@jitl/quickjs-wasmfile-release-sync';
-import { type BrowserCodeExecutor, computerScriptCell } from '@kite-ai/agent/browser/executor';
+import {
+  type BrowserCodeExecutor,
+  computerBatchApi,
+  computerScriptCell,
+  computerScriptMethods,
+} from '@kite-ai/agent/browser/executor';
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
 import { engineDigest, verifyTraceEngineAssets } from './trace-extensions/engine/assets';
 import { selectTraceRuntimeAssetPaths } from './trace-runtime';
 
 import { createWindowsBrowserExecutor } from './windows-browser-executor';
 
-const methods = [
-  'status',
-  'launch',
-  'snapshot',
-  'click',
-  'setValue',
-  'drag',
-  'doubleClick',
-  'rightClick',
-  'scroll',
-  'press',
-  'wait',
-];
+const methods: readonly string[] = computerScriptMethods;
 // Only JSON crosses the WASM boundary. Even a script replacing the guest bridge
 // cannot select a different application or obtain a native host object.
 const bootstrap = String.raw`
@@ -32,9 +25,9 @@ const computerBridge = (() => {
     pending = stringify({method, args});
     reply = resolve;
   });
-  globalThis.computer = Object.freeze(Object.fromEntries(
-    ${JSON.stringify(methods)}.map(method => [method, args => request(method, args)])
-  ));
+  globalThis.computer = Object.freeze(Object.assign(Object.fromEntries(
+    ${JSON.stringify(methods)}.map(method => [method, (...args) => { if (args.length > 1) { failure = true; throw Error("invalid_computer_arguments"); } return request(method, args[0]); }])
+  ),(${computerBatchApi.toString()})(request)));
   globalThis.console = Object.freeze({log(...args) {
     output += args.map(v => typeof v === 'string' ? v : stringify(v)).join(' ') + '\n';
     if (output.length > 16384) throw Error('output_limit');

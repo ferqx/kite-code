@@ -521,23 +521,62 @@ export function classifyToolAction(
     d.approvalExempt === 'builtin.browser' &&
     ['browser.click', 'browser.fill', 'browser.control'].includes(id)
   ) {
-    const operation = id === 'browser.control' ? object(input.operation) : input;
+    const envelope = id === 'browser.control' ? object(input.operation) : input;
+    const frame = envelope.action === 'frameInput';
+    const operation = frame ? object(envelope.command) : envelope;
     const method = id === 'browser.control' ? text(operation.action) : id.slice('browser.'.length);
     if (
-      ['wait', 'dialogs', 'hover', 'back', 'forward', 'reload'].includes(method) ||
+      [
+        'wait',
+        'waitFor',
+        'inspect',
+        'highlight',
+        'webMcpList',
+        'webMcpResult',
+        'webMcpCancel',
+        'tabKeep',
+        'windowNew',
+        'wheel',
+        'scroll',
+        'locate',
+        'frame',
+        'frameRead',
+        'pageImage',
+        'waitForDownload',
+        'a11y',
+        'pdf',
+        'dialogs',
+        'hover',
+        'back',
+        'forward',
+        'reload',
+      ].includes(method) ||
       (method === 'press' &&
         /^(?:Arrow(?:Up|Down|Right|Left)|Up|Down|PageUp|PageDown|Escape)$/.test(
           text(operation.key),
         ))
     )
       return d;
-    const view = context.browserTarget?.(
+    const observed = context.browserTarget?.(
       request.sessionId,
       { browserId: text(input.browserId), generation: text(input.generation) },
       text(operation.seq),
       text(operation.ref),
     );
-    if (!view) return deny(d, 'browser_page_stale');
+    if (!observed) return deny(d, 'browser_page_stale');
+    const locator = object(envelope.locator);
+    const view = frame
+      ? {
+          ...observed,
+          name: text(locator.kind === 'label' ? locator.value : locator.name),
+          role: text(locator.role) || 'control',
+        }
+      : observed;
+    if (
+      frame &&
+      (!view.name || !['click', 'fill', 'type', 'check', 'uncheck', 'select'].includes(method))
+    )
+      return deny(d, 'browser_control_arguments_invalid');
     let page: URL;
     try {
       page = new URL(view.url);
@@ -545,10 +584,17 @@ export function classifyToolAction(
       return deny(d, 'browser_page_stale');
     }
     const origin = page.origin;
+    // File selection requires the native picker and a separate confirmation
+    // of the local file and origin. Downloads cannot receive a caller URL.
+    if (method === 'download' && view.role !== 'link')
+      return deny(d, 'browser_page_transfer_invalid');
     const resource = publicResource(page);
-    const typed = Array.isArray(operation.values)
-      ? operation.values.map(text).join('\n')
-      : text(operation.value);
+    const typed =
+      method === 'webMcpInvoke'
+        ? JSON.stringify(operation.input)
+        : Array.isArray(operation.values)
+          ? operation.values.map(text).join('\n')
+          : text(operation.value);
     if (
       credential.test(typed) ||
       credential.test(view.name) ||
@@ -561,11 +607,24 @@ export function classifyToolAction(
     // Dialogs, keyboard input and screenshots do not have AX element names.
     // Bind their own operation identity, never a selector invented by the caller.
     let physicalTarget: string | undefined;
-    if (method === 'dialog') {
+    if (method === 'webMcpInvoke') {
+      if (
+        !/^[a-z][a-zA-Z_-]{0,39}$/.test(text(operation.name)) ||
+        marked ||
+        sensitive(text(operation.name))
+      )
+        return deny(d, 'browser_user_action_required');
+      physicalTarget = 'WebMCP · ' + text(operation.name);
+    } else if (method === 'dialog') {
       if (
         !view.dialog ||
         view.dialog.dialogRef !== operation.dialogRef ||
-        !['alert', 'confirm'].includes(view.dialog.type) ||
+        !['alert', 'confirm', 'prompt'].includes(view.dialog.type) ||
+        (operation.value !== undefined &&
+          (view.dialog.type !== 'prompt' || operation.response !== 'accept' || marked)) ||
+        (view.dialog.type === 'prompt' &&
+          operation.response === 'accept' &&
+          typeof operation.value !== 'string') ||
         !['accept', 'dismiss'].includes(text(operation.response))
       )
         return deny(d, 'browser_page_dialog_stale');
@@ -574,10 +633,21 @@ export function classifyToolAction(
       const image = view.image;
       if (!image || image.imageRef !== operation.imageRef) return deny(d, 'browser_image_stale');
       const kind = text(operation.kind);
-      const points = kind === 'drag' ? [operation.from, operation.to] : [operation.from];
+      const timed = operation.steps !== undefined || operation.durationMs !== undefined;
+      const path = kind === 'drag' || kind === 'swipe' || (kind === 'move' && timed);
+      const points = path ? [operation.from, operation.to] : [operation.from];
       const coords = points.map((point) => object(point));
       if (
-        !['click', 'drag'].includes(kind) ||
+        !['click', 'drag', 'move', 'tap', 'swipe'].includes(kind) ||
+        path !== (operation.to !== undefined) ||
+        (timed &&
+          (!path ||
+            !Number.isInteger(operation.steps) ||
+            Number(operation.steps) < 1 ||
+            Number(operation.steps) > 24 ||
+            !Number.isInteger(operation.durationMs) ||
+            Number(operation.durationMs) < 0 ||
+            Number(operation.durationMs) > 2000)) ||
         coords.some(
           ({ x, y }) =>
             typeof x !== 'number' ||
@@ -620,7 +690,10 @@ export function classifyToolAction(
       !outbound &&
       !loss &&
       !marked &&
-      ((method === 'click' && (safe || view.role === 'link')) ||
+      ((method === 'click' &&
+        operation.button === undefined &&
+        operation.modifiers === undefined &&
+        (safe || view.role === 'link')) ||
         (['fill', 'setvalue'].includes(method) && (safe || view.role === 'searchbox')))
     )
       return d;

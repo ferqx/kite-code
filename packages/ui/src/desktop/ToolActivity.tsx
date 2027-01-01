@@ -640,6 +640,7 @@ export function ToolActivity({
     (isAskPublicationReceipt(message.toolResult?.stdout) || isAskPublicationReceipt(message.text));
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
+  const computerRow = !grouped && message.toolName === 'computer_execute';
   const computer =
     inTrace && !grouped && !unverified ? computerToolPresentation(message) : undefined;
   const resultAttachments =
@@ -764,6 +765,7 @@ export function ToolActivity({
     running || pendingReview
       ? 'running'
       : !grouped &&
+          !computerRow &&
           !shellFailureTitle &&
           (inTrace ? toolTextFailed(message) : traceStatus(message) === 'error')
         ? 'error'
@@ -814,6 +816,7 @@ export function ToolActivity({
       ? undefined
       : traceSummaryTitle;
   const showTarget =
+    computerRow ||
     (browser && !message.approval) ||
     ask ||
     shell ||
@@ -823,35 +826,36 @@ export function ToolActivity({
   const shellStoppedInTitle =
     (message.shell?.operation === 'execute' || message.shell?.operation === 'launch') &&
     shellOutcome?.kind === 'stopped';
-  const label =
-    (browser && !message.approval && !failureTitle && !browserResultUnconfirmed(message)
-      ? requestTarget
-        ? uiText('browserAction')
-        : browserActivityLabel(message)
-      : undefined) ??
-    generationIssue?.title ??
-    (webFetchBatch?.succeeded && !multiplePages && !requestTarget
-      ? uiText('webPagesChecked')
-      : webFetchBatch?.label) ??
-    failureTitle ??
-    (shellStoppedInTitle ? shellTitle(message) : undefined) ??
-    (multiplePages ? uiText('readWebPage') : undefined) ??
-    ownSummaryTitle ??
-    (imageOnly
-      ? imageCount && messages.every(confirmedToolSuccess)
-        ? uiText('imagesViewed', [imageCount])
-        : uiText('viewImage')
-      : grouped
-        ? activityLabel(messages)
-        : ask
-          ? askMultiple
-            ? uiText('askUserItems', [ask.questions.length])
-            : uiText('askUser')
-          : inTrace
-            ? toolTraceLabel(message)
-            : shell
-              ? shellTitle(message)
-              : toolTitle(message));
+  const label = computerRow
+    ? uiText('computerOperation')
+    : ((browser && !message.approval && !failureTitle && !browserResultUnconfirmed(message)
+        ? requestTarget
+          ? uiText('browserAction')
+          : browserActivityLabel(message)
+        : undefined) ??
+      generationIssue?.title ??
+      (webFetchBatch?.succeeded && !multiplePages && !requestTarget
+        ? uiText('webPagesChecked')
+        : webFetchBatch?.label) ??
+      failureTitle ??
+      (shellStoppedInTitle ? shellTitle(message) : undefined) ??
+      (multiplePages ? uiText('readWebPage') : undefined) ??
+      ownSummaryTitle ??
+      (imageOnly
+        ? imageCount && messages.every(confirmedToolSuccess)
+          ? uiText('imagesViewed', [imageCount])
+          : uiText('viewImage')
+        : grouped
+          ? activityLabel(messages)
+          : ask
+            ? askMultiple
+              ? uiText('askUserItems', [ask.questions.length])
+              : uiText('askUser')
+            : inTrace
+              ? toolTraceLabel(message)
+              : shell
+                ? shellTitle(message)
+                : toolTitle(message)));
   const target =
     (imageOnly && !failureTitle) || (multiplePages && webFetchBatch?.succeeded)
       ? undefined

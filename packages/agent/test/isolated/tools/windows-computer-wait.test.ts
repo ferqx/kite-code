@@ -1,9 +1,78 @@
 import { expect, test } from 'bun:test';
+import type { Json } from '../../../src/extensions';
+import { windowsView } from '../../../src/tools/windows-computer-controls';
 import { waitForWindowsText } from '../../../src/tools/windows-computer-wait';
 
 const args = { windowId: 'w-21', text: 'Ready', timeoutMs: 3000 };
 const owner = { pid: 10, instance: 'test' };
 const view = { window: 'w-21', text: ['Ready to use'], state: 'fresh' };
+test('count waits compare complete nodes, not repeated matches or matching fields', async () => {
+  const signal = new AbortController().signal;
+  const nodes: Json[] = [
+    { name: 'Réady Ready', value: 'ready', description: 'READY' },
+    { description: 'Private description: READY' },
+    { name: 'Ready', states: ['secure'], children: [{ name: 'Ready' }] },
+  ];
+  let calls = 0;
+  const receipt = await waitForWindowsText(
+    { ...args, count: 2 },
+    signal,
+    async (id, _deadline, match) => {
+      const tree = { children: ++calls === 1 ? [...nodes, { name: 'Ready' }] : nodes };
+      return {
+        owner,
+        view: windowsView(
+          { window: { id }, tree, complete: true },
+          id,
+          new Map(),
+          'window',
+          false,
+          match,
+        ),
+      };
+    },
+  );
+  expect(calls).toBe(2);
+  expect(receipt).toMatchObject({ count: 2, complete: true, text: ['Réady Ready', 'ready'] });
+  expect(JSON.stringify(receipt)).not.toContain('Private description');
+});
+test('zero matches need a complete fresh tree and original owner', async () => {
+  const signal = new AbortController().signal;
+  const zero = { ...args, count: 0 };
+  const empty = { ...view, text: [], count: 0, complete: true };
+  expect(await waitForWindowsText(zero, signal, async () => ({ owner, view: empty }))).toEqual(
+    empty,
+  );
+  await expect(
+    waitForWindowsText(zero, signal, async () => ({ owner, view: { ...empty, complete: false } })),
+  ).rejects.toThrow('computer_snapshot_incomplete');
+  await expect(
+    waitForWindowsText(zero, signal, async () => ({ owner, view: empty }), {
+      ...owner,
+      instance: 'replaced',
+    }),
+  ).rejects.toThrow('computer_target_unavailable');
+  await expect(
+    waitForWindowsText(zero, signal, async (id, _deadline, match) => ({
+      owner,
+      view: windowsView(
+        { window: { id }, tree: { subtree_truncated: true }, complete: true },
+        id,
+        new Map(),
+        'window',
+        false,
+        match,
+      ),
+    })),
+  ).rejects.toThrow('computer_snapshot_incomplete');
+  for (const count of [-1, 0.5, '2', true, Number.MAX_SAFE_INTEGER + 1]) {
+    await expect(
+      waitForWindowsText({ ...args, count }, signal, async () => {
+        throw Error('unexpected read');
+      }),
+    ).rejects.toThrow('invalid_computer_arguments');
+  }
+});
 test('wait returns the matching fresh window, never an earlier observation', async () => {
   let reads = 0;
   const observed = await waitForWindowsText(

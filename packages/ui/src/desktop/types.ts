@@ -307,7 +307,19 @@ export interface Message {
   readonly browserWaitExpired?: true;
   readonly browserActionReceipt?: true;
   /** Host-verified presentation metadata, independent of translated titles. */
-  readonly computerAction?: { kind: string; target: string };
+  readonly computerAction?: {
+    kind: string;
+    target: string;
+    /** Opaque host binding. Sequence is the uncertain receipt or the later read request. */
+    windowReceipt?: {
+      identity: string;
+      sequence: string;
+      clock?: 'native';
+      kind: 'unknown' | 'delivered' | 'read';
+    };
+  };
+  /** Presentation only. The original action's status and receipt stay unchanged. */
+  readonly computerRechecked?: true;
   readonly computerDescription?: string;
   readonly computerScript?: string;
   readonly browserOperation?: 'wait' | 'script' | 'structured';

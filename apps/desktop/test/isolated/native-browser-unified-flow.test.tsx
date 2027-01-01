@@ -595,8 +595,8 @@ test('ordinary input stays available during Main and Service automation and only
       () =>
         page.webContents.page.window.document
           .querySelector('[id^="kite-control-"]')
-          ?.shadowRoot?.querySelector('svg path')
-          ?.getAttribute('d') === 'M8 3h12M14 3v26M8 29h12',
+          ?.shadowRoot?.querySelector('svg[data-kind="text"] path')
+          ?.getAttribute('d') === 'M-5 -10H5M0 -10V10M-5 10H5',
     );
     const pointer = page.webContents.page.window.document
       .querySelector('[id^="kite-control-"]')

@@ -1,4 +1,6 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { privateValue } from '../execution/shell-assessment';
 import type {
   ArtifactRef,
   Json,
@@ -8,8 +10,12 @@ import type {
   ToolResult,
 } from '../extensions';
 import { parseDesktopCommand } from '../jobs/desktop-application';
+import { axMethods, axWrites, parseAxCommand, windowWrites } from '../jobs/desktop-ax';
+import { credential } from '../permissions/review-material';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { computerBatch } from './computer-batch';
 import { reviewComputerAction } from './computer-review';
+import { ComputerTrace } from './computer-trace';
 import {
   ComputerVision,
   type DesktopVisual,
@@ -160,11 +166,40 @@ export function createComputerTool(
     },
     async execute(input, context) {
       const { app, code } = input as { app: string; code: string };
+      const trace = new ComputerTrace(context, 'darwin');
+      const authorizeTrace = async () => {
+        context.signal.throwIfAborted();
+        if (!enabled()) throw Error('computer_control_disabled');
+        if (access && !(await access().catch(() => false))) throw Error('computer_access_required');
+        const own = await context.getExecution(context.executionId);
+        if (
+          !enabled() ||
+          !own ||
+          own.id !== context.executionId ||
+          own.kind !== 'tool' ||
+          own.sessionId !== context.sessionId ||
+          !context.runId ||
+          own.runId !== context.runId ||
+          own.definitionId !== 'computer.execute' ||
+          own.definitionVersion !== '1' ||
+          own.extensionId !== 'builtin.shell' ||
+          own.authorization?.dispatched !== true ||
+          !['dispatching', 'running'].includes(own.status)
+        )
+          throw Error('computer_trace_scope_changed');
+      };
       let executor: BrowserCodeExecutor | undefined;
       let stopped: ToolResult | undefined;
       let pending: Promise<Json> | undefined;
       let count = 0;
       let completed = 0;
+      let staticLines: Json | undefined;
+      let lastWindow: { windowId: string; state: string; proof: string; title: string } | undefined;
+      const owners = new Map<string, string>();
+      const refs = new Map<
+        string,
+        { proof: string; windowId: string; name: string; surface: string }
+      >();
       // Only this host-side callback sees the actual Job receipt. Never infer
       // actions from the sandbox's return value or console output.
       let computerAction: Json = { kind: 'none', target: '' };
@@ -203,6 +238,7 @@ export function createComputerTool(
               window: String(view.window),
               identity: {
                 coords: gesture.coords,
+                ...gesture.timing,
                 key: gesture.key ?? null,
                 state: view.state ?? null,
               },
@@ -235,14 +271,16 @@ export function createComputerTool(
                   kind: gesture.action,
                   target:
                     gesture.key ??
-                    (gesture.scroll
-                      ? gesture.scroll.direction + ' ' + gesture.scroll.amount
-                      : '(' +
-                        gesture.coords.slice(0, 2).join(', ') +
-                        ')' +
-                        (gesture.coords.length === 4
-                          ? ' → (' + gesture.coords.slice(2).join(', ') + ')'
-                          : '')),
+                    (gesture.axes
+                      ? `Δx ${gesture.axes.deltaX}, Δy ${gesture.axes.deltaY}`
+                      : gesture.scroll
+                        ? gesture.scroll.direction + ' ' + gesture.scroll.amount
+                        : '(' +
+                          gesture.coords.slice(0, 2).join(', ') +
+                          ')' +
+                          (gesture.coords.length === 4
+                            ? ' → (' + gesture.coords.slice(2).join(', ') + ')'
+                            : '')),
                 }
               : { kind: 'snapshot', target: app };
           completed++;
@@ -262,6 +300,275 @@ export function createComputerTool(
           throw Error(msg);
         }
       }
+      async function accessibility(method: string, args: Record<string, Json>) {
+        if (method === 'waitFor' && 'ms' in args) {
+          const { ms } = args;
+          if (
+            Object.keys(args).length !== 1 ||
+            typeof ms !== 'number' ||
+            !Number.isInteger(ms) ||
+            ms < 1 ||
+            ms > 15000
+          )
+            throw Error('invalid_computer_wait');
+          await delay(ms, undefined, { signal: context.signal });
+          return { waitedMs: ms };
+        }
+        const write = axWrites.has(method);
+        const windowWrite = windowWrites.has(method);
+        const basis = lastWindow;
+        lastWindow = undefined;
+        const keyed =
+          (write && !windowWrite) ||
+          ['get', 'is'].includes(method) ||
+          (method === 'waitFor' && 'element' in args);
+        const input = { ...args };
+        const key = method === 'waitFor' ? 'element' : 'ref';
+        const ref = input[key];
+        const target = typeof ref === 'string' ? refs.get(ref) : undefined;
+        if (
+          'expected' in input ||
+          'preview' in input ||
+          'owner' in input ||
+          'proof' in input ||
+          'sourceSurface' in input ||
+          'rootProof' in input ||
+          (keyed && (!target || 'windowId' in input))
+        )
+          throw Error('invalid_computer_reference');
+        if (method === 'find' || method === 'inspect') {
+          if (
+            method === 'find' &&
+            [input.text, input.description, input.value, input.nativeId].some(
+              (v) => typeof v === 'string' && (privateValue.test(v) || credential.test(v)),
+            )
+          )
+            throw Error('computer_user_action_required');
+          if (input.root !== undefined) {
+            const root = typeof input.root === 'string' ? refs.get(input.root) : undefined;
+            if (
+              !root ||
+              root.windowId !== input.windowId ||
+              (input.surface !== undefined && input.surface !== root.surface)
+            )
+              throw Error('invalid_computer_reference');
+            input.rootProof = root.proof;
+            input.sourceSurface = root.surface;
+            delete input.root;
+          } else if (input.surface !== undefined) input.sourceSurface = input.surface;
+          delete input.surface;
+        }
+        if (windowWrite) {
+          if (!basis || input.windowId !== basis.windowId || input.state !== basis.state)
+            throw Error('invalid_computer_reference');
+          delete input.state;
+          input.proof = basis.proof;
+        }
+        if (method === 'waitFor' && input.predicate === 'value') {
+          if (typeof input.value !== 'string' || input.value.length > 8192)
+            throw Error('invalid_computer_wait');
+          input.expected = createHash('sha256').update(input.value).digest('hex');
+          delete input.value;
+        }
+        if (keyed && target) {
+          delete input[key];
+          input.windowId = target.windowId;
+          input.proof = target.proof;
+          input.sourceSurface = target.surface;
+        }
+        if (typeof input.windowId === 'string' && owners.has(input.windowId))
+          input.owner = owners.get(input.windowId)!;
+        const command = `computer_execute ${method} --app '${app}' --ax ${JSON.stringify(input)}`;
+        const parsed = parseAxCommand(command);
+        if (!parsed || parsed.app !== app || parsed.action !== method)
+          throw Error('invalid_computer_arguments');
+        if (!keyed || write) refs.clear();
+        if (windowWrite && basis) {
+          const preview = `computer_execute ${method} --app '${app}' --ax ${JSON.stringify({ ...input, preview: true })}`;
+          if (!parseAxCommand(preview)) throw Error('invalid_computer_arguments');
+          const checked = await runAction(
+            context,
+            `computer-${context.executionId}-${++count}`,
+            app,
+            preview,
+          );
+          context.signal.throwIfAborted();
+          if (
+            checked.outcome !== 'succeeded' ||
+            checked.receipt?.ready !== true ||
+            checked.receipt.windowId !== basis.windowId ||
+            !enabled()
+          )
+            throw Error('computer_window_unavailable');
+          await reviewComputerAction(context, {
+            app,
+            method,
+            requireReview: true,
+            window: basis.windowId,
+            state: basis.state,
+            target:
+              `${method} ${method === 'moveWindow' ? `${input.x},${input.y}` : method === 'resizeWindow' ? `${input.width}x${input.height}` : ''} ${basis.title}`.trim(),
+            identity: command,
+          });
+        } else if (write && (controls.reviewComputer || method === 'focus' || method === 'type')) {
+          await reviewComputerAction(context, {
+            app,
+            method,
+            requireReview: method === 'focus',
+            target: method === 'select' ? `${target!.name} ${input.value}` : target!.name,
+            window: target!.windowId,
+            identity: command,
+            value:
+              method === 'type'
+                ? parsed.text
+                : typeof input.value === 'string'
+                  ? input.value
+                  : undefined,
+          });
+        }
+        context.signal.throwIfAborted();
+        if (!enabled()) throw Error('computer_control_disabled');
+        const wait = method === 'waitFor';
+        const until = wait ? performance.now() + Number(input.timeoutMs ?? 5000) : Infinity;
+        const { outcome, receipt } = await runAction(
+          context,
+          `computer-${context.executionId}-${++count}`,
+          app,
+          command,
+          wait ? Number(input.timeoutMs ?? 5000) : 30000,
+        );
+        // The accepted Job may have delivered input before cancellation raced
+        // its reply. Classify the receipt before honouring the abort.
+        if (outcome !== 'succeeded' || !receipt) {
+          const reason = receipt ? JSON.stringify(receipt) : 'computer_action_stopped';
+          if (
+            outcome === 'outcome_unknown' ||
+            outcome === 'succeeded' ||
+            receipt?.attempted === true ||
+            (write &&
+              ['delivered_unverified', 'delivered_verified', 'delivery_uncertain'].includes(
+                String(receipt?.delivery),
+              ))
+          )
+            stopped = { ...unknown(), content: unknown().content + (receipt ? ' ' + reason : '') };
+          else if (outcome === 'cancelled') stopped = { outcome, content: reason };
+          throw Error(reason);
+        }
+        if (!write) context.signal.throwIfAborted();
+        if (wait && performance.now() >= until) throw Error('computer_wait_timeout');
+        const opened = wait && input.event === 'window-opened';
+        if (method === 'listWindows' || opened || (wait && input.window !== undefined)) {
+          const rows = method === 'listWindows' || opened ? receipt.windows : [receipt.window];
+          if (!Array.isArray(rows)) throw Error('invalid_computer_receipt');
+          if (!opened) owners.clear();
+          for (const row of rows) {
+            if (
+              !row ||
+              typeof row !== 'object' ||
+              Array.isArray(row) ||
+              typeof row.id !== 'string' ||
+              typeof row.owner !== 'string' ||
+              !/^[a-f0-9]{64}$/.test(row.owner)
+            )
+              throw Error('invalid_computer_receipt');
+            owners.set(row.id, row.owner);
+            delete row.owner;
+          }
+        }
+        if (method === 'find') {
+          const selected = input.first || input.last || input.count || input.nth !== undefined;
+          if (
+            !Array.isArray(receipt.matches) ||
+            typeof receipt.truncated !== 'boolean' ||
+            !Number.isSafeInteger(receipt.totalMatches) ||
+            typeof receipt.totalMatches !== 'number' ||
+            receipt.totalMatches < receipt.matches.length ||
+            (selected
+              ? receipt.matches.length > (input.count ? 0 : 1)
+              : receipt.truncated !== receipt.totalMatches > receipt.matches.length)
+          )
+            throw Error('invalid_computer_receipt');
+          receipt.matches = receipt.matches.map((row): Json => {
+            if (
+              !row ||
+              typeof row !== 'object' ||
+              Array.isArray(row) ||
+              typeof row.name !== 'string' ||
+              typeof row.role !== 'string'
+            )
+              throw Error('invalid_computer_receipt');
+            const { proof, name, role, actions, states } = row;
+            if (
+              !Array.isArray(actions) ||
+              !actions.every((a) => typeof a === 'string' && axWrites.has(a)) ||
+              !Array.isArray(states) ||
+              !states.every((s) => typeof s === 'string')
+            )
+              throw Error('invalid_computer_receipt');
+            const projected: Record<string, Json> = { name, role, actions, states };
+            if (row.nameTruncated === true) projected.nameTruncated = true;
+            if (receipt.truncated || row.nameTruncated === true)
+              return { ...projected, actions: [] };
+            if (proof === undefined) return projected;
+            if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof))
+              throw Error('invalid_computer_receipt');
+            const ref = randomUUID();
+            refs.set(ref, {
+              proof,
+              windowId: parsed.windowId!,
+              name,
+              surface: parsed.sourceSurface ?? 'window',
+            });
+            return { ...projected, ref };
+          });
+        }
+        if (
+          write &&
+          (receipt.action !== method ||
+            (windowWrite &&
+              (receipt.windowId !== input.windowId ||
+                receipt.delivery !== 'delivered_verified' ||
+                receipt.minimized !== (method === 'minimize') ||
+                receipt.verificationScope !==
+                  (method === 'moveWindow'
+                    ? 'window_position'
+                    : method === 'resizeWindow'
+                      ? 'window_size'
+                      : 'window_minimized_state'))) ||
+            (receipt.delivery !== 'delivered_verified' && receipt.delivery !== 'not_delivered') ||
+            (receipt.delivery === 'not_delivered') !== (receipt.alreadyInState === true))
+        ) {
+          stopped = unknown();
+          if (receipt.action === method && receipt.delivery === 'delivered_unverified') {
+            stopped.content = `computer_native_delivered_unverified (${method}). ${stopped.content}`;
+            stopped.details = {
+              action: method,
+              delivery: receipt.delivery,
+              verificationScope: receipt.verificationScope ?? null,
+            };
+          }
+          throw Error('invalid_computer_receipt');
+        }
+        if (write && context.signal.aborted) {
+          stopped = {
+            outcome: 'cancelled',
+            content: `Computer action stopped after ${method}: ${receipt.delivery}. Do not replay.`,
+            details: {
+              action: method,
+              delivery: receipt.delivery ?? null,
+              verificationScope: receipt.verificationScope ?? null,
+            },
+          };
+          context.signal.throwIfAborted();
+        }
+        if (!completed || write)
+          computerAction = {
+            kind: method === 'inspect' ? 'snapshot' : method,
+            target: target?.name ?? app,
+          };
+        completed++;
+        return receipt;
+      }
       async function dispatch(method: string, args: Json) {
         context.signal.throwIfAborted();
         if (visualInfo && (method !== 'snapshot' || observation)) {
@@ -273,6 +580,28 @@ export function createComputerTool(
         try {
           if (!enabled()) throw Error('computer_control_disabled');
           requestArgs = observationArgs(method, args);
+          if (!windowWrites.has(method)) lastWindow = undefined;
+          if (
+            method === 'snapshot' &&
+            [
+              'maxDepth',
+              'compact',
+              'interactiveOnly',
+              'includeBounds',
+              'skeleton',
+              'root',
+              'surface',
+            ].some((k) => k in requestArgs.args)
+          ) {
+            if (requestArgs.gesture !== undefined || requestArgs.target !== undefined)
+              throw Error('invalid_computer_arguments');
+            return await accessibility('inspect', requestArgs.args);
+          }
+          if (method === 'waitFor' && 'text' in requestArgs.args && !('count' in requestArgs.args))
+            method = 'wait';
+          if (axMethods.has(method) && (method !== 'scroll' || !('imageRef' in requestArgs.args)))
+            return await accessibility(method, requestArgs.args);
+          refs.clear();
           if (
             visualGestures.includes(method) ||
             (method === 'click' && 'imageRef' in requestArgs.args)
@@ -375,6 +704,10 @@ export function createComputerTool(
         );
         if (outcome === 'succeeded' && receipt) {
           const request = parseDesktopCommand(command)!;
+          const windowProof = receipt.windowProof;
+          delete receipt.windowProof;
+          staticLines = receipt.batchLines;
+          delete receipt.batchLines;
           if (
             (method === 'snapshot' || receipt.notClicked === true) &&
             needsImage(receipt, requestArgs.target, requestArgs.gesture)
@@ -387,6 +720,21 @@ export function createComputerTool(
             }
           }
           delete receipt.visualState;
+          if (
+            method === 'snapshot' &&
+            !receipt.incomplete &&
+            typeof receipt.window === 'string' &&
+            typeof receipt.state === 'string' &&
+            typeof receipt.title === 'string' &&
+            typeof windowProof === 'string' &&
+            /^[0-9a-f]{64}$/.test(windowProof)
+          )
+            lastWindow = {
+              windowId: receipt.window,
+              state: receipt.state,
+              proof: windowProof,
+              title: receipt.title,
+            };
           if (method === 'save' || (method === 'open' && request.text !== undefined)) {
             if (
               !request.file ||
@@ -422,6 +770,53 @@ export function createComputerTool(
         else stopped = fail(reason);
         throw Error('computer_action_stopped');
       }
+      const batch = computerBatch({
+        context,
+        app,
+        platform: 'darwin',
+        trace,
+        authorize: authorizeTrace,
+        dispatch,
+        window(id, raw) {
+          const owner = owners.get(id);
+          if (
+            !owner ||
+            typeof raw.state !== 'string' ||
+            !Array.isArray(staticLines) ||
+            !Array.isArray(raw.fields) ||
+            !Array.isArray(raw.buttons) ||
+            raw.buttons.length >= 160
+          )
+            throw Error('computer_snapshot_incomplete');
+          const fields = raw.fields.map((field) => {
+            if (
+              !field ||
+              typeof field !== 'object' ||
+              Array.isArray(field) ||
+              typeof field.name !== 'string' ||
+              typeof field.value !== 'string'
+            )
+              throw Error('computer_snapshot_incomplete');
+            return {
+              name: field.name,
+              role: 'textfield',
+              value: field.value,
+              actions: field.value === '' ? ['setValue'] : [],
+            };
+          });
+          const buttons = raw.buttons.map((name) => ({
+            name: String(name),
+            role: 'button',
+            actions: ['click'],
+          }));
+          return {
+            identity: owner,
+            state: raw.state,
+            lines: staticLines.filter((v): v is string => typeof v === 'string'),
+            controls: [...fields, ...buttons],
+          };
+        },
+      });
       try {
         computerCommand(app, 'status', {});
         if (!enabled()) return fail('computer_control_disabled');
@@ -432,8 +827,35 @@ export function createComputerTool(
           code,
           signal: context.signal,
           call(method, args) {
-            if (stopped) throw Error('computer_action_stopped');
-            pending = dispatch(method, args);
+            if (stopped || pending) throw Error('computer_action_stopped');
+            pending = batch
+              .call(method, args)
+              .catch((error) => {
+                if (!stopped) {
+                  if (context.signal.aborted)
+                    stopped = { outcome: 'cancelled', content: 'Computer action cancelled.' };
+                  else if (
+                    method === 'batch' &&
+                    error instanceof Error &&
+                    /^(computer_batch_|computer_flow_|invalid_computer_batch)/.test(error.message)
+                  )
+                    stopped = fail(error.message);
+                  else if (method === 'traceShow' || method === 'traceExport')
+                    stopped = fail(
+                      error instanceof Error &&
+                        /^(?:invalid_computer_arguments|computer_(?:trace|access|control)_[a-z_]+)$/.test(
+                          error.message,
+                        )
+                        ? error.message
+                        : 'computer_trace_unavailable',
+                    );
+                  else stopped = count ? unknown() : fail('computer_execution_failed');
+                }
+                throw Error('computer_action_stopped');
+              })
+              .finally(() => {
+                pending = undefined;
+              });
             return pending;
           },
         });
@@ -473,7 +895,10 @@ export function createComputerTool(
           result.modelImages = [observation];
         }
       }
-      return stopped ?? result;
+      const final = stopped ?? result;
+      if (batch.progress())
+        final.details = { ...(final.details as Record<string, Json>), batch: batch.progress()! };
+      return trace.attach(final);
     },
   };
 }

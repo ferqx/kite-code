@@ -30,6 +30,7 @@ import {
 import { browserFacade, localCell, scriptCells } from './script-browser';
 
 export { browserExecutorWorkerAsset } from './assets';
+export { computerBatchApi, computerScriptMethods } from './computer-methods';
 export type { BrowserCodeExecutor };
 export function browserGuestSource() {
   return browserFacade.toString();

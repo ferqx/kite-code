@@ -12,6 +12,7 @@ import {
   selectNativeFixtureSession,
   waitForNativeFixtureSelection,
 } from './native-root-page.fixture';
+import { waitForNativeRun } from './native-run-state.fixture';
 import {
   closeNativeSettingsPage,
   openConnectionModels,
@@ -605,7 +606,7 @@ try {
     .getByText('NATIVE STREAM START NATIVE STREAM END', { exact: true })
     .first()
     .waitFor({ timeout: 15000 });
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  await waitForNativeRun(page, { storeId, sessionId: 's', commandId: 'native-original' });
   const lookup = await page.getByRole('button', { name: '查询原命令', exact: true }).first();
   await lookup.click();
   await page.getByText(/原命令 native-original：terminal/).waitFor();

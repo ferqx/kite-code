@@ -35,7 +35,7 @@ type DispatchProof = {
   revision: string;
 };
 type Saved = {
-  newPage?: true;
+  newPage?: true | 'webMCP';
   requestId: string;
   executionId: string;
   sessionId: string;
@@ -115,6 +115,7 @@ const prepareDenials = new Set([
 ]);
 // Main expires these exact creation intents before any arm/lease is committed.
 const commitFailures = new Set([
+  'browser_page_webmcp_declined',
   'browser_page_grant_create_failed',
   'browser_page_initialization_failed',
   'browser_page_grant_changed',
@@ -223,6 +224,8 @@ function readSaved(record: ExtensionRecord | null): Saved | null {
     (typeof value.runId !== 'string' && value.runId !== null) ||
     (value.taskRunId !== undefined && typeof value.taskRunId !== 'string') ||
     (value.requireExisting !== undefined && value.requireExisting !== true) ||
+    (value.newPage !== undefined &&
+      ((value.newPage !== true && value.newPage !== 'webMCP') || value.requireExisting === true)) ||
     (value.existingPage !== undefined &&
       (value.requireExisting !== true || !pageIdentity(value.existingPage))) ||
     typeof value.attempt !== 'number' ||
@@ -716,7 +719,7 @@ export function createDesktopBrowserAuthorization(options: {
           subjectId: own.subjectId,
           key: intent.key,
           url: intent.url,
-          ...(intent.newPage ? { newPage: true as const } : {}),
+          ...(intent.newPage ? { newPage: intent.newPage } : {}),
           ...(requireExisting ? { requireExisting: true as const } : {}),
           ...(existingPage ? { existingPage } : {}),
           state: 'preparing',
@@ -763,7 +766,7 @@ export function createDesktopBrowserAuthorization(options: {
                 taskRunId: own.taskRunId,
                 browserId: saved.key,
                 url: saved.url,
-                ...(saved.newPage ? { newPage: true } : {}),
+                ...(saved.newPage ? { newPage: saved.newPage } : {}),
                 ...(saved.requireExisting ? { requireExisting: true } : {}),
                 ...(saved.existingPage ? { existingPage: { ...saved.existingPage } } : {}),
               },

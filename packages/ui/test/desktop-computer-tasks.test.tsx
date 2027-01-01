@@ -356,13 +356,14 @@ test('computer actions stay separate from skill loading across Auto review and r
         computerDescription: '检查登录提示',
       },
     );
-    expect(host.textContent).toContain('电脑操控 · 默认浏览器 · 结果未知');
+    expect(host.textContent).toContain('电脑操控 · 默认浏览器');
     const unknownGroup = [
       ...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger'),
     ].find((button) => button.textContent?.includes('电脑操控 · 默认浏览器'))!;
     if (unknownGroup.getAttribute('aria-expanded') !== 'true')
       await act(async () => unknownGroup.click());
-    expect(host.textContent).toContain('电脑操作 · 结果未知');
+    expect(host.textContent).not.toContain('结果未知');
+    expect(host.textContent).toContain('检查登录提示');
     expect(host.textContent).not.toContain('default-browser');
     expect(isComputerStep({ ...step, approval: { source: 'user', state: 'awaiting_user' } })).toBe(
       false,
@@ -431,24 +432,193 @@ test('computer trace includes same-app thoughts and failure/approval receipts in
     expect(header.parentElement?.textContent).toContain('思考中');
     await draw([first, thought, failure]);
     expect(groups()).toEqual([header]);
-    expect(header.textContent).toContain('失败');
+    expect(header.textContent).not.toContain('失败');
+    expect(header.getAttribute('aria-description')).toContain('失败');
     let trace = header.parentElement!.textContent!;
     expect(trace.indexOf('检查计算器')).toBeLessThan(trace.indexOf('已思考'));
-    expect(trace.indexOf('已思考')).toBeLessThan(trace.indexOf('电脑操作失败'));
+    expect(trace.indexOf('已思考')).toBeLessThan(trace.indexOf('检查结果'));
     expect(trace).toContain('检查结果');
     expect(trace).not.toContain('工具执行失败');
     await draw([first, thought, failure, denied, unknown, terminal('run', 'completed')]);
     expect(groups()).toEqual([header]);
     trace = header.parentElement!.textContent!;
-    expect(trace).toContain('结果未知');
+    expect(trace).not.toMatch(/失败|结果未知|后续已复查窗口/);
     expect(trace).toContain('点击提交');
-    expect(trace.indexOf('电脑操作失败')).toBeLessThan(trace.indexOf('点击提交'));
-    expect(trace.indexOf('点击提交')).toBeLessThan(trace.lastIndexOf('结果未知'));
+    expect(trace.indexOf('检查结果')).toBeLessThan(trace.indexOf('点击提交'));
+    expect(trace.indexOf('点击提交')).toBeLessThan(trace.lastIndexOf('保存结果'));
     expect(host.querySelectorAll('.computer-tool-step')).toHaveLength(1);
     expect(host.querySelectorAll('.computer-tool-result')).toHaveLength(0);
     expect(isComputerTraceStep(denied)).toBe(true);
     expect(isComputerStep(denied)).toBe(false);
     expect(isComputerTraceStep(unknown)).toBe(true);
     expect(isComputerStep(unknown)).toBe(false);
+  });
+});
+
+test('computer unknown retains its receipt and disclosure when only a later independent window read settles', async () => {
+  await withConversationRoot(async (host, root) => {
+    const identity = 'a'.repeat(64);
+    const click: Message = {
+      ...first,
+      status: 'unknown',
+      computerDescription: '点击加号',
+      text: 'original pending effect',
+      computerAction: {
+        kind: 'click',
+        target: '加',
+        windowReceipt: { kind: 'unknown', identity, sequence: '11' },
+      },
+    };
+    const read: Message = {
+      ...first,
+      id: 'read',
+      computerAction: {
+        kind: 'snapshot',
+        target: 'Calculator',
+        windowReceipt: { kind: 'read', identity, sequence: '12' },
+      },
+    };
+    const draw = async (...rows: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            messages={[user('start'), click, ...rows]}
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const group = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger')].find((b) =>
+        b.textContent?.includes('电脑操控 · Calculator'),
+      )!;
+    await draw();
+    const original = group();
+    expect(original.getAttribute('aria-description')).toContain('结果未知');
+    await act(async () => original.click());
+    for (const candidate of [
+      { ...read, status: 'running' as const, settled: false },
+      { ...read, executionUnconfirmed: true },
+      { ...read, dispatchCommitted: false },
+      { ...read, target: 'Other' },
+      { ...read, turnId: 'other' },
+      { ...read, computerAction: undefined },
+      {
+        ...read,
+        computerAction: {
+          ...read.computerAction!,
+          windowReceipt: { kind: 'read' as const, identity, sequence: '9' },
+        },
+      },
+      {
+        ...read,
+        computerAction: {
+          ...read.computerAction!,
+          windowReceipt: { kind: 'read' as const, identity: 'b'.repeat(64), sequence: '12' },
+        },
+      },
+    ]) {
+      await draw(candidate);
+      expect(group()).toBe(original);
+      expect(group().getAttribute('aria-description')).toContain('结果未知');
+      expect(host.textContent).not.toContain('后续已复查窗口');
+    }
+    await draw(read);
+    expect(group()).toBe(original);
+    expect(group().getAttribute('aria-expanded')).toBe('true');
+    expect(group().getAttribute('aria-description')).toContain('结果未知 · 后续已复查窗口');
+    expect(host.textContent).not.toMatch(/结果未知|后续已复查窗口/);
+    expect(host.textContent).not.toContain(identity);
+    await draw({ ...read, executionUnconfirmed: true, retainedVerifiedReceipt: true });
+    expect(group().getAttribute('aria-description')).toContain('结果未知 · 后续已复查窗口');
+    expect(click.status).toBe('unknown');
+    expect(click.text).toBe('original pending effect');
+  });
+});
+
+test('computer delivery does not claim an application effect, even after later window inspection', async () => {
+  await withConversationRoot(async (host, root) => {
+    const identity = 'd'.repeat(64);
+    const delivered: Message = {
+      ...first,
+      computerDescription: '点击加号',
+      computerAction: {
+        kind: 'click',
+        target: '加',
+        windowReceipt: { kind: 'delivered', identity, sequence: '2' },
+      },
+    };
+    const read: Message = {
+      ...first,
+      id: 'read',
+      computerAction: {
+        kind: 'snapshot',
+        target: 'Calculator',
+        windowReceipt: { kind: 'read', identity, sequence: '3' },
+      },
+    };
+    const draw = async (...rows: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            messages={[user('start'), delivered, ...rows]}
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const group = () => host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    await draw();
+    const original = group();
+    expect(original.getAttribute('aria-description')).toContain('已投递，效果未确认');
+    await act(async () => original.click());
+    const observation = host.querySelector('.computer-tool-observed');
+    expect(observation).toBeNull();
+    await draw({
+      ...read,
+      computerAction: {
+        ...read.computerAction!,
+        windowReceipt: { kind: 'read', identity, sequence: '900', clock: 'native' },
+      },
+    });
+    expect(group().textContent).not.toContain('后续已复查窗口');
+    await draw(read);
+    expect(group()).toBe(original);
+    expect(host.querySelector('.computer-tool-observed')).toBe(observation);
+    expect(host.textContent).not.toMatch(/已投递|效果未确认|后续已复查窗口/);
+    expect(group().getAttribute('aria-description')).toContain(
+      '已投递，效果未确认 · 后续已复查窗口',
+    );
+    const earlier: Message = {
+      ...first,
+      id: 'earlier',
+      status: 'failed',
+      failureTitle: '工具执行失败',
+      text: 'computer_target_unavailable',
+      dispatchCommitted: true,
+    };
+    await act(async () =>
+      root.render(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          messages={[user('start'), earlier, delivered, read]}
+          loading={false}
+          saveReading={() => {}}
+        />,
+      ),
+    );
+    expect(group().getAttribute('aria-description')).toContain(
+      '部分失败 · 已投递，效果未确认 · 后续已复查窗口',
+    );
+    expect(host.textContent).not.toContain('结果未知');
+    expect(host.textContent).not.toContain('已生效');
   });
 });

@@ -41,6 +41,108 @@ function fixture(inputResult: Json = null, interrupted = 'click') {
   );
   return { state, actions, dispatch, browser, finished, observation, call };
 }
+test('new windows, background policy and WebMCP calls keep their private host bindings', async () => {
+  const f = fixture();
+  const handle = '00000000-0000-4000-8000-000000000001';
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args): Promise<Json> => {
+      const result = await f.call(method, args);
+      if (method === 'windowNew') return { value: { opened: true } };
+      if (method === 'tabKeep') return { value: { mode: 'live' } };
+      if (method === 'webMcpList') return { value: { invocable: true } };
+      if (method === 'webMcpInvoke' || method === 'webMcpResult')
+        return { value: { handle, status: 'pending' } };
+      if (method === 'webMcpCancel') return { value: { handle, status: 'cancelled' } };
+      return result;
+    },
+    () => {},
+  );
+  const browser = scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  );
+  await expect(browser.tabs.new(url, { webMCP: 'yes' } as never)).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  expect(f.actions).toHaveLength(0);
+  const t = await browser.windows.new(url, { label: 'temporary', webMCP: true });
+  expect(f.actions.find((x) => x.method === 'open')?.args).toEqual({ url, newPage: 'webMCP' });
+  expect(f.actions.find((x) => x.method === 'windowNew')?.args).toMatchObject({ args: [1, {}] });
+  await expect(t.keep('frozen', { timeoutMs: 60001 })).rejects.toThrow('browser_api_arguments');
+  await expect(t.keep('throttled', { timeoutMs: 2000 })).rejects.toThrow('browser_api_arguments');
+  expect(await t.keep('live', { timeoutMs: 2000 })).toEqual({ mode: 'live' });
+  expect(f.actions.find((x) => x.method === 'tabKeep')?.args).toMatchObject({
+    args: [1, { mode: 'live', timeoutMs: 2000 }],
+  });
+  await expect(
+    t.webMCP.invoke('sample_echo', { city: 'Paris' }, { detach: true, waitTimeoutMs: 20 }),
+  ).rejects.toThrow('browser_api_arguments');
+  await expect(t.webMCP.invoke('sample_echo', { city: 'a\nb' })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  await expect(t.webMCP.result(handle)).rejects.toThrow('webmcp_handle_invalid');
+  expect(await t.webMCP.list()).toEqual({ invocable: true });
+  const job = await t.webMCP.invoke('sample_echo', { city: 'Paris' }, { detach: true });
+  expect(job).toEqual({ handle, status: 'pending' });
+  await expect(t.keyboard.type('x')).rejects.toThrow('webmcp_pending');
+  await expect(t.webMCP.cancel('wrong')).rejects.toThrow('webmcp_handle_invalid');
+  await expect(browser.tabs.new(url)).rejects.toThrow('webmcp_pending');
+  expect(await t.webMCP.result(handle, 25)).toMatchObject({ status: 'pending' });
+  expect(await t.webMCP.cancel(handle)).toMatchObject({ status: 'cancelled' });
+  await expect(t.webMCP.result(handle)).rejects.toThrow('webmcp_handle_invalid');
+  expect(f.actions.filter((x) => x.method === 'webMcpInvoke')).toHaveLength(1);
+  expect(f.actions.filter((x) => x.method === 'webMcpCancel')).toHaveLength(1);
+});
+
+test('nested frame observations pass only the original parent token and scope the audit', async () => {
+  const f = fixture();
+  let next = 0;
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args): Promise<Json> => {
+      const result = await f.call(method, args);
+      if (method === 'frame')
+        return {
+          value: { token: 'frame-' + ++next, depth: next, url, title: 'Frame', snapshot: '- main' },
+        };
+      if (method === 'frameRead' || method === 'a11y') return { value: { observed: true } };
+      return result;
+    },
+    () => {},
+  );
+  const t = await scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  ).open(url);
+  const parent = await t.frame({ name: 'outer' });
+  const child = await parent.frame({ url });
+  expect(child.depth).toBe(2);
+  expect(f.actions.at(-1)?.args).toMatchObject({ args: [{ parentToken: 'frame-1', url }] });
+  expect(await child.a11y({ tags: ['names'] })).toEqual({ observed: true });
+  expect(f.actions.at(-1)?.args).toMatchObject({
+    args: [{ frameToken: 'frame-2', tags: ['names'] }],
+  });
+  expect(() => child.a11y({ tags: ['names'], rules: ['no_headings'] })).toThrow(
+    'browser_api_arguments',
+  );
+  expect(() => child.getByRole('button', { name: 'Apply', exact: false })).toThrow(
+    'browser_api_arguments',
+  );
+  expect(() => child.getByLabel('City', { exact: false })).toThrow('browser_api_arguments');
+  expect(await child.getByRole('button', { name: 'Apply', exact: true }).count()).toEqual({
+    observed: true,
+  });
+  expect(f.actions.at(-1)?.args).toMatchObject({
+    args: ['frame-2', { role: 'button', name: 'Apply' }, { action: 'count' }],
+  });
+  expect(await child.getByLabel('City', { exact: true }).getBox()).toEqual({ observed: true });
+  expect(f.actions.at(-1)?.args).toMatchObject({
+    args: ['frame-2', { kind: 'label', value: 'City' }, { action: 'getBox' }],
+  });
+  await expect(parent.frame({ name: 'inner', parentToken: 'forged' } as never)).rejects.toThrow(
+    'browser_api_arguments',
+  );
+});
+
 test('the script surface only returns scoped aliases, and a successful finish retires it', async () => {
   const f = fixture();
   expect(f.browser).not.toHaveProperty('call');
@@ -67,6 +169,205 @@ test('the script surface only returns scoped aliases, and a successful finish re
   await expect(f.browser.finish()).rejects.toThrow('browser_task_finished');
   expect(f.actions.length).toBe(count);
   expect(f.finished).toEqual(['已核实']);
+});
+
+test('script handles keep listing metadata, exact scoped locators and evidence separate from input', async () => {
+  const f = fixture({ value: true }, 'inspect');
+  const tab = await f.browser.open(url);
+  const [entry] = await f.browser.tabs.list();
+  expect(entry?.url).toBe(url);
+  expect(entry?.title).toBe('Title');
+  expect(await tab.url()).toBe(url);
+  expect(await tab.title()).toBe('Title');
+  expect(await tab.getByText('西湖').count()).toBe(1);
+  expect(await tab.getByText('西湖').getText()).toBe('西湖');
+  expect(await tab.getByText('西湖').isVisible()).toBe(true);
+  expect(await tab.getByRole('listitem').first().getText()).toBe('杭州 西湖');
+  expect(await tab.getByLabel('Unavailable').isVisible()).toBe(false);
+  await expect(tab.isVisible('old')).rejects.toThrow('browser_stale_element');
+  expect(await tab.getByRole('listitem').last().innerText()).toBe('苏州');
+  const before = (await tab.snapshot({ interactive: true })) as {
+    snapshot: string;
+    elements: { ref: string }[];
+  };
+  expect(before.snapshot).not.toContain('西湖');
+  expect(before.elements).toHaveLength(1);
+  f.observation.elements.push({
+    ref: 'internal-2',
+    backendRef: '@e2',
+    role: 'checkbox',
+    name: '早班',
+  });
+  f.observation.snapshot += '\n- checkbox "早班" [ref=e2]';
+  expect(await tab.getByLabel('早班').isChecked()).toBe(true);
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'inspect',
+    args: { args: ['internal-2', 'isChecked'] },
+  });
+  await expect(tab.click(before.elements[0]!.ref)).rejects.toThrow('browser_stale_element');
+  const full = (await tab.snapshot()) as { snapshot: string };
+  expect(await tab.diffSnapshot(full)).toMatchObject({ added: [], removed: [] });
+  expect(await tab.getByRole('button').nth(1).count()).toBe(0);
+  await expect(tab.screenshot({ clip: { x: -1, y: 0, width: 12, height: 12 } })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  expect(f.actions.some((action) => action.method === 'screenshot')).toBe(false);
+  expect(
+    scriptInputReceipt(
+      ['waitFor', 'a11y', 'locate', 'inspect', 'pdf'].map((action) => ({
+        definitionId: 'browser.control',
+        action,
+        outcome: 'succeeded',
+      })),
+    ).confirmedInputs,
+  ).toBeUndefined();
+});
+
+test('filtered text, outline, scoped comparisons and partial names stay in the observed tree', async () => {
+  const f = fixture({ url, title: 'Title' }, 'waitFor');
+  const tab = await f.browser.open(url);
+  f.observation.snapshot += '\n- heading "杭州西湖"';
+  expect(await tab.read({ filter: '杭州', outline: true })).toMatchObject({
+    text: '杭州',
+    outline: ['杭州西湖'],
+  });
+  const baseline = (await tab.snapshot({ scope: { role: 'list' }, depth: 1 })) as {
+    snapshot: string;
+  };
+  expect(await tab.diffSnapshot(baseline, { scope: { role: 'list' }, depth: 1 })).toMatchObject({
+    removed: [],
+    added: [],
+  });
+  expect(await tab.getByText('杭', { exact: false }).getText()).toBe('杭州');
+  expect(await tab.getByText('杭').count()).toBe(0);
+  const control = tab.getByRole('button', { name: '查', exact: false });
+  await control.waitFor({ state: 'visible' });
+  expect(f.actions.at(-1)?.args).toMatchObject({
+    args: [
+      { kind: 'element', state: 'visible', locator: { role: 'button', name: '查', exact: false } },
+      expect.any(Number),
+    ],
+  });
+  await control.click();
+  f.observation.elements.push({
+    ref: 'internal-2',
+    backendRef: '@e2',
+    role: 'button',
+    name: '查看',
+  });
+  await expect(control.click()).rejects.toThrow('browser_locator_ambiguous');
+  expect(f.actions.filter((e) => e.method === 'click')).toHaveLength(1);
+});
+
+test('a flow cannot issue input when resolving its locator has crossed documents', async () => {
+  const f = fixture();
+  let changed = false;
+  let navigation = 1;
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args) => {
+      const response = await f.call(method, args);
+      if (changed && method === 'snapshot') navigation++;
+      return method === 'observationPage' ? { url, navigation } : response;
+    },
+    () => {},
+  );
+  const tab = await scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  ).open(url);
+  await tab.flows.save('run', [{ action: 'click', role: 'button', name: '查询' }]);
+  changed = true;
+  await expect(tab.flows.run('run', { allowWrite: true })).rejects.toThrow(
+    'browser_flow_unavailable',
+  );
+  expect(f.actions.some((a) => a.method === 'click')).toBe(false);
+});
+
+test('link newTab refuses buttons, unavailable addresses and mixed click effects', async () => {
+  const f = fixture({ value: null }, 'inspect');
+  const t = await f.browser.open(url);
+  await expect(t.getByRole('button').click({ newTab: true })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  f.observation.elements[0]!.role = 'link';
+  await expect(t.getByRole('link').click({ newTab: true, button: 'left' })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  await expect(t.getByRole('link').click({ newTab: true })).rejects.toThrow(
+    'browser_link_destination_unavailable',
+  );
+  expect(
+    f.actions.filter((a) => ['open', 'click', 'modifiedClick'].includes(a.method)),
+  ).toHaveLength(1);
+});
+
+test('one image authorizes a bounded pointer path, never a sequence of separate clicks', async () => {
+  const f = fixture();
+  const t = await f.browser.open(url);
+  const input = {
+    action: 'move',
+    imageRef: 'image',
+    from: { x: 8, y: 7 },
+    to: { x: 100, y: 90 },
+    durationMs: 120,
+    steps: 4,
+  };
+  for (const bad of [
+    { steps: 25 },
+    { durationMs: -1 },
+    { action: 'click' },
+    { action: 'tap' },
+    { to: undefined },
+  ])
+    await expect(t.pointer({ ...input, ...bad })).rejects.toThrow('browser_api_arguments');
+  await t.pointer(input);
+  expect(f.actions.filter((e) => e.method === 'pointer').map((e) => e.args)).toEqual([
+    {
+      page: 'private-page',
+      args: [
+        {
+          imageRef: 'image',
+          from: input.from,
+          to: input.to,
+          steps: 4,
+          durationMs: 120,
+          kind: 'move',
+        },
+      ],
+    },
+  ]);
+});
+
+test('waits carry bounded data and selection uses the observed option mode', async () => {
+  const f = fixture({ url, title: 'Title' }, 'waitFor');
+  const tab = await f.browser.open(url);
+  await tab.getByTestId('query').waitFor({ state: 'attached', timeoutMs: 250 });
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'waitFor',
+    args: {
+      args: [
+        { kind: 'element', state: 'attached', locator: { kind: 'data-testid', value: 'query' } },
+        250,
+      ],
+    },
+  });
+  await tab.waitForLoadState('networkidle', 1500);
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'waitFor',
+    args: { args: [{ kind: 'load', state: 'networkidle' }, 1500] },
+  });
+  await expect(tab.waitForLoadState('almostidle')).rejects.toThrow('browser_api_arguments');
+  await expect(tab.waitForTimeout(0)).rejects.toThrow('browser_wait_timeout_invalid');
+  f.observation.elements[0]!.role = 'combobox';
+  await tab.getByLabel('查询').selectOption(['A', 'B'], { by: 'label' });
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'select',
+    args: { args: ['internal-1', ['A', 'B'], 'label'] },
+  });
+  await expect(tab.getByLabel('查询').selectOption(['A', 'A'])).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  expect(f.actions.filter((a) => a.method === 'select')).toHaveLength(1);
 });
 
 test('direct release data is preserved without interpreting it as control or bypassing the result bound', async () => {
@@ -156,6 +457,17 @@ test('role text preserves ordered rows and does not conflate labels with visible
 
 test('invalid URLs, raw protocol commands and oversized results never reach the page', async () => {
   const f = fixture();
+  await expect(f.browser.tabs.list({ url: 'https://example.test:invalid/' })).rejects.toThrow(
+    'browser_tab_filter_invalid',
+  );
+  const filter = scriptFailure({ outcome: 'failed', content: 'browser_tab_filter_invalid' });
+  expect(JSON.parse(filter.content)).toMatchObject({
+    recoverable: true,
+    actionExecuted: false,
+    replayAllowed: false,
+  });
+  const refused = scriptFailure({ outcome: 'failed', content: 'browser_url_denied' });
+  expect(JSON.parse(refused.content).recoverable).toBe(false);
   await expect(f.browser.open('file:///local')).rejects.toBeInstanceOf(BrowserScriptInputError);
   await expect(f.browser.open('https://user:password@example.test/')).rejects.toThrow(
     'browser_url_denied',
@@ -234,6 +546,8 @@ test('malformed inputs never start an action or consume the current page referen
     ['pointer', { action: 'click', imageRef: 'x', from: { x: 1, y: -1 } }],
     ['pointer', { action: 'click', imageRef: 'x', from: { x: 1, y: 1081 } }],
     ['pointer', { action: 'drag', imageRef: 'x', from: { x: 2, y: 3 } }],
+    ['pointer', { action: 'swipe', imageRef: 'x', from: { x: 2, y: 3 } }],
+    ['pointer', { action: 'tap', imageRef: 'x', from: { x: 2, y: 3 }, to: { x: 2, y: 5 } }],
     ['pointer', { action: 'drag', imageRef: 'x', from: { x: 1, y: 2 }, to: { x: '2', y: 9 } }],
     ['pointer', { action: 'click', imageRef: 'x', from: { x: 1, y: 2, backendNodeId: 1 } }],
     ['navigate', { url: 'data:text/plain,hello' }],
@@ -283,6 +597,25 @@ test('wait, scroll, shortcuts, dialog choices and pointers translate to the boun
       [{ kind: 'drag', imageRef: 'image-A', from: { x: 0, y: 0 }, to: { x: 319, y: 222 } }],
     ],
   ]);
+});
+
+test('pointer motion and touch target one image, with an endpoint only for a swipe', async () => {
+  const f = fixture();
+  const tab = await f.browser.open(url);
+  const from = { x: 7, y: 8 };
+  for (const action of ['move', 'tap', 'swipe']) {
+    const args = {
+      imageRef: 'image-' + action,
+      from,
+      ...(action === 'swipe' ? { to: { x: 12, y: 54 } } : {}),
+    };
+    await tab.pointer({ action, ...args });
+    expect(f.actions.at(-2)).toMatchObject({
+      method: 'pointer',
+      args: { args: [{ kind: action, ...args }] },
+    });
+    expect(f.actions.at(-1)?.method).toBe('snapshot');
+  }
 });
 
 test('each history action selects the exact tab, replaces old references and returns a fresh observation', async () => {
@@ -555,6 +888,14 @@ test('observePages validates every URL, assertion, mode and shared image budget 
     [first, { ...first, expect: { missing: 'unexpected' } }],
     [first, { ...first, expected: 'x' }],
     [first, { ...first, expect: { visibleText: '' } }],
+    [first, { ...first, waitUntil: 'javascript' }],
+    [first, { ...first, timeoutMs: 300001 }],
+    [first, { ...first, scope: { role: 'main', exact: false } }],
+    [first, { ...first, depth: -1 }],
+    [first, { ...first, compact: 0 }],
+    [first, { url, observe: 'screenshot', scope: { role: 'main' } }],
+    [first, { ...first, fullPage: true }],
+    [first, { ...image, fullPage: 'false' }],
   ]) {
     await expect(f.browser.observePages(items)).rejects.toBeInstanceOf(BrowserScriptInputError);
   }
@@ -563,6 +904,548 @@ test('observePages validates every URL, assertion, mode and shared image budget 
     'browser_observation_image_limit',
   );
   expect(f.actions).toHaveLength(0);
+});
+
+test('load gates precede each observation and reject invalid waits before navigation', async () => {
+  const f = fixture();
+  await expect(f.browser.open(url, { timeoutMs: 0 })).rejects.toThrow(
+    'browser_wait_timeout_invalid',
+  );
+  await expect(f.browser.windows.new(url, { waitUntil: 'idle' as 'load' })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  expect(f.actions).toHaveLength(0);
+  const tab = await f.browser.open(url, { timeoutMs: 111 });
+  await tab.reload({ waitUntil: 'networkidle', timeoutMs: 456 });
+  await tab.navigate(url, { waitUntil: 'domcontentloaded', timeoutMs: 999 });
+  await expect(tab.back({ timeoutMs: 1.2 })).rejects.toThrow('browser_wait_timeout_invalid');
+  expect(f.actions.some((a) => a.method === 'back')).toBe(false);
+  const actions = f.actions.filter((a) => a.method !== 'pages');
+  expect(actions.map((a) => a.method)).toEqual([
+    'open',
+    'waitFor',
+    'snapshot',
+    'reload',
+    'waitFor',
+    'snapshot',
+    'navigate',
+    'waitFor',
+    'snapshot',
+  ]);
+  expect(actions[4]?.args).toEqual({
+    page: 'private-page',
+    args: [{ kind: 'load', state: 'networkidle' }, 456],
+  });
+});
+
+test('scoped reads and URL comparisons keep text and structure separate from live targets', async () => {
+  const f = fixture({}, 'navigate');
+  const tab = await f.browser.open(url);
+  const scope = { role: 'list' };
+  expect(await tab.read({ scope, filter: '杭州' })).toMatchObject({ text: '杭州' });
+  await expect(tab.snapshot({ maxLinks: 5 })).rejects.toThrow('browser_api_arguments');
+  await expect(tab.snapshot({ maxLinks: 33, includeUrls: true })).rejects.toThrow(
+    'browser_api_arguments',
+  );
+  const compared = await f.browser.diffURL(url, url, {
+    waitUntil: 'load',
+    scope,
+    compact: true,
+    depth: 2,
+  });
+  expect(compared).toMatchObject({ compared: true, added: [], removed: [] });
+  expect(f.actions.filter((a) => a.method === 'waitFor')).toHaveLength(2);
+  const tree = await f.browser.observePages([{ url, observe: 'text', compact: true }]);
+  expect(JSON.stringify(tree)).toContain('查询');
+  expect(JSON.stringify(tree)).not.toContain('ref=');
+  const missing = await f.browser.diffURL(url, url, { scope: { role: 'main' } });
+  expect(missing).toMatchObject({
+    compared: false,
+    status: 'stopped',
+    items: [{ reason: 'browser_locator_not_found' }, { status: 'not_run' }],
+  });
+});
+
+test('URL-aware snapshot diffs ignore alias churn and keep link changes and incomplete results distinct', async () => {
+  const reply = { value: url + 'report' };
+  const f = fixture(reply, 'inspect');
+  f.observation.snapshot = '- link "Read" [ref=e1]';
+  f.observation.elements[0]!.role = 'link';
+  const t = await f.browser.open(url);
+  const opts = { includeUrls: true };
+  const before = (await t.snapshot(opts)) as { snapshot: string };
+  expect(await t.diffSnapshot(before, opts)).toMatchObject({ added: [], removed: [] });
+  reply.value = url + 'other';
+  expect(await t.diffSnapshot(before, opts)).toMatchObject({
+    added: ['- link "Read" "' + url + 'other"'],
+    removed: ['- link "Read" "' + url + 'report"'],
+  });
+  await expect(t.diffSnapshot(before.snapshot, opts)).rejects.toThrow('browser_locator_incomplete');
+});
+test('WebMCP discovery filters visible names and does not promote a non-invocable hint', async () => {
+  const f = fixture(
+    {
+      value: {
+        invocable: true,
+        tools: [
+          { name: 'sample', invocable: true },
+          { name: 'search', invocable: false },
+        ],
+      },
+    },
+    'webMcpList',
+  );
+  const t = await f.browser.open(url);
+  expect(await t.webMCP.list({ tool: 'search' })).toEqual({
+    invocable: false,
+    tools: [{ name: 'search', invocable: false }],
+  });
+  await expect(t.webMCP.list({ tool: '*' })).rejects.toThrow('browser_api_arguments');
+});
+
+test('scoped snapshots retain only their subtree and delta ignores ref churn on one document', async () => {
+  const f = fixture({ value: url + 'report.txt' }, 'inspect');
+  const tab = await f.browser.open(url);
+  f.observation.snapshot =
+    '- main "Orders"\n  - statictext "Pending"\n  - link "Read" [ref=e2]\n- button "查询" [ref=e1]';
+  f.observation.elements.push({ ref: 'internal-2', backendRef: '@e2', role: 'link', name: 'Read' });
+  const options = { scope: { role: 'main', name: 'Orders' }, includeUrls: true, delta: true };
+  const first = (await tab.snapshot(options)) as {
+    delta: null;
+    text: string;
+    elements: { ref: string }[];
+  };
+  expect(first.delta).toBeNull();
+  expect(first.text).toBe('Pending');
+  expect(first.elements).toHaveLength(1);
+  expect(first).toMatchObject({
+    urls: [{ ref: first.elements[0]!.ref, url: url + 'report.txt' }],
+    urlsIncomplete: false,
+  });
+  expect(f.actions.filter((a) => a.method === 'inspect')).toEqual([
+    {
+      method: 'inspect',
+      args: { page: 'private-page', args: ['internal-2', 'getAttribute', 'href'] },
+    },
+  ]);
+  f.observation.snapshot = f.observation.snapshot.replace('Pending', 'Ready');
+  expect(await tab.snapshot(options)).toMatchObject({
+    delta: { start: 1, removed: ['  - statictext "Pending"'], added: ['  - statictext "Ready"'] },
+  });
+  await expect(tab.click(first.elements[0]!.ref)).rejects.toThrow('browser_stale_element');
+  expect(await tab.snapshot({ ...options, depth: 0 })).toMatchObject({
+    elements: [],
+    delta: null,
+    snapshot: '- main "Orders"',
+  });
+  await expect(tab.snapshot({ scope: { role: 'list' } })).rejects.toThrow(
+    'browser_locator_not_found',
+  );
+  f.observation.snapshot += '\n- main "Orders"';
+  await expect(tab.snapshot(options)).rejects.toThrow('browser_locator_ambiguous');
+  f.observation.truncated = true;
+  await expect(tab.snapshot(options)).rejects.toThrow('browser_locator_incomplete');
+});
+
+test('bound keyboard, button, container scroll and wheel options cannot inject an unobserved ref', async () => {
+  const f = fixture({ value: ['e3'] }, 'locate');
+  f.observation.elements.push({
+    ref: 'private-focus',
+    backendRef: '@e3',
+    name: 'Destination',
+    role: 'textbox',
+  });
+  f.observation.snapshot += '\n- textbox "Destination" [ref=e3]';
+  const t = await f.browser.open(url);
+  await t.keyboard.type('abc', { delayMs: 40 });
+  expect(f.actions.at(-1)).toEqual({
+    method: 'keyboard',
+    args: { page: 'private-page', args: ['private-focus', 'abc', 'type', 40] },
+  });
+  await t.keyboard.insertText('west');
+  expect(f.actions.at(-1)?.args).toMatchObject({ args: ['private-focus', 'west', 'insert'] });
+  const btn = t.getByRole('button', { name: '查询' });
+  await btn.click({ button: 'right', modifiers: ['Control', 'Shift'] });
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'modifiedClick',
+    args: { args: ['internal-1', 'right', ['Control', 'Shift']] },
+  });
+  await btn.scroll('left', 45);
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'elementScroll',
+    args: { args: ['internal-1', 'left', 45] },
+  });
+  await t.wheel(24, -40);
+  expect(f.actions.at(-1)).toMatchObject({ method: 'wheel', args: { args: [24, -40] } });
+  await expect(t.wheel(0, 0)).rejects.toThrow('browser_scroll_arguments');
+  await expect(t.keyboard.type('a'.repeat(257))).rejects.toThrow('browser_api_arguments');
+  await expect(btn.click({ modifiers: ['Alt', 'Alt'] })).rejects.toThrow('browser_api_arguments');
+  await expect(t.dialog('pending', 'dismiss', 'new')).rejects.toThrow('browser_api_arguments');
+  expect(f.actions.filter((a) => a.method === 'modifiedClick')).toHaveLength(1);
+  const foreign = fixture({ value: ['e1'] }, 'locate');
+  await expect((await foreign.browser.open(url)).keyboard.insertText('word')).rejects.toThrow(
+    'browser_focus_required',
+  );
+  expect(foreign.actions.some((a) => a.method === 'keyboard')).toBe(false);
+});
+
+test('a flow binds to this original page and document, needs explicit writes and never records field values', async () => {
+  const f = fixture();
+  const t = await f.browser.open(url);
+  const recipe = [
+    { action: 'count', role: 'button', name: '查询' },
+    { action: 'click', role: 'button', name: '查询' },
+  ];
+  expect(await t.flows.save('search', recipe)).toEqual({ name: 'search', writes: true, steps: 2 });
+  expect(await t.flows.steps('search')).toEqual(recipe);
+  expect(await t.flows.list()).toEqual([{ name: 'search', writes: true, steps: 2 }]);
+  await expect(t.flows.save('search', recipe)).rejects.toThrow('browser_flow_name_unavailable');
+  await expect(
+    t.flows.save('unsafe', [{ action: 'fill', label: 'password', value: 'data' }]),
+  ).rejects.toThrow('browser_flow_arguments_invalid');
+  await expect(t.flows.save('nested', [{ action: 'flowRun', label: 'other' }])).rejects.toThrow(
+    'browser_flow_arguments_invalid',
+  );
+  await expect(t.flows.run('search')).rejects.toThrow('browser_flow_write_required');
+  await expect(
+    t.flows.run('search', { allowWrite: true, fields: { other: 'unexpected' } }),
+  ).rejects.toThrow('browser_flow_arguments_invalid');
+  expect(f.actions.some((a) => a.method === 'click')).toBe(false);
+  expect(await t.flows.run('search', { allowWrite: true })).toMatchObject({
+    completed: true,
+    results: [
+      { action: 'count', value: 1 },
+      { action: 'click', value: null },
+    ],
+  });
+  f.observation.url = url + 'changed';
+  expect(await t.flows.list()).toEqual([]);
+  await expect(t.flows.run('search', { allowWrite: true })).rejects.toThrow(
+    'browser_flow_unavailable',
+  );
+  expect(f.actions.filter((a) => a.method === 'click')).toHaveLength(1);
+});
+
+test('unexpected selection and capture options cannot silently widen the target', async () => {
+  const f = fixture();
+  const tab = await f.browser.open(url);
+  const size = f.actions.length;
+  for (const invoke of [
+    () => tab.screenshot({ path: 'out.png' } as never),
+    () => Reflect.apply(tab.getByLabel('File').upload, null, ['C:/sample.txt']),
+    () => tab.getByRole('link').download({ url } as never),
+    () => tab.snapshot({ frame: 'hidden' } as never),
+    () => tab.snapshot({ scope: { selector: 'body' } as never }),
+    () => tab.getByRole('button', { index: 0 } as never),
+    () => tab.getByLabel('name').waitFor({ timeout: 5 } as never),
+    () => tab.getByLabel('name').selectOption({ label: 'A' }, { by: 'value' }),
+  ])
+    expect(invoke).toThrow('browser_api_arguments');
+  expect(f.actions).toHaveLength(size);
+});
+
+test('transfer handlers consume the selected ref once and resume the same download without input', async () => {
+  const f = fixture({ downloadId: 'd1', completed: false }, 'download');
+  const tab = await f.browser.open(url);
+  const view = (await tab.snapshot()) as { elements: { ref: string }[] };
+  const ref = view.elements[0]!.ref;
+  expect(await tab.download(ref, { timeoutMs: 100 })).toEqual({
+    downloadId: 'd1',
+    completed: false,
+  });
+  expect(f.actions.at(-1)).toEqual({
+    method: 'download',
+    args: { page: 'private-page', args: ['internal-1', 100] },
+  });
+  await expect(tab.upload(ref)).rejects.toThrow('browser_stale_element');
+  await expect(tab.waitForDownload('d1', 20001)).rejects.toThrow('browser_api_arguments');
+  await tab.waitForDownload('d1', 2000);
+  expect(f.actions.at(-1)).toEqual({
+    method: 'waitForDownload',
+    args: { page: 'private-page', args: ['d1', 2000] },
+  });
+  expect(f.actions.filter((a) => a.method === 'download')).toHaveLength(1);
+  expect(await tab.getByRole('button', { name: '查询' }).upload()).toEqual({ selected: true });
+  expect(f.actions.at(-1)).toEqual({
+    method: 'upload',
+    args: { page: 'private-page', args: ['internal-1'] },
+  });
+});
+
+test('keyboard press uses original key validation and discovered frame refs remain read handles', async () => {
+  const ref = 'frame-00000000-0000-4000-8000-000000000001';
+  const f = fixture({ value: { token: 'pinned', url, snapshot: '- heading "Details"' } }, 'frame');
+  const tab = await f.browser.open(url);
+  await tab.keyboard.press('ArrowDown');
+  expect(f.actions.some((x) => x.method === 'press')).toBe(true);
+  await expect(tab.keyboard.press('invalid-key')).rejects.toThrow();
+  Object.assign(f.observation, { frames: [{ ref }] });
+  expect(await tab.frames()).toEqual([{ ref }]);
+  const child = await tab.frame({ ref });
+  expect(child.url).toBe(url);
+  await expect(tab.frame({ ref: 'e1' })).rejects.toThrow();
+});
+test('frame timeout never falls back to top-level text or submits input', async () => {
+  const f = fixture(
+    { value: { token: 'bound', url, snapshot: '- statictext "Pending"' } },
+    'frame',
+  );
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args) => {
+      const result = await f.call(method, args);
+      if (method !== 'waitFor') return result;
+      await Bun.sleep(25);
+      return { url };
+    },
+    () => {},
+  );
+  const browser = scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  );
+  const child = await (await browser.open(url)).frame({ name: 'form' });
+  f.actions.length = 0;
+  await expect(child.waitForText('杭州', 15)).rejects.toThrow('browser_wait_failed');
+  expect(f.actions.some((x) => ['frameInput', 'click', 'snapshot'].includes(x.method))).toBe(false);
+});
+test('frame waits observe only the original document and stop on replacement or user action', async () => {
+  const value = { token: 'bound', url, snapshot: '- button "Receipt"', userAction: '' };
+  const f = fixture({ value }, 'frame');
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args) => {
+      const result = await f.call(method, args);
+      if (method === 'waitFor') {
+        value.snapshot = '- statictext "Receipt P72"';
+        return { url };
+      }
+      return result;
+    },
+    () => {},
+  );
+  const browser = scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  );
+  const child = await (await browser.open(url)).frame({ name: 'form' });
+  await expect(child.waitForText('Receipt', 30001)).rejects.toThrow('browser_wait_timeout_invalid');
+  expect(await child.waitForText('Receipt')).toBe('Receipt P72');
+  expect(
+    f.actions
+      .filter((x) => x.method === 'frame')
+      .slice(1)
+      .map((x) => x.args),
+  ).toEqual(Array(2).fill({ page: 'private-page', args: [{ token: 'bound' }] }));
+  value.token = 'replacement';
+  await expect(child.waitForText('Receipt')).rejects.toThrow('browser_observation_stale');
+  value.token = 'bound';
+  value.userAction = 'challenge';
+  await expect(child.waitForText('Receipt')).rejects.toThrow('browser_user_action_required');
+  expect(f.actions.filter((x) => x.method === 'waitFor')).toHaveLength(1);
+  expect(f.actions.some((x) => x.method === 'frameInput')).toBe(false);
+});
+test('requested child snapshot settles late static text without replay and supports chained reads', async () => {
+  const f = fixture();
+  let reads = 0,
+    clicks = 0;
+  const dispatch = scriptDispatch(
+    f.state,
+    async (method, args) => {
+      const reply = await f.call(method, args);
+      if (method === 'frame')
+        return {
+          value: {
+            token: 'frame1',
+            url,
+            snapshot: ++reads < 5 ? '- statictext "Pending"' : '- statictext "Ticket ready"',
+          },
+        };
+      if (method === 'frameInput') {
+        clicks++;
+        return { inputDispatched: true };
+      }
+      if (method === 'waitFor') return { url };
+      return reply;
+    },
+    () => {},
+  );
+  const tab = await scriptBrowser((method, args) =>
+    dispatch(method, JSON.parse(JSON.stringify(args))),
+  ).open(url);
+  const child = await tab.frame({ name: 'choice' });
+  await child.getByRole('button', { name: 'Request' }).click();
+  expect((await child.snapshot()).text).toBe('Ticket ready');
+  expect(clicks).toBe(1);
+  expect(f.actions.filter((op) => op.method === 'waitFor')).toHaveLength(3);
+  expect((await (tab.frame({ name: 'choice' }) as unknown as typeof child).snapshot()).text).toBe(
+    'Ticket ready',
+  );
+});
+test('a stopped environment allows observation only after verified reads on an active task', () => {
+  const check = (extra: Record<string, Json> = {}) =>
+    JSON.parse(
+      scriptFailure({
+        outcome: 'failed',
+        content: 'browser_execution_failed',
+        details: {
+          executorStopped: true,
+          browserTask: { phase: 'active' },
+          operations: [],
+          ...extra,
+        },
+      }).content,
+    );
+  expect(check()).toMatchObject({ recoverable: true, replayAllowed: false, actionExecuted: false });
+  expect(
+    check({ operations: [{ definitionId: 'browser.snapshot', outcome: 'succeeded' }] }).recoverable,
+  ).toBe(true);
+  expect(
+    check({ operations: [{ definitionId: 'browser.snapshot', outcome: 'pending' }] }).recoverable,
+  ).toBe(false);
+  const cases: Record<string, Json>[] = [
+    { executorStopped: false },
+    { browserTask: { phase: 'handoff' } },
+    { releaseConfirmed: true },
+    { operations: null },
+    { operations: [{ definitionId: 'browser.click', outcome: 'succeeded' }] },
+  ];
+  for (const extra of cases) expect(check(extra).recoverable).toBe(false);
+});
+test('invalid child reads allow fresh observation only with a read-only host history', () => {
+  const invalid = { definitionId: 'browser.control', action: 'frameRead', outcome: 'failed' };
+  const prior = { definitionId: 'browser.control', action: 'frame', outcome: 'succeeded' };
+  const result = (operations: Json[], released = false) =>
+    JSON.parse(
+      scriptFailure({
+        outcome: 'failed',
+        content: 'browser_control_arguments_invalid',
+        details: { operations, releaseConfirmed: released, browserTask: { phase: 'handoff' } },
+      }).content,
+    );
+  expect(result([prior, invalid])).toMatchObject({
+    recoverable: true,
+    actionExecuted: false,
+    replayAllowed: false,
+  });
+  expect(result([prior, invalid], true).recoverable).toBe(false);
+  for (const action of ['frameInput', 'navigate', 'unknown'])
+    expect(result([{ ...prior, action }, invalid]).recoverable).toBe(false);
+  expect(result([{ ...prior, outcome: 'pending' }, invalid]).recoverable).toBe(false);
+  expect(result([{ ...invalid, action: 'frameInput' }]).recoverable).toBe(false);
+});
+test('only a proven preflight image refusal is recoverable as a stale image', () => {
+  const result = scriptFailure({
+    outcome: 'failed',
+    content: 'Permission denied',
+    details: {
+      original: {
+        adapterAttempted: false,
+        reason: 'browser_image_stale',
+        code: 'permission_denied',
+      },
+      operations: [],
+    },
+  });
+  expect(JSON.parse(result.content)).toMatchObject({
+    error: 'browser_image_stale',
+    recoverable: true,
+    replayAllowed: false,
+  });
+});
+test('frame locators keep their document token, require a named input and retire main refs', async () => {
+  const f = fixture(
+    { value: { token: 'child-1', url: url + 'child', snapshot: '- textbox "City"' } },
+    'frame',
+  );
+  const tab = await f.browser.open(url);
+  const view = (await tab.snapshot()) as { elements: { ref: string }[] };
+  const child = await tab.frame({ name: 'details' });
+  await expect(child.getByRole('button').click()).rejects.toThrow('browser_api_arguments');
+  expect(f.actions.some((a) => a.method === 'frameInput')).toBe(false);
+  await child.getByLabel('City').fill('Hangzhou');
+  expect(f.actions.at(-1)).toMatchObject({
+    method: 'frameInput',
+    args: {
+      args: ['child-1', { kind: 'label', value: 'City' }, { action: 'fill', value: 'Hangzhou' }],
+    },
+  });
+  await expect(child.main().click(view.elements[0]!.ref)).rejects.toThrow('browser_stale_element');
+});
+
+test('only a checked generation can produce labeled, complete or JPEG page evidence', async () => {
+  const f = fixture({ evidenceOnly: true }, 'pageImage');
+  const tab = await f.browser.open(url);
+  for (const options of [
+    { fullPage: true, annotate: true },
+    { format: 'jpeg', quality: 101 },
+    { quality: 80 },
+    { annotate: true, clip: { x: 0, y: 0, width: 1, height: 1 } },
+  ] as const)
+    await expect(tab.screenshot(options)).rejects.toThrow('browser_api_arguments');
+  expect(f.actions.some((a) => a.method === 'pageImage')).toBe(false);
+  expect(await tab.screenshot({ annotate: true, format: 'jpeg', quality: 84 })).toEqual({
+    evidenceOnly: true,
+  });
+  expect(f.actions.at(-1)).toEqual({
+    method: 'pageImage',
+    args: {
+      page: 'private-page',
+      args: [{ kind: 'annotated', format: 'jpeg', quality: 84, navigation: 1 }],
+    },
+  });
+  f.observation.truncated = true;
+  await expect(tab.screenshot({ fullPage: true })).rejects.toThrow('browser_locator_incomplete');
+  expect(f.actions.filter((a) => a.method === 'pageImage')).toHaveLength(1);
+});
+
+test('a single control capture uses only an observed element on the current page', async () => {
+  const f = fixture({ evidenceOnly: true }, 'pageImage');
+  const tab = await f.browser.open(url);
+  const label = tab.getByRole('button', { name: '查询' });
+  expect(() => label.screenshot({ path: 'out.png' })).toThrow('browser_api_arguments');
+  expect(await label.screenshot()).toEqual({ evidenceOnly: true });
+  expect(f.actions.at(-1)).toEqual({
+    method: 'pageImage',
+    args: {
+      page: 'private-page',
+      args: [{ kind: 'element', format: 'png', navigation: 1 }, 'internal-1'],
+    },
+  });
+  f.observation.truncated = true;
+  await expect(label.screenshot()).rejects.toThrow('browser_locator_incomplete');
+  expect(f.actions.filter((a) => a.method === 'pageImage')).toHaveLength(1);
+});
+
+test('URL comparison consumes only two complete authorized observations and preserves any stop', async () => {
+  const items = [
+    { text: 'first\nold\nlast', finalUrl: url, status: 'completed', truncated: false },
+    { text: 'first\nnew\nlast', finalUrl: url + 'next', status: 'completed', truncated: false },
+  ];
+  const browser = scriptBrowser(async (method, params) => {
+    expect(method).toBe('observePages');
+    expect(params).toEqual({
+      items: [
+        { url, observe: 'text' },
+        { url: url + 'next', observe: 'text' },
+      ],
+    });
+    return { items, status: 'completed' };
+  });
+  expect(await browser.diffURL(url, url + 'next')).toMatchObject({
+    compared: true,
+    start: 1,
+    added: ['new'],
+    removed: ['old'],
+  });
+  items[0]!.truncated = true;
+  expect(await browser.diffURL(url, url + 'next')).toMatchObject({ compared: false, items });
+  const f = fixture();
+  f.observation.snapshot = '- statictext "短信验证码"';
+  expect(await f.browser.diffURL(url, url + 'next')).toMatchObject({
+    status: 'stopped',
+    compared: false,
+  });
+  expect(f.actions.filter((a) => a.method === 'open')).toHaveLength(1);
+  await expect(f.browser.open(url + 'next')).rejects.toThrow('browser_observation_stopped');
 });
 
 test('a stopped observation list cannot dispatch a later action in the same script', async () => {
@@ -969,6 +1852,19 @@ test('finishing with a suspended input leaves its exact dialog available without
   await api.finish();
   expect(ended).toEqual(['finish']);
   expect(f.actions.filter((a) => a.method === 'click')).toHaveLength(1);
+});
+
+test('a declined close never erases an earlier effect or turns an unknown close into a refusal', () => {
+  const close = { definitionId: 'browser.control', action: 'closeTab', outcome: 'failed' };
+  const result = (operations: Json[], content = 'browser_tab_close_cancelled') =>
+    JSON.parse(scriptFailure({ outcome: 'failed', content, details: { operations } }).content);
+  expect(result([close])).toMatchObject({ actionExecuted: false, replayAllowed: false });
+  expect(result([{ definitionId: 'browser.click', outcome: 'succeeded' }, close])).toMatchObject({
+    actionExecuted: true,
+    confirmedInputs: ['click'],
+  });
+  expect(result([close], 'browser_tab_close_unconfirmed').actionExecuted).toBe('unknown');
+  expect(result([{ ...close, outcome: 'outcome_unknown' }]).actionExecuted).toBe('unknown');
 });
 
 test('a check that required no input is omitted from both success and error evidence', () => {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { nextNativeRun } from './native-run-state.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -32,9 +33,10 @@ try {
   await openSessionTools(page);
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('first harmless ledger');
   await selectNativeFixtureModel(page, 'fixed');
+  const submittedRun = await nextNativeRun(page, 's');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
   await page.getByText('NATIVE FIRST COMPLETED', { exact: true }).first().waitFor();
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  await submittedRun.completed();
   await fetch(`${control}/release-job`);
   await page.waitForFunction(async () => {
     const state = await window.kiteNative!.request({ method: 'state', generation: 1 });

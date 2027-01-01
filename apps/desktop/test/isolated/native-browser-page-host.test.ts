@@ -555,7 +555,11 @@ function visualProof(f: Awaited<ReturnType<typeof activeFixture>>) {
   };
   f.port.captureMeta = () => ({ metadata, navigation: 0 });
   f.port.validateCapture = async (value) => value === captureId;
-  return (kind: 'click' | 'drag' = 'click', to?: { x: number; y: number }, signal?: AbortSignal) =>
+  return (
+    kind: 'click' | 'drag' | 'tap' | 'swipe' | 'move' = 'click',
+    to?: { x: number; y: number },
+    signal?: AbortSignal,
+  ) =>
     f.host.request(
       {
         op: 'pointer',
@@ -568,6 +572,178 @@ function visualProof(f: Awaited<ReturnType<typeof activeFixture>>) {
       signal,
     );
 }
+
+test('scheduled pointer motion stays in the verified image and stops on the first changed document', async () => {
+  for (const changed of [false, true]) {
+    const f = await activeFixture();
+    visualProof(f);
+    const command = {
+      op: 'pointer',
+      leaseId: f.lease.leaseId,
+      captureId,
+      kind: 'move',
+      from: { x: 10, y: 20 },
+      to: { x: 25, y: 35 },
+      steps: 3,
+      durationMs: 6,
+    };
+    for (const invalid of [
+      { steps: 0 },
+      { durationMs: 2001 },
+      { durationMs: 1.1 },
+      { steps: 25 },
+      { kind: 'tap' },
+      { to: { x: 412, y: 1 } },
+    ]) {
+      await expect(f.host.request({ ...command, ...invalid })).rejects.toThrow('pointer_invalid');
+    }
+    expect(f.calls).toHaveLength(0);
+    let checks = 0;
+    f.port.validateCapture = async () => {
+      if (++checks === 4 && changed) f.host.navigate('page-a');
+      return true;
+    };
+    if (changed) await expect(f.host.request(command)).rejects.toThrow('pointer_outcome_unknown');
+    else {
+      expect(await f.host.request(command)).toEqual({ dispatched: true });
+      await expect(f.host.request(command)).rejects.toThrow('pointer_stale');
+    }
+    expect(f.calls).toEqual(
+      [0, 1, 2, 3].slice(0, changed ? 2 : 4).map((i) => ({
+        method: 'Input.dispatchMouseEvent',
+        params: {
+          x: 20 + i * 10,
+          y: 40 + i * 10,
+          type: 'mouseMoved',
+          buttons: 0,
+          button: 'none',
+          clickCount: 0,
+        },
+      })),
+    );
+  }
+});
+
+test('image move never presses, and touch gestures use only the private one-shot proof', async () => {
+  for (const kind of ['move', 'tap', 'swipe'] as const) {
+    const f = await activeFixture();
+    const invoke = visualProof(f);
+    const end = kind === 'swipe' ? { x: 200, y: 150 } : undefined;
+    const continuation: boolean[] = [];
+    f.port.validateCapture = async (id, continuingSwipe) => {
+      continuation.push(continuingSwipe === true);
+      return id === captureId;
+    };
+    await expect(invoke(kind, end ? undefined : { x: 1, y: 2 })).rejects.toThrow('pointer_invalid');
+    if (kind === 'swipe') {
+      await expect(invoke(kind, { x: 400, y: 1 })).rejects.toThrow('pointer_invalid');
+      await expect(invoke(kind, { x: 100, y: 75 })).rejects.toThrow('pointer_invalid');
+    }
+    expect(f.calls).toHaveLength(0);
+    expect(await invoke(kind, end)).toEqual({ dispatched: true });
+    expect(continuation).toEqual([
+      false,
+      false,
+      ...Array.from(
+        { length: kind === 'swipe' ? 9 : kind === 'tap' ? 1 : 0 },
+        () => kind === 'swipe',
+      ),
+    ]);
+    const touch = (type: string, touchPoints: unknown[]) => ({
+      method: 'Input.dispatchTouchEvent',
+      params: { type, touchPoints },
+    });
+    expect(f.calls).toEqual(
+      kind === 'move'
+        ? [
+            {
+              method: 'Input.dispatchMouseEvent',
+              params: {
+                type: 'mouseMoved',
+                x: 200,
+                y: 150,
+                buttons: 0,
+                button: 'none',
+                clickCount: 0,
+              },
+            },
+          ]
+        : [
+            touch('touchStart', [{ x: 200, y: 150, id: 0 }]),
+            ...Array.from({ length: kind === 'swipe' ? 8 : 0 }, (_, i) =>
+              touch('touchMove', [{ x: 200 + 25 * (i + 1), y: 150 + 18.75 * (i + 1), id: 0 }]),
+            ),
+            touch('touchEnd', []),
+          ],
+    );
+    await expect(invoke(kind, end)).rejects.toThrow('pointer_stale');
+  }
+});
+
+test('touch interruption cancels only on the retained document and never sends a second gesture', async () => {
+  for (const reason of ['abort', 'proof', 'navigation', 'revoke', 'lost', 'cancelLost'] as const) {
+    const f = await activeFixture(),
+      invoke = visualProof(f),
+      abort = new AbortController();
+    const events: unknown[] = [];
+    f.port.send = async (method, params) => {
+      expect(method).toBe('Input.dispatchTouchEvent');
+      events.push(params.type);
+      if (params.type === 'touchCancel') {
+        expect(params.touchPoints).toEqual([]);
+        if (reason === 'cancelLost') throw Error('missing receipt');
+      } else if (params.type === 'touchStart') {
+        if (reason === 'navigation') f.host.navigate(f.port.id);
+        if (reason === 'revoke') await f.host.request({ op: 'revoke', leaseId: f.lease.leaseId });
+        if (reason === 'abort' || reason === 'cancelLost') abort.abort();
+        if (reason === 'proof') f.port.validateCapture = async () => false;
+        if (reason === 'lost') throw Error('missing receipt');
+      }
+      return {};
+    };
+    const failure = await invoke('swipe', { x: 150, y: 110 }, abort.signal).catch((error) => error);
+    expect(failure).toMatchObject({ message: 'browser_page_pointer_outcome_unknown' });
+    expect(
+      serializeBrowserPageFailure(failure, { op: 'pointer', leaseId: f.lease.leaseId }),
+    ).toMatchObject({ kind: 'effect_unknown' });
+    expect(f.host.state(f.port.id)?.phase).toBe('unknown');
+    await expect(invoke('tap')).rejects.toThrow();
+    expect(events).toEqual(
+      reason === 'navigation' || reason === 'revoke'
+        ? ['touchStart']
+        : ['touchStart', 'touchCancel'],
+    );
+  }
+});
+
+test('navigation after a touch move never redirects the remaining path or cleanup', async () => {
+  const f = await activeFixture();
+  const invoke = visualProof(f);
+  const events: unknown[] = [];
+  f.port.send = async (_method, params) => {
+    events.push(params.type);
+    if (params.type === 'touchMove') f.host.navigate(f.port.id);
+    return {};
+  };
+  await expect(invoke('swipe', { x: 140, y: 90 })).rejects.toThrow('pointer_outcome_unknown');
+  expect(events).toEqual(['touchStart', 'touchMove']);
+});
+
+test('touch checks authority again after async capture validation before committing a start', async () => {
+  for (const reason of ['cancel', 'revoke', 'navigate']) {
+    const f = await activeFixture(),
+      invoke = visualProof(f),
+      abort = new AbortController();
+    f.port.validateCapture = async () => {
+      if (reason === 'revoke') await f.host.request({ op: 'revoke', leaseId: f.lease.leaseId });
+      if (reason === 'cancel') abort.abort();
+      if (reason === 'navigate') f.host.navigate(f.port.id);
+      return true;
+    };
+    await expect(invoke('tap', undefined, abort.signal)).rejects.toThrow('pointer_stale');
+    expect(f.calls).toHaveLength(0);
+  }
+});
 
 test('formal image pointer proof maps pixels to CSS once and rejects replay or out-of-image points', async () => {
   const f = await activeFixture(),
@@ -798,6 +974,47 @@ test('a dialog decision invalidated during dispatch remains unknown without rele
     });
     expect(f.calls).toEqual([{ method: 'Page.handleJavaScriptDialog', params: { accept: true } }]);
     expect(f.host.state('page-a')?.phase).toBe('unknown');
+  }
+});
+
+test('only a current ordinary empty prompt can receive an explicit response', async () => {
+  for (const [message, defaultPrompt, allowed] of [
+    ['City name', '', true],
+    ['Enter verification code', '', false],
+    ['City name', 'previous', false],
+    ['请输入密码', '', false],
+  ] as const) {
+    const f = await activeFixture();
+    f.listeners.at(-1)!('Page.javascriptDialogOpening', { type: 'prompt', message, defaultPrompt });
+    const leaseId = f.lease.leaseId;
+    const listing = (await f.host.request({ op: 'dialogs', leaseId })) as {
+      dialogs: { dialogRef: string }[];
+    };
+    expect(JSON.stringify(listing)).not.toContain(message);
+    expect(JSON.stringify(listing)).not.toContain('previous');
+    const args = {
+      op: 'dialog',
+      leaseId,
+      dialogRef: listing.dialogs[0]!.dialogRef,
+      response: 'accept',
+    };
+    for (const value of [undefined, 'New\nline', 'x'.repeat(513)])
+      await expect(f.host.request({ ...args, value })).rejects.toThrow('dialog_stale');
+    expect(f.calls).toHaveLength(0);
+    if (allowed) {
+      await f.host.request({ ...args, value: 'Hangzhou' });
+      expect(f.calls).toEqual([
+        { method: 'Page.handleJavaScriptDialog', params: { accept: true, promptText: 'Hangzhou' } },
+      ]);
+    } else {
+      await expect(f.host.request({ ...args, value: 'Hangzhou' })).rejects.toThrow('dialog_stale');
+      expect(f.calls).toHaveLength(0);
+      await f.host.request({ ...args, response: 'dismiss' });
+      expect(f.calls).toEqual([
+        { method: 'Page.handleJavaScriptDialog', params: { accept: false } },
+      ]);
+    }
+    await expect(f.host.request({ ...args, value: 'Hangzhou' })).rejects.toThrow('dialog_stale');
   }
 });
 

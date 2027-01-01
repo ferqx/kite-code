@@ -566,7 +566,15 @@ test('disabled and mixed controls reject writes, checked boxes are idempotent an
     ['button', 'disabled', true, 'click', 'browser_element_disabled'],
     ['button', 'disabled', false, 'fill', 'browser_element_not_editable'],
   ] as const) {
-    const f = fixture(async (method) => {
+    let checked = value === 'true';
+    const f = fixture(async (method, params) => {
+      if (
+        method === 'Runtime.callFunctionOn' &&
+        String(params.functionDeclaration).includes('kiteCheckedState')
+      )
+        return { result: { value: checked } };
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased')
+        checked = !checked;
       if (method === 'Accessibility.getFullAXTree')
         return {
           nodes: [

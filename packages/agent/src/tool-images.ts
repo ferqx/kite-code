@@ -13,6 +13,7 @@ export function toolImages(
 ): ArtifactRef[] {
   if (value === undefined) return [];
   const local = definition?.id === 'files.view_images' && definition.version === '1';
+  const browser = definition?.id === 'browser.execute' && definition.version === '1';
   const mcp = isMcpResultDefinition(definition?.id);
   if (!Array.isArray(value) || value.length > (local ? 10 : 4))
     throw new AgentError('tool_images_invalid');
@@ -23,7 +24,9 @@ export function toolImages(
       Object.keys(ref).sort().join(',') !== 'id,mediaType,scope,size' ||
       typeof ref.id !== 'string' ||
       !ref.id ||
-      (local || mcp ? !isLocalImageMediaType(ref.mediaType) : ref.mediaType !== 'image/png') ||
+      (local || mcp
+        ? !isLocalImageMediaType(ref.mediaType)
+        : ref.mediaType !== 'image/png' && !(browser && ref.mediaType === 'image/jpeg')) ||
       typeof ref.size !== 'string' ||
       !/^[1-9][0-9]{0,7}$/.test(ref.size) ||
       ((local || mcp) && Number(ref.size) > 8 * 1024 * 1024) ||

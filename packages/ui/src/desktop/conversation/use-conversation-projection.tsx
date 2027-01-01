@@ -12,6 +12,7 @@ import {
   isStandaloneTraceTool,
   traceInteraction,
   traceKey,
+  withComputerReadback,
 } from '../ConversationTrace';
 import { NativeButton } from '../components/ui/button';
 import { Collapsible } from '../components/ui/collapsible';
@@ -808,7 +809,8 @@ export function useConversationProjection(
               computerSteps = [];
               blocks.push(computerSteps);
             }
-            computerSteps.push(...group);
+            const turnTools = toolsByTurn.get(entry.turnId);
+            computerSteps.push(...group.map((step) => withComputerReadback(step, turnTools)));
             continue;
           }
           if (computerSteps && message.role === 'thinking' && !message.tracePending) {
@@ -1166,11 +1168,19 @@ export function useConversationProjection(
           const parts =
             !computer && !outcome && headingTool ? toolTraceParts(headingTool) : undefined;
           const computerIssue =
-            computer && !runningTool && !activeReasoning
+            computer &&
+            ((!runningTool && !activeReasoning) ||
+              tools.some(
+                (step) =>
+                  (step.status === 'unknown' &&
+                    step.computerAction?.windowReceipt?.kind === 'unknown') ||
+                  (step.status === 'completed' &&
+                    step.computerAction?.windowReceipt?.kind === 'delivered'),
+              ))
               ? (interaction ?? computerTraceIssue(tools))
               : undefined;
           const summary = computer
-            ? [commonText('computerControl'), computerTargetLabel(first.target), computerIssue]
+            ? [commonText('computerControl'), computerTargetLabel(first.target)]
                 .filter(Boolean)
                 .join(' · ')
             : (outcome ??
@@ -1227,6 +1237,7 @@ export function useConversationProjection(
               showProgress={showProgress}
               activeReasoning={activeReasoning}
               interactionTitle={interaction}
+              statusDescription={computerIssue}
               summarizeTools={completedSummary}
               processOpen={computer || browserChain || !hasProcess || open}
               notice={

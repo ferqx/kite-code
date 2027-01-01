@@ -18,6 +18,7 @@ import { compatibleAccessSchema } from '../shell-access';
 import { parseShellCommandInput, shellOperationKey, validShellOutputTokens } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { bindObservationOnlyExecutor } from '../tool-behavior';
+import { computerBatchContent } from './batch-journal';
 import {
   createGitWorktreeTool,
   type GitWorktreeToolOptions,
@@ -57,6 +58,7 @@ const object = <T extends Record<string, Json>>(properties: T, required: string[
   required,
   additionalProperties: false,
 });
+
 const contentType = 'application/vnd.kite.shell-reference+json';
 const counterType = 'application/vnd.kite.shell-session-counter+json';
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -579,6 +581,15 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     records: [
       { contentType, contentVersion: 1, schema: object({ ref: { type: 'object' } }, ['ref']) },
       { contentType: counterType, contentVersion: 1, schema: sessionIdSchema },
+      ...(options.computer
+        ? [
+            {
+              contentType: computerBatchContent,
+              contentVersion: 1,
+              schema: { type: 'object' as const },
+            },
+          ]
+        : []),
       ...(options.gitWorktree ? [gitWorktreeRecordDefinition] : []),
     ],
     tools: [

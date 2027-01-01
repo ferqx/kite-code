@@ -11,6 +11,49 @@ export const nativeToolMessagePageBytes = 524288;
 /** Shell bodies are budgeted separately from commands and other tool facts. */
 export const nativeShellOutputPageBytes = 2 * 1024 * 1024;
 export const nativeShellCommandChunkBytes = 8192;
+// A verified request sequence or native start/settlement order within the
+// same process-bound identity excludes parallel reads. Never mix clocks.
+export function computerWindowReceipt(
+  action: Record<string, unknown>,
+  status: Execution['status'],
+  receipt: string,
+  request: string | undefined,
+  identity: string,
+): NonNullable<NativeToolMessageFact['computerAction']>['windowReceipt'] {
+  const hostOrder =
+    typeof action.hostOrder === 'string' && /^[1-9]\d{0,24}$/.test(action.hostOrder)
+      ? action.hostOrder
+      : undefined;
+  const order = hostOrder ? { clock: 'native' as const, sequence: hostOrder } : undefined;
+  if (
+    status === 'succeeded' &&
+    action.kind === 'snapshot' &&
+    action.readOnly === true &&
+    (request || order) &&
+    action.delivery === undefined &&
+    action.applicationEffect === undefined
+  )
+    return { kind: 'read', identity, ...(order ?? { sequence: request! }) };
+  if (
+    action.kind === 'click' &&
+    action.readOnly === undefined &&
+    action.applicationEffect === 'unverified'
+  ) {
+    const delivered =
+      action.delivery === 'delivered_unverified' &&
+      (action.verification === 'same_window_changed' ||
+        action.verification === 'same_window_unchanged' ||
+        action.verification === 'readback_unavailable');
+    if (status === 'succeeded' && delivered)
+      return { kind: 'delivered', identity, ...(order ?? { sequence: receipt }) };
+    if (
+      status === 'outcome_unknown' &&
+      (delivered || (action.delivery === 'outcome_unknown' && action.verification === undefined))
+    )
+      return { kind: 'unknown', identity, ...(order ?? { sequence: receipt }) };
+  }
+  return undefined;
+}
 export const nativeAgentWaitErrors = [
   'invalid_cursor',
   'cursor_expired',

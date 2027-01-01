@@ -412,7 +412,12 @@ test('a standalone child creation among ordinary tools opens its exact read-only
     await f.releaseMetadata();
     await f.render();
     await f.click('Original');
-    await f.waitForText('已创建子 Agent · 已读取文件');
+    await until(
+      () =>
+        !!f.host
+          .querySelector('.agent-turn .tool-activity:not(.child-agent-activity)')
+          ?.textContent?.includes('已读取'),
+    );
     expect(f.host.querySelector('.conversation-trace > button')).toBeNull();
     const child = f.host.querySelector<HTMLButtonElement>(
       '.conversation .child-agent-activity button[aria-label="查看子 Agent 详情：Live child"]',
@@ -1011,8 +1016,13 @@ test('a completed child uses the shared collapsed process, concise exploration a
       ...completedBody,
       presentation: { ...completedBody.presentation!, unavailable: true },
     });
-    await f.updateParent('Parent transcript');
-    await f.waitForText('无法核对子会话轮次或工具状态');
+    const beforeRefresh = f.requests.length;
+    await f.update('Child metadata unavailable');
+    await until(() =>
+      f.requests.slice(beforeRefresh).some((r) => r.method === 'background.child.close'),
+    );
+    expect(child.textContent).not.toContain('无法核对子会话轮次或工具状态');
+    expect(child.querySelector('.agent-turn-final')!.textContent).toContain('Verified child reply');
     expect(
       child.querySelector('.agent-turn-final .message-copy')!.getAttribute('aria-disabled'),
     ).not.toBe('true');

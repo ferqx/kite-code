@@ -182,9 +182,7 @@ try {
   async function select(id: string) {
     await closeNativeSettingsPage(app!);
     await page.getByRole('button', { name: `Provider ${id.toUpperCase()}`, exact: true }).click();
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     assert.equal((await state()).selection?.session.id, id);
   }
   await select('a');

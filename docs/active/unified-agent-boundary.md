@@ -391,6 +391,16 @@ MCP 的完整 schema 编译及参数／结果校验继续由所属 Worker 负责
 
 Windows x64 和 macOS 桌面端只公开 `browser_execute`，脚本中的页面操作沿原 Tool／Job／Main 页面授权执行。模型只持有任务范围内的页面、当前元素或截图引用，授权仍由准确 Run、Page、代次、控制权和原结果链核验。已确认释放的页面凭原 Main 身份重新绑定；同址页互不替代。首次导航效果未知时，只有原清理与页身份均核实才可取得新只读观察。已派发效果未知与取消分别保留。正式 PNG 沿原 Artifact／modelImages 通道交付。维护细节和资格见 [Browser owner](../../packages/agent/src/tools/browser/README.md) 与 [Desktop owner](../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
+[桌面脚本接口](../../packages/agent/src/tools/browser/executor/script-browser.ts)经内部结构化操作访问[已绑定文档](../../apps/service/src/browser-script/page-driver.ts)。子框架读取、控件检查、等待、受限无障碍检查、工具声明发现、下载等待及 PDF 均属读取，不计入已发送输入。截图比较使用本次执行的图像，裁剪、标注、差异遮罩、整页和压缩图不产生指针权限。子框架输入、多文件上传、单页调度、独立窗口、网站工具调用和取消分别按实际效果检查，单次确认后按实际派发记账。网站工具调用要求新页单独启用和逐次确认，结果与取消只接受原控制中的短期句柄。文件路径、交付原字节和原生对象留在相应宿主，脚本只收元数据。[电脑操控方法](../../packages/agent/src/tools/browser/executor/computer-methods.ts)只开放两个平台各自可用的受限接口，原生命令、窗口变更的逐次审核和对象身份由宿主负责。新增操作不改变公开工具版本、历史恢复或执行核心依赖。 [临时流程](../../packages/agent/src/tools/browser/script-flows.ts)复用既有子操作，不持久化字段值或授权。主动关页需要 Main 返回原实例销毁证据。[本次电脑操作记录](../../packages/agent/src/tools/computer-trace.ts)按脚本隔离，导出由原执行发布。独立测试页不注册到模型工具或普通客户端。
+
+同源子页面的回执等待只组合已有的原文档观察与可取消等待。Windows 已核实编辑后的表单按钮由[本机表单模块](../../packages/agent/src/tools/windows-computer-form.ts)在同一轮次和窗口内短时防重，记录留在进程内，不作为授权凭据或业务成功证明。
+
+[批次执行](../../packages/agent/src/tools/browser/script-batch.ts)复用执行记录、单页操作、验证和取消链。读写进度按会话保存，仅宿主持有记录修订号和去重摘要。并发读取不创建新控制租约，不向解释器暴露主进程身份或原生能力。
+
+[共用批次记录](../../packages/agent/src/tools/batch-journal.ts)只依赖执行上下文提供的会话记录和取消信号，不进入执行循环。浏览器继续使用原 browser-code 记录，桌面通过 builtin.shell 注册独立的 computer-batch 记录。修订号条件写入、提交前预留、回执摘要、只读复查和分段汇总共用实现，平台授权与原生引用仍由各自宿主持有。
+
+电脑按钮的原生送达、同窗口观察和业务结果分别记录。Host 只将已核实实例的关联信息交给界面。只有相同 Run、应用和窗口实例下，独立完整只读观察开始于原按钮操作结算之后才可标记后续复查。旧记录缺少可信请求顺序时不推断，禁止混用不同时间来源。
+
 对正常释放且显式选中的保留标签，Main 私有通道按准确 Store、Session、pageId、incarnation 读取当前网址与标题。此次读取无页面控制权，Service 只刷新该身份的候选描述，再以新核实的网址提交原 existing-only 准入。Main 继续在授权与取得租约时核对实际页面，随后执行新快照。授权期间再次变址时，只有配对的未派发回执和预约清理均已确认，才可按原身份重读并在确有变址时再准入一次。按网址普通打开和先前结果未知的恢复继续使用各自的原约束。
 
 在受控 Native 标签，Main [按网页分派对话框](../../apps/desktop/electron/browser/page-dialogs.ts)，沿当前页面、租约、导航代次和单次 `dialogRef` 作答。手动页保留 Electron 的原处理器。脚本收到 `dialogOpened` 时先交付该事实，不对暂停的页面追加快照或继续批量填表。[输入操作](../../apps/service/src/browser-script/input-dialog.ts)等待原始输入回执，允许对当前弹框作出明确选择。响应丢失不得重放，未答的原生回调在撤权时只允许取消。仅在原框拒绝事件和原页面身份都确认后，Main 才给出 `dismissedDialogRef`，服务核对未答的引用，并继续等待原通道释放。此路径不产生新的页面授权，也不提供代填口令或确认第三方账号授权的能力。

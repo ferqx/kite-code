@@ -10,6 +10,7 @@ import type { BrowserPageScope } from '../browser-lease';
 import type { VisitedSiteIcons } from '../visited-site-icons';
 
 export type BrowserTab = {
+  taskSurface?: import('./task-surface').TaskSurface;
   view: WebContentsView;
   state: NativeBrowserState;
   generation: number;

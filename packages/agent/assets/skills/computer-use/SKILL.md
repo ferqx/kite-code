@@ -18,7 +18,13 @@ With `computer_execute`, pass the installed bundle name without .app as `app` an
 
 Use `computer.status()`, `computer.launch()`, `computer.setValue({windowId,state,name,text})`, `computer.open({file,text})` and `computer.save({windowId,state,file})` for the corresponding actions below. Include file for document edits. Verify the result after each action.
 
-Use `await computer.wait({windowId,text,timeoutMs:5000})` to poll a selected window for visible accessibility text. The timeout is 1–15000 ms. A match does not authorize another action. Read a fresh snapshot for state. On timeout inspect once before deciding how to proceed.
+After `computer.listWindows()` and a fresh observation in this call use `computer.waitFor({event:"window-opened",windowId})` for a new same-process window or "focus-changed" for an observed transition. "surface-appeared" and "surface-dismissed" require surface and verified ownership. Read visible text with `await computer.wait({windowId,text,timeoutMs:5000})` (1–15000 ms). Check fresh state after a wait. Never repeat input on timeout.
+
+### Native control identity
+
+`await computer.listApps()` is limited to verified instances of the selected application.
+
+Use `computer.find({windowId,name,exact:true})` for refs with verifiable stable identity. Narrow snapshot or find by root:ref or surface "window", "sheet", "popover" or "alert". `computer.snapshot({windowId,skeleton:true})` gives structure without a root. Filtered reads cannot authorize named writes. For those use the latest unfiltered window and state. Wait for closure only after listWindows in this call. You can wait for an alert or an eligible blank field offering action "type".
 
 ### Window images and gestures on supported macOS hosts
 
@@ -26,11 +32,12 @@ Prefer named accessibility controls. The local live preview is for the user only
 
 - For a visual target in an identified window use `await computer.snapshot({windowId,target:"target description"})`. For a drag include `gesture:"drag"`. A regular observation can also return an image for a canvas. If the window is ambiguous or the accessibility tree is incomplete, resolve the window before proceeding.
 - If an image is attached, end that call. Inspect the image, then in the next call on the same app use `await computer.click({imageRef,x,y})` or `await computer.drag({imageRef,x,y,toX,toY})` with the actual reference and integer image pixels measured from the top left. Each reference is single-use, expires after two minutes and cannot be recovered from history.
-- For other supported gestures request a snapshot with the corresponding `gesture` value first. In the next call use `computer.doubleClick({imageRef,x,y})`, `computer.rightClick({imageRef,x,y})`, or `computer.scroll({imageRef,x,y,direction:"down",amount:600})`. Scroll over the content area, up/down/left/right by 1–2000 pixels. Each distinct action needs separate authorization.
+- For other supported gestures request a snapshot with the corresponding `gesture` value first. In the next call use `computer.doubleClick({imageRef,x,y})`, `computer.tripleClick({imageRef,x,y})`, `computer.rightClick({imageRef,x,y})`, or `computer.scroll({imageRef,x,y,direction:"down",amount:600})`. Scroll over the content area, up/down/left/right by 1–2000 pixels. Each distinct action needs separate authorization.
+- For timed drags add `durationMs:300,releaseDelayMs:150` (120–1000 and 0–500 ms). For two axes use `computer.scroll({imageRef,x,y,deltaX,deltaY})`. Integer deltas have an absolute sum of 1–2000. Positive means right or down. Recheck after sent_unverified. Never replay a partial gesture.
 - Only in an already foreground, non-secure window use `computer.press({imageRef,key:"PageDown"})` after a snapshot with `gesture:"press"`. Allowed keys are ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Home, End, PageUp, PageDown, Meta+F, Meta+A, Meta+Plus, Meta+Minus and Meta+0. Never activate a window to send keys.
 - A sent_unverified receipt confirms only dispatch. Take a fresh snapshot before any further input. If the window changed, the path is obscured, or the host refuses the gesture, stop and inspect without replaying. Never move the system pointer, switch to physical input or use Shell as a workaround.
 
-People may be watching or working alongside you. A focus change alone is not a takeover. For every click or setValue use the window and **state** from the latest snapshot or action result. If the interface changed, inspect again. Preserve user edits, selections, dialogs and closed windows. Never clear someone else's work or reopen a window they closed. Stop when their intent is unclear. Do not change focus.
+People may be watching or working alongside you. A focus change alone is not a takeover. For every click or setValue use the window and **state** from the latest snapshot or action result. If the interface changed, inspect again. Preserve user edits, selections, dialogs and closed windows. Never clear someone else's work or reopen a window they closed. Stop when their intent is unclear. Only for an explicitly requested focus change, use `computer.focus({ref})` on an eligible control in the already foreground window after review. For an empty ordinary field offering type use `computer.type({ref,text})` and verify the value. This sets the field directly. To minimize a requested background window use `computer.minimize({windowId,state})` with fresh unfiltered state and review.
 
 Use `computer.setValue` only for an empty, non-secure field identified by its current name and window. Include the same workspace file path for documents. Never enter credentials or replace unrelated content.
 

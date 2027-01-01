@@ -201,9 +201,7 @@ try {
     }
   }
   async function start(content: string, originalDraft: string, modelRequest: number) {
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     await page.evaluate(() => {
       (window as typeof window & { questionnaireEvents: TextInputEvent[] }).questionnaireEvents =
         [];
@@ -230,9 +228,7 @@ try {
     await input.fill(originalDraft);
     assert.equal(await promptText(input), originalDraft);
     // The existing explicit private draft save is the cross-session Main draft contract.
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     await page.getByRole('button', { name: '保留草稿', exact: true }).click();
     const savedDeadline = Date.now() + 10000;
     for (;;) {

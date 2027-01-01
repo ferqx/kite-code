@@ -13,15 +13,12 @@ import type {
 } from '../../extensions';
 import { AgentError } from '../../storage/types';
 import { toolImageByteLimit } from '../../tool-images';
+import { boundOperation } from './bound-operation';
 import { browserScriptCodeBytes } from './executor/limits';
 import { BrowserExecutorFailure } from './executor-failure';
-import {
-  browserBatchImageLimit,
-  browserWaitDefaultMs,
-  createBrowserControlTool,
-  sameObservationPage,
-} from './page-api';
+import { browserBatchImageLimit, createBrowserControlTool, sameObservationPage } from './page-api';
 import type { BrowserPageState } from './page-operations';
+import { preparePageOutput } from './receipt-artifact';
 import { explainBrowserExecutionResult } from './result-explanation';
 import {
   BrowserScriptInputError,
@@ -30,7 +27,9 @@ import {
   scriptDescription,
   scriptDispatch,
 } from './script-api';
+import { inspectBatchTabs } from './script-batch';
 import { deliverScriptBody, readScriptBody } from './script-delivery';
+import { browserDifferenceImage, compareBrowserImages, cropBrowserImage } from './script-image';
 import {
   linkNavigationReceipt,
   scriptFailure,
@@ -63,13 +62,14 @@ type BoundPage = {
   target: BrowserTarget;
   refs: Map<string, { ref: string; seq: string }>;
   images?: Map<string, string>;
+  pendingDownload?: string;
   resumeObservationRequired?: string;
 };
 type PendingPage = {
   bindingUrl: string;
   candidateKey?: string;
   identity?: BrowserSharedPageIdentity;
-  newPage?: true;
+  newPage?: true | 'webMCP';
   binding?: Promise<BoundPage>;
   resumeAfter?: string;
 };
@@ -571,7 +571,47 @@ export function createBrowserExecution(options: {
         blocked: ToolResult | undefined;
       const knownFailures = new WeakSet<object>();
       const images: ArtifactRef[] = [];
+      let pdf: ArtifactRef | undefined;
+      let download:
+        | { ref: ArtifactRef; metadata: Record<string, Json>; page: BoundPage; id: string }
+        | undefined;
+      // Comparisons are limited to immutable images from this call, bound to
+      // the original page and document. Evidence never renews a pointer proof.
+      const imageSources = new Map<
+        string,
+        { page: BoundPage; navigation: number | undefined; region: string; bytes: Uint8Array }
+      >();
+      async function unchangedImage(
+        page: BoundPage,
+        navigation: number | undefined,
+        region: string,
+        content: Uint8Array,
+        baseline: Json | undefined,
+      ) {
+        if (baseline === undefined) return;
+        const params = object(baseline);
+        const source = imageSources.get(inputString(params.ref, 256));
+        if (
+          !source ||
+          source.page !== page ||
+          source.navigation === undefined ||
+          source.navigation !== navigation ||
+          source.region !== region
+        )
+          throw invalid('browser_image_stale');
+        const diff = await compareBrowserImages(
+          source.bytes,
+          content,
+          Number(params.threshold),
+          current.abort.signal,
+        );
+        context.signal.throwIfAborted();
+        if (!diff.changedPixels)
+          return { changed: false, evidenceOnly: true, width: diff.width, height: diff.height };
+        return undefined;
+      }
       const operations: Json[] = [];
+      let frameHints: { page: BoundPage; refs: Json[] } | undefined;
       let opening: OperationRef | undefined;
       let lastRelease: BrowserSharedPageIdentity | undefined;
       const originalOpenResult = async (ref: OperationRef): Promise<ToolResult | undefined> => {
@@ -659,7 +699,14 @@ export function createBrowserExecution(options: {
             commandId: ref.commandId,
             executionId: ref.executionId ?? null,
             definitionId: id,
-            ...(id === 'browser.control' ? { action: object(input.operation).action! } : {}),
+            ...(id === 'browser.control'
+              ? {
+                  action:
+                    object(input.operation).action === 'frameInput'
+                      ? `frame.${object(object(input.operation).command).action}`
+                      : object(input.operation).action!,
+                }
+              : {}),
             outcome: 'pending',
           };
           operations.push(original);
@@ -797,7 +844,7 @@ export function createBrowserExecution(options: {
               key: browserId,
               url,
               ...(pending.identity ? { existingPage: { ...pending.identity } } : {}),
-              ...(pending.newPage ? { newPage: true } : {}),
+              ...(pending.newPage ? { newPage: pending.newPage } : {}),
             },
             returnClearedRetainedGrant
               ? (result) =>
@@ -826,6 +873,9 @@ export function createBrowserExecution(options: {
           // an unrelated page-handle timer.
           const terminal = await originalOpenResult(lifetime);
           if (terminal) {
+            // The terminal receipt must remain consumable by its original Run.
+            // Cancelling the already-ended Job here also cancels that delivery.
+            opening = undefined;
             blocked = terminal;
             throw Error('browser_open_stopped');
           }
@@ -913,12 +963,39 @@ export function createBrowserExecution(options: {
             throw invalid('browser_api_arguments');
           }
           const positional = Array.isArray(args.args) ? args.args : [];
+          if (
+            !['pages', 'snapshot', 'observationPage', 'inspect', 'locate', 'screenshot'].includes(
+              method,
+            )
+          )
+            frameHints = undefined;
           if (method === 'fill') Object.assign(args, { ref: positional[0], value: positional[1] });
           else if (method === 'click') args.ref = positional[0]!;
           else if (method === 'scroll')
             Object.assign(args, { direction: positional[0], amount: positional[1] });
           else if (method === 'navigate') args.url = positional[0]!;
           else if (method === 'requestHuman') args.reason = positional[0]!;
+          if (method === 'batchTabs') {
+            const view = options.controller.view(context.sessionId);
+            if (view && ['human', 'pausing'].includes(view.state))
+              throw invalid('browser_control_is_human');
+            if (!options.controller.refreshReleasedPage || !own.originStoreId)
+              throw invalid('browser_batch_unavailable');
+            return await inspectBatchTabs(
+              current.pageState,
+              args.ids,
+              releasedPages(context.sessionId),
+              current.scriptTask?.pages,
+              pageIdentityKey,
+              (identity) =>
+                options.controller.refreshReleasedPage!(
+                  { storeId: own.originStoreId!, sessionId: context.sessionId },
+                  identity,
+                  AbortSignal.any([context.signal, current.abort.signal]),
+                  true,
+                ),
+            );
+          }
           if (method === 'pages') {
             const view = options.controller.view(context.sessionId);
             if (view && ['human', 'pausing'].includes(view.state))
@@ -1005,12 +1082,12 @@ export function createBrowserExecution(options: {
           }
           if (method === 'open') {
             const destination = canonicalUrl(inputString(args.url, 8192));
-            const newPage = args.newPage === true;
+            const newPage = args.newPage === 'webMCP' ? 'webMCP' : args.newPage === true;
             // A URL alone never selects one of the identities cached by pages().
             const pageId = randomUUID();
             const pending: PendingPage = {
               bindingUrl: destination,
-              ...(newPage ? { newPage: true } : {}),
+              ...(newPage ? { newPage } : {}),
             };
             current.pages.set(pageId, pending);
             await bindPending(pageId, pending);
@@ -1101,6 +1178,9 @@ export function createBrowserExecution(options: {
               url: value.url ?? null,
               title: value.title ?? null,
               snapshot: value.snapshot ?? '',
+              ...(Array.isArray(value.frames) && value.frames.length
+                ? { frames: value.frames }
+                : {}),
               elements,
               truncated: value.truncated ?? false,
               ...(value.popupBlocked === true ? { popupBlocked: true } : {}),
@@ -1134,6 +1214,10 @@ export function createBrowserExecution(options: {
             }
             for (const element of observation.elements)
               page.refs.set(element.ref, refs.get(element.ref)!);
+            frameHints =
+              observation.frames && !observation.truncated
+                ? { page, refs: observation.frames }
+                : undefined;
             if (page.resumeObservationRequired) {
               options.controller.completeResumedObservation?.(
                 context.sessionId,
@@ -1143,6 +1227,179 @@ export function createBrowserExecution(options: {
               delete page.resumeObservationRequired;
             }
             return observation;
+          }
+          if (method === 'pageImage') {
+            if (!context.artifacts || images.length >= browserBatchImageLimit)
+              throw invalid('browser_image_limit');
+            const options = object(positional[0]);
+            const target =
+              options.kind === 'element'
+                ? page.refs.get(inputString(positional[1], 128))
+                : undefined;
+            if (options.kind === 'element' && (!target || target.seq !== view.seq))
+              throw invalid('browser_stale_element');
+            const result = await child('browser.control', {
+              ...page.target,
+              operation: { ...options, ...target, action: 'pageImage' },
+            });
+            const { publish, bytes, metadata } = await preparePageOutput(
+              result,
+              `browser-image-${images.length}`,
+              context,
+              current.abort.signal,
+            );
+            const region =
+              options.kind === 'element' ? JSON.stringify(metadata.clip) : String(options.kind);
+            const same = await unchangedImage(
+              page,
+              Number(options.navigation),
+              region,
+              bytes,
+              positional[2],
+            );
+            if (same) return same;
+            if (
+              images.reduce((total, i) => total + Number(i.size), bytes.length) > toolImageByteLimit
+            )
+              throw invalid('browser_image_batch_bytes');
+            const ref = await publish();
+            images.push(ref);
+            if (ref.mediaType === 'image/png')
+              imageSources.set(ref.id, {
+                page,
+                bytes,
+                region,
+                navigation: Number(options.navigation),
+              });
+            return {
+              ...metadata,
+              imageRef: ref.id,
+              evidenceOnly: true,
+              ...(positional[2] !== undefined ? { changed: true } : {}),
+            };
+          }
+          if (method === 'waitForDownload' && download) {
+            if (download.page !== page || download.id !== positional[0])
+              throw invalid('browser_download_unavailable');
+            return { ...download.metadata, downloadId: download.id, completed: true };
+          }
+          if (method === 'upload' || method === 'download' || method === 'waitForDownload') {
+            const awaiting = method === 'waitForDownload';
+            if (
+              method !== 'upload' &&
+              (download ||
+                !context.artifacts ||
+                (awaiting ? page.pendingDownload !== positional[0] : !!page.pendingDownload))
+            )
+              throw invalid('browser_download_unavailable');
+            const element = awaiting ? undefined : page.refs.get(inputString(positional[0], 128));
+            if (!awaiting && (!element || element.seq !== view.seq))
+              throw invalid('browser_stale_element');
+            page.refs.clear();
+            const result = await child('browser.control', {
+              ...page.target,
+              operation: {
+                action: method,
+                ...element,
+                ...(awaiting ? { downloadId: positional[0]! } : {}),
+                ...(method === 'upload' ? {} : { timeoutMs: positional[1]! }),
+              },
+            });
+            if (method === 'upload') return result.details ?? null;
+            const receipt = object(result.details);
+            const id = inputString(receipt.downloadId, 128);
+            if (awaiting && id !== page.pendingDownload)
+              throw invalid('browser_download_unavailable');
+            if (receipt.completed === false) {
+              page.pendingDownload = id;
+              return { downloadId: id, completed: false };
+            }
+            if (receipt.completed !== true) throw invalid('browser_download_unavailable');
+            const { publish, metadata } = await preparePageOutput(
+              result,
+              'browser-download',
+              context,
+              current.abort.signal,
+            );
+            const ref = await publish();
+            delete page.pendingDownload;
+            download = { ref, metadata, page, id };
+            return { ...metadata, downloadId: download.id, completed: true };
+          }
+          if (method === 'pdf') {
+            if (pdf || !context.artifacts) throw invalid('browser_page_pdf_unavailable');
+            const receipt = await child('browser.control', {
+              ...page.target,
+              operation: { action: 'pdf', navigation: positional[0]! },
+            });
+            const source = receipt.artifactRefs?.[0];
+            if (
+              !source ||
+              receipt.artifactRefs?.length !== 1 ||
+              source.mediaType !== 'application/pdf' ||
+              !/^[1-9][0-9]{0,6}$/.test(source.size) ||
+              Number(source.size) > 4194304
+            )
+              throw invalid('browser_page_pdf_invalid');
+            const content = await context.artifacts.read(source);
+            current.abort.signal.throwIfAborted();
+            context.signal.throwIfAborted();
+            if (content.byteLength !== Number(source.size))
+              throw invalid('browser_page_pdf_invalid');
+            pdf = await context.artifacts.publish({
+              key: 'browser-page-pdf',
+              mediaType: 'application/pdf',
+              content,
+            });
+            return { name: 'page.pdf', mediaType: pdf.mediaType, bytes: pdf.size };
+          }
+          if (method === 'diffScreenshot' || method === 'diffUrlImages') {
+            const before = imageSources.get(inputString(positional[0], 256)),
+              after = imageSources.get(inputString(positional[1], 256));
+            if (
+              !before ||
+              !after ||
+              before.page !== page ||
+              after.page !== page ||
+              before.navigation === undefined ||
+              after.navigation === undefined ||
+              (method === 'diffScreenshot' && before.navigation !== after.navigation) ||
+              before.region !== after.region
+            )
+              throw invalid('browser_image_stale');
+            const diff = await compareBrowserImages(
+              before.bytes,
+              after.bytes,
+              Number(positional[2]),
+              current.abort.signal,
+            );
+            context.signal.throwIfAborted();
+            if (positional[3] === true) {
+              if (!context.artifacts || images.length >= browserBatchImageLimit)
+                throw invalid('browser_image_limit');
+              const content = await browserDifferenceImage(
+                before.bytes,
+                after.bytes,
+                Number(positional[2]),
+                current.abort.signal,
+              );
+              if (
+                images.reduce((sum, ref) => sum + Number(ref.size), content.byteLength) >
+                toolImageByteLimit
+              )
+                throw invalid('browser_image_batch_bytes');
+              context.signal.throwIfAborted();
+              const mask = await context.artifacts.publish({
+                key: `browser-image-${images.length}`,
+                mediaType: 'image/png',
+                content,
+              });
+              context.signal.throwIfAborted();
+              current.abort.signal.throwIfAborted();
+              images.push(mask);
+              return { ...diff, differenceImage: mask.id, evidenceOnly: true };
+            }
+            return { ...diff };
           }
           if (method === 'screenshot') {
             if (!context.artifacts || images.length >= browserBatchImageLimit)
@@ -1182,7 +1439,24 @@ export function createBrowserExecution(options: {
               toolImageByteLimit
             )
               throw invalid('browser_image_batch_bytes');
-            const content = await context.artifacts.read(source);
+            const bytes = await context.artifacts.read(source);
+            const clip = positional[1] as
+              | { x: number; y: number; width: number; height: number }
+              | undefined;
+            const content = clip ? await cropBrowserImage(bytes, clip) : bytes;
+            const same = await unchangedImage(
+              page,
+              expected?.navigation,
+              JSON.stringify(clip ?? null),
+              content,
+              positional[2],
+            );
+            if (same) return same;
+            if (
+              images.reduce((total, image) => total + Number(image.size), content.byteLength) >
+              toolImageByteLimit
+            )
+              throw invalid('browser_image_batch_bytes');
             context.signal.throwIfAborted();
             current.abort.signal.throwIfAborted();
             const artifact = await context.artifacts.publish({
@@ -1193,77 +1467,70 @@ export function createBrowserExecution(options: {
             context.signal.throwIfAborted();
             current.abort.signal.throwIfAborted();
             images.push(artifact);
+            imageSources.set(artifact.id, {
+              page,
+              navigation: expected?.navigation,
+              region: JSON.stringify(clip ?? null),
+              bytes: content,
+            });
+            if (clip)
+              return {
+                imageRef: artifact.id,
+                width: clip.width,
+                height: clip.height,
+                clip,
+                ...(positional[2] !== undefined ? { changed: true } : {}),
+                evidenceOnly: true,
+              };
             if (typeof basis === 'string') {
               page.images ??= new Map();
               page.images.set(artifact.id, basis);
             }
-            return { ...metadata, imageRef: artifact.id };
+            return {
+              ...metadata,
+              imageRef: artifact.id,
+              ...(positional[2] !== undefined ? { changed: true } : {}),
+            };
           }
-          if (
-            [
-              'press',
-              'select',
-              'hover',
-              'check',
-              'uncheck',
-              'setvalue',
-              'back',
-              'forward',
-              'reload',
-              'wait',
-              'dialogs',
-              'dialog',
-              'pointer',
-            ].includes(method)
-          ) {
-            const operation: Record<string, Json> = { action: method };
-            if (method === 'press') operation.key = inputString(positional[0], 96);
-            else if (method === 'hover' || method === 'select') {
-              const element = page.refs.get(inputString(positional[0], 128));
-              if (!element || element.seq !== view.seq) throw invalid('browser_stale_element');
-              Object.assign(operation, element);
-              if (method === 'select')
-                operation.values = Array.isArray(positional[1]) ? positional[1] : [positional[1]!];
-            } else if (['check', 'uncheck', 'setvalue'].includes(method)) {
-              const element = page.refs.get(inputString(positional[0], 128));
-              if (!element || element.seq !== view.seq) throw invalid('browser_stale_element');
-              Object.assign(operation, element);
-              if (method === 'setvalue') operation.value = positional[1]!;
-            } else if (method === 'wait') {
-              operation.text = inputString(positional[0], 1024);
-              operation.timeoutMs = positional[1] ?? browserWaitDefaultMs;
-            } else if (method === 'dialog') {
-              operation.dialogRef = inputString(positional[0], 128);
-              operation.response = positional[1]!;
-            } else if (method === 'pointer') {
-              let value: Record<string, Json>;
-              try {
-                value = object(positional[0]);
-              } catch {
-                throw invalid('browser_api_arguments');
-              }
-              const basis = page.images?.get(inputString(value.imageRef, 256));
-              if (!basis) throw invalid('browser_image_stale');
-              Object.assign(operation, {
-                imageRef: basis,
-                kind: value.kind,
-                from: value.from,
-                ...(value.to ? { to: value.to } : {}),
-              });
-              page.images!.delete(String(value.imageRef));
-            }
+          const operation = boundOperation(page, view.seq, method, positional, {
+            inputString,
+            object,
+            invalid,
+          });
+          if (operation) {
             const result = await child(
               'browser.control',
               { ...page.target, operation },
-              ['hover', 'select', 'check', 'uncheck', 'setvalue'].includes(method)
+              [
+                'hover',
+                'select',
+                'check',
+                'uncheck',
+                'setvalue',
+                'inspect',
+                'locate',
+                'type',
+                'focus',
+                'scrollintoview',
+                'dblclick',
+                'tap',
+                'modifiedClick',
+                'keyboard',
+                'elementScroll',
+                'highlight',
+                'drag',
+              ].includes(method)
                 ? (result) => result.content === 'browser_stale_element'
                 : undefined,
             );
-            if (method !== 'dialogs') page.refs.clear();
+            if (
+              !['dialogs', 'locate', 'inspect', 'highlight', 'webMcpList', 'a11y'].includes(method)
+            )
+              page.refs.clear();
             if (result.outcome === 'failed')
               throw new BrowserScriptInputError('browser_stale_element');
             if (
-              method === 'wait' &&
+              (method === 'wait' || method === 'waitFor') &&
               result.details &&
               object(result.details).waitExpired === true
             ) {
@@ -1389,6 +1656,7 @@ export function createBrowserExecution(options: {
         },
         {
           images: () => images.length,
+          context,
           interrupted: (output) => {
             observations = JSON.parse(output);
           },
@@ -1484,7 +1752,12 @@ export function createBrowserExecution(options: {
         // A successful last read may be followed directly by a model answer.
         // Preserve a multi-tab continuation while other listed originals have
         // not yet been observed. The blocked tab still refuses input.
-        if (!scriptEnd && current.pageState.checkAfterInput && !result.failure) {
+        if (
+          !scriptEnd &&
+          current.pageState.checkAfterInput &&
+          !current.pageState.webMcpPending &&
+          !result.failure
+        ) {
           try {
             await dispatch('snapshot', {});
           } catch (error) {
@@ -1544,11 +1817,27 @@ export function createBrowserExecution(options: {
             details: { operations, output: batchOutput },
           });
         const delivered = await deliverScriptBody(value, result.output, images, context);
+        if (pdf) {
+          delivered.artifactRefs = [...delivered.artifactRefs, pdf];
+          delivered.details.browserPdf = { name: 'page.pdf', artifactId: pdf.id, bytes: pdf.size };
+          delivered.summary.attachment = 'page.pdf';
+        }
+        if (download) {
+          delivered.artifactRefs = [...delivered.artifactRefs, download.ref];
+          delivered.details.browserDownload = { ...download.metadata, artifactId: download.ref.id };
+          delivered.summary.download = download.metadata;
+        }
         return {
           outcome: 'succeeded',
           content: JSON.stringify({
             ...delivered.summary,
             released: !!scriptEnd,
+            ...(!scriptEnd &&
+            !needsUser &&
+            frameHints &&
+            current.pages.get(current.pageState.active ?? '') === frameHints.page
+              ? { frames: frameHints.refs }
+              : {}),
             ...scriptInputReceipt(operations),
             ...(paused ? { stoppedAt: 'user_action_required', replayAllowed: false } : {}),
             ...(scriptEnd?.phase === 'ended'

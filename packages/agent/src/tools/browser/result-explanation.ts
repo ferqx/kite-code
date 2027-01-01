@@ -41,6 +41,20 @@ const explanations: Readonly<Record<string, string>> = {
     'The browser screenshot batch exceeded the image size budget. Use the recorded progress to decide what to observe next.',
   browser_image_stale:
     'The image reference is no longer valid for the current page observation. Obtain a fresh authorized observation before using coordinates.',
+  browser_tab_close_blocked:
+    'Kite could not confirm that this is a disposable tab created and still held by the current task. Leave it open.',
+  browser_tab_close_cancelled:
+    'The tab was not closed. Keep it open and do not ask again for the same action.',
+  browser_tab_close_unconfirmed:
+    'The original tab may have closed. Check the original page list without repeating the close.',
+  browser_flow_unavailable:
+    'The flow does not match this live page. Check the original page and previous results before continuing.',
+  browser_flow_write_required:
+    'Review the requested steps and the user’s intent before permitting a flow to change the page.',
+  browser_link_destination_unavailable:
+    'This link has no eligible address for opening a new tab. Do not substitute a click or infer a destination.',
+  browser_page_image_blocked:
+    'The page could not be captured safely in the requested form. Use a normal viewport screenshot or a smaller region.',
   browser_image_unavailable:
     'The browser did not return a usable image. Do not infer page contents from a missing image.',
   browser_capture_failed:
@@ -121,6 +135,22 @@ const explanations: Readonly<Record<string, string>> = {
     'The browser returned an unsuccessful operation. A current page read or control result could not be obtained; the page or its connection may be unavailable.',
   browser_page_request_failed:
     'The browser page request failed. The target page or its control connection may be unavailable; the exact reason is not confirmed.',
+  browser_page_pdf_blocked:
+    'A safe, stable print of this page could not be confirmed. No PDF was returned. Leave protected fields and verification to the user. Do not replay previous form actions.',
+  browser_page_upload_cancelled:
+    'The user declined file selection or the final sharing confirmation. No file was provided. Do not reopen the picker unless the user explicitly asks.',
+  browser_page_transfer_invalid:
+    'The selected control is not available for this file operation. No local path may be supplied by the script.',
+  browser_page_upload_unconfirmed:
+    'The target may have received the file. Verify the original page and do not send it again.',
+  browser_page_download_invalid:
+    'The same-origin attachment could not be verified. No download was delivered. Do not repeat earlier page input.',
+  browser_page_upload_sensitive:
+    'The chosen file could not be shared because it may contain sensitive content. Do not use another route.',
+  browser_page_upload_limit:
+    'Only a single supported local document or image of at most 4 MiB can be shared.',
+  browser_page_upload_invalid:
+    'The file is unsupported, unavailable or changed during confirmation. It was not shared.',
   browser_page_response_limit:
     'The browser returned more data than this operation can receive. This request could not return its result within the response size limit; this error does not establish that the page closed or the control connection ended. Earlier actions keep their recorded outcomes.',
   browser_page_site_permission_revoked:

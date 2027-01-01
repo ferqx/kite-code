@@ -77,6 +77,7 @@ export interface NativeBrowserTransport {
     title?: string;
   }>;
   /** Formal model observation, independent of annotated UI preview. */
+  capturePdf?(navigation: number, signal: AbortSignal): Promise<Uint8Array>;
   capturePng?(signal: AbortSignal): Promise<{
     data: string;
     width: number;
@@ -88,7 +89,9 @@ export interface NativeBrowserTransport {
   pointer?(
     input: {
       imageRef: string;
-      kind: 'click' | 'drag';
+      kind: 'click' | 'drag' | 'move' | 'tap' | 'swipe';
+      steps?: number;
+      durationMs?: number;
       from: { x: number; y: number };
       to?: { x: number; y: number };
     },
@@ -98,7 +101,7 @@ export interface NativeBrowserTransport {
     signal: AbortSignal,
   ): Promise<{ dialogRef: string; type: 'alert' | 'confirm' | 'prompt' | 'beforeunload' }[]>;
   dialog?(
-    input: { dialogRef: string; response: 'accept' | 'dismiss' },
+    input: { dialogRef: string; response: 'accept' | 'dismiss'; value?: string },
     signal: AbortSignal,
   ): BrowserInputCompletion;
   close(): Promise<{ confirmed: boolean }>;

@@ -41,6 +41,8 @@ export default {
   'computerAccess': 'アクセシビリティ権限を確認',
   'computerOperation': 'コンピューター操作',
   'computerOperationFailed': 'コンピューター操作に失敗しました',
+  'computerEffectUnconfirmed': '送信済み、効果は未確認',
+  'computerWindowRechecked': 'その後ウィンドウを再確認済み',
   'computerDefaultBrowser': '既定のブラウザー',
   'computerIntent': '目的：{0}',
   'computerNone': 'デスクトップ操作なし',

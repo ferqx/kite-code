@@ -151,6 +151,7 @@ export function NativeBrowserPane({
   const stateSequence = useRef(0);
   const apply = useCallback(
     (next: NativeBrowserState | null) => {
+      if (next?.retired) return;
       if (!mounted.current || identity.current.token !== owner || (next && next.id !== id)) return;
       stateSequence.current++;
       if (next) {

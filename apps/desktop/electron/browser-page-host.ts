@@ -7,6 +7,11 @@ import {
   type BrowserPageScope,
 } from './browser-lease';
 import { BrowserNavigationLoadError } from './browser-navigation';
+import { type PageImagePort, pageImageOptions } from './browser-page-image';
+import { methods, readMethods } from './browser-page-methods';
+import { BrowserPagePdf, type PagePdfPort } from './browser-page-pdf';
+import { sendBrowserPointer } from './browser-page-pointer';
+import { uploadRefusal } from './browser-page-transfer';
 import { nativeText } from './native-copy';
 
 export interface BrowserPageFailure {
@@ -70,22 +75,6 @@ export function serializeBrowserPageFailure(
   return undefined;
 }
 type DispatchBoundary = { kind: BrowserPageFailure['kind'] };
-const readMethods = new Set([
-  'Browser.getVersion',
-  'Page.getFrameTree',
-  'Page.getLayoutMetrics',
-  'Page.captureScreenshot',
-  'Runtime.getProperties',
-  'Accessibility.getFullAXTree',
-  'Accessibility.getPartialAXTree',
-  'DOM.getDocument',
-  'DOM.describeNode',
-  'DOM.resolveNode',
-  'DOM.getBoxModel',
-  'DOM.getNodeForLocation',
-  'DOM.querySelector',
-  'DOM.querySelectorAll',
-]);
 
 export interface BrowserPagePort {
   readonly id: string;
@@ -106,13 +95,39 @@ export interface BrowserPagePort {
   onEvent(listener: (method: string, params: unknown, sessionId?: string) => void): () => void;
   decorate(value: BrowserDecoration): void;
   capture(): Promise<unknown>;
+  printPdf?: PagePdfPort;
+  pageImage?: PageImagePort;
+  idle?(): boolean;
+  closeOwnedTab?(
+    origin: string,
+    current: () => boolean,
+    beforeClose: () => void,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  webMcp?(current: () => boolean, signal: AbortSignal, allowInvocation: boolean): Promise<unknown>;
+  manage?(
+    request: Record<string, unknown>,
+    origin: string,
+    current: () => boolean,
+    dispatched: () => void,
+    signal: AbortSignal,
+  ): Promise<unknown>;
+  resetManaged?(): void;
+  transfer?: (
+    input: { kind: 'upload' | 'download'; backendNodeId: number },
+    current: () => boolean,
+    dispatched: () => void,
+  ) => Promise<unknown>;
   captureMeta(): unknown;
-  validateCapture?(captureId: string): Promise<boolean>;
+  validateCapture?(captureId: string, continuingSwipe?: boolean): Promise<boolean>;
   changed(): void;
 }
+export type HostedBrowserPage = Page;
 type Page = {
   verifiedRootSessionId?: string;
   siteGrant?: 'active' | 'revoked';
+  siteOrigin?: string;
+  dialogEpoch?: number;
   failedNavigationLease?: string;
   blockedNavigation?: 'browser_page_site_permission_revoked' | 'browser_page_navigation_denied';
   port: BrowserPagePort;
@@ -131,12 +146,24 @@ type Page = {
   dialog?: {
     dialogRef: string;
     type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+    promptAllowed?: boolean;
     lease: BrowserControlLease;
     navigation: number;
   };
-  pressed?: { x: number; y: number; lease: BrowserControlLease; navigation: number };
+  pressed?: {
+    x: number;
+    y: number;
+    lease: BrowserControlLease;
+    navigation: number;
+    button?: string;
+    modifiers?: number;
+    clickCount?: number;
+  };
   pointerBusy?: boolean;
   acquiredBefore?: true;
+  createdForLease?: BrowserControlLease;
+  siteToolLease?: BrowserControlLease;
+  creationSelection?: BrowserGrantScope;
   /** Last task to have actually acquired this exact page. Carries no control authority. */
   task?: { runId: string; sequence: number };
 };
@@ -146,7 +173,8 @@ export interface BrowserGrantScope extends BrowserPageScope {
 }
 export interface BrowserGrantContext {
   selectedScope(): BrowserGrantScope | undefined;
-  create(id: string, scope: BrowserPageScope): void | Promise<void>;
+  confirmWebMcp?(origin: string, signal: AbortSignal): Promise<boolean>;
+  create(id: string, scope: BrowserPageScope, webMcpOrigin?: string): void | Promise<void>;
   describe(id: string): { title: string; url: string; popupBlocked?: true } | undefined;
   close(id: string): void;
 }
@@ -162,7 +190,7 @@ type Grant = {
   url: string;
   requireExisting?: true;
   existingPage?: { pageId: string; incarnation: string };
-  newPage?: true;
+  newPage?: true | 'webMCP';
   state: GrantState;
   page: { kind: 'existing' | 'new'; id?: string; title: string; url: string };
   selection?: BrowserGrantScope;
@@ -180,45 +208,7 @@ const uuid = (value: unknown): value is string =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const id = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128;
-const methods = new Set([
-  'Browser.getVersion',
-  'Page.enable',
-  'Page.getFrameTree',
-  'Page.getLayoutMetrics',
-  'Page.navigate',
-  'Page.reload',
-  'Page.stopLoading',
-  'Page.setLifecycleEventsEnabled',
-  'Page.createIsolatedWorld',
-  'Page.captureScreenshot',
-  'Runtime.enable',
-  'Runtime.runIfWaitingForDebugger',
-  'Runtime.evaluate',
-  'Runtime.callFunctionOn',
-  'Runtime.getProperties',
-  'Runtime.releaseObject',
-  'Runtime.releaseObjectGroup',
-  'Accessibility.enable',
-  'Accessibility.getFullAXTree',
-  'Accessibility.getPartialAXTree',
-  'DOM.enable',
-  'DOM.getDocument',
-  'DOM.describeNode',
-  'DOM.resolveNode',
-  'DOM.getBoxModel',
-  'DOM.scrollIntoViewIfNeeded',
-  'DOM.getNodeForLocation',
-  'DOM.querySelector',
-  'DOM.querySelectorAll',
-  'DOM.focus',
-  'Input.dispatchMouseEvent',
-  'Input.dispatchKeyEvent',
-  'Input.insertText',
-  'Input.dispatchTouchEvent',
-  'Network.enable',
-  'Network.setCacheDisabled',
-  'Emulation.setFocusEmulationEnabled',
-]);
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw hostError('page_request_invalid');
@@ -238,6 +228,7 @@ function sameUrl(left: unknown, right: string) {
 }
 /** Only the Main-owned private Service channel calls this host; no renderer endpoint/target/JS input. */
 export class NativeBrowserPageHost {
+  private readonly pdf = new BrowserPagePdf();
   private taskSequence = 0;
   private readonly pages = new Map<string, Page>();
   private readonly leases = new Map<string, Page>();
@@ -374,7 +365,11 @@ export class NativeBrowserPageHost {
     this.endGrant(grant, 'expired');
     throw hostError(failure);
   }
-  private async grantRequest(input: Record<string, unknown>, boundary: DispatchBoundary) {
+  private async grantRequest(
+    input: Record<string, unknown>,
+    boundary: DispatchBoundary,
+    signal?: AbortSignal,
+  ) {
     if (!uuid(input.requestId)) throw hostError('page_request_invalid');
     for (const grant of this.grants.values()) this.refreshGrant(grant);
     let grant = this.grants.get(input.requestId);
@@ -389,7 +384,10 @@ export class NativeBrowserPageHost {
         !http(input.url) ||
         (input.requireExisting !== undefined && input.requireExisting !== true) ||
         (input.newPage !== undefined &&
-          (input.newPage !== true || input.requireExisting === true)) ||
+          ((input.newPage !== true && input.newPage !== 'webMCP') ||
+            input.requireExisting === true)) ||
+        (input.newPage === 'webMCP' &&
+          (!input.taskRunId || input.verifiedRootSessionId !== undefined)) ||
         (input.existingPage !== undefined &&
           (input.requireExisting !== true ||
             !record(input.existingPage) ||
@@ -524,7 +522,9 @@ export class NativeBrowserPageHost {
           : {}),
         browserId: String(input.browserId),
         url: String(input.url),
-        ...(input.newPage === true ? { newPage: true as const } : {}),
+        ...(input.newPage === true || input.newPage === 'webMCP'
+          ? { newPage: input.newPage as true | 'webMCP' }
+          : {}),
         ...(input.requireExisting ? { requireExisting: true } : {}),
         ...(existingPage ? { existingPage: { ...existingPage } } : {}),
         state: target && armed.includes(target) ? 'ready' : 'question',
@@ -590,13 +590,44 @@ export class NativeBrowserPageHost {
         const pageId = `browser-${randomUUID()}`;
         pending.creating = true;
         try {
+          const webMcpOrigin =
+            pending.newPage === 'webMCP' ? new URL(pending.url).origin : undefined;
+          if (webMcpOrigin) {
+            const expires = AbortSignal.timeout(Math.max(1, pending.expiresAt - this.grantNow()));
+            const stop = signal ? AbortSignal.any([signal, expires]) : expires;
+            const selected = context?.selectedScope();
+            if (
+              !selected ||
+              pending.sessionId !== selected.sessionId ||
+              pending.storeId !== selected.storeId ||
+              !(await context?.confirmWebMcp?.(webMcpOrigin, stop))
+            )
+              throw hostError('browser_page_webmcp_declined');
+            this.refreshGrant(pending);
+            const now = context?.selectedScope();
+            if (
+              stop.aborted ||
+              !now ||
+              now.generation !== selected.generation ||
+              now.viewSelection !== selected.viewSelection ||
+              now.sessionId !== selected.sessionId ||
+              now.storeId !== selected.storeId ||
+              this.grantContext !== context ||
+              pending.state !== 'question'
+            )
+              throw hostError('browser_page_grant_changed');
+          }
           let ready: void | Promise<void>;
           try {
             boundary.kind = 'effect_unknown';
-            ready = context!.create(pageId, {
-              storeId: pending.storeId,
-              sessionId: pending.sessionId,
-            });
+            ready = context!.create(
+              pageId,
+              {
+                storeId: pending.storeId,
+                sessionId: pending.sessionId,
+              },
+              webMcpOrigin,
+            );
           } finally {
             const allocated = this.pages.get(pageId);
             if (allocated)
@@ -655,6 +686,7 @@ export class NativeBrowserPageHost {
     this.pages.set(port.id, page);
     return () => {
       page.control.fail();
+      page.port.resetManaged?.();
       page.unwatch?.();
       for (const [leaseId, owner] of this.leases)
         if (owner === page) {
@@ -711,18 +743,39 @@ export class NativeBrowserPageHost {
       )
         return;
       if (method === 'Page.javascriptDialogOpening' && params && typeof params === 'object') {
+        page.dialogEpoch = (page.dialogEpoch ?? 0) + 1;
         const type = (params as Record<string, unknown>).type;
+        const { message, defaultPrompt } = params as Record<string, unknown>;
+        const promptAllowed =
+          type === 'prompt' &&
+          typeof message === 'string' &&
+          !!message.trim() &&
+          message.length <= 512 &&
+          (defaultPrompt === '' || defaultPrompt === undefined) &&
+          !/password|passcode|sign[ -]?in|login|verif|code|token|secret|credential|otp|auth|payment|\bpin\b|密码|登录|验证|授权|秘钥|密钥|支付|口令|验证码/iu.test(
+            message.normalize('NFKC'),
+          );
         page.dialog =
           lease && ['alert', 'confirm', 'prompt', 'beforeunload'].includes(String(type))
             ? {
                 dialogRef: randomUUID(),
                 type: type as 'alert' | 'confirm' | 'prompt' | 'beforeunload',
+                ...(type === 'prompt' ? { promptAllowed } : {}),
                 lease,
                 navigation: page.control.navigation,
               }
             : undefined;
       } else if (method === 'Page.javascriptDialogClosed') page.dialog = undefined;
-      const event = { seq: ++page.sequence, method, params };
+      const event = {
+        seq: ++page.sequence,
+        method,
+        params:
+          method === 'Page.javascriptDialogOpening'
+            ? { type: page.dialog?.type }
+            : method === 'Page.javascriptDialogClosed'
+              ? { result: (params as { result?: unknown })?.result === true }
+              : params,
+      };
       if (
         page.events.length >= 128 ||
         Buffer.byteLength(JSON.stringify([...page.events, event])) > 512 * 1024
@@ -808,6 +861,7 @@ export class NativeBrowserPageHost {
     const page = this.pages.get(id);
     if (!page) return;
     page.control.navigate();
+    page.port.resetManaged?.();
     page.consumedCapture = undefined;
     page.invalidCapture = undefined;
     page.dialog = undefined;
@@ -818,6 +872,7 @@ export class NativeBrowserPageHost {
     const page = this.pages.get(id);
     if (!page) return;
     page.control.fail();
+    page.port.resetManaged?.();
     page.dialog = undefined;
     page.unwatch?.();
     this.paint(page);
@@ -892,150 +947,7 @@ export class NativeBrowserPageHost {
       title,
     };
   }
-  private async pointer(
-    page: Page,
-    lease: BrowserControlLease,
-    input: Record<string, unknown>,
-    signal?: AbortSignal,
-    boundary?: DispatchBoundary,
-  ) {
-    const invalid = () => {
-      throw hostError('browser_page_pointer_invalid');
-    };
-    const point = (value: unknown) => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
-      const entry = value as Record<string, unknown>;
-      if (
-        Object.keys(entry).length !== 2 ||
-        !['x', 'y'].every(
-          (key) =>
-            typeof entry[key] === 'number' &&
-            Number.isFinite(entry[key]) &&
-            Number(entry[key]) >= 0,
-        )
-      )
-        return invalid();
-      return { x: Number(entry.x), y: Number(entry.y) };
-    };
-    if (
-      !uuid(input.captureId) ||
-      !['click', 'drag'].includes(String(input.kind)) ||
-      (input.kind === 'click' && input.to !== undefined) ||
-      (input.kind === 'drag' && input.to === undefined)
-    )
-      return invalid();
-    const from = point(input.from),
-      to = input.to === undefined ? from : point(input.to);
-    const raw = page.port.captureMeta();
-    const metadata =
-      raw && typeof raw === 'object' ? (raw as { metadata?: unknown }).metadata : undefined;
-    const proof =
-      metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : {};
-    if (
-      page.pointerBusy ||
-      !page.port.validateCapture ||
-      page.dialog ||
-      page.control.phase !== 'agent' ||
-      proof.captureId !== input.captureId ||
-      page.consumedCapture === input.captureId ||
-      page.invalidCapture === input.captureId ||
-      proof.navigation !== page.control.navigation ||
-      !['width', 'height', 'imageWidth', 'imageHeight'].every(
-        (key) =>
-          typeof proof[key] === 'number' && Number.isFinite(proof[key]) && Number(proof[key]) > 0,
-      )
-    )
-      throw hostError('browser_page_pointer_stale');
-    if (
-      [from, to].some(
-        (value) => value.x >= Number(proof.imageWidth) || value.y >= Number(proof.imageHeight),
-      )
-    )
-      return invalid();
-    const css = (value: { x: number; y: number }) => ({
-      x: (value.x * Number(proof.width)) / Number(proof.imageWidth),
-      y: (value.y * Number(proof.height)) / Number(proof.imageHeight),
-    });
-    const start = css(from),
-      end = css(to),
-      read = page.control.observe(lease);
-    page.pointerBusy = true;
-    let dispatched = false;
-    const guard = async () => {
-      if (
-        signal?.aborted ||
-        !read.current() ||
-        page.control.phase !== 'agent' ||
-        page.dialog ||
-        page.invalidCapture === input.captureId ||
-        !(await page.port.validateCapture!(String(input.captureId))) ||
-        !read.current() ||
-        signal?.aborted ||
-        page.invalidCapture === input.captureId
-      )
-        throw hostError('browser_page_pointer_stale');
-    };
-    const send = async (
-      type: 'mouseMoved' | 'mousePressed' | 'mouseReleased',
-      position: { x: number; y: number },
-      buttons: number,
-    ) => {
-      await guard();
-      const done = page.control.dispatch(lease, {
-        ...position,
-        phase: type === 'mousePressed' ? 'press' : 'move',
-      });
-      try {
-        dispatched = true;
-        if (type === 'mousePressed')
-          page.pressed = { ...position, lease, navigation: page.control.navigation };
-        if (type === 'mouseReleased') page.pressed = undefined;
-        if (boundary) boundary.kind = 'effect_unknown';
-        const result = page.port.send('Input.dispatchMouseEvent', {
-          type,
-          ...position,
-          button: 'left',
-          buttons,
-          clickCount: type === 'mouseMoved' ? 0 : 1,
-        });
-        this.paint(page);
-        await result;
-      } catch (error) {
-        done(false);
-        throw error;
-      } finally {
-        done();
-        this.paint(page);
-      }
-    };
-    try {
-      await guard();
-      if (page.consumedCapture === input.captureId) throw hostError('browser_page_pointer_stale');
-      page.consumedCapture = String(input.captureId);
-      await send('mouseMoved', start, 0);
-      await send('mousePressed', start, 1);
-      if (input.kind === 'drag')
-        for (let step = 1; step <= 8; step++)
-          await send(
-            'mouseMoved',
-            {
-              x: start.x + ((end.x - start.x) * step) / 8,
-              y: start.y + ((end.y - start.y) * step) / 8,
-            },
-            1,
-          );
-      await send('mouseReleased', end, 0);
-      return { dispatched: true };
-    } catch (error) {
-      if (!dispatched) throw error;
-      page.control.fail();
-      this.paint(page);
-      throw hostError('browser_page_pointer_outcome_unknown');
-    } finally {
-      page.pointerBusy = false;
-      read.finish();
-    }
-  }
+
   private async dialog(
     page: Page,
     lease: BrowserControlLease,
@@ -1049,6 +961,16 @@ export class NativeBrowserPageHost {
     if (
       !dialog ||
       dialog.dialogRef !== input.dialogRef ||
+      dialog.type === 'beforeunload' ||
+      (input.value !== undefined &&
+        (dialog.type !== 'prompt' ||
+          input.response !== 'accept' ||
+          typeof input.value !== 'string' ||
+          input.value.length > 512 ||
+          /\p{Cc}/u.test(input.value))) ||
+      (dialog.type === 'prompt' &&
+        input.response === 'accept' &&
+        (!dialog.promptAllowed || typeof input.value !== 'string')) ||
       dialog.lease !== lease ||
       dialog.navigation !== page.control.navigation ||
       page.control.phase !== 'agent' ||
@@ -1059,7 +981,10 @@ export class NativeBrowserPageHost {
     page.dialog = undefined;
     try {
       if (boundary) boundary.kind = 'effect_unknown';
-      await page.port.send('Page.handleJavaScriptDialog', { accept: input.response === 'accept' });
+      await page.port.send('Page.handleJavaScriptDialog', {
+        accept: input.response === 'accept',
+        ...(typeof input.value === 'string' ? { promptText: input.value } : {}),
+      });
       if (
         signal?.aborted ||
         this.pages.get(page.port.id) !== page ||
@@ -1087,9 +1012,10 @@ export class NativeBrowserPageHost {
           type: 'mouseReleased',
           x: pressed.x,
           y: pressed.y,
-          button: 'left',
+          button: pressed.button ?? 'left',
+          ...(pressed.modifiers !== undefined ? { modifiers: pressed.modifiers } : {}),
           buttons: 0,
-          clickCount: 1,
+          clickCount: pressed.clickCount ?? 1,
         });
       }
       return { handled: true };
@@ -1117,7 +1043,8 @@ export class NativeBrowserPageHost {
       const result = await this.dispatchRequest(input, signal, boundary);
       const body = JSON.stringify({ ok: true, value: result });
       const maximum =
-        input.op === 'cdp' && input.method === 'Page.captureScreenshot'
+        ['pagePdf', 'pageImage', 'pageTransfer'].includes(String(input.op)) ||
+        (input.op === 'cdp' && input.method === 'Page.captureScreenshot')
           ? 6 * 1024 * 1024
           : input.op === 'cdp' && input.method === 'Accessibility.getFullAXTree'
             ? 2 * 1024 * 1024
@@ -1161,6 +1088,13 @@ export class NativeBrowserPageHost {
       acquire: ['storeId', 'sessionId', 'executionId', 'browserId', 'grantId', 'grantExecutionId'],
       cdp: ['leaseId', 'method', 'params', 'sessionId', 'expectedNavigation'],
       pageState: ['leaseId'],
+      pageIdle: ['leaseId', 'expectedNavigation'],
+      closeOwnedTab: ['leaseId', 'expectedNavigation'],
+      pageWebMcp: ['leaseId', 'expectedNavigation'],
+      pageManagement: ['leaseId', 'expectedNavigation', 'request'],
+      pagePdf: ['leaseId', 'expectedNavigation'],
+      pageImage: ['leaseId', 'expectedNavigation', 'kind', 'format', 'quality'],
+      pageTransfer: ['leaseId', 'expectedNavigation', 'kind', 'backendNodeId'],
       retainedPageState: ['storeId', 'sessionId', 'pageId', 'incarnation'],
       navigate: ['leaseId', 'url', 'expectedPage', 'allSites'],
       confirm: ['leaseId'],
@@ -1170,9 +1104,9 @@ export class NativeBrowserPageHost {
       events: ['leaseId', 'after', 'watchNavigation'],
       capture: ['leaseId'],
       captureMeta: ['leaseId'],
-      pointer: ['leaseId', 'captureId', 'kind', 'from', 'to'],
+      pointer: ['leaseId', 'captureId', 'kind', 'from', 'to', 'steps', 'durationMs'],
       dialogs: ['leaseId'],
-      dialog: ['leaseId', 'dialogRef', 'response'],
+      dialog: ['leaseId', 'dialogRef', 'response', 'value'],
     };
     if (
       typeof input.op !== 'string' ||
@@ -1181,7 +1115,7 @@ export class NativeBrowserPageHost {
     )
       throw hostError('page_request_invalid');
     if (['prepareGrant', 'inspectGrant', 'commitGrant', 'cancelGrant'].includes(input.op)) {
-      return this.grantRequest(input, boundary);
+      return this.grantRequest(input, boundary, signal);
     }
     if (input.op === 'clearSiteGrants') {
       if (!id(input.storeId) || !id(input.sessionId)) throw hostError('page_request_invalid');
@@ -1199,8 +1133,10 @@ export class NativeBrowserPageHost {
           page.port.scope.storeId === input.storeId &&
           (page.port.scope.sessionId === input.sessionId ||
             page.verifiedRootSessionId === input.sessionId)
-        )
+        ) {
           page.siteGrant = 'revoked';
+          page.port.resetManaged?.();
+        }
       }
       return { cleared: true };
     }
@@ -1273,6 +1209,13 @@ export class NativeBrowserPageHost {
       page.verifiedRootSessionId = grant?.verifiedRootSessionId;
       // Old peers may still include allSites. Only the approved origin is active.
       page.siteGrant = grant ? 'active' : undefined;
+      page.siteOrigin = grant ? new URL(grant.url).origin : undefined;
+      page.createdForLease =
+        grant?.newPage && grant.page.kind === 'new' && !page.acquiredBefore
+          ? page.lease
+          : undefined;
+      page.siteToolLease = grant?.newPage === 'webMCP' ? page.createdForLease : undefined;
+      page.creationSelection = page.createdForLease ? grant?.selection : undefined;
       page.acquiredBefore = true;
       this.leases.set(page.lease.id, page);
       const acquired = page.lease;
@@ -1315,6 +1258,252 @@ export class NativeBrowserPageHost {
     }
     const page = this.own(input),
       lease = page.lease!;
+    if (
+      input.op === 'pagePdf' ||
+      input.op === 'pageImage' ||
+      input.op === 'pageTransfer' ||
+      input.op === 'pageIdle' ||
+      input.op === 'pageManagement' ||
+      input.op === 'closeOwnedTab' ||
+      input.op === 'pageWebMcp'
+    ) {
+      const navigation = input.expectedNavigation;
+      if (typeof navigation !== 'number' || !Number.isSafeInteger(navigation) || navigation < 0)
+        throw hostError('page_request_invalid');
+      const epoch = page.dialogEpoch,
+        origin = page.siteOrigin;
+      let url: string | undefined;
+      const verify = () => {
+        signal?.throwIfAborted();
+        const detail = this.pageState(page);
+        if (
+          this.pages.get(page.port.id) !== page ||
+          !page.port.alive() ||
+          page.lease !== lease ||
+          !page.control.matches(lease) ||
+          page.control.phase !== 'agent'
+        )
+          throw hostError('browser_page_lease_stale');
+        if (
+          page.siteGrant !== 'active' ||
+          !origin ||
+          origin !== page.siteOrigin ||
+          !http(detail.url) ||
+          new URL(detail.url).origin !== origin
+        )
+          throw hostError('browser_page_site_permission_revoked');
+        if (
+          page.dialog ||
+          epoch !== page.dialogEpoch ||
+          page.pointerBusy ||
+          page.pressed ||
+          detail.popupBlocked
+        )
+          throw hostError(
+            input.op === 'pagePdf'
+              ? 'browser_page_pdf_blocked'
+              : 'browser_page_observation_changed',
+          );
+        if (
+          page.blockedNavigation ||
+          page.failedNavigationLease === lease.id ||
+          page.control.navigation !== navigation ||
+          (url !== undefined && url !== detail.url)
+        )
+          throw hostError('browser_page_observation_changed');
+        url = detail.url;
+      };
+      if (input.op !== 'pagePdf') {
+        verify();
+        const read = page.control.observe(lease);
+        try {
+          const current = () => {
+            try {
+              verify();
+              return read.current();
+            } catch {
+              return false;
+            }
+          };
+          const originalSelection = () => {
+            const selection = this.grantContext?.selectedScope(),
+              expected = page.creationSelection;
+            return (
+              !!selection &&
+              !!expected &&
+              page.createdForLease === lease &&
+              selection.storeId === expected.storeId &&
+              selection.sessionId === expected.sessionId &&
+              selection.generation === expected.generation &&
+              selection.viewSelection === expected.viewSelection
+            );
+          };
+          const siteToolAllowed = () => page.siteToolLease === lease && originalSelection();
+          if (input.op === 'pageManagement') {
+            const request = record(input.request);
+            const method = request.action;
+            // A native confirmation can outlive the session that opened it.
+            // Keep the same selection check through dispatch, receipt and teardown.
+            const valid = () =>
+              current() &&
+              originalSelection() &&
+              (method === 'windowNew' || method === 'tabKeep' || page.siteToolLease === lease);
+            if (
+              !page.port.manage ||
+              !page.task ||
+              page.verifiedRootSessionId ||
+              !origin ||
+              !valid()
+            )
+              throw hostError('browser_page_surface_blocked');
+            let sent = false;
+            const mark = () => {
+              verify();
+              if (!valid() || sent) throw hostError('browser_page_read_stale');
+              sent = true;
+              boundary.kind = 'effect_unknown';
+            };
+            const value = await page.port
+              .manage(request, origin, valid, mark, signal ?? AbortSignal.timeout(60000))
+              .catch((error) => {
+                if (sent) throw hostError('browser_page_operation_unconfirmed');
+                const reason = error instanceof Error ? error.message : '';
+                if (
+                  [
+                    'browser_page_surface_declined',
+                    'browser_page_background_required',
+                    'browser_page_webmcp_denied',
+                    'browser_page_webmcp_handle_invalid',
+                    'browser_page_webmcp_arguments_invalid',
+                    'browser_page_webmcp_unavailable',
+                    'browser_page_webmcp_interrupted',
+                  ].includes(reason)
+                )
+                  throw hostError(reason);
+                throw hostError('browser_page_surface_blocked');
+              });
+            if (!valid()) throw hostError('browser_page_observation_changed');
+            return { value, navigation };
+          }
+          if (input.op === 'closeOwnedTab') {
+            if (
+              !page.port.closeOwnedTab ||
+              page.createdForLease !== lease ||
+              !page.task ||
+              !origin ||
+              !current()
+            )
+              throw hostError('browser_tab_close_blocked');
+            const accepted = await page.port.closeOwnedTab(
+              origin,
+              current,
+              () => {
+                verify();
+                if (page.createdForLease !== lease || !read.current())
+                  throw hostError('browser_tab_close_blocked');
+                delete page.createdForLease;
+                boundary.kind = 'effect_unknown';
+              },
+              signal ?? AbortSignal.timeout(30000),
+            );
+            if (!accepted) throw hostError('browser_tab_close_cancelled');
+            if (boundary.kind !== 'effect_unknown' || this.destroyedLease(input)?.lease !== lease)
+              throw hostError('browser_tab_close_unconfirmed');
+            return {
+              closure: {
+                kind: 'page_destroyed',
+                leaseId: lease.id,
+                pageId: lease.binding.pageId,
+                incarnation: lease.binding.incarnation,
+              },
+            };
+          }
+          if (input.op === 'pageWebMcp') {
+            if (!page.port.webMcp || !current()) throw hostError('browser_page_read_stale');
+            boundary.kind = 'read_failed';
+            const enabled = siteToolAllowed();
+            const valid = () => current() && (!enabled || siteToolAllowed());
+            const value = await page.port.webMcp(
+              valid,
+              signal ?? AbortSignal.timeout(5000),
+              enabled,
+            );
+            if (!valid()) throw hostError('browser_page_read_stale');
+            return { value, navigation, url };
+          }
+          if (input.op === 'pageIdle') {
+            if (!page.port.idle || !current()) throw hostError('browser_page_read_stale');
+            boundary.kind = 'read_failed';
+            return { navigation, idle: page.port.idle() };
+          }
+          if (input.op === 'pageImage') {
+            const options = pageImageOptions(input);
+            if (!options) throw hostError('page_request_invalid');
+            if (!page.port.pageImage) throw hostError('browser_page_image_unavailable');
+            boundary.kind = 'read_failed';
+            const result = await page.port.pageImage(options, current).catch(() => {
+              throw hostError(current() ? 'browser_page_image_blocked' : 'browser_page_read_stale');
+            });
+            verify();
+            return { ...result, navigation, url };
+          }
+          const { kind, backendNodeId } = input;
+          if (
+            (kind !== 'upload' && kind !== 'download') ||
+            typeof backendNodeId !== 'number' ||
+            !Number.isSafeInteger(backendNodeId) ||
+            backendNodeId < 1
+          )
+            throw hostError('page_request_invalid');
+          if (!page.port.transfer) throw hostError('browser_page_transfer_unavailable');
+          let sent = false;
+          const value = await page.port
+            .transfer({ kind, backendNodeId }, current, () => {
+              verify();
+              if (sent || !read.current()) throw hostError('browser_page_observation_changed');
+              sent = true;
+              boundary.kind = kind === 'upload' ? 'effect_unknown' : 'read_failed';
+            })
+            .catch((error) => {
+              const reason = !sent && kind === 'upload' && uploadRefusal(error);
+              if (reason) throw hostError(reason);
+              if (error instanceof Error && localErrors.has(error)) throw error;
+              throw hostError(
+                kind === 'download'
+                  ? 'browser_page_download_invalid'
+                  : sent
+                    ? 'browser_page_upload_unconfirmed'
+                    : 'browser_page_transfer_invalid',
+              );
+            });
+          verify();
+          if (!sent) throw hostError('browser_page_transfer_unavailable');
+          return { value, navigation, url };
+        } finally {
+          read.finish();
+        }
+      }
+      if (!page.port.printPdf) throw hostError('browser_page_pdf_unavailable');
+      const data = await this.pdf.export({
+        signal,
+        verify,
+        error: hostError,
+        print: async (beforePrint) => {
+          try {
+            return await page.port.printPdf!(beforePrint);
+          } catch (error) {
+            if (error instanceof Error && localErrors.has(error)) throw error;
+            throw hostError('browser_page_pdf_blocked');
+          }
+        },
+        begin: () => page.control.observe(lease).finish,
+        dispatched: () => {
+          boundary.kind = 'read_failed';
+        },
+      });
+      verify();
+      return { data, navigation, url };
+    }
     if (input.op === 'pageState') {
       const read = page.control.observe(lease);
       try {
@@ -1363,7 +1552,10 @@ export class NativeBrowserPageHost {
 
           page.blockedNavigation = undefined;
           page.failedNavigationLease = undefined;
-          if (page.siteGrant) page.siteGrant = 'active';
+          if (page.siteGrant) {
+            page.siteGrant = 'active';
+            page.siteOrigin = new URL(String(input.url)).origin;
+          }
           // This callback and the one actual Page.navigate are in the same turn.
           dispatched = true;
           boundary.kind = 'effect_unknown';
@@ -1408,7 +1600,19 @@ export class NativeBrowserPageHost {
         this.paint(page);
       }
     }
-    if (input.op === 'pointer') return this.pointer(page, lease, input, signal, boundary);
+    if (input.op === 'pointer') {
+      if (!uuid(input.captureId)) throw hostError('browser_page_pointer_invalid');
+      return sendBrowserPointer(
+        page,
+        lease,
+        input,
+        hostError,
+        () => this.pages.get(page.port.id) === page,
+        () => this.paint(page),
+        signal,
+        boundary,
+      );
+    }
     if (input.op === 'dialog') return this.dialog(page, lease, input, signal, boundary);
     if (input.op === 'dialogs') {
       if (page.control.phase !== 'agent' || !page.control.matches(lease))
@@ -1443,6 +1647,7 @@ export class NativeBrowserPageHost {
       page.stopTextWatch?.();
       page.stopTextWatch = undefined;
       page.control.revoke(lease);
+      page.port.resetManaged?.();
       this.paint(page);
       // An unanswered prompt can hold Input.dispatchMouseEvent open. Cancel
       // it before waiting for idle. Never synthesize a release or an answer
@@ -1450,7 +1655,7 @@ export class NativeBrowserPageHost {
       if (
         dialog?.lease === lease &&
         dialog.navigation === page.control.navigation &&
-        (dialog.type === 'confirm' || dialog.type === 'alert') &&
+        (dialog.type === 'confirm' || dialog.type === 'alert' || dialog.type === 'prompt') &&
         (await page.port.dismissOnRevoke?.()) &&
         this.pages.get(page.port.id) === page &&
         page.port.alive() &&
@@ -1687,7 +1892,15 @@ export class NativeBrowserPageHost {
         typeof params.x === 'number' &&
         typeof params.y === 'number'
       )
-        page.pressed = { x: params.x, y: params.y, lease, navigation: page.control.navigation };
+        page.pressed = {
+          x: params.x,
+          y: params.y,
+          lease,
+          navigation: page.control.navigation,
+          button: params.button === 'right' || params.button === 'middle' ? params.button : 'left',
+          ...(typeof params.modifiers === 'number' ? { modifiers: params.modifiers } : {}),
+          clickCount: params.clickCount === 2 ? 2 : 1,
+        };
       if (input.method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased')
         page.pressed = undefined;
       signal?.throwIfAborted();

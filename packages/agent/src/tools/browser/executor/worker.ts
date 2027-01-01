@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { start } from 'node:repl';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
-
+import { computerBatchApi, macComputerScriptMethods } from './computer-methods';
 import {
   browserScriptFragmentBytes,
   browserScriptFrameBytes,
@@ -240,22 +240,14 @@ lines.on('line', (line) => {
         computer = frame.computer === true;
         if (computer) {
           interpreter.context.computer = Object.freeze(
-            Object.fromEntries(
-              [
-                'status',
-                'launch',
-                'snapshot',
-                'click',
-                'drag',
-                'doubleClick',
-                'rightClick',
-                'scroll',
-                'press',
-                'wait',
-                'setValue',
-                'open',
-                'save',
-              ].map((method) => [method, (args: unknown = {}) => call(method, args)]),
+            Object.assign(
+              Object.fromEntries(
+                macComputerScriptMethods.map((method) => [
+                  method,
+                  (args: unknown = {}) => call(method, args),
+                ]),
+              ),
+              computerBatchApi(call),
             ),
           );
         } else interpreter.context.browser = scriptBrowser(call);

@@ -7,6 +7,7 @@ import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model
 import { specialText } from './native-computer-text.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { nextNativeRun } from './native-run-state.fixture';
 
 const [root, outdir, executablePath, origin] = process.argv.slice(2) as [
   string,
@@ -139,6 +140,7 @@ try {
     await page
       .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
       .fill(live ? task : 'KITE_NATIVE_COMPUTER 验证计算器和文本编辑');
+    const submittedRun = await nextNativeRun(page, 'computer');
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
     // Exercise the background window. Never activate Chrome to make a gesture succeed.
     if (fixture) await page.bringToFront();
@@ -146,6 +148,7 @@ try {
 
     let lastImage = '';
     let changes = 0;
+    let terminal: string | undefined;
     let previous = '',
       sawTool = false;
     for (let i = 0; i < (live ? 2400 : 600); i++) {
@@ -200,8 +203,9 @@ try {
           assert(sawTool);
         previous = text;
       }
-      if (live && /轮次：(failed|completed|cancelled|outcome_unknown)/.test(text)) break;
-      if (text.includes('COMPUTER_FINISHED') && text.includes('轮次：completed')) break;
+      terminal ??= await submittedRun.terminal();
+      if (terminal && (live || terminal !== 'completed' || text.includes('COMPUTER_FINISHED')))
+        break;
       await page.waitForTimeout(150);
     }
     if (fixture) {
@@ -223,8 +227,8 @@ try {
     }
     console.log('preview evidence', { apps: [...previews], changes });
     await page.screenshot({ path: join(root, 'after-preview.png') });
-    if (live) assert(previous.includes('轮次：completed'), 'live_run_incomplete');
-    else if (!previous.includes('COMPUTER_FINISHED') || !previous.includes('轮次：completed'))
+    if (live) assert.equal(terminal, 'completed', 'live_run_incomplete');
+    else if (!previous.includes('COMPUTER_FINISHED') || terminal !== 'completed')
       throw Error('computer_run_incomplete');
   }
 

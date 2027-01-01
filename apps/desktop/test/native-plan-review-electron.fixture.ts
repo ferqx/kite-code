@@ -212,9 +212,7 @@ try {
   async function select(id: string) {
     const current = await selectNativeFixtureSession(page, `Plan ${id.toUpperCase()}`, id);
     assert.equal(current.selection!.storeId, storeId);
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   }
   async function until<T>(
     read: () => Promise<T>,
@@ -573,9 +571,7 @@ try {
     stage('initial_model_held', { sessionId: id, providerRequest: count + 1 });
     await input.fill(mainDraft);
     assert.equal(await promptText(input), mainDraft);
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
+    await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
     const saveButton = page.getByRole('button', { name: '保留草稿', exact: true });
     await until(
       async () => !(await saveButton.isDisabled()),

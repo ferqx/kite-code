@@ -1312,6 +1312,18 @@ test('only a host wait receipt can mark the text condition pending', () => {
     };
     expect(read().browserWaitExpired).toBe(true);
     expect(read().browserActionReceipt).toBeUndefined();
+    for (const action of ['inspect', 'locate', 'waitFor', 'a11y', 'pdf', 'frame', 'check']) {
+      const operation = {
+        outcome: 'succeeded',
+        executionId: 'controlled',
+        definitionId: 'browser.control',
+        action,
+        ...(action === 'check' ? { inputDispatched: false } : {}),
+      };
+      details.operations.unshift(operation);
+      expect(read().browserActionReceipt).toBeUndefined();
+      details.operations.shift();
+    }
     for (const definitionId of ['browser.open', 'browser.click']) {
       details.operations.unshift({ outcome: 'succeeded', executionId: 'input', definitionId });
       expect(read().browserActionReceipt).toBe(id === 'browser.execute' ? true : undefined);
@@ -1391,5 +1403,94 @@ test('computer requests retain verified application and code from live call to s
   expect(fact().inputPending).toBe(true);
   expect(
     live(execution('computer.execute', 'unknown', input), true)?.computerScript,
+  ).toBeUndefined();
+});
+
+test('computer readback identity uses only saved host facts and a separately verified model request', () => {
+  const input = { app: 'Calculator', code: 'await computer.snapshot()' };
+  const tool = execution('computer.execute', '1', input);
+  const { saved, model, receipt } = history(tool);
+  const binding = { app: input.app, windowId: 'w-22', windowIdentity: 'a'.repeat(64) };
+  const click = {
+    ...binding,
+    kind: 'click',
+    target: 'Add',
+    applicationEffect: 'unverified',
+    delivery: 'delivered_unverified',
+    verification: 'same_window_changed',
+  };
+  const read = { ...binding, kind: 'snapshot', target: input.app, readOnly: true };
+  function project(
+    status: 'succeeded' | 'outcome_unknown',
+    computerAction: Record<string, unknown>,
+  ) {
+    saved.status = status;
+    saved.result = {
+      outcome: status,
+      content: receipt.content,
+      details: { computerAction },
+    } as Execution['result'];
+    const fact = nativeToolMessageFact({
+      execution: saved,
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+    return desktopToolMessage(fact, receipt.id, receipt.content);
+  }
+  const unknown = project('outcome_unknown', click);
+  expect(unknown.status).toBe('unknown');
+  expect(unknown.text).toBe(receipt.content);
+  const identity = unknown.computerAction?.windowReceipt?.identity;
+  if (!identity) throw Error('missing original window receipt');
+  expect(identity).toHaveLength(64);
+  expect(JSON.stringify(unknown)).not.toContain(binding.windowIdentity);
+  expect(unknown.computerAction?.windowReceipt).toEqual({
+    kind: 'unknown',
+    identity,
+    sequence: '2',
+  });
+  expect(project('succeeded', click).computerAction?.windowReceipt).toEqual({
+    kind: 'delivered',
+    identity,
+    sequence: '2',
+  });
+  expect(
+    project('outcome_unknown', { ...click, delivery: 'outcome_unknown', verification: undefined })
+      .computerAction?.windowReceipt?.kind,
+  ).toBe('unknown');
+  expect(project('outcome_unknown', { ...click, app: 'Other' }).computerAction).toBeUndefined();
+  expect(
+    project('outcome_unknown', { ...click, verification: 'verified' }).computerAction,
+  ).toBeUndefined();
+  expect(project('succeeded', read).computerAction?.windowReceipt).toBeUndefined();
+  expect(project('succeeded', { ...read, hostOrder: '131' }).computerAction?.windowReceipt).toEqual(
+    { kind: 'read', identity, sequence: '131', clock: 'native' },
+  );
+  expect(
+    project('succeeded', { ...click, hostOrder: '129' }).computerAction?.windowReceipt,
+  ).toEqual({ kind: 'delivered', identity, sequence: '129', clock: 'native' });
+  expect(
+    project('succeeded', { ...read, hostOrder: 'invalid' }).computerAction?.windowReceipt,
+  ).toBeUndefined();
+  model.seq = '3';
+  receipt.seq = '4';
+  model.toolCalls = [
+    { id: tool.toolCallId!, name: tool.definitionId, arguments: JSON.stringify(input) },
+  ];
+  expect(project('succeeded', read).computerAction?.windowReceipt).toEqual({
+    kind: 'read',
+    identity,
+    sequence: '3',
+  });
+  expect(
+    project('succeeded', { ...read, windowId: 'w-33' }).computerAction?.windowReceipt?.identity,
+  ).not.toBe(identity);
+  expect(
+    project('succeeded', { ...read, readOnly: false }).computerAction?.windowReceipt,
+  ).toBeUndefined();
+  receipt.content = JSON.stringify({ value: read, actions: 1, output: '' });
+  expect(
+    project('succeeded', { kind: 'snapshot', target: input.app }).computerAction?.windowReceipt,
   ).toBeUndefined();
 });

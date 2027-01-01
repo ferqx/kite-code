@@ -6,6 +6,7 @@ import type { NativeState } from '../src/native-bridge';
 import { assertCompleteOutput, outputTail } from './native-large-output.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { nextNativeRun } from './native-run-state.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -61,11 +62,12 @@ try {
   phase('run_begin');
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('one harmless local Model');
   await selectNativeFixtureModel(page, 'local');
+  const submittedRun = await nextNativeRun(page, 's');
   await page.getByRole('button', { name: '发送明确的新轮次' }).press('Enter');
   await fetch(`${control}/entered`);
   await fetch(`${control}/release`);
   // Use the same full-output window as the Model output fixture for the original Run.
-  await page.getByText('轮次：completed', { exact: true }).waitFor({ timeout: 30000 });
+  await submittedRun.completed(30000);
   phase('run_completed');
   assert.equal(await count(), 1);
   phase('fork_begin');

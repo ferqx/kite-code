@@ -173,7 +173,7 @@ export async function createWindowsBrowserExecutor(
           signal.throwIfAborted();
           if (closed) throw Error('browser_executor_closed');
           const response = JSON.stringify(
-            ['snapshot', 'navigate', 'back', 'forward', 'reload'].includes(method) &&
+            ['snapshot', 'frame', 'navigate', 'back', 'forward', 'reload'].includes(method) &&
               data &&
               typeof data === 'object' &&
               !Array.isArray(data) &&

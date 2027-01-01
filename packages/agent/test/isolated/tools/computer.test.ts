@@ -3,7 +3,7 @@ import type { Json, ToolContext } from '../../../src/extensions';
 import { parseDesktopCommand } from '../../../src/jobs/desktop-application';
 import { AgentError } from '../../../src/storage/types';
 import { computerCommand, createComputerTool } from '../../../src/tools/computer';
-import { reviewComputerAction } from '../../../src/tools/computer-review';
+import { computerActionCapability, reviewComputerAction } from '../../../src/tools/computer-review';
 import { needsImage } from '../../../src/tools/computer-vision';
 
 test('computer calls preserve native arguments and reject shell and app overrides', () => {
@@ -418,6 +418,36 @@ test('desktop review retries only observation timeouts on the original approval 
     else await expect(result).rejects.toBeDefined();
     expect(creates).toBe(1);
     expect(waits).toBe(scenario === 'allow' || scenario === 'deny' ? 3 : 1);
+  }
+});
+
+test('window effects require their own approval even for a direct label in full mode', async () => {
+  for (const method of ['moveWindow', 'resizeWindow', 'minimize', 'clear']) {
+    let observed = false;
+    const ctx = {
+      executionId: 'parent',
+      sessionId: 's',
+      signal: new AbortController().signal,
+      dispatchAuthorization: {
+        snapshot: { namespace: 'builtin.permissions', version: '1', data: { mode: 'full' } },
+      },
+      operations: {
+        ensure: async ({
+          request,
+        }: {
+          request: { input: import('../../../src/extensions').Json };
+        }) => {
+          observed = true;
+          expect(computerActionCapability(request.input)).toEqual({ requiresApproval: true });
+          return { executionId: 'approval' };
+        },
+        wait: async () => ({ status: 'failed' }),
+      },
+    } as unknown as ToolContext;
+    await expect(
+      reviewComputerAction(ctx, { method, app: 'Fixture', window: 'w-8', target: 'Search' }),
+    ).rejects.toThrow('computer_action_not_authorized');
+    expect(observed).toBe(true);
   }
 });
 

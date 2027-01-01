@@ -124,9 +124,7 @@ async function history(
 ) {
   // Main owns a single history read lane. Do not replace the renderer's
   // initial read with the audit request while the cold view is still loading.
-  await page
-    .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-    .waitFor();
+  await page.locator('[data-native-history-ready]').waitFor({ state: 'attached' });
   const selection = (await state(page)).selection!;
   assert.equal(selection.session.id, sessionId);
   assert.equal(selection.storeId, expectedStoreId);

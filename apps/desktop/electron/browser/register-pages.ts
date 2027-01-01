@@ -33,6 +33,7 @@ import { sourceIconOrigin } from '../visited-site-icons';
 import type { createPageContext } from './create-page-context';
 import type { createTabFactory } from './create-tab-factory';
 import { type BrowserTab, matchesSelection, popupTarget, sameRectangle } from './shared';
+import { confirmPageCapability } from './task-confirmation';
 
 export function registerPages(
   pageContext: ReturnType<typeof createPageContext>,
@@ -88,11 +89,13 @@ export function registerPages(
         ? { ...selected, generation: selected.generation!, viewSelection: selected.viewSelection! }
         : undefined;
     },
-    async create(id, scope) {
+    confirmWebMcp: (origin, signal) =>
+      confirmPageCapability(electron.dialog, window, 'enableWebMcp', origin, signal),
+    async create(id, scope, webMcpOrigin) {
       if (pageContext.disposed) throw Error('browser_page_unavailable');
       const prior = tabs.get(id);
       try {
-        const tab = create(id, scope);
+        const tab = create(id, scope, undefined, webMcpOrigin);
         if (!automation.state(id)) throw Error('browser_page_grant_create_failed');
         await ensureBlank(tab);
       } catch (error) {
@@ -111,7 +114,8 @@ export function registerPages(
         !window.isDestroyed() &&
         tab.view.webContents !== window.webContents &&
         !tab.view.webContents.isDestroyed() &&
-        electron.BrowserWindow.fromWebContents(tab.view.webContents) === window
+        (tab.taskSurface?.owns() ||
+          electron.BrowserWindow.fromWebContents(tab.view.webContents) === window)
         ? {
             title: tab.view.webContents.getTitle().slice(0, 128),
             ...(tab.pendingPopup?.document === popupDocument(tab)
@@ -432,6 +436,7 @@ export function registerPages(
         throw Error('invalid_browser_request');
     }
     pageContext.layoutRevision = request.presentationRevision!;
+    if (request.bounds) tab.taskSurface?.restore();
     if (!request.bounds) {
       if (tab.scope && replacedPresentation.get(scopeKey(tab.scope)) === request.id)
         replacedPresentation.delete(scopeKey(tab.scope));
@@ -975,6 +980,7 @@ export function registerPages(
   );
   const replaceRenderer = () => {
     for (const tab of tabs.values()) {
+      tab.taskSurface?.restore();
       if (tab.scope && tab.presentation)
         replacedPresentation.set(scopeKey(tab.scope), tab.state.id);
       withdraw(tab);
@@ -1086,6 +1092,8 @@ export function registerPages(
     ipcMain.off?.(nativeBrowserLayoutChannel, layoutCommit);
     ipcMain.off?.(nativeBrowserMenuCancelChannel, menuCancel);
     browsing.webRequest.onBeforeRequest(null);
+    browsing.webRequest.onCompleted?.(null);
+    browsing.webRequest.onErrorOccurred?.(null);
     browsing.off('will-download', download);
     browsing.setPermissionRequestHandler(null);
     browsing.setPermissionCheckHandler(null);

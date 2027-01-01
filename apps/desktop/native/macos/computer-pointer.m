@@ -118,8 +118,19 @@ int KitePointer(pid_t pid,CGWindowID wid,CGRect frame,double *coords,NSString *a
       CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,kCGMouseButtonRight)) return 0;
   if ([action hasPrefix:@"press:"]) return press(pid,wid,frame,[action substringFromIndex:6]);
   BOOL drag=[action isEqual:@"drag"],right=[action isEqual:@"rightClick"];
-  BOOL twice=[action isEqual:@"doubleClick"],scroll=[action isEqual:@"scroll"];
-  if (!drag && !right && !twice && !scroll && ![action isEqual:@"point"]) return 0;
+  NSInteger durationMs=240,releaseDelayMs=0;
+  if ([action hasPrefix:@"drag:"]) {
+    NSArray<NSString *> *parts=[action componentsSeparatedByString:@":"];
+    if(parts.count!=3)return 0;
+    durationMs=parts[1].integerValue;
+    releaseDelayMs=parts[2].integerValue;
+    if(durationMs<120 || durationMs>1000 || releaseDelayMs<0 || releaseDelayMs>500 ||
+       ![action isEqual:[NSString stringWithFormat:@"drag:%ld:%ld",(long)durationMs,(long)releaseDelayMs]])return 0;
+    drag=YES;
+  }
+  NSInteger clicks=[action isEqual:@"tripleClick"]?3:([action isEqual:@"doubleClick"]?2:1);
+  BOOL scroll=[action isEqual:@"scroll"];
+  if (!drag && !right && clicks==1 && !scroll && ![action isEqual:@"point"]) return 0;
   CGRect safe=CGRectInset(frame,4,4);
   safe.origin.y+=48;
   safe.size.height-=48;
@@ -131,7 +142,8 @@ int KitePointer(pid_t pid,CGWindowID wid,CGRect frame,double *coords,NSString *a
                          fabs(end.x-start.x)+2,fabs(end.y-start.y)+2);
   if (!verify(pid,wid,frame,path)) return 0;
   if (scroll) {
-    if ((coords[2]==0)==(coords[3]==0) || fabs(coords[2])>2000 || fabs(coords[3])>2000) return 0;
+    if ((coords[2]==0 && coords[3]==0) || fabs(coords[2])+fabs(coords[3])>2000 ||
+        trunc(coords[2])!=coords[2] || trunc(coords[3])!=coords[3]) return 0;
     return route(pid,wid,frame,start,CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,
         2,(int32_t)coords[3],(int32_t)coords[2]))?1:0;
   }
@@ -139,18 +151,24 @@ int KitePointer(pid_t pid,CGWindowID wid,CGRect frame,double *coords,NSString *a
   CGPoint current=start;
   BOOL complete=YES;
   if (drag) {
+    const NSTimeInterval started=NSProcessInfo.processInfo.systemUptime;
     for(int i=1;i<=20;i++){
-      [NSThread sleepForTimeInterval:0.012];
+      NSTimeInterval wait=started+durationMs*i/20000.0-NSProcessInfo.processInfo.systemUptime;
+      if(wait>0)[NSThread sleepForTimeInterval:wait];
       if(!verify(pid,wid,frame,path)){complete=NO;break;}
       current=CGPointMake(start.x+(end.x-start.x)*i/20,start.y+(end.y-start.y)*i/20);
       if(!post(pid,wid,frame,kCGEventLeftMouseDragged,current,1)){complete=NO;break;}
     }
+    for(NSInteger left=releaseDelayMs;complete && left>0;left-=25){
+      [NSThread sleepForTimeInterval:MIN(left,25)/1000.0];
+      if(!verify(pid,wid,frame,path))complete=NO;
+    }
   }
   if (!post(pid,wid,frame,right?kCGEventRightMouseUp:kCGEventLeftMouseUp,current,1) || !complete) return -1;
-  if (twice) {
+  for (NSInteger count=2;count<=clicks;count++) {
     [NSThread sleepForTimeInterval:0.05];
-    if (!verify(pid,wid,frame,path) || !post(pid,wid,frame,kCGEventLeftMouseDown,start,2) ||
-        !post(pid,wid,frame,kCGEventLeftMouseUp,start,2)) return -1;
+    if (!verify(pid,wid,frame,path) || !post(pid,wid,frame,kCGEventLeftMouseDown,start,count) ||
+        !post(pid,wid,frame,kCGEventLeftMouseUp,start,count)) return -1;
   }
   return 1;
 }

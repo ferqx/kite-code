@@ -249,9 +249,6 @@ export default {
   'checkOriginalQueueAction': 'Check the original queue action',
   'offlineMaintenanceClearedChatHistoryContentOriginal':
     'Offline maintenance cleared chat history content. Original receipts and execution boundaries remain.',
-  'historyLoadedThroughTheFixedUpperLimit':
-    'History loaded through the fixed upper limit. Current execution still needs verification.',
-  'renderSessionPageTurn': 'Turn: ',
   'chatExecutionUnconfirmed': 'Couldn’t confirm execution',
   'originalExecutorReleasedExecutionStatusUnconfirmed':
     'The original executor was released. Couldn’t verify the task status.',
@@ -259,12 +256,6 @@ export default {
     'Couldn’t verify the original executor or the task status.',
   'historyRetainedUnconfirmedExecutionsWillNotRetry':
     'History retained. Unconfirmed executions will not retry automatically.',
-  'backgroundStatusForThisChat': 'Background status for this chat',
-  'renderSessionPageBackground': 'Background: ',
-  'unfinished': ' unfinished, ',
-  'renderSessionPageUnknown': ' unknown',
-  'executionUnconfirmed': ' · Execution unconfirmed',
-  'lastConfirmedStatus': ' · Last confirmed status',
   'retryAttachmentRecovery': 'Retry attachment recovery',
   'keepDraft': 'Keep draft',
   'readOnlyChildChat': 'Read-only child chat',

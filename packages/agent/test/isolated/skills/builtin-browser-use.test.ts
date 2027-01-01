@@ -68,6 +68,34 @@ test('browser-use exposes a single script API', async () => {
     expect(script.body).toContain('browser.finish(');
     expect(script.body).toContain('browser.handoff(');
     expect(script.body).toContain('browser.observePages(');
+    for (const name of [
+      'tab.frames()',
+      'browser.batch.read(',
+      'browser.batch.status(',
+      'tab.batch.run(',
+      'tab.batch.status(',
+      'tab.batch.review(',
+      'tab.batch.frames(',
+      'browser.batch.tabs(',
+      'child.snapshot()',
+      'tab.keyboard.press(',
+      'selectOption({label:',
+      'matchesLastSelection',
+    ])
+      expect(script.body).toContain(name);
+    for (const api of [
+      'browser.windows.new(',
+      'tab.keep("frozen"',
+      'webMCP:true',
+      'tab.webMCP.list(',
+      'tab.webMCP.invoke(',
+      'tab.webMCP.result(',
+      'tab.webMCP.cancel(',
+      'browser.page(id)',
+      'waitUntil:"networkidle"',
+    ])
+      expect(script.body).toContain(api);
+    expect(script.body).toContain('without replay');
     expect(script.body).toContain('tab.snapshot({expectUrl:requiredUrl})');
     expect(script.body).toContain('if (view.userAction) return await browser.handoff(');
     expect(script.body).toContain('canReattach');
@@ -102,6 +130,8 @@ test('browser-use exposes a single script API', async () => {
       path: script.resources[0]!.path,
     });
     expect(reference.body).toContain('browser.tabs.select(id)');
+    expect(reference.body).toContain('tab.batch.review(');
+    expect(reference.body).toContain('browser.batch.read(');
     expect(reference.body).toContain('tab.fill(matches[0].ref, requestedText)');
     expect(reference.body).toContain('tab.snapshot({expectUrl:formUrl})');
     expect(script.body).toContain('Never use another click or a page reload as a wait');

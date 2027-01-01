@@ -1088,6 +1088,13 @@ test('Auto binds physical browser actions to current evidence without secondary 
   expect(route(pointer, '8').revision).not.toBe(route(pointer).revision);
   expect(route({ ...pointer, imageRef: 'foreign' }).hardAllowed).toBeFalse();
   expect(route({ ...pointer, from: { x: 350, y: 5 } }).hardAllowed).toBeFalse();
+  for (const kind of ['move', 'tap', 'swipe']) {
+    const request = { ...pointer, kind, ...(kind === 'swipe' ? { to: { x: 200, y: 50 } } : {}) };
+    expect(route(request).approvalExempt).toBe('builtin.browser');
+    expect(route(request).revision).not.toBe(route(pointer).revision);
+    expect(route({ ...request, imageRef: 'expired' }).hardAllowed).toBeFalse();
+    expect(route({ ...request, to: { x: 350, y: 0 } }).hardAllowed).toBeFalse();
+  }
   expect(route({ action: 'press', key: 'Enter' }).requiresApproval).toBeUndefined();
   expect(route({ action: 'press', key: 'Enter' }).actionRisk).toBeUndefined();
   expect(route({ action: 'press', key: 'invalid key' }).hardAllowed).toBeFalse();
