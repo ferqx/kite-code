@@ -8,7 +8,7 @@
 
 `ensureOperation` 原子建立 operation Command、planned Job、新 child Session、已应用创建命令及 accepted `child.start` 命令。全部继承原主体、rootWorkCommandId/seq 和父 Job 决策来源，交付目标仍为原创建 Session/contextSelection。父工具响应丢失查回同一个 childSessionId/executionId，不重建。root group 不设累计历史 Session 配额；关系深度最多 64，实际并发与已保存的 Run 期限仍独立核实，不扫描整个库。
 
-[确认发送](../agent-mail-operations.ts)只推进信件状态并通知接收方。子任务来信不会登记父轮接续。[完成报告](../job-report-operations.ts)由已订阅的子任务结算触发。恢复遇到旧版待执行的求助命令时，[Runtime](../../../runtime/job-reports.ts)结束该命令，保留未读原信和真实完成订阅。
+[确认发送](../agent-mail-operations.ts)只推进信件状态并通知接收方。子任务来信不会登记父轮接续。[完成报告](../job-report-operations.ts)由已订阅的子任务结算触发。[Runtime](../../../runtime/job-reports.ts)只接收可验证的结果邮件。无法核实的报告命令单独进入 `needs_review`，不消费原信，也不启动父轮。
 
 后台目录的每个 child carrier 继续沿唯一 `child-start-${carrier.id}` Command 查询准确 Run。新建接纳 `child.start` 的原 parentExecutionId；同 Session 续接只接纳私有 `agent_carrier_execution_id`／`agent_source_execution_id` 准确绑定的 `input.follow_up`，同时核 predecessor carrier 的原 Session/父根/Store、原 Run 的 afterRun/contextSelection 与当前 Command 的主体/rootWork/Store。不能因稳定 Session 相同而选择最新 Run。[真实目录回归](../../../../test/isolated/storage/background-follow-up.test.ts)先完成两轮，再独立篡改七种 provenance，均拒绝且恢复原值后仍能准确读取两轮；[真实 Native 双 child 窗口](../../../../../../apps/desktop/test/isolated/native-collaboration-bundle.test.ts)覆盖同 Session 新轮的后台目录及旧卡停止不得改投。
 

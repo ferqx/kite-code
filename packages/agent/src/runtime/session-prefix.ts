@@ -210,11 +210,7 @@ export class SessionPrefix {
   // Preserve original identities and order across temporary loss of a workspace.
   // Planning is selected per Run. MCP gateways are already projected by projectMcp.
   private project(live: Surface, bindings: ScopedBindings) {
-    const {
-      owners: current,
-      available,
-      updates,
-    } = currentToolBindings(
+    const { owners: current, available } = currentToolBindings(
       live,
       bindings,
       this.baseline
@@ -231,7 +227,7 @@ export class SessionPrefix {
     };
     const projected = projectMcp(live, current, catalogue);
     const fixed = this.fixed(projected, current, available, snapshot);
-    const tools = fixed.tools.map((tool, index) => updates.get(fixed.ids[index]!) ?? tool),
+    const tools = [...fixed.tools],
       ids = [...fixed.ids];
     // Do not return local aliases that would be refused by the frozen session binding.
     if (this.baseline) {

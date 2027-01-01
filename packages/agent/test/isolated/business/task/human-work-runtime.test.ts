@@ -7,7 +7,6 @@ import type { ModelAdapter, ModelEvent, ModelRequest } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../../src/artifacts';
 import { createTaskExtension } from '../../../../src/extensions/task';
-import { canonicalJson, semanticDigest } from '../../../../src/json';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
 
@@ -604,34 +603,6 @@ test('a queued child question does not start a parent turn before the completion
     expect(f.db.query("SELECT id FROM command WHERE kind='job.report'").all()).toEqual([]);
     expect(f.requests).toHaveLength(parentCalls);
 
-    // Recreate the redundant command a previous v1 sender persisted before upgrade.
-    const parent = (await f.store.getView('root')).runs[0]!;
-    const carrier = (await f.store.listExecutions('root')).find((e) => e.childSessionId)!;
-    const wakeId = 'question-' + mail!.id;
-    const wake = {
-      kind: 'job.report',
-      blockingMessageId: mail!.id,
-      parentRunId: parent.id,
-      executionId: carrier.id,
-      contextSelectionId: parent.contextSelectionId,
-    };
-    const digest = await semanticDigest(wake);
-    const db = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
-    try {
-      db.transaction(() => {
-        db.run("UPDATE session SET next_seq=next_seq+1 WHERE id='root'");
-        db.run(
-          `INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,
-             receipt_json,origin_store_id,root_work_command_id,root_work_seq)
-           SELECT ?,s.id,s.next_seq,'job.report',c.subject_id,?,?,'accepted',
-             '{"outcome":"question_pending"}',c.origin_store_id,c.root_work_command_id,c.root_work_seq
-           FROM session s JOIN command c ON c.session_id=s.id WHERE c.id='A'`,
-          [wakeId, digest, canonicalJson(wake)],
-        );
-      })();
-    } finally {
-      db.close();
-    }
     finishChild.release();
     await until(async () =>
       f.requests.some((r) => r.messages.some((m) => m.content.includes('CHILD_FINISHED'))),
@@ -640,10 +611,9 @@ test('a queued child question does not start a parent turn before the completion
     expect(messages).toHaveLength(2);
     const report = messages.find((m) => m.kind === 'result')!;
     await f.runtime.waitForCommand(report.id, { timeoutMs: 5000 });
-    expect(await f.store.getCommand(wakeId)).toMatchObject({
-      status: 'rejected',
-      receipt: { reason: 'parent_message_wake_retired' },
-    });
+    expect(f.db.query("SELECT id FROM command WHERE kind='job.report'").all()).toEqual([
+      { id: report.id },
+    ]);
     expect(report.state).toBe('received');
     expect(messages.find((m) => m.id === mail!.id)).toMatchObject({
       state: 'received',

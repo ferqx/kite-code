@@ -1504,51 +1504,14 @@ test('an idle parent receives a queued child question and its completion in one 
     expect(run!.originCommandId).toBe(report.id);
     expect((await f.store.getView('s')).runs).toHaveLength(2);
 
-    // Already applied question turns keep their original lineage after upgrade.
-    const legacyId = 'question-' + mail.id;
-    const legacyRun = { ...run!, originCommandId: legacyId };
-    const history = (differentChild: boolean) =>
-      Object.create(f.runtime, {
-        getCommand: {
-          value: async (id: string) => {
-            if (id === legacyId)
-              return {
-                ...command,
-                id,
-                request: {
-                  kind: 'job.report',
-                  parentRunId: identity.runId,
-                  executionId: report.result!.executionId,
-                  contextSelectionId: legacyRun.contextSelectionId,
-                  blockingMessageId: mail.id,
-                },
-                receipt: {
-                  outcome: 'question_received',
-                  mode: 'idle_new_turn',
-                  executionId: report.result!.executionId,
-                  runId: legacyRun.id,
-                  contextSelectionId: legacyRun.contextSelectionId,
-                  receivedMessageId: 'agent-mail-' + mail.id,
-                },
-              };
-            const saved = await f.store.getCommand(id);
-            return differentChild && saved && id === mail.id
-              ? { ...saved, sessionId: 'unrelated-child' }
-              : saved;
-          },
-        },
-      }) as typeof f.runtime;
-    const readParent = (differentChild: boolean) =>
-      readBoundJobReportParent(
-        history(differentChild),
-        f.base.expectedStoreId,
-        identity,
-        legacyRun,
-      );
-    expect((await readParent(false)).id).toBe(identity.runId);
-    expect(await readParent(true).catch((error) => error)).toMatchObject({
-      code: 'planning_run_scope_unavailable',
-    });
+    const readParent = (originCommandId: string) =>
+      readBoundJobReportParent(f.runtime, f.base.expectedStoreId, identity, {
+        ...run!,
+        originCommandId,
+      });
+    expect((await readParent(report.id)).id).toBe(identity.runId);
+    const rejected = await readParent(mail.id).catch((error) => error);
+    expect(rejected).toMatchObject({ code: 'planning_run_scope_unavailable' });
   } finally {
     ask.resolve();
     finish.resolve();

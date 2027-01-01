@@ -478,11 +478,7 @@ export async function authorizeJobReport(
 }
 
 export async function runJobReport(this: AgentRuntime, command: CommandRecord, owner: OwnerRef) {
-  const request = command.request as {
-    parentRunId: string;
-    executionId: string;
-    blockingMessageId?: string;
-  };
+  const request = command.request as { parentRunId: string; executionId: string };
   let retained = this.reportBindings.get(command.id);
   if (!retained) {
     const parent = this.runBindingLeases.get(request.parentRunId);
@@ -495,17 +491,6 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
   const release = this.trackLive(command, owner, controller);
   let deferred = false;
   try {
-    // Earlier task.message v1 senders could enqueue a separate parent wake.
-    // Retire only that command. The message stays available in the inbox.
-    if (typeof request.blockingMessageId === 'string') {
-      await this.options.store.rejectCommand({
-        expectedStoreId: command.originStoreId,
-        owner,
-        commandId: command.id,
-        reason: 'parent_message_wake_retired',
-      });
-      return;
-    }
     const originalCarrier = await this.options.store.getExecution(request.executionId);
     const subscription = originalCarrier?.afterTurn as
       | { kind?: string; authorization?: unknown }

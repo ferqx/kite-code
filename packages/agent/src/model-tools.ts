@@ -519,33 +519,6 @@ function shellGuidance(
   );
 }
 
-// Sessions frozen with the short-lived v1 reply flag can still send ordinary
-// mail. Match both exact former declarations before projecting today's surface.
-function previousMessageMatches(saved: ModelTool, current: ModelTool, field: string) {
-  const properties = current.inputSchema.properties;
-  if (!object(properties)) return false;
-  return sameContract(
-    saved,
-    {
-      ...current,
-      description:
-        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
-      inputSchema: {
-        ...current.inputSchema,
-        properties: {
-          ...properties,
-          [field]: {
-            type: 'boolean',
-            description:
-              'For a child blocked on a decision from its direct parent only. Request a reply even if the parent turn is idle. Omit for status updates.',
-          },
-        },
-      },
-    },
-    false,
-  );
-}
-
 /** A projection can display a frozen declaration even when no live binding
  * authorizes its use. Budget, discovery and decoding use this same lookup. */
 export function currentToolBindings(live: Surface, bindings: ScopedBindings, frozen?: FrozenTools) {
@@ -556,7 +529,6 @@ export function currentToolBindings(live: Surface, bindings: ScopedBindings, fro
     }
   const publicTools = new Map(live.bindingIds.map((id, i) => [id, live.tools[i]!]));
   const available = new Set<string>();
-  const updates = new Map<string, ModelTool>();
   for (const declaration of live.declarations) {
     const { id } = declaration;
     const owner = owners.get(id);
@@ -573,23 +545,13 @@ export function currentToolBindings(live: Surface, bindings: ScopedBindings, fro
       const advertised = frozen.advertised.get(id);
       const guidanceOnly = shellGuidance(id, owner, original, advertised);
       if (owner === 'builtin.shell' && id === 'shell.execute' && !guidanceOnly) continue;
-      const current = publicTools.get(id);
-      if (!sameContract(original, declaration, guidanceOnly)) {
-        if (
-          id !== 'task.message' ||
-          owner !== 'builtin.task' ||
-          active.version !== '1' ||
-          current?.id !== 'send_agent_message' ||
-          !advertised ||
-          !previousMessageMatches(original, declaration, 'needsReply') ||
-          !previousMessageMatches(advertised, current, 'needs_reply')
-        )
-          continue;
-        updates.set(id, current);
-      } else if (advertised && (!current || !sameContract(advertised, current, guidanceOnly)))
-        continue;
+      if (!sameContract(original, declaration, guidanceOnly)) continue;
+      if (advertised) {
+        const current = publicTools.get(id);
+        if (!current || !sameContract(advertised, current, guidanceOnly)) continue;
+      }
     }
     available.add(id);
   }
-  return { owners, available, updates };
+  return { owners, available };
 }

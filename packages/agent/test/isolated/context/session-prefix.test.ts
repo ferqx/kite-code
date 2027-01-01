@@ -1215,7 +1215,7 @@ test('trusted new-result normalization cannot be overwritten by a cold sealed ra
   expect(original.content).toContain('legacy image as raw base64');
 });
 
-test('a frozen reply-enabled v1 mailbox projects queue-only messages without rewriting history or accepting unrelated drift', () => {
+test('a restored mailbox requires matching internal and public declarations without rewriting history', () => {
   const extension = createTaskExtension({
     roles: [{ id: 'general', configurationId: 'general', description: 'General' }],
   });
@@ -1240,27 +1240,13 @@ test('a frozen reply-enabled v1 mailbox projects queue-only messages without rew
     ],
   };
   const live = createModelToolSurface(request, bindings.tools);
-  function previous(tool: ModelRequest['tools'][number], field: string) {
-    const inputSchema = structuredClone(tool.inputSchema);
-    (inputSchema.properties as Record<string, unknown>)[field] = {
-      type: 'boolean',
-      description:
-        'For a child blocked on a decision from its direct parent only. Request a reply even if the parent turn is idle. Omit for status updates.',
-    };
-    return {
-      ...tool,
-      inputSchema,
-      description:
-        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
-    };
-  }
-  for (const drift of ['none', 'owner', 'description', 'schema', 'flag']) {
-    const original = previous(request.tools[0]!, 'needsReply');
-    const advertised = previous(live.tools[0]!, 'needs_reply');
+  for (const drift of ['none', 'owner', 'description', 'schema', 'parameter']) {
+    const original = { ...structuredClone(request.tools[0]!) };
+    const advertised = structuredClone(live.tools[0]!);
     if (drift === 'description') original.description += ' changed';
-    if (drift === 'flag')
-      (original.inputSchema.properties as Record<string, unknown>).needsReply = { type: 'string' };
     if (drift === 'schema') (advertised.inputSchema as Record<string, unknown>).required = [];
+    if (drift === 'parameter')
+      (original.inputSchema.properties as Record<string, unknown>).extra = { type: 'boolean' };
     const old = {
       request: { ...request, tools: [original] },
       metadata: {
@@ -1281,10 +1267,7 @@ test('a frozen reply-enabled v1 mailbox projects queue-only messages without rew
       expect(mail.name).toBe('task.message');
       expect(JSON.parse(mail.arguments)).toEqual({ content: 'status' });
       expect(current.tools).toEqual(live.tools);
-      expect(current.tools[0]!.inputSchema.properties).not.toHaveProperty('needs_reply');
-      expect(send({ message: 'decision', needs_reply: true }).model?.error).toBe(
-        'invalid_tool_arguments',
-      );
+      expect(send({ message: 'status', extra: true }).model?.error).toBe('invalid_tool_arguments');
     } else expect(mail.model?.error).toBe('tool_not_available');
     expect(old).toEqual(copy);
   }

@@ -69,7 +69,7 @@ Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Ru
 
 发送已提交但调度前退出时，原父轮接续只交接已确认、未收取的原消息，复用原控制命令身份。旧轮已收、失败、已停止和来源变化时不补发。见[投递回归](../../../test/isolated/business/task/collaboration-surface/messages.cases.ts)、[强杀续作](../../../test/isolated/business/task/late-mail-resume.test.ts)、[权限撤销后接收](../../../../../apps/service/test/isolated/child-followup-current-binding.test.ts)及[投递取舍](../../../../../.agents/notes/implemented/architecture/2026-10-23-unified-message-reception.md)。
 
-旧会话曾保存带 `needs_reply` 的 v1 声明。[新请求](../../model-tools.ts)仅在来源、版本及内外两份声明完整匹配该历史版本时移除旧字段。已保存的请求和回执保持原样。其他声明差异继续阻止绑定。
+发信工具沿用[公共工具绑定规则](../../model-tools.ts)。保存的归属、版本和内外两份声明必须与当前工具匹配。声明不符时该工具不可用，原请求和回执保持原样。见[会话恢复回归](../../../test/isolated/context/session-prefix.test.ts)。
 
 子任务来信由活动父轮在检查点接收。主会话空闲时，已确认的信件等待下一个合格父轮，可与[同批完成通知](../../../test/isolated/business/task/collaboration-notifications.test.ts)一起交付。问题本身不申请续轮，也不结算子任务。
 
