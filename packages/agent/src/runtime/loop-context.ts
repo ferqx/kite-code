@@ -233,7 +233,8 @@ export function createLoopContext(
       decisionBatch = {};
       fileOrder = fileCallOrder(calls, scope.bindings);
       fileBatches.clear();
-      if (!recoveredResponse || recoveredResponse.response.toolCalls !== calls) {
+      const restoredBatch = recoveredResponse?.response.toolCalls === calls;
+      if (!restoredBatch) {
         for (const batch of consecutiveFileEditCandidates(calls)) {
           const deferred = Promise.withResolvers<ReadonlyMap<
             string,
@@ -253,7 +254,7 @@ export function createLoopContext(
       // Same-path dependencies, restored calls and mixed write batches keep the original ordering.
       const reads =
         calls.length > 1 &&
-        !recoveredResponse &&
+        !restoredBatch &&
         !fileOrder?.waits.size &&
         calls.every((call) => {
           if (call.model?.error) return false;
@@ -279,7 +280,7 @@ export function createLoopContext(
       const slots = new Map<string, string>();
       if (
         calls.length > 1 &&
-        !recoveredResponse &&
+        !restoredBatch &&
         scope.bindings.extensions.some(
           (e) =>
             e.id === 'builtin.mcp' &&
@@ -314,14 +315,13 @@ export function createLoopContext(
             slots,
           )
         : undefined;
-      const restoredRetirements =
-        recoveredResponse?.response.toolCalls === calls
-          ? new Set(
-              recoveredResponse.settledCalls
-                .filter((call) => call.exactUndispatchedRetirement)
-                .map((call) => call.callId),
-            )
-          : undefined;
+      const restoredRetirements = restoredBatch
+        ? new Set(
+            recoveredResponse.settledCalls
+              .filter((call) => call.exactUndispatchedRetirement)
+              .map((call) => call.callId),
+          )
+        : undefined;
       liveRun.toolAdmission = current;
       return {
         complete: (id) => {

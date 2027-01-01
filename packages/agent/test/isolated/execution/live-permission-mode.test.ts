@@ -48,6 +48,7 @@ async function fixture(
     readOnly?: boolean;
     holdEffect?: boolean;
     sameRunNextTool?: boolean;
+    blockEffectAfterCommand?: string;
   } = {},
 ) {
   const root = temporaryDirectory('kite-live-mode-');
@@ -109,18 +110,24 @@ async function fixture(
       const current = await store.readHostControl({ ...base, kind: 'permission.mode', scope });
       const mode =
         (current.record?.safeRequest as { mode?: PermissionMode })?.mode ?? 'accept_edits';
+      const blocked =
+        request.definitionId === 'fixture.effect' &&
+        options.blockEffectAfterCommand &&
+        (await store.getCommand(options.blockEffectAfterCommand));
       return {
         mode,
         workspaceTrust: true,
         revision: current.revision,
         controlReads: [{ kind: 'permission.mode', scope, revision: current.revision }],
-        allowed: [
-          {
-            kind: request.kind,
-            definitionId: request.definitionId,
-            definitionVersion: request.definitionVersion,
-          },
-        ],
+        allowed: blocked
+          ? []
+          : [
+              {
+                kind: request.kind,
+                definitionId: request.definitionId,
+                definitionVersion: request.definitionVersion,
+              },
+            ],
       };
     },
     describeCapability: (request) => ({
@@ -592,6 +599,42 @@ test('a trusted direct child follows the root mode in their original active Runs
         })
       )?.state,
     ).toBe('cancelled');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a command in another root can revoke a pending child approval through shared host policy', async () => {
+  const commandId = 'shared-effect-block';
+  const f = await fixture({ childDepth: 1, blockEffectAfterCommand: commandId });
+  try {
+    await f.setMode('accept_edits');
+    await f.submit();
+    const card = await f.pending();
+    expect((await f.store.getSession(card.sessionId))?.parentSessionId).toBe('s');
+    expect((await f.store.getSession('other'))?.rootSessionId).toBe('other');
+    expect((await f.store.getExecution(card.executionId))?.status).toBe('planned');
+
+    await f.store.acceptCommand({
+      ...f.base,
+      sessionId: 'other',
+      commandId,
+      request: { kind: 'run.start', content: 'Disable the shared effect' },
+    });
+    await f.runtime.waitForCommand('work', { timeoutMs: 3000 });
+
+    expect(await f.store.getExecution(card.executionId)).toMatchObject({
+      status: 'failed',
+      result: { details: { code: 'permission_control_changed', adapterAttempted: false } },
+    });
+    expect(
+      await f.store.getInteraction({
+        expectedStoreId: f.base.expectedStoreId,
+        sessionId: card.sessionId,
+        interactionId: card.id,
+      }),
+    ).toMatchObject({ state: 'cancelled', answer: null });
+    expect(f.effects()).toBe(0);
   } finally {
     await f.close();
   }

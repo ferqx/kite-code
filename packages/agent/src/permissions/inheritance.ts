@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { consumesExecutionConfirmation } from '../execution-confirmation';
 import type { PermissionDecision, Permissions } from '../extensions';
-import { approvalOptions, intersectGrantOffers, sameCapability } from '../permission-grants';
+import {
+  approvalOptions,
+  intersectGrantOffers,
+  reuseOfferedGrantRevision,
+} from '../permission-grants';
 import { autoCheckOptions } from './auto-check';
 import { sealWorktreeDecision } from './worktree-authorization';
 
@@ -22,23 +26,7 @@ export function intersectPermissionPolicies(
       );
     },
     toolDispatchOrder: current.toolDispatchOrder ?? ceiling.toolDispatchOrder,
-    async reuseRevision(_request, capability, candidate, decision) {
-      const offer = decision.grantOffers?.find(
-        (offer) => offer.scopeDigest === candidate.scopeDigest,
-      );
-      const binding = offer?.policyBindings.find((binding) =>
-        sameCapability(binding.capability, capability),
-      );
-      return binding
-        ? {
-            reuseRevision: binding.reuseRevision,
-            ...(binding.satisfiesCheck ? { satisfiesCheck: true as const } : {}),
-            ...(binding.requireApproval === undefined
-              ? {}
-              : { requireApproval: binding.requireApproval }),
-          }
-        : null;
-    },
+    reuseRevision: reuseOfferedGrantRevision,
     async authorize(request): Promise<PermissionDecision> {
       const base = await current.authorize(request);
       const injected = await ceiling.authorize(request);

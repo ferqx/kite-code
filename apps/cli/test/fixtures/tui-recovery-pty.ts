@@ -284,8 +284,7 @@ async function drive(config: Configuration) {
         await key('\x1b[B');
         await wait('❯ 拒绝');
         await key('\x1b[B');
-        await wait('❯ 仅此次');
-        await wait('仅此次');
+        await wait('❯ 允许一次');
         await key('\r');
         await wait('RECOVERED_ORIGINAL_DONE', true);
       } else if (config.mode === 'report') {

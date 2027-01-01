@@ -2,6 +2,34 @@
   "version": 2,
   "rules": [
     {
+      "id": "unified-trajectory",
+      "sources": ["packages/trajectory/src/**", "packages/trajectory/package.json"],
+      "authorities": ["packages/trajectory/README.md"]
+    },
+    {
+      "id": "unified-plugins",
+      "sources": ["packages/plugins/src/**", "packages/plugins/package.json"],
+      "authorities": ["packages/plugins/README.md"]
+    },
+    {
+      "id": "unified-office",
+      "sources": ["packages/office/src/**", "packages/office/package.json"],
+      "authorities": ["packages/office/README.md"]
+    },
+    {
+      "id": "unified-trace-extension-sdk",
+      "sources": [
+        "packages/trace-extension-sdk/src/**",
+        "packages/trace-extension-sdk/package.json"
+      ],
+      "authorities": ["packages/trace-extension-sdk/README.md"]
+    },
+    {
+      "id": "unified-i18n",
+      "sources": ["packages/i18n/src/**", "packages/i18n/package.json"],
+      "authorities": ["packages/i18n/README.md"]
+    },
+    {
       "id": "unified-service",
       "sources": ["apps/service/src/**", "apps/service/package.json", "apps/service/generated/**"],
       "authorities": ["apps/service/README.md", "docs/active/unified-agent-boundary.md"]
@@ -122,7 +150,7 @@
         "apps/kite-cli/src/runtime-client/tui-history-facade.ts",
         "apps/kite-cli/src/service-mode/**"
       ],
-      "authorities": ["apps/kite-cli/README.md", "docs/active/six-concept-runtime-architecture.md"]
+      "authorities": ["apps/kite-cli/README.md", "docs/active/unified-agent-boundary.md"]
     },
     {
       "id": "kite-service-mode-adapter",
@@ -130,7 +158,7 @@
       "authorities": [
         "apps/kite-cli/README.md",
         "apps/kite-cli/docs/service-mode.md",
-        "docs/active/six-concept-runtime-architecture.md",
+        "docs/active/unified-agent-boundary.md",
         "docs/active/runtime-resilience-qualification.md",
         "docs/handbook/server/data-and-access.md"
       ]
@@ -142,7 +170,7 @@
         "apps/kite-cli/README.md",
         "apps/kite-cli/docs/service-mode.md",
         "apps/kite-cli/docs/input-and-commands.md",
-        "docs/active/six-concept-runtime-architecture.md",
+        "docs/active/unified-agent-boundary.md",
         "docs/active/runtime-authority-boundary.md",
         "docs/active/runtime-resilience-qualification.md",
         "docs/active/workspace-trust.md",
@@ -159,7 +187,7 @@
         "apps/kite-cli/docs/input-and-commands.md",
         "docs/active/sqlite-runtime-log-query.md",
         "docs/active/runtime-authority-boundary.md",
-        "docs/active/coordinator-workspace-worker-web.md",
+        "docs/active/app-server-local-runtime.md",
         "docs/handbook/features/sessions.md",
         "apps/kite-cli/docs/session-navigation.md"
       ]

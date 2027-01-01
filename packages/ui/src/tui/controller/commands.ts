@@ -779,6 +779,31 @@ export async function send(this: TuiController) {
   await this.sendTask(this.value.draft, this.value.planning);
 }
 
+function hasUnappliedEffort(controller: TuiController, configuration: unknown) {
+  const modelId = record(configuration) ? configuration.modelId : undefined;
+  for (const { intent, status } of [...controller.modelIntents.values()].reverse()) {
+    const operation = intent.request.operation;
+    if (
+      status === 'failed' ||
+      operation.kind !== 'effort' ||
+      (typeof modelId === 'string' && operation.modelId !== modelId)
+    )
+      continue;
+    if (status !== 'applied' || typeof modelId !== 'string') return true;
+
+    const snapshot = record(configuration) ? configuration.snapshot : undefined;
+    const settings = record(snapshot) ? snapshot.configuration : undefined;
+    const model =
+      record(settings) && Array.isArray(settings.models)
+        ? settings.models.find((model) => record(model) && model.id === modelId)
+        : undefined;
+    if (!record(model)) return true;
+    const active = record(model.options) ? model.options.reasoningEffort : undefined;
+    return (active ?? null) !== operation.reasoningEffort;
+  }
+  return false;
+}
+
 export async function sendTask(this: TuiController, draft: string, planning: boolean) {
   const snapshot = this.value.snapshot;
   if (
@@ -837,12 +862,7 @@ export async function sendTask(this: TuiController, draft: string, planning: boo
       }
     : {};
   const queue =
-    !!run &&
-    (maintenance ||
-      cancelling ||
-      planning ||
-      !currentActivityVerified(snapshot) ||
-      this.port.activeInputKind === 'input.follow_up');
+    !!run && (maintenance || cancelling || planning || !currentActivityVerified(snapshot));
   let modelSelection: Awaited<ReturnType<TuiController['readCheckpointModel']>>;
   if (this.port.models && !run && !snapshot.view.runs.length && !this.value.sessionModelId) {
     await this.openModels('models');
@@ -858,11 +878,23 @@ export async function sendTask(this: TuiController, draft: string, planning: boo
         read.signal,
       );
     } catch (error) {
-      if (!read.signal.aborted && generation === this.generation)
-        this.publish({
-          error: error instanceof Error ? error.message : 'model_settings_unavailable',
-        });
-      return;
+      // Plain steering can keep the active Run's binding during a settings service outage.
+      // An explicit selection still needs its current settings.
+      const keepBinding =
+        run &&
+        !queue &&
+        !this.value.sessionModelId &&
+        error instanceof ClientError &&
+        error.code === 'service_unavailable' &&
+        error.status === 503 &&
+        !hasUnappliedEffort(this, run.configuration);
+      if (!keepBinding) {
+        if (!read.signal.aborted && generation === this.generation)
+          this.publish({
+            error: error instanceof Error ? error.message : 'model_settings_unavailable',
+          });
+        return;
+      }
     } finally {
       this.reads.delete(read);
       this.busy = false;

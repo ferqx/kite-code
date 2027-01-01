@@ -8,6 +8,7 @@ import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   effectiveModelInputCapacity,
   estimateModelContext,
+  instructionTokenBudget,
   localContextTokens,
   projectModelContextAsync,
 } from '@kite-ai/agent/context-estimate';
@@ -33,9 +34,14 @@ export interface SummaryCompressionOptions {
   readonly validateExpanded?: (input: CompressionInput) => Promise<boolean>;
 }
 
-function fixedContext(input: CompressionInput) {
+function compressionHistory(input: CompressionInput) {
+  const budget = instructionTokenBudget(input.run?.configuration, input.modelId);
+  return modelHistory(input.sources, input.messages, budget);
+}
+
+function fixedContext(input: CompressionInput, parsedHistory?: CompressionInput['messages']) {
   if (input.replacementMessages) return input.replacementMessages;
-  const history = modelHistory(input.sources, input.messages);
+  const history = parsedHistory ?? compressionHistory(input);
   return [
     ...input.messages.slice(0, input.messages.length - history.length),
     ...history.filter(({ role }) => role === 'system'),
@@ -137,9 +143,10 @@ export function createSummaryCompressor(
               projection.totalInputTokens + (input.automaticSafetyTokens ?? 0) < threshold
             )
               return false;
-            const fixed = fixedContext(input);
+            const history = compressionHistory(input);
+            const fixed = fixedContext(input, history);
             const retained = new Set((input.retainedMessages ?? []).map(retainedMessageKey));
-            const history = modelHistory(input.sources, input.messages).filter(
+            const hasReducibleHistory = history.some(
               (message) => message.role !== 'system' && !retained.has(retainedMessageKey(message)),
             );
             const beforeTokens =
@@ -155,7 +162,8 @@ export function createSummaryCompressor(
             const limit = originalFits
               ? threshold
               : (usableInputTokens ?? Number.POSITIVE_INFINITY);
-            const irreducible = fixedTokens >= Math.min(limit, beforeTokens) || !history.length;
+            const irreducible =
+              fixedTokens >= Math.min(limit, beforeTokens) || !hasReducibleHistory;
             if (irreducible) {
               if (originalFits) return false;
               throw new AgentError('compression_insufficient_space');
@@ -206,9 +214,7 @@ export function createSummaryCompressor(
       ...(reservedOutputTokens === undefined ? {} : { summaryReserveTokens: reservedOutputTokens }),
     }),
     async prepare(input: CompressionInput) {
-      const history = modelHistory(input.sources, input.messages).filter(
-        (message) => message.role !== 'system',
-      );
+      const history = compressionHistory(input).filter((message) => message.role !== 'system');
       // A long single task must be reducible at settled Model/Tool boundaries too.
       if (
         history.filter((message) => message.role === 'user').length < 2 &&

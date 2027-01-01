@@ -87,7 +87,7 @@ Marketplace 卸载按 Store 和插件 ID 隔离新连接、在途开启和后续
 
 ## 纯缓存与最终准入
 
-`scope.getCachedTools()` 同步读取已发布的冻结定义，空缓存返回空数组；它不连接、不发现目录、不调用工具。`adapter.getCatalogue()` 同步投影 `{serverId, configDigest, generation, available, definitions:[{id,version}]}`，不含 transport 正文。scope 的缓存定义仍绑定自身 lease，释放一个 scope 不使其他 scope 的当前定义失效。adapter 没有脱离 scope 的可执行定义入口。工具元数据按已发布的目录对象弱引用缓存，刷新产生的新目录重新计算。连接是否可用仍逐次读取。投影按定义 ID 索引并核版本，Service 仅按已注册的工具对象复用冻结的审核提示，注册范围与实际派发检查不复用。
+`scope.getCachedTools()` 同步读取已发布的冻结定义，空缓存返回空数组；它不连接、不发现目录、不调用工具。`adapter.getCatalogue()` 同步投影 `{serverId, configDigest, generation, available, definitions:[{id,version}]}`，不含 transport 正文。读取、刷新、重连准备和子任务借用在同一次同步判断中复用目录的可用状态与代次。等待完成后的复核仍读取当时的目录。scope 的缓存定义仍绑定自身 lease，释放一个 scope 不使其他 scope 的当前定义失效。adapter 没有脱离 scope 的可执行定义入口。工具元数据按已发布的目录对象弱引用缓存，刷新产生的新目录重新计算。连接是否可用仍逐次读取。投影按定义 ID 索引并核版本，Service 仅按已注册的工具对象复用冻结的审核提示，注册范围与实际派发检查不复用。
 
 `adapter.getToolsMetadata()` 同步返回同一个已验证 frozen cache 的 `{serverId,configDigest,generation,available,tools:[{definitionId,definitionVersion,descriptor}]}`。descriptor 是完整原 SDK Tool，保留已接受字段和省略语义；getter 零 I/O，没有可执行 handle。`getCatalogue()` 从这个同代快照投影 IDs/versions，refresh capture 在执行成功尾部同步封存，避免 await 返回后换代。
 
@@ -236,6 +236,8 @@ closed v3／`windows-job-members` 保原六字段 binding、owner、guardian 原
 
 
 ## Resources / Prompts 的普通持久执行面
+
+目录刷新与[普通资源及提示读取](lifecycle/create-mcp-extension.ts)每次调用都经过[连接核验](lifecycle/create-connections.ts)。先确认发布与配置，再核对原连接记录、当前目录代次和实际运行中的执行。刷新还须匹配请求指定的连接执行 ID。读取保留独立的 Skill 分支。核验后若等待期间连接已关闭，本次调用不会使用旧连接。
 
 `builtin.mcp` 提供 `mcp.resources.list`、`mcp.resources.read`、`mcp.prompts.list`、`mcp.prompts.get` 四个普通 Tool 和同名 Action，版本均为 `1`。它们与 connect、remote Tool、Task 分别授权，默认 metadata 为 `effects:['external']`、`safeRead:false`；远端 readOnlyHint、连接审批或目录结果不能授予其他操作权限。Action 复用普通 Extension invoke/Job 记录，Query 复用现有 public Extension 通道，没有新增 SDK 私有端口。
 

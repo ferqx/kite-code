@@ -475,7 +475,7 @@ for (const id of ['shell.execute', 'shell.launch'])
     expect(result.content).toContain('Do not restart an unknown or completed command');
   });
 
-test('trusted execute rejects conflicting legacy and new arguments before ensure or reference writes', async () => {
+test('Shell entries reject invalid arguments before ensure or reference writes', async () => {
   const extension = createShellExtension({
     job: definition(),
     permissionsSchema: { type: 'object' },
@@ -521,8 +521,21 @@ test('trusted execute rejects conflicting legacy and new arguments before ensure
       outcome: 'failed',
       details: { code: 'invalid_shell_arguments' },
     });
-    expect(result.content).toContain('No command was started');
+    expect(result.content).toContain('Check the command and its arguments.');
   }
+  const launch = extension.tools!.find((tool) => tool.id === 'shell.launch')!;
+  const invalid = await launch.execute(
+    { key: 'unused', command: 'must not execute', execution_timeout_ms: 1 },
+    context,
+  );
+  expect(invalid).toMatchObject({
+    outcome: 'failed',
+    details: { code: 'invalid_shell_arguments' },
+  });
+  expect(invalid.content).toContain('Do not combine background:true');
+  await expect(launch.execute({ key: 'unused', command: '' }, context)).rejects.toMatchObject({
+    code: 'invalid_shell_arguments',
+  });
 });
 
 test('the unified execute wrapper preserves an unconfirmed cancellation reason and its actual Shell handle', async () => {

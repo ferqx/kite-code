@@ -887,9 +887,13 @@ test('default independent resource/prompt permissions, durable Ask and wrong sco
     }
     const resourceTarget = await f.target('resources'),
       promptTarget = await f.target('prompts');
-    const cases: [string, Json, string?][] = [
-      ['mcp.resources.list', { ...binding, generation: Number(binding.generation) + 1 } as Json],
-      ['mcp.resources.list', binding as Json, 'b'],
+    const cases: [id: string, input: Json, content?: string, session?: string][] = [
+      [
+        'mcp.resources.list',
+        { ...binding, generation: Number(binding.generation) + 1 } as Json,
+        'mcp_historical_connection_unavailable',
+      ],
+      ['mcp.resources.list', binding as Json, 'mcp_historical_connection_unavailable', 'b'],
       ['mcp.resources.list', { ...binding, configDigest: '0'.repeat(64) } as Json],
       ['mcp.resources.list', { ...binding, serverId: 'not-selected' } as Json],
       ['mcp.resources.read', { ...binding, ...resourceTarget, uri: 'fixture://changed' } as Json],
@@ -904,9 +908,16 @@ test('default independent resource/prompt permissions, durable Ask and wrong sco
         { ...binding, ...promptTarget, arguments: { subject: 'exact', hidden: 'no' } } as Json,
       ],
     ];
-    for (const [id, input, session] of cases) {
+    for (const [id, input, content, session] of cases) {
       const count = f.wire.length;
-      expect((await f.invoke(id, input, session)).execution.status).toBe('failed');
+      const { execution } = await f.invoke(id, input, session);
+      expect(execution.status).toBe('failed');
+      if (content)
+        expect(execution.result).toMatchObject({
+          outcome: 'failed',
+          content,
+          details: { adapterAttempted: false },
+        });
       expect(f.wire).toHaveLength(count);
     }
     await f.invoke('mcp.connect', { serverId: 'local', key: String(binding.connectionKey) }, 'b');

@@ -218,11 +218,11 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
           (request.kind === 'job' && request.definitionId === 'fixture/fixture.runless'));
       if (!fixtureCapability) return decision;
       expect(decision.revision).toBeString();
-      expect(decision.controlReads?.map(({ kind }) => kind)).toEqual([
-        'session.execution_root',
-        'permission.mode',
-        'permission.mode',
-        'workspace.trust',
+      // This fixture explicitly selects a session mode, shadowing the user default.
+      expect(decision.controlReads).toMatchObject([
+        { kind: 'session.execution_root' },
+        { kind: 'permission.mode', scope: 'session:s' },
+        { kind: 'workspace.trust' },
       ]);
       return {
         allowed: true,

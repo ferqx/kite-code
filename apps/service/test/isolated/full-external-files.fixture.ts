@@ -1,16 +1,18 @@
 import { expect } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
+import { type AgentRuntime, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json, PermissionDecision } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import type { AgentRuntime as RuntimeCore } from '../../../../packages/agent/src/runtime/core';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -47,6 +49,43 @@ export type Program = (
   actor: 'root' | 'child',
   paths: Paths,
 ) => Call | readonly Call[] | null;
+
+export function observeBatchTargets(runtime: AgentRuntime, beforeGroup: () => void) {
+  const active = new AsyncLocalStorage<{ executionId: string; modelReads: number }>();
+  const observations: { grouped: boolean; modelReads: number; verified: boolean }[] = [];
+  const readExecution = runtime.getExecution.bind(runtime);
+  runtime.getExecution = (id) => {
+    const observation = active.getStore();
+    if (observation?.executionId === id) observation.modelReads++;
+    return readExecution(id);
+  };
+  const execution = (runtime as RuntimeCore).execution;
+  const executeBatch = execution.fileEditBatchExecution.bind(execution);
+  execution.fileEditBatchExecution = (scope, ...args) => {
+    const bindings = scope.bindings;
+    if (!bindings?.toolBehaviors) return executeBatch(scope, ...args);
+    const toolBehaviors = bindings.toolBehaviors.map((behavior) => {
+      const read = behavior.fileEditBatchTarget;
+      if (!read) return behavior;
+      return {
+        ...behavior,
+        async fileEditBatchTarget(request, context, batch) {
+          if (batch) beforeGroup();
+          const observation = { executionId: request.executionId, modelReads: 0 };
+          const result = await active.run(observation, () => read(request, context, batch));
+          observations.push({
+            grouped: batch !== undefined,
+            modelReads: observation.modelReads,
+            verified: Boolean(result),
+          });
+          return result;
+        },
+      } satisfies typeof behavior;
+    });
+    return executeBatch({ ...scope, bindings: { ...bindings, toolBehaviors } }, ...args);
+  };
+  return observations;
+}
 
 export async function fixture(options: {
   mode?: 'full' | 'accept_edits' | 'auto';

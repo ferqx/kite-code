@@ -12,8 +12,6 @@ runbook 与本地 rehearsal。项目不建立 external cohort、长期服务等�
 当前版本不包含 synthetic evaluation cassette。reporter、metric、status 与 observability artifact 都不能读取
 Production Model Artifact 或任何未来实验输入，也不能把 Runtime restore/replay authority 当作 telemetry consent。
 
-2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
-
 [独立本地 rehearsal](../../scripts/operations/rehearse-agent-incident.ts)与同目录 metadata/evidence 工具保留，依赖通用发布脚本而非旧 Runtime。合成回放仍标记 `synthetic_contract_only`、`operationsReady=false` 与 evidence `not_run`；恢复源码和受控测试不恢复 cohort、长期 SLO 或任何运营资格。
 
 ## 用户授权的 Trace 产品通道
@@ -74,26 +72,11 @@ key、Capability Artifact ref/locator、external reference、错误或 reconcili
 既有 `model.responded` duration/usage 与 `model.retry` 低基数计数继续走 Kernel fact projector 和
 Builtin projector 的 allowlist，不能从 private invocation event 补充高基数关联。
 
-## Owner 与注入链
+## 数据投影与退出
 
-Runtime Event 到 secret-free observation fact 只有一个 owner：`@kite-ai/agent-kernel` 的纯函数
-`projectRuntimeEventToObservabilityFact`。它只读取闭集事件字段，优先使用 envelope `occurredAt`，无 envelope
-时使用调用方明确提供的 fallback 时间戳；不复制 State、Store、receipt identity、正文或自由错误。
-`@kite-ai/builtin-runtime` 的 `createBuiltinObservabilityProjector` 只消费 typed fact、model、receipt、resource、release
-与 task-stage DTO，并生成 metric draft；它不导入 Runtime Event 或 Host schema。Metric name、字段与数值约束仍只有
-`@kite-ai/runtime-host` 的现有 metric schema 在 `createMetricSample` 边界校验。
-`apps/kite-service` 的 Runtime bridge 只负责把 Builtin draft 交给 Host reporter，并吞掉 projector、schema 或 reporter 异常，不能改变
-Runtime outcome。旧 `src/core/observability/runtime-fact.ts` 兼容 seam 已删除；Service `RuntimeSessionCoordinator`
-只经 `@kite-ai/runtime-host` 的窄 `projectRuntimeObservabilityFact` port 调用同一 Kernel projector。禁止恢复
-旧 mapper/shim 或在 Contract、Builtin、App 复制 Event→fact 语义。
+当前会话记录见[会话日志与隐私](session-logging-policy.md)，服务进程与退出见[本机 Service](app-server-local-runtime.md)。Trace 授权另核对[服务测试](../../apps/service/test/isolated/trace-grants.test.ts)。
 
-Reporter 使用有界内存 queue，不写磁盘 spool；满时丢弃最旧低优先级样本并只记录本地 drop 计数。
-序列化、flush 或 shutdown 失败不得改变 Runtime outcome。Service owner执行有界 reporter shutdown；TUI 的
-`/exit`、双 Ctrl+C、SIGINT、SIGTERM 与 fatal ErrorBoundary 共用幂等 exit coordinator，但只关闭 Native
-client connection，不 dispose Service Host。当前 composition 没有 remote transport，因此链路实际为 no-op。
-
-CLI `--telemetry-status` 只显示脱敏的本地启用状态，不显示 endpoint、secret、Workspace path 或正文。
-普通开发入口固定显示 `artifact_disabled`；TUI 不提供 telemetry slash 命令。
+本地观测只投影允许的元数据，状态查询不得展示端点、凭据、工作区路径或正文。采集、校验、序列化和退出刷新失败不得改变执行结果。启用上报时只允许有界内存队列，队满优先丢弃最旧的低优先级样本，仅记录本地丢弃计数，不落盘暂存。退出刷新必须有界。演练通过不表示正式客户端已启用远程上报。
 
 ## 本地运营闭环
 

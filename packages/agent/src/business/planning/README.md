@@ -58,6 +58,8 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 内部 `SourceRequest.runId` 由 Core 以实际当前 Run 覆盖。`captureModelContext` 核实际 Run／Session，再复用 `readPlanningState` 的原记录与批准证明，以 `user/runtime` 来源的 `plan_requirement` 提供准确批准要求与当前结果；`disabled/pending/approved` 是计划要求的状态，不定义 Agent 的运行阶段。准确当前版本和摘要已批准时，同一来源指导继续获批范围内工作，不再通过普通问题或再次 review 重复请求同一实施同意；实质新选择、目标、版本或摘要仍按各自规则处理。该指导不授予独立工具权限，不跳过最终核验。无 Run 的既有来源捕获只提供计划资料。动态观察与静态 Agent 合同分开，普通请求、压缩和展开复用[同一组装](../../model-context.ts)，不增加 grant 或替代最终 record read-set、审批与派发门禁。
 
+完成评估和纠正指令准备分别读取计划指针、正文和原轮批准。每次检查只在同一项计划条件内复用已核实的记录。每个执行仍须独立核对所属会话、Store、原轮、父链和来源摘要。文件核验、最终提交读集和独立进度写入的复核保留。[两个子任务的读取对照](../../../../../apps/service/test/isolated/per-run-planning-child.test.ts)
+
 历史 receipt 校验独立于当前信息贡献：`matchesPlanSource` 从实际 Execution 的原 Session/Store/Run（runless Job 沿既有限父链）读取当前完整计划与该原 Run 不可变 accepted 审批，复用同一纯 canonical payload 重建执行时来源 digest。原 Run 已完成不会让准确原 receipt 失效，但不会恢复 inactive Run 的普通批准贡献；新 Run 不沿用旧审批，plan/head/accepted proof 或封存执行来源变化仍拒绝。同 Session 派生报告继承原 plan.required ref 后不能借原 Run 的待审批 Model 管理豁免，最后 completion 重读完整原计划、审批、progress 和原 receipt；这些 record 继续进入最终事务 read-set CAS。
 
 审阅 request 保留公共面板的 string version、准确 plan digest，不含 `allowedModes`。实际 canonical request 不超过现有 Interaction 32 KiB metadata 预算时继续 inline 完整 `content`；超过时只改变传输方式：完整 canonical plan 由公共 ArtifactWriter 发布到原 review Execution scope，request 的 `content` 明示正文在完整附件，`policy.review={kind:'artifact',complete:true,reference,...}` 保存准确原 scope ref、完整 size/hash/contentVersion、原 Store/Session/Run/Execution、plan digest 与 plan record revision，不截断或把字数变成业务上限。
@@ -78,7 +80,7 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 `planning.review` 的批准与修改结果保留 `status`、原 `decision` 及存在时的完整 `feedback`，交给下一次 Model；批准不保存执行模式或派生局部权限上限。修改仍为 `not_approved`，Model 按反馈另调用 `planning.write`，新版本须独立准确审核，旧批准不随之移动。准确 accepted `deny` 返回简短中文拒绝说明，details 保原 `not_approved/deny/feedback`，由扩展主动给出通用 `control:{kind:'stop_work'}`。Core 保存原成功 Tool 及消息时，在同一事务复用原取消逻辑结束准确 root work；不再调用后继 Model、重复请求审批或执行计划。拒绝不保存批准、不自动增加版本，后续新消息独立处理。[实际 SQLite/Model 回归](../../../test/isolated/business/planning.test.ts)核原反馈驱动 v2、两版本批准前零写入、deny/空 revise 原值、非法 mode 新答案不被接纳，以及原 Run 证明和最终 CAS。已派发适配器在取消后没有可核结果时继续遵守 Core 的 `outcome_unknown` 合同，不因这条信息反馈路径改报 cancelled。
 
-启用完成纠正时，已批准计划仍有运行中步骤且进度未确认，宿主仅在原执行组存在尚未核销的直接协作者任务时等待原任务。结束后仍缺进度时，每轮最多提供一次核对原执行 ID 的机会。普通未完成任务和子任务拒绝、失败、取消或结果未知不会触发这项纠正。该提示不批准操作、不代填完成、不重发原任务，仍需校验实际回执。
+启用完成纠正时，已批准计划仍有运行中步骤且进度未确认，宿主仅等待原执行组中来源匹配当前获批计划的直接协作者。批准前即使版本相同也不能提供该批准的回执。结束后仍缺进度时，每轮最多提供一次核对原执行 ID 的机会。普通未完成任务和子任务拒绝、失败、取消或结果未知不会触发这项纠正。该提示不批准操作、不代填完成、不重发原任务，仍需校验实际回执。
 
 启用 completionGuidance 时，未批准草稿的提示 key 使用准确原 requirement 和 `plan.current` revision；同一事实的继续提示由 Core 按原完整投递事实去重。没有主动停止而原必要条件仍不满足时，Run 按原条件失败收尾，不自动批准或无限续答。准确计划拒绝先走上述停止合同，不再进入完成纠正；要求修改与新计划版本仍沿原入口处理。
 

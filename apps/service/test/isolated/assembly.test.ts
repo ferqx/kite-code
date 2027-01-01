@@ -374,6 +374,14 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
     expect(resources).toHaveLength(0);
     for (const input of [...loads, ...resources]) expect(input).not.toHaveProperty('description');
     expect(loads[0]).toMatchObject({ id: expect.any(String), version: expect.any(String) });
+
+    const read = { skillId: 'guide', version: assembly.snapshotFacts.skills[0]!.version };
+    const selection = { skillReads: [read, read], skillResourceIds: new Set<string>() };
+    const captured = await assembly.sources.capture(request, selection);
+    expect(captured.filter((entry) => entry.kind === 'skill')).toHaveLength(1);
+    expect(loads).toHaveLength(2);
+    await assembly.sources.capture(request, selection);
+    expect(loads).toHaveLength(3);
   } finally {
     factory.mockRestore();
     await assembly?.dispose();

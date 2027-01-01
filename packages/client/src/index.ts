@@ -167,6 +167,7 @@ export { ClientError } from './client-error';
 export { type CallerCommandRequest, canonicalCallerCommandRequest } from './command-request';
 export { validateRequest } from './decode';
 export { ExecutionOutputPages } from './execution-output';
+export { forkSourceUpperSeq, validForkNamespaceReport } from './fork-receipt';
 export type * from './generated/api';
 export {
   createServiceLifecycleClient,

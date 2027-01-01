@@ -501,7 +501,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   async function launch(
     input: Json,
     context: ToolContext,
-    kind: 'execute' | 'launch',
+    parsedExecute?: NonNullable<ReturnType<typeof parseShellCommandInput>>,
   ): Promise<
     | ToolResult
     | {
@@ -516,7 +516,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     const inputArgs = args(input),
       key = shellOperationKey(inputArgs.key, context.executionId),
       command = text(inputArgs, 'command');
-    const parsed = parseShellCommandInput(input, kind, !!options.permissionsSchema);
+    const parsed =
+      parsedExecute ?? parseShellCommandInput(input, 'launch', !!options.permissionsSchema);
     if (!parsed)
       return {
         outcome: 'failed',
@@ -634,7 +635,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                 'invalid_shell_arguments: No command was started. Check the command and its arguments.',
               details: { code: 'invalid_shell_arguments' },
             };
-          const launched = await launch(input, context, 'execute');
+          const launched = await launch(input, context, parsed);
           if ('outcome' in launched) return launched;
           const yieldMs = args(input).yield_time_ms;
           // An internal execution deadline must stop the original Job. A
@@ -706,7 +707,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         description: `Start one supervised command. ${worktreeGuidance} Acceptance is not completion. execution_id identifies the original Tool call for evidence and plan progress; shell_id is its compact handle for shell_read, shell_wait and shell_stop. Copy returned identities exactly.${scopeGuidance}`,
         inputSchema: schema(false),
         async execute(input, context) {
-          const launched = await launch(input, context, 'launch');
+          const launched = await launch(input, context);
           return 'outcome' in launched ? launched : result(launched);
         },
       },

@@ -32,11 +32,11 @@
 | [Runtime stdio smoke](../.github/workflows/runtime-stdio-smoke.yml) / [Runtime transport qualification](../.github/workflows/runtime-transport-qualification.yml) | stdio 按路径 PR / 手动，保留 stdio 与 paired 生命周期日志。完整 transport 仅手动，保留三端 Service 恢复、锁、交接及 Terminal 调用方资格。Windows 目录记录解码各主机均执行，实际 NT 目录句柄仅 Windows 执行。 |
 | [Session Log ACL Smoke](../.github/workflows/session-log-acl-smoke.yml) / [MCP native keyring smoke](../.github/workflows/mcp-native-keyring-smoke.yml) | ACL 使用相关路径 PR / 手动并保留证据；keyring 用相关路径 PR、main push 或手动触发，各平台实际访问其凭据后端。 |
 | [MCP conformance](../.github/workflows/mcp-conformance.yml) | 相关改动 PR 和手动运行 `MCP protocol and authentication`。隔离本机 HTTP 服务、固定模型与真实 SDK 产生 `mcp-conformance.json`；Linux 核查十个协议、权限与认证整文件。macOS 单独跑资源与提示整文件，要求默认 stdio 的真实连接、完整模型内容和持久记录实际通过。各自归档 JUnit 并检查计数、缺项、跳过和失败。 |
-| [Runtime Resilience Qualification](../.github/workflows/runtime-resilience-qualification.yml) | 仅手动；Linux 固定八轮、至少 60 分钟、原验证器和原报告。单次 CI 诊断以及多次强杀的 replay smoke 各有独立证据范围。 |
+| [Runtime Resilience Qualification](../.github/workflows/runtime-resilience-qualification.yml) | 仅手动，在 macOS 15 运行。正式资格要求八轮、至少 60 分钟，预检缺项时只运行一轮诊断。判定见[恢复资格](../docs/active/runtime-resilience-qualification.md)。单次 CI 诊断以及多次强杀的 replay smoke 各有独立证据范围。 |
 
 ### 本地清单与 Required 的边界
 
-`bun run test --list` 对应原来的完整本地计划，含十个 workspace、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。以该清单为准；排除 TUI 专属目录、非桌面调用方验证和已有独立作业的实窗用例，保留 Agent、Service 或 Client 的共有回归。归在 Agent 目录但实际通过 80×24 PTY 启动 TUI 的原会话恢复用例，保留在完整本地计划与手动 transport；不影响 Service 的无界面恢复检查。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
+`bun run test --list` 对应原来的完整本地计划，含[正式工作区](../scripts/runtime-workspaces.ts)、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。以该清单为准；排除 TUI 专属目录、非桌面调用方验证和已有独立作业的实窗用例，保留 Agent、Service 或 Client 的共有回归。归在 Agent 目录但实际通过 80×24 PTY 启动 TUI 的原会话恢复用例，保留在完整本地计划与手动 transport；不影响 Service 的无界面恢复检查。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
 
 TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认范围；本地 `bun run test:tui:system --list` 和 `bun run test:tui:system` 仍枚举、诊断同一批用例。独立 Web 客户端不计入本轮桌面验收。供 Agent 使用的网络工具、公共 Client SDK、Terminal 安装与资产、跨调用方恢复和故障处理继续按原合同验证。
 

@@ -136,4 +136,4 @@ MCP 动态工具的 binding/turn/revision/schema 校验与 `callCapability` 复�
 
 补充：[Agent Note 0007](../architecture/2026-07-14-capability-bindings.md)、[Agent Note 0020](2026-07-19-mcp-stable-on-demand-tool-loading.md)、[Agent Note 0042](2026-07-25-file-tool-semantics-and-write-safety.md)
 
-关联：`docs/design/2026-07-26-tool-spec-registry-rfc.md`、`docs/active/tool-description-contracts.md`、`docs/active/tool-gated-autonomy.md`
+关联：`docs/design/2026-07-26-tool-spec-registry-rfc.md`、[原版 tool-description-contracts.md](https://github.com/ferqx/kite-code/blob/c79ada12a09c5b0d55937081ea10efa37ec6e8d6/docs/active/tool-description-contracts.md)、`docs/active/tool-gated-autonomy.md`

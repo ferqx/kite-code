@@ -226,8 +226,7 @@ function carrierPredicate(binding: Row) {
     ],
   };
 }
-function runPredicate(db: SqliteOperations, runId: string, sessionId: string) {
-  const binding = adoption(db, runId, sessionId);
+function runPredicate(runId: string, binding: Row | null) {
   const carrier = binding && carrierPredicate(binding);
   // Stable child-to-parent communication follows the mailbox, including when
   // the original active turn ends before the sender confirms its tool receipt.
@@ -461,7 +460,7 @@ export function hasPendingAgentMail(
   runId: string,
   sessionId: string,
 ): boolean {
-  const filter = runPredicate(db, runId, sessionId);
+  const filter = runPredicate(runId, adoption(db, runId, sessionId));
   const resultFilter = resultRunPredicate(runId);
   return !!db.row(
     `SELECT c.id FROM command c JOIN execution e ON e.id=c.agent_source_execution_id
@@ -967,7 +966,7 @@ export function receiveAgentMessages(
     if (input.runId && !run) throw new AgentError('run_not_found');
     const target = run ? db.owner(input.owner, String(run.session_id)) : null;
     const frozen = run ? adoption(db, String(run.id), String(target!.id)) : null;
-    const runFilter = run ? runPredicate(db, String(run.id), String(target!.id)) : null;
+    const runFilter = run ? runPredicate(String(run.id), frozen) : null;
     const result: string[] = [];
     for (const id of input.messageIds) {
       const mail = query(db, id);
@@ -1150,7 +1149,9 @@ export function listAgentMessages(
       upper = decimal(input.upperSeq ?? water);
     if (after > upper || upper > decimal(water)) throw new AgentError('cursor_ahead');
     const filter =
-      input.runId === undefined ? null : runPredicate(db, input.runId, input.sessionId);
+      input.runId === undefined
+        ? null
+        : runPredicate(input.runId, adoption(db, input.runId, input.sessionId));
     const position = {
       storeId: input.expectedStoreId,
       sessionId: input.sessionId,

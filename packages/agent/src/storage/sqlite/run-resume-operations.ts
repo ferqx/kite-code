@@ -64,13 +64,11 @@ const scopeKey = (input: RunResumeInput) =>
     expectedOwnerGeneration: input.expectedOwnerGeneration,
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
   });
-function canContinueTool(execution: Row, run: Row): boolean {
+function canContinueTool(execution: Row, configuration: Json): boolean {
+  if (execution.kind !== 'tool' || execution.cancel_requested) return false;
   const source = parse(execution.decision_source_json) as Record<string, Json>;
-  const manifest = parse(run.config_json) as Record<string, Json>;
+  const manifest = configuration as Record<string, Json>;
   return (
-    execution.kind === 'tool' &&
-    !execution.cancel_requested &&
-    ['dispatching', 'running'].includes(String(execution.state)) &&
     typeof source.toolRecoveryVersion === 'string' &&
     !!source.toolRecoveryVersion &&
     Array.isArray(manifest.tools) &&
@@ -233,12 +231,9 @@ function originalScope(
     )
       throw new AgentError('run_resume_checkpoint_unavailable');
 
-    if (
-      e.state === 'outcome_unknown' ||
-      (e.kind !== 'model' &&
-        ['dispatching', 'running'].includes(String(e.state)) &&
-        !canContinueTool(e, run))
-    )
+    const inFlight = e.state === 'dispatching' || e.state === 'running';
+    const continuingTool = inFlight && canContinueTool(e, base.run.configuration);
+    if (e.state === 'outcome_unknown' || (inFlight && e.kind !== 'model' && !continuingTool))
       throw new AgentError('run_resume_checkpoint_unavailable');
     if (
       e.state === 'planned' &&
@@ -251,9 +246,8 @@ function originalScope(
     )
       throw new AgentError('run_resume_checkpoint_unavailable');
     assertHistoricalExecution(db, e, input.expectedStoreId, String(session.root_id));
-    if (e.kind === 'model' && ['dispatching', 'running'].includes(String(e.state)))
-      assertEffectFreeModel(db, e);
-    if (e.state === 'planned' || canContinueTool(e, run)) {
+    if (e.kind === 'model' && inFlight) assertEffectFreeModel(db, e);
+    if (e.state === 'planned' || continuingTool) {
       planned.push({ row: e, position: count });
       if (planned.length > 4096) throw new AgentError('run_resume_checkpoint_unavailable');
       if (e.kind === 'model') ++plannedModels;

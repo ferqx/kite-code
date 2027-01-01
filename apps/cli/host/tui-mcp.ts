@@ -283,7 +283,7 @@ export function createTuiMcpPort(
       : {}),
     async readDirectory(sessionId, family, signal, options = {}) {
       toolsAdmission(sessionId, signal);
-      const before = await client.getView(sessionId, { signal });
+      const before = await client.getView(sessionId, { signal, includeMessages: false });
       const result = await client.queryExtension(
         sessionId,
         'builtin.mcp',
@@ -295,7 +295,7 @@ export function createTuiMcpPort(
         },
         { signal },
       );
-      const after = await client.getView(sessionId, { signal });
+      const after = await client.getView(sessionId, { signal, includeMessages: false });
       toolsAdmission(sessionId, signal);
       if (
         before.storeId !== storeId ||

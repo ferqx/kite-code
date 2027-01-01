@@ -830,6 +830,57 @@ test('default raw user MCP selection reaches actual Model and approves the conne
   }
 }, 25000);
 
+test('recovery only restores the exact local MCP reader selected by the original Run', async () => {
+  const f = await fixture({ disabled: true });
+  try {
+    await f.submit();
+    const run = await f.done();
+    const original = run.configuration as {
+      tools: { id: string; version: string; extensionId: string }[];
+    };
+    const id = 'mcp.result.read';
+    const reader = original.tools.find((tool) => tool.id === id)!;
+    expect(reader).toMatchObject({ id, extensionId: 'builtin.mcp', version: '1' });
+    const input = {
+      command: (await f.runtime.getCommand(run.originCommandId))!,
+      session: (await f.runtime.getSession('s'))!,
+      workspace: (await f.runtime.getWorkspace('w'))!,
+      signal: AbortSignal.timeout(5000),
+    };
+    const check = async (tools: typeof original.tools, selected: boolean) => {
+      const saved = { ...run, configuration: { ...original, tools } };
+      for (const resolve of [
+        () => f.host.resolveRecoveryRunConfiguration!({ ...input, run: saved }),
+        () => f.host.resolveRunConfiguration!({ ...input, activeRun: saved }),
+      ]) {
+        const resolved = await resolve();
+        try {
+          expect(resolved.toolIds?.includes(id)).toBe(selected);
+        } finally {
+          await resolved.dispose?.();
+        }
+      }
+    };
+    const others = original.tools.filter((tool) => tool.id !== id);
+    await check(original.tools, true);
+    await check(others, false);
+    await check([...others, { ...reader, extensionId: 'other' }], false);
+    await check([...others, { ...reader, version: 'other' }], false);
+
+    const dir = join(f.workspace, '.kite-code');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'kite-code.jsonc'),
+      JSON.stringify({ agent: { tools: { mode: 'all', exclude: [id] } } }),
+    );
+    await check(original.tools, false);
+    expect(f.rpc).toHaveLength(0);
+    expect((await f.runtime.getRun(run.id))!.configuration).toEqual(original);
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
 test('a retired MCP registration tool cannot be restored from an original manifest', async () => {
   const f = await fixture({ disabled: true });
   try {

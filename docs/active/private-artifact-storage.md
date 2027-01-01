@@ -1,14 +1,10 @@
-# Private immutable Artifact storage
+# 私有制品、原始正文与交付
 
 状态：active
 
-读取时机：修改 Model、Capability、Filesystem preimage、Sandbox preparation 或 Subagent private Artifact 的 ref、路径、schema、发布、读取、retention 或 GC 时。
+读取时机：修改制品引用、封存、原始模型正文、工作副本、访问权限或回收时。
 
-验证：`bun test packages/builtin-runtime/test/isolated/private-immutable-artifacts.test.ts tests/integration/model-artifacts.test.ts tests/isolated/runtime/capability-artifacts.test.ts packages/builtin-runtime/test/persistence/filesystem-preimage-artifacts.test.ts apps/kite-service/test/subagent-artifacts.test.ts`、`bun run typecheck`、`bun run check:core-boundary`。
-
-相关：[Agent Note 0056](../../.agents/notes/implemented/architecture/2026-07-30-metadata-first-data-boundaries.md)、[Agent Note 0109](../../.agents/notes/implemented/testing/2026-08-18-model-invocation-evidence-and-replay.md)、[Agent Note 0127](../../.agents/notes/implemented/simplification/2026-08-23-remove-rav1-speculative-authority.md)、`model-provider-boundary.md`。
-
-2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+验证：[引用与作用域](../../packages/agent/test/isolated/artifacts/context.test.ts) · [模型正文](../../packages/agent/test/isolated/model-body/model-body.test.ts) · [完整性](../../packages/agent/test/isolated/storage/artifact-verification.test.ts)
 
 ## 当前统一 Agent 的轨迹材料
 
@@ -38,80 +34,8 @@ Native父会话展示子 Agent 导出时，只从原授权后台目录的 carrie
 
 继续修改必须经合法 input import 与[工作副本端口](../../packages/agent/src/tools/input-working-files.ts)，持久映射绑定原 command/import，命令受理后不覆盖用户编辑；不能直接写历史Blob或把私有Blob目录加入普通Shell写范围。Preview只消费原不可变快照，外部HTML/脚本不进入主Renderer。桌面隔离、导航和缓存限制归[Desktop owner](../../apps/desktop/README.md)。这不改变既有私有模型正文的下载禁令或Artifact GC授权。
 
-## 历史存储模型
+## 引用、完整性与回收
 
-`packages/builtin-runtime/src/model/private-immutable-artifacts.ts` 是共享的私有、不可变、内容寻址原语。每个实例必须在App注入的durable
-backend与filesystem root之间二选一；不能同时写两者或运行时fallback。当前default与daemon App Server production注入Session Store专用表且不fallback；
-下面的root只保留给Builtin owner-local测试：
+发布、打开和清理由 [Artifact 存储](../../packages/agent/src/artifacts/README.md)负责。限制私有目录和文件访问，不跟随不可信链接，不使用外部路径充当内部定位符。内容相同不授予跨主体或跨会话的读取权限；引用必须与原 Store、主体、会话、作用域及内容元数据相符。不可变发布与完整读回须能发现内容损坏。失败或取消不能伪造完整结果。
 
-```text
-model-artifacts/{surfaces,responses,provider-options}/
-capability-artifacts/results/
-filesystem-preimages/preimages/
-sandbox-preparations/plans/
-subagent-tasks/{requests,tasks}/
-subagent-continuations/continuations/
-subagent-lifecycles/handles/
-```
-
-Store 9对应`model_artifacts`、`plan_artifacts`、`capability_artifacts`、`filesystem_preimage_artifacts`、
-`sandbox_preparation_artifacts`、`subagent_task_artifacts`、`subagent_lifecycle_artifacts`与`subagent_continuation_artifacts`。
-`filesystem_preimage_artifacts`是mutation ready-before-commit evidence；它与Session checkpoint用的`runtime_file_preimages`不是同一领域，
-不得合表或相互 fallback；当前存储与恢复边界见[Runtime Authority](runtime-authority-boundary.md)及[SQLite Artifact owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)。
-
-Store11 引入私有 `subagent_checkpoint_artifacts`、`agent_followup_admission_artifacts` 与 `agent_mail_bodies`，分别保存子 Agent 续轮上下文、已受理续轮授权快照和私有消息正文；当前 Store15 沿用相同的私有引用与读取授权边界，并解除这些子 Run 私有产物的旧单件字节上限。旧格式只在受维护保护的私有候选中转换，不能在普通业务读取中静默改写。Agent 邮箱事件只保存 ref、digest 与来源，正文读取仍要求准确 Session 执行 handle、活动 task 和模型 invocation 准入证明；当前正式 App Server 已开放模型可见邮箱及受控续轮，实际事务与跨线程投递见 [SQLite 事务 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/transactions-and-state.md)。
-
-旧同 Session 邮箱表保留但其生产能力开关关闭；当前独立子 Session 的结果和消息 Artifact 必须绑定准确子线程、父线程接收意图及投递 receipt。不可变 ref 与 digest 不能自证跨 Session 权限或父结果已接纳。子终态 Artifact 可以先于父接纳持久存在，待投递记录须可恢复；父确认丢失时只重放投递回执，不重新执行子任务或复制正文到 canonical Event。多 App Server owner 尚无完整跨 Session 可达性快照，Artifact GC 保持关闭。
-
-`capability_artifacts`以`(invocation_id, evidence_digest)`作为同一invocation内的不可变结果身份；resumable subagent可以先提交partial结果、
-再以不同evidence digest提交terminal结果。相同tuple的exact retry幂等，换ref或正文则冲突；不得恢复为`invocation_id`单列唯一，否则会把
-合法continuation误判为Artifact冲突。
-
-Host `ArtifactPort` 只提供 type-erased namespace registry；它不统一 ref/schema，不读取正文，也不把 Notification 或 Mailbox fact 当成 Artifact receipt。Builtin 是每种正文 schema 与交叉绑定的唯一 owner，App 只注入 access object。
-
-## Ref 与完整性
-
-内容寻址 private Artifact 的重复发布保留首次创建时间，其余身份、正文与稳定元数据必须完全相同；完整 Store 写入规则与真实 backend 回归见 [Artifact owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)。
-
-Artifact ref 只包含 path-free `artifactId`、封闭 `kind`、`sha256:` integrity identifier 与 UTF-8 byte length。ID 和 integrity identifier 都从 domain-separated canonical bytes 的 SHA-256 得到；它们用于内容寻址、损坏检测和 identity mixup 检测，不是密码学 authenticity，也不抵御能够改写文件并重算 digest 的同用户 attacker。
-
-Runtime 不创建或加载 `model-artifacts.key`、installation integrity key 或其他 Artifact secret。不存在 key loss 启动终态、wrong-key reader、替代 key 生成或无 Artifact dispatch fallback。真实 API credential/OAuth secret 不允许进入 Artifact ref 或正文。
-
-所有 reader 都重新验证 exact ref shape、kind、byte length、canonical JSON、domain schema 和 Runtime receipt/expected owner identity。missing、tamper、unknown field、cross-kind/cross-attempt/cross-child splice 或 digest drift 都 fail closed。Artifact 不能自证其 Runtime owner。
-
-## Legacy文件系统边界
-
-受管 root 必须是 owner-only、非 link、非 broad root 的 canonical directory。POSIX 目录/文件分别为 `0700`/`0600`；Windows 应用 owner-only、禁继承 ACL。root、partition 与操作期间的 ancestry 固定 dev/inode；symlink、hardlink、祖先替换、owner/permission 漂移或未知条目全部拒绝。
-
-发布使用同目录 `O_EXCL` no-follow 临时文件、file fsync、atomic rename、严格回读与目录 fsync。同内容并发发布收敛到同一 ref；发布前失败没有可读取 Artifact，发布后目录 fsync 前失败留下完整内容但本次仍返回 typed failure。读取使用 no-follow descriptor 并在前后重验文件和目录 identity。
-
-Store 9 backend不解析root/path或创建Artifact目录；它按领域调用同一writer connection上的typed table port，并在返回ref前用同一Builtin
-reader重新readback canonical bytes。Plan的既有path字段在DB backend中只是`kite.sqlite#...`逻辑位置，不能交给filesystem API。
-
-KASD Session Store复用相同typed table/ref contract，每次Artifact mutation必须位于一个active Session execution scope并
-通过该Session的generation/revision transaction。Artifact正文仍是内容寻址的独立CAS事实，不建立第二份Session ownership registry。由于当前
-Artifact表没有可证明完整的跨Session reachability snapshot，多App Server owner显式禁用全部Artifact GC；首次真实GC需求必须另行设计
-maintenance barrier，不能由任一App Server自行扫描后删除。
-
-带回执的根 Session 树删除是窄范围例外：Store 在同一写事务中收集树内已保存的 typed Artifact ref，删除整棵树后只清理可证明不再被保留 Store 行引用的候选正文。共享 ref、归属不明的孤立正文保留；该操作不启用常规全库 GC，也不承诺物理覆写。当前实现与验证见 [SQLite Artifact owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)。
-
-Model、Capability result 和 filesystem preimage 私有 Artifact 不再施加旧默认 16 MiB 单件上限；Capability store 的旧 `maxArtifactBytes` 参数保留源兼容但不作为写入拒绝额度。独立子 Run 的私有 Task／结果／lifecycle／continuation／checkpoint／followup admission Artifact 在 Store15 也不再施加旧单件固定字节上限。这些 Artifact 均须满足 canonical 格式、内容摘要、准确字节长度、所属执行权与物理存储检查；容量规则不能代替完整性验证。回归见 [Capability Artifact](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/builtin-runtime/test/capability-artifact-size.test.ts) 与 [filesystem preimage](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/builtin-runtime/test/persistence/filesystem-preimage-artifacts.test.ts)。
-
-## Runtime 生命周期
-
-- Model Gateway 在 Provider attempt 前持久化 Surface ref；成功 response 必须写入 Response ref。五种模型 purpose 共用同一 Gateway owner。
-- Capability success/known failure 写入 result Artifact，并与 Tool terminal 在 Runtime transaction 中交叉绑定；publish uncertain 按 external dispatch certainty 收敛为 unknown。
-- Filesystem mutation 在零写入 prepare 后保存完整 preimage，ready ack 成功后才可签发 commit grant。
-- Sandbox allocating prepare 保存 exact plan/cleanup recovery payload，ready ack 前不得 spawn；restore 先严格回读并绑定外层 invocation facts。
-- Subagent request/task/continuation/lifecycle handle 只以 private ref 进入 Runtime；正文、child message 与完整 continuation 不进入 Event、Session Logger 或遥测。
-
-Browser Model Context Inspector是`model_surface`的额外read-only生产消费者，但不成为Artifact reader：Service先从可见Session的exact
-`model.invocation_prepared` event取得ref，继续使用Builtin `ModelArtifactStore.readSurface`验证ref、canonical JSON与schema，再交叉绑定integrity、
-route fingerprint和purpose，最后投影有界Public DTO。Browser不取得ref、Artifact body通用读取能力、path或GC authority；response/Provider-options
-Artifact也不由该入口读取。
-
-## Reachability 与 GC
-
-GC 只接受 `complete=true` 的可达性 union，必须覆盖所有 retained Session 与 fork。扫描先完整验证 reachable ref、目录身份和 entry budget，再按稳定顺序删除超过 minimum retention 的 unreachable Artifact。缺失 reachable ref、未知条目、symlink/hardlink、身份漂移、scan limit 或不完整快照都会在任何删除前 fail closed。
-
-Runtime restore/fork 对已完成 Model invocation 严格回读 Surface/Response；证据缺失或损坏保留已确认 transcript，但禁止 strict replay。pending attempt 按 durable attempt ack 收敛为 undispatched/unknown，不自动重放。
+[模型正文](../../packages/agent/src/model-body/README.md)与公开附件分开核验。已确认操作的正文损坏时保留原执行事实，不能为补正文重放副作用。离线回收要核对原始记录、共享引用和仍须保留的恢复证据，不能仅因会话已隐藏或引用未在当前窗口出现就删除。见[Store](../../packages/agent/src/storage/README.md)。

@@ -45,6 +45,14 @@ for (const mode of ['run', 'interrupt'] as const)
         path: string;
         body?: { kind?: string; commandId?: string; runId?: string };
       }[];
+      const activation = rows
+        .map((row) => row.path)
+        .filter((path) => path === '/v1/sessions/s/state' || path === '/v1/sessions/s/reconcile');
+      expect(activation.slice(0, 3)).toEqual([
+        '/v1/sessions/s/state',
+        '/v1/sessions/s/reconcile',
+        '/v1/sessions/s/state',
+      ]);
       const mutations = rows.filter(
         (row) =>
           row.method === 'POST' && ['run.resume', 'session.recover'].includes(row.body?.kind ?? ''),

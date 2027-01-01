@@ -253,7 +253,7 @@ await runServiceProcess({configure(startup){
     );
     const originalView = await client.getView('s');
     if (
-      assignments !== 1 ||
+      assignments !== 0 ||
       originalView.executions.filter(
         (execution) => execution.definitionId === 'task.spawn' && execution.status === 'succeeded',
       ).length !== 1 ||

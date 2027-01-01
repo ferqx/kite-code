@@ -6,6 +6,7 @@ import {
   finishRecoveryHistory,
   incompleteRecoverySteps,
   readReconciledInputHistory,
+  shouldRecordToolReceipt,
 } from './recovery-history';
 import { verifyReconciledEdit } from './recovery-outcome';
 import { withReconciledFrontier } from './session-reconciliation';
@@ -68,7 +69,7 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
       !matchesReconciledResult(tool.state, result.code)
     )
       throw new AgentError('session_recovery_required');
-    if (!incomplete.has(history.modelExecutionId))
+    if (shouldRecordToolReceipt(history, incomplete, result.code))
       db.appendMessage(
         history.sessionId,
         history.runId,

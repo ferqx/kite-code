@@ -16,8 +16,10 @@ const finish: ModelEvent = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 export const opaqueContinuation = { protocol: 'recovery.fixture', state: 'opaque'.repeat(14000) };
+export const compressionNextWindowMode = 'compression_planned_next_window';
 
 export function binding(directory: string, mode: string): RunConfiguration {
+  const compressionNextWindow = mode === compressionNextWindowMode;
   const project =
     mode === 'planned_context_change'
       ? createProjectSources({
@@ -67,6 +69,20 @@ export function binding(directory: string, mode: string): RunConfiguration {
       if (mode.startsWith('compression_') && request.tools.length === 0) {
         yield { type: 'text_delta', text: 'cold recovery summary' };
         yield finish;
+        return;
+      }
+      if (
+        compressionNextWindow &&
+        request.messages.some((message) => message.toolCallId === 'call') &&
+        !request.messages.some((message) => message.toolCallId === 'call-next-window')
+      ) {
+        yield {
+          type: 'tool_call',
+          id: 'call-next-window',
+          name: 'effect',
+          arguments: JSON.stringify({ value: 'fresh' }),
+        };
+        yield { ...finish, reason: 'tool_calls' };
         return;
       }
       if (
@@ -163,13 +179,13 @@ export function binding(directory: string, mode: string): RunConfiguration {
           additionalProperties: false,
         },
         async execute(input) {
-          appendFileSync(
-            `${directory}/ledger`,
-            `effect:${(input as { value: string }).value.length}\n`,
-          );
+          const { value } = input as { value: string };
+          appendFileSync(`${directory}/ledger`, `effect:${value.length}\n`);
           return {
             outcome: mode === 'repeat_failure' ? 'failed' : 'succeeded',
-            content: 'effect done',
+            content: compressionNextWindow
+              ? `${value} result summary data `.repeat(value === 'fresh' ? 400 : 100)
+              : 'effect done',
           };
         },
       },
@@ -188,6 +204,18 @@ export function binding(directory: string, mode: string): RunConfiguration {
             version: '1',
             async shouldCompress(input) {
               if (mode === 'compression_overflow_planned') return input.recoveringOverflow === true;
+              if (compressionNextWindow) {
+                const tokens = input.tokenProjection?.totalInputTokens ?? 0;
+                const window = input.messages.some(
+                  (message) => message.toolCallId === 'call-next-window',
+                )
+                  ? 'new'
+                  : input.messages.some((message) => message.toolCallId === 'call')
+                    ? 'original'
+                    : 'initial';
+                appendFileSync(`${directory}/ledger`, `compress-check:${window}:${tokens}\n`);
+                if (window === 'initial' || tokens < 256) return false;
+              }
               return (
                 input.messages.some((message) => message.role === 'tool') &&
                 !input.messages.some((message) =>

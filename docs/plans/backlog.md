@@ -60,6 +60,6 @@ Web 已显示 idle 会话后，其他客户端开始执行：当前 [App 轮询]
 - Web 日志失败仍可读、API Docs 参数/schema详情，见[诊断专题](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-web/docs/diagnostics.md)。
 - Web 深链接已取得的新 Session 快照不应被旧目录覆盖，见[快照优先级](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-web/docs/routing-and-lifecycle.md#当前差异深链接快照优先级)。
 - CLI recovery_required 退出条件与 --ask 旧帮助文案，见[终态退出](../../apps/kite-cli/docs/service-mode.md#当前-cli-终态退出差异)和[命令参考](../handbook/cli/commands.md)。
-- Web 开发启动脚本应在失败后停止后续调用，见[失败链](../development/local-development.md#web-启动失败链的已知差异)。
+- Web 开发启动脚本应在失败后停止后续调用，核对[启动脚本](../../scripts/development/node-runtime.ts)。
 
 不兼容 daemon 的 stop 是当前明确限制，使用匹配客户端的恢复方法已归位[服务排障](../handbook/server/troubleshooting.md)；不默认新增绕过协议的 shutdown 接口。

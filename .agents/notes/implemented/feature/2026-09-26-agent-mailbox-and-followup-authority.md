@@ -42,4 +42,4 @@ Kernel、Host/Store、Builtin child runtime、Service watcher、Runtime Contract
 
 用户确认 Agent 通信的产品需求，Runtime 负责接线取舍。
 
-相关：[后台 Agent 与 Shell 的会话协调方案](../../../../docs/plans/background-agent-shell-conversation-coordination.md)、[执行手册](../../../../docs/handbook/features/execution.md)、[CompletionGuard](../../../../docs/active/completion-guard.md)、[Agent Note 0114](../testing/2026-08-18-stable-subagent-actor-identity-for-strict-replay.md)、[Agent Note 0055](../architecture/2026-07-30-cumulative-runtime-resource-governance.md)
+相关：[后台 Agent 与 Shell 的会话协调方案](../../../../docs/plans/background-agent-shell-conversation-coordination.md)、[执行手册](../../../../docs/handbook/features/execution.md)、[当时的 CompletionGuard](https://github.com/ferqx/kite-code/blob/c79ada12a09c5b0d55937081ea10efa37ec6e8d6/docs/active/completion-guard.md)、[Agent Note 0114](../testing/2026-08-18-stable-subagent-actor-identity-for-strict-replay.md)、[Agent Note 0055](../architecture/2026-07-30-cumulative-runtime-resource-governance.md)

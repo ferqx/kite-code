@@ -15,7 +15,7 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { AgentRuntime } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
-import { groupOptions } from './run-resume-group-fixture';
+import { detachedChildStartupMode, groupOptions } from './run-resume-group-fixture';
 
 async function until(check: () => Promise<boolean>) {
   const end = Date.now() + 8000;
@@ -631,5 +631,181 @@ for (const mode of [
       // The deliberate disposer failure retains its original resource/OS permit.
       // Windows rejects removing that still-held profile, as in the single-Run cleanup fixture.
       if (mode !== 'group_cleanup') rmSync(directory, { recursive: true, force: true });
+    }
+  }, 20000);
+
+for (const scenario of ['cold', 'owner-held', 'child-started-while-waiting'] as const)
+  test(`Desktop startup reconciles a detached child after SIGKILL (${scenario})`, async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-detached-child-startup-')));
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        fileURLToPath(new URL('./run-resume-crash-child.ts', import.meta.url)),
+        directory,
+        detachedChildStartupMode,
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
+    let runtime: AgentRuntime | undefined;
+    const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
+    const ledgerPath = join(directory, 'ledger');
+    const outcomes: Awaited<ReturnType<Store['reconcileSession']>>['outcome'][] = [];
+    const readCandidates = async (store: Store) =>
+      store.listStartupRecoveryTargets({
+        expectedStoreId: (await store.getMetadata()).storeId,
+        subjectId: 'owner',
+        afterId: '',
+        limit: 8,
+      });
+    const startRecovery = (store: Store) => {
+      const recovery = new AgentRuntime({
+        store,
+        artifacts: createArtifactStore({ profile, store }),
+        ...groupOptions(directory, detachedChildStartupMode),
+      });
+      runtime = recovery;
+      const reconcile = recovery.reconcileSession.bind(recovery);
+      recovery.reconcileSession = async (input) => {
+        const result = await reconcile(input);
+        outcomes.push(result.outcome);
+        return result;
+      };
+      recovery.startDesktopRecovery('owner');
+      return recovery.startupRecovery!;
+    };
+    try {
+      let startup: Promise<void> | undefined;
+      if (scenario === 'child-started-while-waiting') {
+        await until(
+          async () =>
+            existsSync(ledgerPath) && readFileSync(ledgerPath, 'utf8').includes('parent-model'),
+        );
+        store = await openSqliteStore(profile);
+        const before = await store.getView('s');
+        expect(before.executions.some((execution) => execution.childSessionId)).toBe(false);
+        expect(await readCandidates(store)).toEqual([
+          {
+            sessionId: 's',
+            runId: before.runs.find((run) => run.isActive)!.id,
+            ownerGeneration: before.session.ownerGeneration,
+          },
+        ]);
+        startup = startRecovery(store);
+        await until(async () => outcomes.length > 0);
+        expect(outcomes[0]).toBe('owner_held');
+      }
+      writeFileSync(join(directory, 'release-detached-child'), 'true');
+      const marker = join(directory, 'ready.json');
+      await until(async () => existsSync(marker));
+      const ready = JSON.parse(readFileSync(marker, 'utf8')) as {
+        runId: string;
+        executionId: string;
+      };
+      if (scenario === 'cold') {
+        child.kill('SIGKILL');
+        await child.exited;
+      }
+      store ??= await openSqliteStore(profile);
+      const root = await store.getView('s');
+      expect(root.runs).toEqual([
+        expect.objectContaining({ id: ready.runId, status: 'completed', isActive: false }),
+      ]);
+      const carriers = root.executions.filter((execution) => execution.childSessionId);
+      expect(carriers).toHaveLength(1);
+      const carrier = carriers[0]!;
+      expect(carrier).toMatchObject({ kind: 'job', status: 'running', cancelWithParent: false });
+      const childBefore = await store.getView(carrier.childSessionId!);
+      expect(childBefore.runs).toHaveLength(1);
+      const run = childBefore.runs[0]!;
+      expect(childBefore.session.parentSessionId).toBe('s');
+      expect(run).toMatchObject({ status: 'running', isActive: true });
+      const originalEffect = childBefore.executions.find(
+        (execution) => execution.definitionId === 'fixture/child-effect',
+      )!;
+      expect(originalEffect).toMatchObject({ status: 'succeeded' });
+      expect(await store.getExecution(ready.executionId)).toMatchObject({
+        kind: 'model',
+        sessionId: childBefore.session.id,
+        runId: run.id,
+        modelDispatched: true,
+      });
+      const partial = childBefore.messages.find(
+        (message) => message.id === `partial_${ready.executionId}`,
+      )!;
+      expect(partial).toMatchObject({ content: 'partial one' });
+      const sql = new Database(join(profile.dataRoot, profile.profile, 'core.db'), {
+        readonly: true,
+      });
+      try {
+        expect(sql.query('SELECT id FROM run WHERE is_active=1').all()).toEqual([{ id: run.id }]);
+        expect(sql.query("SELECT id FROM command WHERE status='accepted'").all()).toEqual([]);
+        expect(sql.query('SELECT root_session_id FROM session_reconciliation').all()).toEqual([]);
+      } finally {
+        sql.close();
+      }
+      const ledger = readFileSync(ledgerPath, 'utf8');
+      expect(ledger.match(/^effect:/gm)).toHaveLength(1);
+      writeFileSync(join(directory, 'resuming'), 'true');
+      const { lastChangeCursor } = await store.getMetadata();
+      expect(await readCandidates(store)).toEqual([
+        {
+          sessionId: 's',
+          runId: null,
+          ownerGeneration: root.session.ownerGeneration,
+          hasActiveChild: true,
+        },
+      ]);
+      startup ??= startRecovery(store);
+      if (scenario !== 'cold') {
+        await until(async () => outcomes.length > 0);
+        expect(outcomes[0]).toBe('owner_held');
+        expect(await store.getRun(run.id)).toMatchObject({ status: 'running', isActive: true });
+        child.kill('SIGKILL');
+        await child.exited;
+      }
+      await startup;
+
+      expect(await store.getRun(run.id)).toMatchObject({
+        status: 'interrupted',
+        reason: 'owner_lost',
+        isActive: false,
+      });
+      expect(outcomes.at(-1)).toBe('reconciled');
+      expect(await store.getExecution(ready.executionId)).toMatchObject({
+        status: 'failed',
+        result: { code: 'model_interrupted', incomplete: true },
+      });
+      expect(await store.getExecution(carrier.id)).toMatchObject({ status: 'outcome_unknown' });
+      expect(await store.getExecution(originalEffect.id)).toEqual(originalEffect);
+      expect((await store.getView(childBefore.session.id)).messages).toContainEqual(partial);
+      const rootAfter = await store.getView('s');
+      expect(rootAfter.runs).toEqual(root.runs);
+      expect(rootAfter.executions.filter((execution) => execution.id !== carrier.id)).toEqual(
+        root.executions.filter((execution) => execution.id !== carrier.id),
+      );
+      expect(rootAfter.session.ownerInstanceId).toBeNull();
+      const events = (await store.getChanges({ after: lastChangeCursor })).events;
+      const reconciliations = events.filter((event) => event.type === 'session.reconciled');
+      expect(reconciliations).toEqual([expect.objectContaining({ sessionId: 's' })]);
+      expect(await store.getCommand(reconciliations[0]!.objectId)).toMatchObject({
+        kind: 'session.reconcile',
+        status: 'applied',
+        receipt: { interruptedRunIds: [run.id], partialMessageIds: [partial.id] },
+      });
+      expect(events.some((event) => event.type === 'run.resumed')).toBe(false);
+      expect(readFileSync(ledgerPath, 'utf8')).toBe(ledger);
+
+      const recoveredCursor = (await store.getMetadata()).lastChangeCursor;
+      runtime!.startDesktopRecovery('owner');
+      await runtime!.startupRecovery;
+      expect((await store.getMetadata()).lastChangeCursor).toBe(recoveredCursor);
+      expect(readFileSync(ledgerPath, 'utf8')).toBe(ledger);
+    } finally {
+      child.kill('SIGKILL');
+      await child.exited;
+      await runtime?.close();
+      await store?.close();
+      rmSync(directory, { recursive: true, force: true });
     }
   }, 20000);

@@ -1,4 +1,5 @@
 import { ClientError, decodeResponse, validateRequest } from './decode';
+import { validForkNamespaceReport } from './fork-receipt';
 import type {
   Command,
   ExtensionCommandRequest,
@@ -484,47 +485,11 @@ function forkState(intent: FileRecoveryIntent, value: unknown): FileRecoveryPhas
     r.sourceSelectionId !== intent.contextSelectionId ||
     r.sourceUpperSeq !== (intent.boundary?.seq ?? '0') ||
     typeof r.selectionId !== 'string' ||
-    typeof r.omittedExtensionState !== 'boolean' ||
-    !Array.isArray(r.namespaceReport)
+    !Array.isArray(r.namespaceReport) ||
+    !validForkNamespaceReport(r.namespaceReport, r.omittedExtensionState)
   )
     return 'unknown';
   id(r.selectionId);
-  const seen = new Set<string>();
-  let omitted = false;
-  for (const entry of r.namespaceReport) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'unknown';
-    const report = object(entry, [
-      'extensionId',
-      'contentType',
-      'contentVersion',
-      'mode',
-      'ruleVersion',
-      'copied',
-      'rebuilt',
-      'omitted',
-    ]);
-    for (const field of ['extensionId', 'contentType']) text(report[field], 256);
-    if (
-      !Number.isSafeInteger(report.contentVersion) ||
-      (report.contentVersion as number) < 1 ||
-      !['copy', 'rebuild', 'omit'].includes(report.mode as string)
-    )
-      return 'unknown';
-    if (report.ruleVersion !== null) text(report.ruleVersion, 128);
-    for (const field of ['copied', 'rebuilt', 'omitted'])
-      if (!Number.isSafeInteger(report[field]) || (report[field] as number) < 0) return 'unknown';
-    if (
-      (report.mode !== 'copy' && report.copied !== 0) ||
-      (report.mode !== 'rebuild' && report.rebuilt !== 0) ||
-      (report.mode !== 'omit' && report.omitted !== 0)
-    )
-      return 'unknown';
-    const key = canonicalModelBody([report.extensionId, report.contentType, report.contentVersion]);
-    if (seen.has(key)) return 'unknown';
-    seen.add(key);
-    omitted ||= (report.omitted as number) > 0;
-  }
-  if (r.omittedExtensionState !== omitted) return 'unknown';
   return 'succeeded';
 }
 /** Missing, malformed or foreign receipts remain unknown; known terminal facts never regress. */

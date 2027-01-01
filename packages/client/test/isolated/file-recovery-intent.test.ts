@@ -651,6 +651,15 @@ test('foreign Store/subject/Workspace intent is readonly; malformed fork provena
 test('Fork namespace reports use exact Core eight-key format and three reported modes', async () => {
   const i = await plan('session'),
     c = command(i, 'fork');
+  const receiptWithoutReport = {
+    ...(c.receipt as Record<string, unknown>),
+    omittedExtensionState: true,
+    namespaceReport: undefined,
+  };
+  expect(
+    observeFileRecoveryLeg(i, 'fork', identity, { ...c, receipt: receiptWithoutReport }).fork!
+      .phase,
+  ).toBe('unknown');
   for (const mode of ['copy', 'rebuild', 'omit']) {
     const report = {
       extensionId: 'builtin.files',
@@ -660,12 +669,12 @@ test('Fork namespace reports use exact Core eight-key format and three reported 
       ruleVersion: '1',
       copied: mode === 'copy' ? 1 : 0,
       rebuilt: mode === 'rebuild' ? 1 : 0,
-      omitted: mode === 'omit' ? 1 : 0,
+      omitted: 1,
     };
     const receipt = {
       ...(c.receipt as Record<string, unknown>),
       namespaceReport: [report],
-      omittedExtensionState: mode === 'omit',
+      omittedExtensionState: true,
     };
     expect(observeFileRecoveryLeg(i, 'fork', identity, { ...c, receipt }).fork!.phase).toBe(
       'succeeded',
@@ -673,6 +682,9 @@ test('Fork namespace reports use exact Core eight-key format and three reported 
     for (const bad of [
       { ...report, extra: true },
       { ...report, mode: 'reject' },
+      { ...report, copied: mode === 'copy' ? -1 : 1 },
+      { ...report, rebuilt: mode === 'rebuild' ? -1 : 1 },
+      { ...report, omitted: 0 },
       {
         extensionId: report.extensionId,
         contentType: report.contentType,

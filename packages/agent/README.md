@@ -12,6 +12,8 @@
 
 ## 从一次请求定位实现
 
+[一轮工作怎样运行](../../docs/development/agent-mechanisms.md) · [为什么这样设计](../../docs/development/agent/decisions.md) · [合并与删除的依据](../../docs/development/agent/simplification.md)
+
 | 关心的问题 | 从这里开始 |
 | --- | --- |
 | 对外可用的操作、共享状态 | [Runtime 入口](src/runtime.ts)、[实例与生命周期](src/runtime/core.ts)、[调用约定](src/runtime/contracts.ts) |
@@ -205,7 +207,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 - [Web Fetch 入口](src/tools/web-fetch/README.md)：普通 `web_fetch` Tool、逐跳资源准入与真实 DNS/socket 绑定，惰性使用已构建的无执行能力解析 Worker；大正文保留完整 Artifact。
 - [配置入口](src/config/README.md)：JSONC 评论保留与短锁 CAS、分层解析、脱敏封存、opaque credential refs 和惰性 OS backend。默认 Service 的每 Run 解析由 Service owner 负责。
 - [Skills](src/skills/README.md)与[MCP](src/mcp/README.md)：摘要发现、按需正文/资源与具有版本的普通 Tool 快照。受管插件复用原 MCP 连接向可信宿主提供按需的工具目录与远端技能预览。默认会话从已选中的活动连接按需搜索 MCP 技能，目录和单文件分别走原有资源授权，内容作为外部工具结果返回。[内置账号工具预览](../../apps/service/src/plugin-account-tools.ts)由 Service 单独读取，只复用工具摘要转换。leaf import 不连接远端或启动进程。
-- Skill Workflow 执行已退役，普通 [Skill 知识](src/skills/README.md) 保留；[退役边界](src/business/skill-workflow/README.md)保留历史导航。
+- [Skill 知识](src/skills/README.md)按需读取。旧 Workflow 记录只供历史读取，不能激活或重放，见[兼容边界](../../docs/active/unified-agent-boundary.md#skill-workflow-退役)和[退役理由](../../.agents/notes/implemented/architecture/2026-11-02-tool-surface-retirement.md)。
 
 未提交普通Action的结果不以Command.applied视为完成；同Session后续普通派发须继续核原receipt主Execution。准确Store/owner观察、合法detached Job与未提交Action的区分，以及真实最终提交故障测试归[Store owner](src/storage/README.md#未提交普通-action-的串行边界)。
 
@@ -349,7 +351,7 @@ Tool 的 `failed`、人工／自动拒绝、adapter 抛异常与 `outcome_unknow
 
 已捕获的技能正文和资料带对应的加载或读取来源进入模型输入。与该来源内容一致的历史工具结果在请求中呈现为简短引用，原始回执继续保存。详见 [Skills 去重和压缩规则](src/skills/README.md)。
 
-[项目来源](src/platform/project-sources.ts)核验路径、文件身份和原始字节。默认 Service 按作用域保存首次发现的用户级指令，每文件最多读取 64 KiB。完整文件沿用原始字节摘要，截断文件对带专用标记的原始前缀计算摘要，解码时去掉末尾不完整的 UTF-8 字符，再转义可见正文。每个目录以会话内的首次成功观察为准，空数组也冻结。[Store](src/storage/sqlite/instruction-snapshots.ts)沿用原有私有数组记录，区分旧版平铺的系统来源与按作用域保存的条目。目录条目不再追加 Run ID。激活范围属于当前执行根，普通请求保存来源，摘要检查点只保存身份与摘要，恢复时核对原工作区、执行根、epoch、路径与内容摘要。旧版激活标记仍可读取。Fork 按消息边界复制已发现条目并清除激活标记，新建子会话复制父会话当时的全部作用域快照（含空条目），清除激活标记并将发现位置重置到子会话起点。复用子会话时沿用自身快照。见[子任务指令回归](../../apps/service/test/isolated/child-readonly-guidance.test.ts)。旧会话继续使用原封存系统前缀。[组装](src/model-context.ts)保证全局先于工作区、祖先先于后代，同层 CLAUDE.md 先于 AGENTS.md。[会话前缀](src/runtime/session-prefix.ts)在系统边界替换当前生效的指令区，保持历史消息和工具回执原位。[指令预算](src/context-estimate.ts)使用当前 Run 封存的模型窗口，按 10% 向下取整并限制在 16,384 Token 内。沿用本地消息估算，包含说明、路径、转义正文和消息开销。超限时从高优先级端分配，再按原顺序发送；保留首个放不下的文件能容纳的前缀，并在预算内列出省略路径。存储、派发复核和子会话继承保留原快照，传给模型的裁剪结果不回写。历史识别兼容旧版整块指令。指令没有人类输入或授权身份。压缩只向摘要模型提供待概括的对话及其他适用来源，不附加独立的用户指令文件。窗口按原模型的执行根 epoch、工具及输入裁剪。摘要提交前保留旧日志头。提交成功后，运行中和冷恢复都直接使用摘要封存的[请求日志](src/source-request-journal.ts)保留区及其后续增量。已有历史决策继续引用各自的原始日志。
+[项目来源](src/platform/project-sources.ts)核验路径、文件身份和原始字节。默认 Service 按作用域保存首次发现的用户级指令，每文件最多读取 64 KiB。完整文件沿用原始字节摘要，截断文件对带专用标记的原始前缀计算摘要，解码时去掉末尾不完整的 UTF-8 字符，再转义可见正文。每个目录以会话内的首次成功观察为准，空数组也冻结。[Store](src/storage/sqlite/instruction-snapshots.ts)沿用原有私有数组记录，区分旧版平铺的系统来源与按作用域保存的条目。目录条目不再追加 Run ID。激活范围属于当前执行根，普通请求保存来源，摘要检查点只保存身份与摘要，恢复时核对原工作区、执行根、epoch、路径与内容摘要。旧版激活标记仍可读取。Fork 按消息边界复制已发现条目并清除激活标记，新建子会话复制父会话当时的全部作用域快照（含空条目），清除激活标记并将发现位置重置到子会话起点。复用子会话时沿用自身快照。见[子任务指令回归](../../apps/service/test/isolated/child-readonly-guidance.test.ts)。旧会话继续使用原封存系统前缀。[组装](src/model-context.ts)保证全局先于工作区、祖先先于后代，同层 CLAUDE.md 先于 AGENTS.md。[会话前缀](src/runtime/session-prefix.ts)在系统边界替换当前生效的指令区，保持历史消息和工具回执原位。[指令预算](src/context-estimate.ts)使用当前 Run 封存的模型窗口，按 10% 向下取整并限制在 16,384 Token 内。沿用本地消息估算，包含说明、路径、转义正文和消息开销。超限时从高优先级端分配，再按原顺序发送；保留首个放不下的文件能容纳的前缀，并在预算内列出省略路径。存储、派发复核和子会话继承保留原快照，传给模型的裁剪结果不回写。[指令预算](src/context-estimate.ts)优先按本次模型 ID 查冻结配置，省略时使用配置中的模型 ID。组装与默认压缩按相同预算识别裁剪后的前缀，历史识别仍兼容旧版整块指令。指令没有人类输入或授权身份。压缩只向摘要模型提供待概括的对话及其他适用来源，不附加独立的用户指令文件。窗口按原模型的执行根 epoch、工具及输入裁剪。摘要提交前保留旧日志头。提交成功后，运行中和冷恢复都直接使用摘要封存的[请求日志](src/source-request-journal.ts)保留区及其后续增量。已有历史决策继续引用各自的原始日志。
 
 Runtime 向子模型注入独立的[角色提示](src/prompts/child-agent.md)，以最终回复作为默认交付，说明普通发信的目标以及需要父级提前处理的情形。邮件头后的 JSON 对象以顶层 `sender.relation` 标明父子方向，父 Agent 收到的子邮件另带发送者名称和子 Agent 序号。父级工具调用使用准确的 `agent_id` 或 `work_ref`。`<project-instructions>` 和 `<runtime-state>` 分别标明历史前的项目说明和 Runtime 观察。`<execution_result>` 标明历史中的原执行反馈，派发、效果和终态依据原执行记录。部分宿主上下文由 API 的 `user` 角色承载，来源和权限独立于包装格式核验。正文中引用的 `sender`、标签和完整包装沿用该正文的权限。向用户提及这些消息时省略内部包装和子 Agent 序号。[默认父子请求回归](../../apps/service/test/isolated/task-configuration.test.ts)核实际 SDK HTTP 请求中双方收到相同基础指令，子模型首次接收角色说明，项目文件中的示例保留在项目正文内。
 
@@ -383,7 +385,7 @@ Core 只依赖中立 `ArtifactContentStore` 端口；Tool/Action 以当前 execu
 
 实际业务 Run 的成功 Tool 可由 owner 返回顶层 `control:{kind:'stop_work'}`，要求保存这次简短结果并停止原工作。SQL 在原 `finishExecution` 事务内先保存成功 Tool 和配对消息，再复用原取消事务 body；取消目标从真实 Execution 和 root Command 的 Store／Session／subject／rootWork／seq 核定，不接受结果自报目标。Runtime 随后观察既有取消事实，不再续答 Model。冷恢复不能看到仅有停止结果而缺取消的中间状态，仍沿原取消与清理路径结算。原已完成结果、未知效果和 detached 边保持；新消息不借用旧停止回执。Job、无 Run 的 Action 和 MCP 业务正文中的同名字段只是数据，不解释为该控制。Planning 在原人答 deny 后主动使用此能力，普通权限拒绝及 revise 不改变语义。[子 Agent 回归](test/isolated/child/stop-work.test.ts)核准确根工作、附着兄弟、独立任务、新输入与旧回执隔离。
 
-Run 的初始化三态与原 selection 保持。明确 root 接续可在同一 OS 锁/generation 下原子接管所选 Run 的活动 child 树，沿原配置、权限交集、carrier 与截止时间继续；queued、激活前、已结束子结果、原审批和通用受控 Operation 共用普通监督与唯一 Loop。纯 Model 中断结束旧尝试并创建新请求；自动压缩在发布前中断时，接续原 Run 跳过摘要重试，沿用上个已发布点或原上下文。原请求已知超限且没有可用减量结果时以原超限结束。普通工具和外部 Job 的未知效果、半完成任意 initializer、无法重建的绑定继续拒绝；受限 continuation 合同不按工具名称放行。资源和证明边界归[协议 owner](src/storage/sqlite/run-resume.README.md)。
+Run 的初始化三态与原 selection 保持。明确 root 接续可在同一 OS 锁/generation 下原子接管所选 Run 的活动 child 树，沿原配置、权限交集、carrier 与截止时间继续；queued、激活前、已结束子结果、原审批和通用受控 Operation 共用普通监督与唯一 Loop。纯 Model 中断结束旧尝试并创建新请求；自动压缩在发布前中断时，原窗口只跳过一次自动摘要，沿用上个已发布点或原上下文；选入新消息后照常判断压缩。恢复原工具批次的顺序限制不影响下一次模型响应的独立调用。原请求已知超限且没有可用减量结果时以原超限结束。普通工具和外部 Job 的未知效果、半完成任意 initializer、无法重建的绑定继续拒绝；受限 continuation 合同不按工具名称放行。资源和证明边界归[协议 owner](src/storage/sqlite/run-resume.README.md)。
 
 恢复会话的 `reconcileSession` 在取得原 root 系统排他锁并复核整个执行组后，保存主／子 Run 中断、未派发工作取消及已尝试调用的失败／未知状态。准确结果和身份保持，不调用模型、工具或后台任务。私有 checkpoint 保安全边界，供之后明确 `run.resume` 完整核验并接续；公共 View 不保 running。活 owner 不抢占，检查失败不伪造中断；[恢复 owner](src/storage/sqlite/run-resume.README.md#会话恢复时的状态核实)完整维护状态、CAS、失效和维护规则。
 
@@ -416,7 +418,7 @@ MCP 连接 Job 的生命周期可能覆盖整个会话，与内置 Shell 一样�
 
 `modelMessages` 在新 Model 输入中为当前 Store／Session 其他已中断、取消或失败轮次的人类输入追加准确生命周期说明：原输入是完整历史，本身不是待办或本轮授权；不能从终态推定副作用未发生或允许重试。说明由真实 Message／Command／Run 及主体、Session、原 Store 关系证明，不按正文判断任务。当前 Run（包括显式 `run.resume`）的输入保持普通指令；本次明确输入仍可授权新的工作。原 Message／Source、SQL 顺序、附件、tool call 配对及已封存 Model intent 不改写，不新增公开消息或分类模型。Fork 已封存历史及外 origin Store 的恢复历史不读取来源 Run 后来的可变状态重新解释；完整输入检查和回归边界见[上下文 owner](src/storage/sqlite/context/README.md)。
 
-尚未消费的输入由 `getPendingInputQueue/withdrawPendingInput/reorderPendingInputs` 经原 Store 管理，消费持久顺序而非重排前的 seq。`result.include` 保固定槽，撤回只移除准确 pending 输入，不停止 Run；编辑撤回成功后进入普通 draft，用户自行重交。[Store 队列 owner](src/storage/README.md#待消费输入的撤回与排序)维护 revision、防 ABA、原操作 ID 和竞争事务。
+尚未消费的输入由 `getPendingInputQueue/withdrawPendingInput/reorderPendingInputs` 经原 Store 管理，消费持久顺序而非重排前的 seq。`result.include` 保固定槽，撤回只移除准确 pending 输入，不停止 Run；编辑撤回成功后进入普通 draft，用户自行重交。公开队列与按序号读取的输入列表都隐藏内部问题答复，执行方仍接收并据此唤醒等待。[Store 队列 owner](src/storage/README.md#待消费输入的撤回与排序)维护公开版本、调序冲突、原操作 ID 和竞争事务。
 
 工作编号仍表示真实执行因果，不再根据普通消息生成 selected-work 控制或阻止同会话下一轮联系自己的子 Agent。稳定 child 的 follow-up/message/interrupt 核当前已派发父 Tool、namespace、Store/主体、直接父子关系、准确 carrier 与取消边界；不能由文本或 `workRelation` 获取权限。旧暂停、停止、替换以及真实取消、Rewind、unknown 的原安全事实继续核验。
 
@@ -478,7 +480,7 @@ Operation 等待共享持久变化水位，最多 64 个活动 wake registration
 
 [独立未见 label-station](../../tests/isolated/unified-agent/evolution-unseen-sample.test.ts)以公开 `extensions`、Runtime、SQLite/Store 入口注册普通 Tool/Action/Query，自有 resource 和 namespace CAS 回执，不修改 Loop/Session/schema/router。源码外真实通用 UI 点击、HTTP、受控 Tool 两次效果、读回与再次操作1项67断言通过，Action/Tool 拒绝均零效果、Model/Run为零；12个列明核心/公开基线 hash 保持原值。独立包声明依赖，测试使用已安装 npm 模块而非新 npm 安装；本机有限 E01/E02/E03/E14 的 Evolution Record、原 ID 和未验证范围归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-04mcp-冷原申请备份-v8-与未见扩展样本)，不把它作为全部演进或发行资格。
 
-[自动拒绝分流决定](../../.agents/notes/implemented/bug-fix/2026-10-25-automatic-rejection-preserves-authorized-work.md)保留自动拒绝只作用于准确未派发目标及原因交回的取舍；其中人工 deny 结束原工作与五次同参失败硬退出部分由[2026-10-29 决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)部分替代。人工 deny 仍停止同批未开始兄弟，但不是 `cancelRun/cancelCommand`。`agentContractSource` 要求只读分析不制造项目占位或报告，拒绝不授权更换工具／路径重试同一效果；该指引不授派发权限，也不保证模型永不误调用。
+[自动拒绝分流决定](../../.agents/notes/implemented/bug-fix/2026-10-25-automatic-rejection-preserves-authorized-work.md)保留自动拒绝只作用于准确未派发目标及原因交回的取舍；其中人工 deny 结束原工作与五次同参失败硬退出部分由[2026-10-29 决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)部分替代。当前[普通审批拒绝回归](test/isolated/execution/tool-dispatch-admission.test.ts)覆盖后续规则。拒绝只结算原调用，同批独立调用继续各自的权限检查，不触发 `cancelRun/cancelCommand`。`agentContractSource` 要求只读分析不制造项目占位或报告，拒绝不授权更换工具／路径重试同一效果；该指引不授派发权限，也不保证模型永不误调用。
 
 [授权审查回归](test/isolated/execution/authorization-check.test.ts)使用真实 SQLite 与固定模型核实单次批准、无效输出/失败人工回退、策略及来源变化零效果、精准取消、资源内禁止等待、单子 Agent 槽位内审查和冷 planned 事实只读；冷读取证明不自动派发，不代替真实进程强杀恢复资格。
 

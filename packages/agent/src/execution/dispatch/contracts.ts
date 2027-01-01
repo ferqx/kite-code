@@ -18,6 +18,7 @@ import type { FileEditBatchPlan } from '../../file-edit-batch-plan';
 import type { AutoAuthorizationEvidence, ExecutionAdmission, Store } from '../../storage/port';
 import {
   AgentError,
+  type ArtifactReference,
   type CommandRecord,
   type ExecutionRecord,
   type Json,
@@ -275,6 +276,11 @@ export function identity(scope: ToolScope) {
         originCommandId: scope.command.id,
       };
 }
+export interface ResultArtifactValidation {
+  origin?: { expectedStoreId: string; sessionId: string; subjectId: string };
+  verified: Map<string, ArtifactReference>;
+}
+
 export interface ExecutionOptions {
   reviewDefinition?: (
     scope: ToolScope,
@@ -362,5 +368,9 @@ export interface ExecutionOptions {
   jobAdmission?: (
     definition: JobDefinition,
   ) => ((scope: StandaloneScope) => Promise<() => void>) | undefined;
-  validateArtifacts?: (scope: ToolScope, references: readonly ArtifactRef[]) => Promise<void>;
+  validateArtifacts?: (
+    scope: ToolScope,
+    references: readonly ArtifactRef[],
+    validation: ResultArtifactValidation,
+  ) => Promise<void>;
 }

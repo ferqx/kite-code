@@ -16,7 +16,7 @@ import {
   independentOwnerInput,
   pendingOutputCollectionCommand,
 } from '../sqlite/owner-dispatch';
-import { readRecoveryToolHistory, readStoppedModelHistory } from '../sqlite/recovery-history';
+import { readRecoveryHistory, readStoppedModelHistory } from '../sqlite/recovery-history';
 import { getRecoveryReceipt } from '../sqlite/recovery-operations';
 import { inspectSessionReconciliation } from '../sqlite/session-reconciliation';
 import { UnstartedSqliteWrite } from '../sqlite/write-lock';
@@ -348,9 +348,10 @@ function serve(port?: MessagePort) {
       else if (method === 'getRecoveryReceipt') result = getRecoveryReceipt(operations, args[0]);
       else if (method === 'inspectSessionReconciliation')
         result = inspectSessionReconciliation(operations, args[0]);
-      else if (method === 'readRecoveryToolHistory')
-        result = readRecoveryToolHistory(operations, args[0]);
-      else if (method === 'readStoppedModelHistory')
+      else if (method === 'readRecoveryHistory' || method === 'readRecoveryToolHistory') {
+        const history = readRecoveryHistory(operations, args[0]);
+        result = method === 'readRecoveryHistory' ? history : history.histories;
+      } else if (method === 'readStoppedModelHistory')
         result = readStoppedModelHistory(operations, args[0]);
       else if (method === 'acquireSessionOwner')
         result = operations.tx(() => {

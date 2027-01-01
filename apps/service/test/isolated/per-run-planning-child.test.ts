@@ -13,13 +13,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
-import type { Json } from '@kite-ai/agent/extensions';
+import type { ConditionReadContext, Json } from '@kite-ai/agent/extensions';
 import type { PermissionMode } from '@kite-ai/agent/permissions';
-import { planningExtensionId } from '@kite-ai/agent/planning';
+import {
+  createPlanFiles,
+  createPlanningValidation,
+  planningExtensionId,
+} from '@kite-ai/agent/planning';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
+import { publicExecution } from '../../../../packages/agent/src/extensions/host/contracts';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
@@ -52,8 +57,13 @@ async function fixture(
     | 'head_drift'
     | 'proof_drift'
     | 'next'
-    | 'cas_drift',
+    | 'cas_drift'
+    | 'multiple_receipts'
+    | 'multiple_incomplete',
 ) {
+  const multiple = scenario === 'multiple_receipts' || scenario === 'multiple_incomplete';
+  const childRole = multiple ? 'general' : 'worker';
+  const childDefinition = `agent/${childRole}`;
   // These cases deliberately exercise an independent task-review decision in addition to Planning.
   const customTaskReview = ['ask', 'head_drift', 'proof_drift'].includes(scenario);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-service-per-run-plan-')));
@@ -193,7 +203,7 @@ async function fixture(
       : {}),
     child: [
       {
-        id: 'worker',
+        id: childRole,
         version: '1',
         modelId: routeId('local', 'child'),
         toolIds: ['files.read', 'files.write'],
@@ -232,7 +242,7 @@ async function fixture(
             definitionId: id,
             definitionVersion: '1',
           })),
-          { kind: 'job', definitionId: 'agent/worker', definitionVersion: '1' },
+          { kind: 'job', definitionId: childDefinition, definitionVersion: '1' },
           { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
           { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' },
           { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
@@ -248,9 +258,19 @@ async function fixture(
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const casReads: string[] = [];
+  let completionRecords: readonly string[] = [];
   let casExecutionId: string | null = null;
   const observedStore = new Proxy(store, {
     get(target, property) {
+      if (property === 'finishRun' && multiple) {
+        return async (input: Parameters<typeof store.finishRun>[0]) => {
+          if (input.status === 'completed' && input.requirements?.length)
+            completionRecords = input.requirements.flatMap(
+              (evaluation) => evaluation.recordReads?.map((record) => record.key) ?? [],
+            );
+          return store.finishRun(input);
+        };
+      }
       if (property === 'planExecution') {
         return async (input: Parameters<typeof store.planExecution>[0]) => {
           const execution = await store.planExecution(input);
@@ -260,22 +280,26 @@ async function fixture(
             input.sessionId === 's' &&
             workId === 'work' &&
             input.originCommandId === workId &&
-            modelSteps.get('parent') === 4
+            (multiple
+              ? [5, 6].includes(modelSteps.get('parent') ?? -1)
+              : modelSteps.get('parent') === 4)
           ) {
             // Keep the parent Run active through the child result without occupying a Model slot.
             const executions = await store.listExecutions('s');
-            const task = executions.find(
-              (e) =>
-                e.kind === 'tool' &&
-                e.definitionId === 'task.spawn' &&
-                e.originStoreId === expectedStoreId &&
-                e.originCommandId === workId &&
-                e.runId === execution.runId,
-            )!;
+            const task = [...executions]
+              .reverse()
+              .find(
+                (e) =>
+                  e.kind === 'tool' &&
+                  e.definitionId === 'task.spawn' &&
+                  e.originStoreId === expectedStoreId &&
+                  e.originCommandId === workId &&
+                  e.runId === execution.runId,
+              )!;
             const carrier = executions.find(
               (e) =>
                 e.kind === 'job' &&
-                e.definitionId === 'agent/worker' &&
+                e.definitionId === childDefinition &&
                 e.originStoreId === expectedStoreId &&
                 e.parentExecutionId === task.id &&
                 e.rootWorkCommandId === workId &&
@@ -427,6 +451,11 @@ async function fixture(
       });
     },
     scenario,
+    multiple,
+    childDefinition,
+    get completionRecords() {
+      return completionRecords;
+    },
     casReads,
     get casExecutionId() {
       return casExecutionId;
@@ -472,7 +501,7 @@ async function fixture(
         const run = await f.run();
         if (!run) throw new Error(`original_run_missing:${JSON.stringify(command)}`);
         const carrier = (await store.listExecutions('s')).find(
-          (e) => e.rootWorkCommandId === workId && e.definitionId === 'agent/worker',
+          (e) => e.rootWorkCommandId === workId && e.definitionId === childDefinition,
         );
         if (carrier?.childSessionId)
           await until(
@@ -524,6 +553,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 async function script(model: string, step: number, f: Fixture): Promise<Call> {
   if (model === 'child') {
+    if (f.multiple) return null;
     if (step === 0) return { name: 'read_file', input: { path: 'original.txt' } };
     if (step === 1) {
       if (['ask', 'head_drift', 'proof_drift'].includes(f.scenario)) await f.policy('auto');
@@ -551,7 +581,10 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
       input: {
         title: 'Delegate once',
         body: 'Actual child reads and writes once',
-        steps: [{ id: 'delegate', title: 'Delegate and wait' }],
+        steps: [
+          { id: 'delegate', title: 'Delegate and wait' },
+          ...(f.multiple ? [{ id: 'verify', title: 'Verify with a second child' }] : []),
+        ],
       },
     };
   const planRecord = await f.record('plan.current');
@@ -578,6 +611,32 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
       name: 'update_plan_progress',
       input: { step_id: 'delegate', status: 'running' },
     };
+  if (f.multiple) {
+    if (step === 3)
+      return {
+        name: 'update_plan_progress',
+        input: { step_id: 'verify', status: 'running' },
+      };
+    if (step === 4 || step === 5)
+      return {
+        name: 'spawn_agent',
+        input: { message: 'Check the task', task_name: `Plan child ${step}` },
+      };
+    if (f.scenario === 'multiple_receipts' && (step === 6 || step === 7)) {
+      const results = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === f.childDefinition && e.status === 'succeeded',
+      );
+      return {
+        name: 'update_plan_progress',
+        input: {
+          execution_id: results[step - 6]!.id,
+          step_id: step === 6 ? 'delegate' : 'verify',
+          status: 'completed',
+        },
+      };
+    }
+    return null;
+  }
   if (step === 3)
     return {
       name: 'spawn_agent',
@@ -841,3 +900,100 @@ test('actual child preserves original parent condition read-set and final SQLite
     await f.close();
   }
 }, 15000);
+
+for (const scenario of ['multiple_receipts', 'multiple_incomplete'] as const)
+  test(`observes one plan and approval per completion check with two real children (${scenario})`, async () => {
+    const f = await fixture(scenario);
+    try {
+      await f.submit();
+      await f.approvePlan();
+      const run = await f.done();
+      const completed = scenario === 'multiple_receipts';
+      expect(run.status).toBe(completed ? 'completed' : 'failed');
+      const planFiles = createPlanFiles(f.profile.profilePath);
+      const business = createPlanningValidation(
+        { requirePlan: true, completionGuidance: true },
+        planFiles,
+      );
+      const reads: string[] = [];
+      const executions: string[] = [];
+      const observation: ConditionReadContext = {
+        sessionId: 's',
+        getRun: (id) => f.runtime.getRun(id),
+        async getExecution(id) {
+          executions.push(id);
+          return publicExecution(await f.store.getExecution(id));
+        },
+        getInteraction: (interactionId) =>
+          f.runtime.getInteraction({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 's',
+            interactionId,
+          }),
+        records: {
+          get(key) {
+            reads.push(key);
+            return f.record(key);
+          },
+        },
+        readRunExecutionSafety: (runId) =>
+          f.store.readRunExecutionSafety({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 's',
+            subjectId: 'user',
+            runId,
+          }),
+      };
+      const children = (await observation.readRunExecutionSafety!(run.id)).childReceiptIds!;
+      expect(children).toHaveLength(2);
+      const { planId, key } = (await f.record('plan.current'))!.value as Record<string, string>;
+      const approvalKey = `run/${run.id}/approval/${encodeURIComponent(planId!)}/1`;
+      const planReads = () =>
+        ['plan.current', key, approvalKey].map(
+          (record) => reads.filter((k) => k === record).length,
+        );
+      const context = {
+        boundary: {
+          sessionId: 's',
+          runId: run.id,
+          executionId: null,
+          kind: null,
+          definitionId: null,
+          definitionVersion: null,
+          attempt: null,
+        },
+        forRequirement: async () => observation,
+      };
+      const requirements = run.requirements;
+      const evaluations = await business.conditions.evaluate(requirements, 'completion', context);
+      expect(evaluations).toMatchObject([{ outcome: completed ? 'satisfied' : 'unsatisfied' }]);
+      expect(planReads()).toEqual([1, 1, 1]);
+      if (completed) {
+        expect(executions).toEqual(expect.arrayContaining(children));
+        expect(f.completionRecords).toEqual(
+          expect.arrayContaining(['plan.current', key, approvalKey, 'plan.file.publication']),
+        );
+      } else {
+        reads.length = 0;
+        executions.length = 0;
+        const prepare = () =>
+          business.extension.completionGovernance!.prepare({
+            runId: run.id,
+            requirements,
+            evaluations,
+            context,
+          });
+        expect(await prepare()).toMatchObject({ kind: 'continue', key: `plan-receipt:${run.id}` });
+        expect(executions).toEqual(expect.arrayContaining(children));
+        expect(planReads()).toEqual([1, 1, 1]);
+
+        const plan = (await f.record(key!))!.value as unknown as {
+          file: Parameters<typeof planFiles.path>[0];
+        };
+        writeFileSync(planFiles.path(plan.file), 'Original approved file changed');
+        expect((await prepare())?.key).not.toBe(`plan-receipt:${run.id}`);
+      }
+    } finally {
+      await f.close();
+    }
+  }, 20000);

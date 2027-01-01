@@ -21,6 +21,7 @@ import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { admitInputFiles } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { assertManualCompressionHistoryReady } from './owner-dispatch';
+import { pendingInputPredicate, publicPendingInputPredicate } from './pending-input-queue';
 import { revokePermissionGrant, revokeWorkGrants } from './permission-grants';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -874,7 +875,7 @@ export function listPendingInputs(
       throw new AgentError('invalid_input_cursor');
     if (BigInt(after) > BigInt(session.next_seq!)) throw new AgentError('cursor_ahead');
     const rows = db.rows(
-      `SELECT * FROM command WHERE session_id=? AND origin_store_id=? AND kind IN ('input.steer','input.follow_up','result.include') AND status='accepted' AND cancelled=0 AND seq>?${session.parent_id !== null ? ' AND agent_source_execution_id IS NOT NULL' : ''}${input.kind === 'input.steer' ? " AND kind IN ('input.steer','result.include')" : input.kind ? ' AND kind=?' : ''}${input.targetRunId ? ' AND input_target_run_id=?' : ''} ORDER BY seq LIMIT ?`,
+      `SELECT * FROM command WHERE session_id=? AND origin_store_id=? AND ${input.publicOnly ? publicPendingInputPredicate : pendingInputPredicate} AND seq>?${session.parent_id !== null ? ' AND agent_source_execution_id IS NOT NULL' : ''}${input.kind === 'input.steer' ? " AND kind IN ('input.steer','result.include')" : input.kind ? ' AND kind=?' : ''}${input.targetRunId ? ' AND input_target_run_id=?' : ''} ORDER BY seq LIMIT ?`,
       input.sessionId,
       input.expectedStoreId,
       after,

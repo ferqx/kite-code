@@ -9,7 +9,7 @@ import type {
 import { modelExecutionId } from '../../../model-identifier';
 import { AgentError } from '../../../storage/types';
 import type { PlanFile } from '../files';
-import type { createPlanContext } from './create-plan-context';
+import type { ApprovedPlan, createPlanContext } from './create-plan-context';
 import type { createPlanTools } from './create-plan-tools';
 import type { createPolicy } from './create-policy';
 import {
@@ -33,7 +33,7 @@ export function createPlanExtension(
   planTools: ReturnType<typeof createPlanTools>,
   getPlanContext: () => Pick<
     ReturnType<typeof createPlanContext>,
-    | 'readPlanningState'
+    | 'readPlanApproval'
     | 'matchesPlanSource'
     | 'matchesProgress'
     | 'requireCompactedPlanProgress'
@@ -52,6 +52,21 @@ export function createPlanExtension(
     options,
   } = planPolicy;
   const { isRevisionOf, tools, actions } = planTools;
+
+  // The Run closure also includes children dispatched before this approval.
+  async function belongsToPlan(read: ConditionReadContext, plan: ApprovedPlan, id: string) {
+    const child = await read.getExecution(id);
+    return !!child && getPlanContext().matchesPlanSource(read, child, plan);
+  }
+
+  async function hasPendingChild(
+    read: ConditionReadContext,
+    plan: ApprovedPlan,
+    ids: readonly string[] = [],
+  ) {
+    for (const id of ids) if (await belongsToPlan(read, plan, id)) return true;
+    return false;
+  }
 
   const conditions: NecessaryConditions = {
     async evaluate(refs, phase, context) {
@@ -105,7 +120,7 @@ export function createPlanExtension(
                 evidence: { reason: 'nonapplicable_run_boundary' },
               };
             if (obligation.kind === 'plan') {
-              const state = await getPlanContext().readPlanningState(read, {
+              const state = await getPlanContext().readPlanApproval(read, {
                 runId: ref.runId,
                 originStoreId: ref.originStoreId,
               });
@@ -127,9 +142,8 @@ export function createPlanExtension(
                   };
                 }
               }
-              if (phase === 'completion' && outcome === 'satisfied') {
-                const pointer = decode(await read.records.get('plan.current'))!;
-                const plan = decode(await read.records.get(string(pointer.key)))!;
+              if (phase === 'completion' && state.status === 'approved') {
+                const { pointer, plan } = state;
                 const progress = decode(
                   await read.records.get(
                     `progress/${encodeURIComponent(string(pointer.planId))}/${pointer.version}`,
@@ -142,35 +156,33 @@ export function createPlanExtension(
                   progress.completePlan !== true ||
                   !Array.isArray(plan.steps) ||
                   !plan.steps.length
-                )
+                ) {
                   outcome = 'unsatisfied';
-                else
+                } else {
+                  const steps = object(progress.steps);
                   for (const step of plan.steps) {
-                    const state = object(progress.steps)[string(object(step).id)];
+                    const stepState = object(steps[string(object(step).id)]);
+                    if (stepState.status !== 'completed' || !stepState.receipt) {
+                      outcome = 'unsatisfied';
+                      continue;
+                    }
+                    const receipt = object(stepState.receipt);
+                    const execution = await read.getExecution(string(receipt.executionId));
                     if (
-                      !state ||
-                      object(state).status !== 'completed' ||
-                      !object(state).receipt ||
+                      !execution ||
                       (await receiptStatus(
                         read,
-                        await read.getExecution(string(object(object(state).receipt).executionId)),
-                        object(object(state).receipt) as unknown as Target,
+                        execution,
+                        receipt as unknown as Target,
                         ref.runId,
                         ref.originStoreId,
                         ref.sessionId,
-                      )) !== 'passed'
-                    )
-                      outcome = 'unsatisfied';
-                    else if (
-                      !(await getPlanContext().matchesPlanSource(
-                        read,
-                        (await read.getExecution(
-                          string(object(object(state).receipt).executionId),
-                        ))!,
-                      ))
+                      )) !== 'passed' ||
+                      !(await getPlanContext().matchesPlanSource(read, execution, state))
                     )
                       outcome = 'unsatisfied';
                   }
+                }
                 if (outcome === 'unsatisfied') {
                   reason = 'plan_progress_unconfirmed';
                   if (
@@ -183,7 +195,8 @@ export function createPlanExtension(
                     )
                   ) {
                     const safety = await read.readRunExecutionSafety?.(ref.runId);
-                    if (safety?.pendingChildIds?.length) reason = 'plan_child_pending';
+                    if (await hasPendingChild(read, state, safety?.pendingChildIds))
+                      reason = 'plan_child_pending';
                   }
                 }
               } else if (
@@ -397,7 +410,7 @@ export function createPlanExtension(
           )
         ) {
           const read = await input.context.forRequirement(ref);
-          const state = await getPlanContext().readPlanningState(read, {
+          const state = await getPlanContext().readPlanApproval(read, {
             runId: ref.runId,
             originStoreId: ref.originStoreId,
           });
@@ -413,44 +426,44 @@ export function createPlanExtension(
                 object(e.evidence).reason === 'plan_progress_unconfirmed',
             )
           ) {
-            const pointer = decode(await read.records.get('plan.current'));
-            if (pointer) {
-              const progress = decode(
-                await read.records.get(
-                  `progress/${encodeURIComponent(string(pointer.planId))}/${pointer.version}`,
-                ),
-              );
-              const safety = await read.readRunExecutionSafety?.(ref.runId);
-              const children =
-                safety?.childCorrectionBlocked || safety?.pendingChildIds?.length
-                  ? undefined
-                  : safety?.childReceiptIds;
-              const steps = progress ? Object.values(object(progress.steps)) : [];
-              const remaining = children?.filter(
-                (id) =>
-                  !steps.some((step) => {
-                    const receipt = object(step).receipt;
-                    return receipt && object(receipt).executionId === id;
-                  }),
-              );
-              if (
-                remaining?.length &&
-                progress?.runId === ref.runId &&
-                progress.digest === pointer.digest &&
-                progress.completePlan !== true &&
-                steps.some((step) => object(step).status === 'running')
-              )
-                return {
-                  kind: 'continue',
-                  key: `plan-receipt:${ref.runId}`,
-                  content: JSON.stringify({
-                    code: 'plan_progress_unconfirmed',
-                    completed_child_execution_ids: remaining.map(modelExecutionId),
-                    instruction:
-                      'Reconcile only existing results. Do not repeat work or start another agent. Check the original child report against the listed parent execution IDs. If the original receipt confirms completion, use update_plan_progress with that execution_id, status completed. Otherwise report the missing evidence.',
-                  }),
-                };
+            const progress = decode(
+              await read.records.get(
+                `progress/${encodeURIComponent(state.planId)}/${state.version}`,
+              ),
+            );
+            const steps = progress ? Object.values(object(progress.steps)) : [];
+            if (
+              progress?.runId !== ref.runId ||
+              progress.digest !== state.digest ||
+              progress.completePlan === true ||
+              !steps.some((step) => object(step).status === 'running')
+            )
+              return null;
+            const safety = await read.readRunExecutionSafety?.(ref.runId);
+            if (
+              !safety?.childReceiptIds?.length ||
+              safety.childCorrectionBlocked ||
+              (await hasPendingChild(read, state, safety.pendingChildIds))
+            )
+              return null;
+            const used = new Set(
+              steps.map((step) => object(object(step).receipt ?? {}).executionId),
+            );
+            const remaining: string[] = [];
+            for (const id of safety.childReceiptIds) {
+              if (!used.has(id) && (await belongsToPlan(read, state, id))) remaining.push(id);
             }
+            if (remaining.length)
+              return {
+                kind: 'continue',
+                key: `plan-receipt:${ref.runId}`,
+                content: JSON.stringify({
+                  code: 'plan_progress_unconfirmed',
+                  completed_child_execution_ids: remaining.map(modelExecutionId),
+                  instruction:
+                    'Reconcile only existing results. Do not repeat work or start another agent. Check the original child report against the listed parent execution IDs. If the original receipt confirms completion, use update_plan_progress with that execution_id, status completed. Otherwise report the missing evidence.',
+                }),
+              };
           }
           if (state.status === 'pending') {
             const obligation = decode(await read.records.get(ref.recordKey));

@@ -26,8 +26,16 @@ export function createTuiSessionReader(input: {
   labels: () => ReturnType<typeof createTuiToolLabelsReader> | undefined;
 }): Pick<TuiPort, 'readSession' | 'readSessionDomain' | 'messageChanges'> {
   const { client, storeId, workspaceId } = input;
-  const readView = async (sessionId: string, signal: AbortSignal) => {
-    const view = await client.getView(sessionId, { signal });
+  // The selected session pages its own messages. Child panels use the embedded history.
+  const readView = async (
+    sessionId: string,
+    signal: AbortSignal,
+    history: 'paged' | 'embedded' = 'paged',
+  ) => {
+    const view = await client.getView(sessionId, {
+      signal,
+      includeMessages: history === 'paged' ? false : undefined,
+    });
     if (
       view.storeId !== storeId ||
       view.session.id !== sessionId ||
@@ -223,7 +231,7 @@ export function createTuiSessionReader(input: {
           input.jobTails.read(base.view, signal),
           Promise.all(
             children.map(async (carrier) => {
-              const view = await readView(carrier.childSessionId!, signal);
+              const view = await readView(carrier.childSessionId!, signal, 'embedded');
               if (
                 view.session.parentSessionId !== sessionId ||
                 view.session.rootSessionId !== base.view.session.rootSessionId

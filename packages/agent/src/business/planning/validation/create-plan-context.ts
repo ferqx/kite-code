@@ -35,6 +35,13 @@ import {
   type Target,
 } from './shared';
 
+export type ApprovedPlan = Extract<PlanningState, { status: 'approved' }> & {
+  scope: ProgressScope;
+  pointer: Record<string, Json>;
+  plan: Record<string, Json>;
+  approval: Record<string, Json>;
+};
+
 export function createPlanContext(
   planPolicy: ReturnType<typeof createPolicy>,
   planTools: ReturnType<typeof createPlanTools>,
@@ -492,10 +499,10 @@ export function createPlanContext(
       steps: plan.steps!,
     };
   }
-  async function readPlanningState(
+  async function readPlanApproval(
     read: ConditionReadContext,
-    identity: { runId: string; originStoreId: string },
-  ): Promise<PlanningState> {
+    identity: ProgressScope,
+  ): Promise<ApprovedPlan | { status: 'pending' | 'disabled' }> {
     const run = await read.getRun(identity.runId);
     if (!run || run.sessionId !== read.sessionId) throw new Error('planning_run_mismatch');
     if (!Array.isArray(run.requirements)) throw new Error('planning_run_requirements_unavailable');
@@ -579,7 +586,20 @@ export function createPlanContext(
       planId: string(current.planId),
       version: Number(current.version),
       digest: string(current.digest),
+      scope: identity,
+      pointer: current,
+      plan,
+      approval,
     };
+  }
+  async function readPlanningState(
+    read: ConditionReadContext,
+    identity: ProgressScope,
+  ): Promise<PlanningState> {
+    const approved = await readPlanApproval(read, identity);
+    if (approved.status !== 'approved') return approved;
+    const { status, planId, version, digest } = approved;
+    return { status, planId, version, digest };
   }
   function permissionGate(input: {
     request: AuthorizationRequest;
@@ -796,6 +816,7 @@ export function createPlanContext(
       records: Pick<ReadContext['records'], 'get'>;
     },
     actual: PublicExecution,
+    observed?: ApprovedPlan,
   ) {
     // Receipt verification uses the original execution's immutable approval,
     // rather than today's informational contribution (inactive Runs show null).
@@ -819,27 +840,37 @@ export function createPlanContext(
     if (!bound.runId) return false;
     const run = await context.getRun(bound.runId);
     if (!run || run.sessionId !== actual.sessionId) return false;
-    const read = { ...context, sessionId: context.sessionId };
-    const state = await readPlanningState(read, {
-      runId: run.id,
-      originStoreId: actual.originStoreId,
-    });
-    if (state.status !== 'approved') return false;
-    const pointer = decode(await context.records.get('plan.current'));
-    if (
-      !pointer ||
-      pointer.planId !== state.planId ||
-      pointer.version !== state.version ||
-      pointer.digest !== state.digest
-    )
-      return false;
-    const plan = decode(await context.records.get(string(pointer.key)));
-    const approval = decode(
-      await context.records.get(
-        `run/${run.id}/approval/${encodeURIComponent(state.planId)}/${state.version}`,
-      ),
-    );
-    if (!plan || !approval) return false;
+    let pointer: Record<string, Json>, plan: Record<string, Json>, approval: Record<string, Json>;
+    if (observed) {
+      if (observed.scope.runId !== run.id || observed.scope.originStoreId !== actual.originStoreId)
+        return false;
+      ({ pointer, plan, approval } = observed);
+    } else {
+      const read = { ...context, sessionId: context.sessionId };
+      const state = await readPlanningState(read, {
+        runId: run.id,
+        originStoreId: actual.originStoreId,
+      });
+      if (state.status !== 'approved') return false;
+      const current = decode(await context.records.get('plan.current'));
+      if (
+        !current ||
+        current.planId !== state.planId ||
+        current.version !== state.version ||
+        current.digest !== state.digest
+      )
+        return false;
+      const body = decode(await context.records.get(string(current.key)));
+      const proof = decode(
+        await context.records.get(
+          `run/${run.id}/approval/${encodeURIComponent(state.planId)}/${state.version}`,
+        ),
+      );
+      if (!body || !proof) return false;
+      [pointer, plan, approval] = [current, body, proof];
+    }
+    // The source still observes the current file publication and contents. Only the
+    // previously verified records are reused within the active completion check.
     const expected = await planSource(context.sessionId, pointer, plan, approval, context);
     return !!actual.sources?.some(
       (source) => source.id === expected[0]!.id && source.digest === expected[0]!.digest,
@@ -921,6 +952,7 @@ export function createPlanContext(
   return {
     matchesProgress,
     readPlanningState,
+    readPlanApproval,
     matchesPlanSource,
     planReferenceSource,
     restoredProgressSource,

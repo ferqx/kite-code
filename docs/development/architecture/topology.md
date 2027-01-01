@@ -1,6 +1,6 @@
 # 系统组成与运行拓扑
 
-当前正式源码只有根 manifest 中的十个 workspace：Trajectory、Trace SDK、AI、Agent、Client、UI、Service、CLI、Desktop、Web。`apps/kite-cli` 仅保留旧源码，运行依赖已删除，不属于可运行产品。模块职责见[依赖边界](dependencies.md)。
+正式模块及职责见[依赖表](dependencies.md)。`apps/kite-cli` 仅保留旧源码，运行依赖已删除，不属于可运行产品。
 
 ```mermaid
 flowchart TD
@@ -32,5 +32,3 @@ TraceHost只读原事实并管理独立授权、扫描／ACK和队列；第三�
 当前 Profile 的数据根、development 与正式候选的选择见[本地开发](../local-development.md)。相同 Profile/Store 也不允许另一进程凭连接成功重放未知请求，写入身份、owner 锁和恢复结算仍由 Store 裁决。
 
 窗口关闭、客户端观察停止、Service drain 和工具进程实际退出是不同事实。正常关闭须等待所属资源收尾；未知结果不能根据 UI 消失或 PID 缺失推定成功。准确边界与资格见[当前契约](../../active/unified-agent-boundary.md)、[Service](../../../apps/service/README.md)和[Desktop](../../../apps/desktop/README.md)。
-
-旧 Host/Kernel/SPI 实现的[历史说明](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/docs/development/architecture/topology.md)只供删除前设计与证据追溯，不能恢复为当前 owner 或运行入口。

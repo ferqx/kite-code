@@ -2,7 +2,7 @@
 
 根正式入口、默认测试与 CI 已切换通用 Agent V1.3 的八个新 workspace。下表描述当前消费者；“有条件”要求准确配置、授权、完整来源或可恢复数据。完整 37 项保真与三平台发行尚未完成，已确认目标及差异保留在[实施计划](../plans/unified-agent-refactor-v1.md)与[进度证据](../plans/unified-agent-refactor-v1-progress.md)，不能把入口切换视为全部交付。
 
-Native 普通启动和 `desktop:dev` 隐藏“会话工具”辅助侧栏及“先审核计划”选择；下表 Native 列涉及该侧栏的管理、文件检查点、手动恢复、公共扩展动作、Context／压缩、显式单次 Plan／Workflow 和额外诊断入口仅供明确开启诊断的自动测试。普通界面可从侧栏「设置」配置模型与扩展，沿主对话回答当前交互、读取完整消息及操作环境信息卡。具体入口以 [Native 指南](clients/desktop/README.md)为准。
+Native 普通启动和 `desktop:dev` 隐藏“会话工具”辅助侧栏及“先审核计划”选择；下表 Native 列涉及该侧栏的管理、文件检查点、手动恢复、公共扩展动作、Context／压缩、显式单次 Plan 和额外诊断入口仅供明确开启诊断的自动测试。普通界面可从侧栏「设置」配置模型与扩展，沿主对话回答当前交互、读取完整消息及操作环境信息卡。具体入口以 [Native 指南](clients/desktop/README.md)为准。
 
 | 能力 | TUI | Web | CLI | Native |
 | --- | --- | --- | --- | --- |
@@ -16,11 +16,11 @@ Native 普通启动和 `desktop:dev` 隐藏“会话工具”辅助侧栏及“�
 | 取消与停止 | 原 work 取消与准确后台 execution 停止 | 不提供控制 | 原 Command 取消；不等于资源已停止 | 原 work/Job 取消及只读终态观察 |
 | 运行中引导与后续输入 | 同 Run 引导或原边界 follow-up | 只读 | `work` 的显式原目标 DTO | 原目标引导和后续输入 |
 | 后台执行 | `/background` 的状态、正文、子上下文和准确停止 | 只读 | 显式原 Job 核实，能力按 owner | 执行树、正文、子上下文与准确停止 |
-| 计划与 Workflow | `/plan`、合格 Skill 显式激活 | 只读 | `--activate-skill` 与完整单次请求 | 明确单次 Plan/Workflow 请求 |
+| 计划 | `/plan` | 只读 | 原请求中的单次计划意图 | [计划与任务](features/planning-and-tasks.md) |
 | 文件与会话恢复 | `/rewind` 会话/代码/两者三范围 | 原点、预览与结果只读 | `files` 三范围和原 intent 查回 | 仅隔离测试侧栏提供检查点和手动恢复 |
 | Context 与压缩 | `/context`、`/compact`、`/compact reset` | 完整原调用上下文只读 | `context read/rewind/include/compact/reset` | Context/压缩面板 |
 | 模型与偏好 | `/model`、`/effort`、主题和语言 | 不修改配置 | 消费明确配置与 `--model` | 项目/用户模型配置与选择 |
-| MCP 与 Skills | `/skills` 目录、显式合格 Workflow；`/mcp` 安全详情和用户/项目启停，完整管理仍待闭合 | 只读 | 已配置能力与 `--skill`；不代表完整 MCP 管理 | 插件安装和连接、技能目录和正文、添加和卸载用户技能、自定义 MCP |
+| MCP 与 Skills | `/skills` 目录；`/mcp` 安全详情和用户/项目启停，完整管理仍待闭合 | 只读 | 已配置能力与 `--skill`；不代表完整 MCP 管理 | 插件安装和连接、技能目录和正文、添加和卸载用户技能、自定义 MCP |
 | 导出与诊断 | 已加载对话 Markdown 导出、`/status` | 日志、原模型输入/输出 | `trace`、状态选项与显式管理 JSON | 已保存对话 Markdown 复制、诊断及原 Model 完整正文 |
 | 未确认申请恢复 | 私有 journal，只查原 ID | 展示原状态 | 完整 caller/recovery/files intent，只查原 ID | 私有数据库与原请求分页，只查原 ID |
 

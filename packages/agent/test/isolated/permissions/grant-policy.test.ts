@@ -84,6 +84,49 @@ test('stable scope binding retains full per-call revisions and accepts a differe
   );
 });
 
+test('composed reuse keeps the first exact scope and preserves explicit and absent flags', async () => {
+  const current = policy();
+  const invocation = request();
+  const original = await current.authorize(invocation);
+  const offer = original.grantOffers![0]!;
+  const [edit, write] = offer.policyBindings;
+  const first = {
+    ...offer,
+    policyBindings: [
+      {
+        capability: edit!.capability,
+        reuseRevision: edit!.reuseRevision,
+        satisfiesCheck: true as const,
+      },
+      {
+        capability: write!.capability,
+        reuseRevision: write!.reuseRevision,
+        requireApproval: false,
+      },
+    ],
+  };
+  const other = { ...offer, scope: { slot: 'other' } };
+  const decision = {
+    ...original,
+    grantOffers: [{ ...other, scopeDigest: grantScopeDigest(other) }, first, offer],
+  };
+  const reuse = intersectPermissionPolicies(current, policy('full')).reuseRevision!;
+  expect(await reuse(invocation, write!.capability, candidate, decision)).toStrictEqual({
+    reuseRevision: write!.reuseRevision,
+    requireApproval: false,
+  });
+  expect(await reuse(invocation, edit!.capability, candidate, decision)).toStrictEqual({
+    reuseRevision: edit!.reuseRevision,
+    satisfiesCheck: true,
+  });
+  for (const capability of [
+    { ...write!.capability, kind: 'job' as const },
+    { ...write!.capability, definitionId: 'fixture.unbound' },
+    { ...write!.capability, definitionVersion: '2' },
+  ])
+    expect(await reuse(invocation, capability, candidate, decision)).toBeNull();
+});
+
 test('AND includes an allowed participant and a participant without reusable support suppresses the option', async () => {
   const current = policy('accept_edits');
   const unsupported: Permissions = {

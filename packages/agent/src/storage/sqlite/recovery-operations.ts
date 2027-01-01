@@ -9,6 +9,7 @@ import {
   finishRecoveryHistory,
   incompleteRecoverySteps,
   partitionRecoveryHistory,
+  shouldRecordToolReceipt,
 } from './recovery-history';
 import { recoveryOutcome } from './recovery-outcome';
 import {
@@ -159,7 +160,7 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
         execution.id,
       );
       const history = histories.find((history) => history.executionId === execution.id);
-      if (history && !edit && !incomplete.has(history.modelExecutionId))
+      if (history && !edit && shouldRecordToolReceipt(history, incomplete, code))
         db.appendMessage(
           String(execution.session_id),
           String(execution.run_id),

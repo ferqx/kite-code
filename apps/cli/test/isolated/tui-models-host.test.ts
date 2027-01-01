@@ -256,9 +256,40 @@ for (const mode of ['paired', 'shared'] as const)
       const runner = join(root, 'runner.ts'),
         count = join(root, 'post-count'),
         lookupCount = join(root, 'lookup-count');
+      const snapshotFault = mode === 'paired' ? join(root, 'snapshot-fault') : null;
       writeFileSync(
         runner,
-        `import {appendFileSync,writeFileSync} from 'node:fs';import{readProcessStartIdentity}from${JSON.stringify(pathToFileURL(join(repo, 'apps/service/src/daemon/process-identity.ts')).href)};import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};const originalSpawn=Bun.spawn.bind(Bun);Bun.spawn=(...args)=>{const child=originalSpawn(...args);const command=Array.isArray(args[0])?args[0]:args[0]?.cmd;if(command?.includes(${JSON.stringify(entrypoint)})){const record={pid:child.pid,start:readProcessStartIdentity(child.pid)};void child.exited.then(code=>writeFileSync(${JSON.stringify(`${ownedPath}.exit`)},JSON.stringify({...record,code})));}return child;};const actual=globalThis.fetch;let lost=false;globalThis.fetch=async(...args)=>{const response=await actual(...args);const u=String(args[0]);if(u.includes('/host-mutations/'))appendFileSync(${JSON.stringify(lookupCount)},'get\\n');if(args[1]?.method==='POST'&&u.endsWith('/models')){appendFileSync(${JSON.stringify(count)},'post\\n');if(!lost){lost=true;throw Error('owned_lost_reply')}}return response};const exit=new AbortController();process.once('SIGTERM',()=>exit.abort());await runTUIHost({testDiagnostics:true,exitSignal:exit.signal,onLaunched:c=>{const record={pid:c.pid,start:readProcessStartIdentity(c.pid)};writeFileSync(${JSON.stringify(ownedPath)},JSON.stringify(record));},${mode === 'paired' ? `artifact:${JSON.stringify(artifact)}` : `server:${JSON.stringify(socket)}`},dataRoot:${JSON.stringify(profile.dataRoot)},profile:'development',thread:'a',cwd:${JSON.stringify(workspace)}});`,
+        `import {appendFileSync,existsSync,writeFileSync} from 'node:fs';import{readProcessStartIdentity}from${JSON.stringify(pathToFileURL(join(repo, 'apps/service/src/daemon/process-identity.ts')).href)};import {runTUIHost} from ${JSON.stringify(pathToFileURL(join(repo, 'apps/cli/host/tui.tsx')).href)};
+        import { TuiController } from ${JSON.stringify(pathToFileURL(join(repo, 'packages/ui/src/tui/controller/core.ts')).href)};
+        const snapshotFault = ${JSON.stringify(snapshotFault)};
+        let holdAdmission = false;
+        if (snapshotFault) {
+          const open = TuiController.prototype.openModels;
+          TuiController.prototype.openModels = async function(panel) {
+            await open.call(this, panel);
+            if ((panel ?? 'models') !== 'models' || existsSync(snapshotFault + '.held')) return;
+            holdAdmission = true;
+            const watch = this.subscribe(() => {
+              if (existsSync(snapshotFault + '.release') && this.state.domains?.admission?.phase === 'fresh') {
+                writeFileSync(snapshotFault + '.fresh', 'fresh');
+                watch();
+              }
+            });
+            void this.refresh(['admission']);
+          };
+        }
+        const originalSpawn=Bun.spawn.bind(Bun);Bun.spawn=(...args)=>{const child=originalSpawn(...args);const command=Array.isArray(args[0])?args[0]:args[0]?.cmd;if(command?.includes(${JSON.stringify(entrypoint)})){const record={pid:child.pid,start:readProcessStartIdentity(child.pid)};void child.exited.then(code=>writeFileSync(${JSON.stringify(`${ownedPath}.exit`)},JSON.stringify({...record,code})));}return child;};const actual=globalThis.fetch;let lost=false;globalThis.fetch=async(...args)=>{const response=await actual(...args);const u=String(args[0]);
+        if (holdAdmission && new URL(u).pathname === '/v1/sessions/a/inputs') {
+          holdAdmission = false;
+          await response.arrayBuffer();
+          writeFileSync(snapshotFault + '.held', 'held');
+          while (!existsSync(snapshotFault + '.release')) {
+            args[1]?.signal?.throwIfAborted();
+            await Bun.sleep(10);
+          }
+          throw Error('owned_fixture_admission_read_failed');
+        }
+        if(u.includes('/host-mutations/'))appendFileSync(${JSON.stringify(lookupCount)},'get\\n');if(args[1]?.method==='POST'&&u.endsWith('/models')){appendFileSync(${JSON.stringify(count)},'post\\n');if(!lost){lost=true;throw Error('owned_lost_reply')}}return response};const exit=new AbortController();process.once('SIGTERM',()=>exit.abort());await runTUIHost({testDiagnostics:true,exitSignal:exit.signal,onLaunched:c=>{const record={pid:c.pid,start:readProcessStartIdentity(c.pid)};writeFileSync(${JSON.stringify(ownedPath)},JSON.stringify(record));},${mode === 'paired' ? `artifact:${JSON.stringify(artifact)}` : `server:${JSON.stringify(socket)}`},dataRoot:${JSON.stringify(profile.dataRoot)},profile:'development',thread:'a',cwd:${JSON.stringify(workspace)}});`,
       );
       python = Bun.spawn(
         [
@@ -273,6 +304,7 @@ for (const mode of ['paired', 'shared'] as const)
             callsURL: provider.url.href + 'calls',
             releaseURL: provider.url.href + 'release',
             mode,
+            snapshotFault,
             ownedPath,
             transcript,
           }),

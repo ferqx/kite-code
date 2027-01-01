@@ -50,6 +50,7 @@ import type {
   SessionExecutionRoot,
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
+import { decisionExecution, withDecisionRoot } from './permission-observation';
 import { inspectExecutionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 
 import { verifiedFileBackup } from './verified-file-backup';
@@ -1494,36 +1495,43 @@ export function createDefaultFileCheckpointConfiguration(options: {
       } satisfies TrustedToolBehavior,
       ...createFileToolBehaviors({
         tools,
-        async fileEditBatchTarget(request, context, batch) {
+        fileEditBatchTarget(request, context, batch) {
           const runtime = options.runtime();
-          const model = await runtime.getExecution(request.executionId);
-          const command = model && (await runtime.getCommand(model.originCommandId));
-          if (!model || !command || model.kind !== 'model' || model.sessionId !== request.sessionId)
-            return null;
-          const mode = await createPermissionManagement({
-            runtime,
-            profile: options.profile,
-            writable: false,
-          }).readMode({
-            expectedStoreId: model.originStoreId,
-            sessionId: request.sessionId,
-            subjectId: command.subjectId,
+          return withDecisionRoot(runtime, request, async () => {
+            const model = await decisionExecution(runtime, request.executionId);
+            const command = model && (await runtime.getCommand(model.originCommandId));
+            if (
+              !model ||
+              !command ||
+              model.kind !== 'model' ||
+              model.sessionId !== request.sessionId
+            )
+              return null;
+            const mode = await createPermissionManagement({
+              runtime,
+              profile: options.profile,
+              writable: false,
+            }).readMode({
+              expectedStoreId: model.originStoreId,
+              sessionId: request.sessionId,
+              subjectId: command.subjectId,
+            });
+            if (
+              mode.mode === 'auto' ||
+              (await planFiles.describeRequest(request)) ||
+              request.signal.aborted
+            )
+              return null;
+            const external = await fullAccessFiles.fileEditBatchTarget(request, context, batch);
+            if (external !== undefined) return external;
+            const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+            const files = createWorkspaceFiles(workspaceFileOptions(root, binding));
+            try {
+              return await fileEditBatchTarget(request.input, context, files, root, batch);
+            } finally {
+              await files.close();
+            }
           });
-          if (
-            mode.mode === 'auto' ||
-            (await planFiles.describeRequest(request)) ||
-            request.signal.aborted
-          )
-            return null;
-          const external = await fullAccessFiles.fileEditBatchTarget(request, context, batch);
-          if (external !== undefined) return external;
-          const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
-          const files = createWorkspaceFiles(workspaceFileOptions(root, binding));
-          try {
-            return await fileEditBatchTarget(request.input, context, files, root, batch);
-          } finally {
-            await files.close();
-          }
         },
         async readFiles(request) {
           const runtime = options.runtime();

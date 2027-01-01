@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { retainProcessObservation } from '@kite-ai/service/daemon';
 import { ptyDeadline, spawnTuiPTY, terminateTuiTree } from './tui-pty';
 
@@ -13,6 +13,7 @@ type Input = {
   releaseURL: string;
   mode: 'paired' | 'shared';
   ownedPath: string;
+  snapshotFault: string | null;
   transcript: string;
 };
 const input = JSON.parse(process.argv[2]!) as Input;
@@ -176,6 +177,34 @@ try {
   await wait('❯ one');
   await key('\x1b[B');
   await wait('❯ two');
+  if (input.snapshotFault) {
+    const fault = input.snapshotFault;
+    const untilFile = async (stage: string) => {
+      const end = Date.now() + 5000;
+      while (!existsSync(`${fault}${stage}`)) {
+        abort.signal.throwIfAborted();
+        if (pty.ended || Date.now() >= end) throw Error(`snapshot evidence missing ${stage}`);
+        await Bun.sleep(20);
+      }
+    };
+    const unavailable = 'Session state unavailable · R to refresh';
+    await untilFile('.held');
+    assert.doesNotMatch(
+      (await pty.projection()).text,
+      /stale \/ read only|Session state unavailable/,
+    );
+    writeFileSync(`${fault}.release`, 'release');
+    await wait(unavailable);
+    await key('\r');
+    const blocked = (await pty.projection()).text.replace(/\s+/g, ' ');
+    assert.ok(blocked.includes('❯ two'));
+    assert.ok(blocked.includes(unavailable));
+    assert.deepEqual(await requests(), [{ model: 'one' }]);
+    await key('r');
+    await untilFile('.fresh');
+    await wait('❯ two');
+    assert.doesNotMatch((await pty.projection()).text, /Session state unavailable/);
+  }
   await key('\r');
   assert.deepEqual(await requests(), [{ model: 'one' }]);
   await wait('Steer original active Run >');

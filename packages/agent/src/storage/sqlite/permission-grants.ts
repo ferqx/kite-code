@@ -387,10 +387,26 @@ function exact(
     )
   );
 }
-export function proof(db: SqliteOperations, row: Row): void {
-  const interaction = db.row('SELECT * FROM interaction WHERE id=?', row.id!);
-  const original = db.row('SELECT * FROM execution WHERE id=?', row.execution_id!);
-  const offer = parseGrantOffer(JSON.parse(String(row.payload_json)));
+export function proof(
+  db: SqliteOperations,
+  row: Row,
+  observed: {
+    offer?: GrantOffer;
+    issuer?: {
+      interaction: Row;
+      execution: Row;
+      request: Json;
+      answer: InteractionAnswer;
+    };
+  } = {},
+): void {
+  const { issuer } = observed;
+  // These rows and their decoded bodies belong to the caller's current transaction.
+  const interaction =
+    issuer?.interaction ?? db.row('SELECT * FROM interaction WHERE id=?', row.id!);
+  const original =
+    issuer?.execution ?? db.row('SELECT * FROM execution WHERE id=?', row.execution_id!);
+  const offer = observed.offer ?? parseGrantOffer(JSON.parse(String(row.payload_json)));
   if (
     !original ||
     !taskMatches(original, offer) ||
@@ -398,11 +414,11 @@ export function proof(db: SqliteOperations, row: Row): void {
       !db.row(`SELECT id FROM permission_grant WHERE id=? AND ${activeTask}`, row.id!))
   )
     throw new AgentError('permission_grant_changed');
-  const answer = interaction && (JSON.parse(String(interaction.answer_json)) as InteractionAnswer);
+  const answer = issuer
+    ? issuer.answer
+    : interaction && (JSON.parse(String(interaction.answer_json)) as InteractionAnswer);
   if (
-    !interaction ||
-    !original ||
-    interaction.kind !== 'approval' ||
+    interaction?.kind !== 'approval' ||
     interaction.state !== 'answered' ||
     interaction.origin_store_id !== row.origin_store_id ||
     interaction.subject_id !== row.subject_id ||
@@ -429,8 +445,8 @@ export function proof(db: SqliteOperations, row: Row): void {
     canonicalJson(
       parseGrantOffer(
         selectedApprovalOption(
-          JSON.parse(String(interaction.request_json)),
-          answer.kind === 'approval' && answer.decision === 'approve' ? answer.optionId : null,
+          issuer ? issuer.request : JSON.parse(String(interaction.request_json)),
+          answer.optionId,
         ),
       ) as unknown as Json,
     ) !== row.payload_json
@@ -438,8 +454,13 @@ export function proof(db: SqliteOperations, row: Row): void {
     throw new AgentError('permission_grant_unverifiable');
 }
 /** Called only after the genuine owner has accepted the exact original human decision. */
-export function savePermissionGrant(db: SqliteOperations, interaction: Row, execution: Row): void {
-  const answer = JSON.parse(String(interaction.answer_json)) as InteractionAnswer;
+export function savePermissionGrant(
+  db: SqliteOperations,
+  interaction: Row,
+  execution: Row,
+  request: Json,
+  answer: InteractionAnswer,
+): void {
   if (
     interaction.kind !== 'approval' ||
     answer.kind !== 'approval' ||
@@ -448,10 +469,7 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
   )
     return;
   if (execution.kind === 'model') throw new AgentError('permission_denied');
-  const selected = selectedApprovalOption(
-    JSON.parse(String(interaction.request_json)),
-    answer.optionId,
-  );
+  const selected = selectedApprovalOption(request, answer.optionId);
   if (selected.kind === 'once') return;
   const offer = parseGrantOffer(selected);
   if (retiredBrowserGrant(offer)) throw new AgentError('permission_grant_changed');
@@ -572,7 +590,7 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
     reference.revision !== row.issued
   )
     throw new AgentError('permission_grant_changed');
-  proof(db, row);
+  proof(db, row, { offer });
 }
 export function callPermissionGrant(
   db: SqliteOperations,
@@ -695,7 +713,7 @@ export function callPermissionGrant(
             offer.contractId !== current.contractId
           )
             continue;
-          proof(db, row);
+          proof(db, row, { offer });
           if (isShellHandoffContract(offer.contractId)) continue;
           result = {
             grantId: String(row.id),

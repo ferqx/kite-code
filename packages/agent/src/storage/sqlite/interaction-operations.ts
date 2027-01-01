@@ -850,18 +850,16 @@ export function verifyInteractionDispatch(
     row.policy_revision !== input.authorization.revision
   )
     throw new AgentError('interaction_decision_required');
-  binding(execution, record(row));
-  verifySessionConsent(db, row, execution);
-  if (decode<Record<string, Json>>(row.request_json).executionConfirmation)
-    throw new AgentError('execution_confirmation_changed');
-  const decision = decode<InteractionAnswer>(row.answer_json);
+  const card = record(row);
+  binding(execution, card);
+  const request = card.request as Record<string, Json>;
+  const decision = card.answer!;
+  verifySessionConsent(db, row, execution, request, decision);
+  if (request.executionConfirmation) throw new AgentError('execution_confirmation_changed');
   if (!('decision' in decision) || decision.decision !== 'approve')
     throw new AgentError('permission_denied');
   if (decision.kind === 'approval') {
-    const selected = selectedApprovalOption(
-      decode<Record<string, Json>>(row.request_json),
-      decision.optionId,
-    );
+    const selected = selectedApprovalOption(request, decision.optionId);
     if (
       selected.kind === 'scope' &&
       (input.authorization.grant?.grantId !== row.id ||
@@ -1503,19 +1501,21 @@ export function callInteraction(
       input.decisionRevision,
       input.interactionId,
     );
-    verifySessionConsent(db, row, execution);
-    if (
-      row.kind === 'approval' &&
-      String(row.definition_id).startsWith('mcp.') &&
-      decode<Record<string, Json>>(row.answer_json).decision === 'approve' &&
-      refusedMcpEffect(db, execution, decode<Record<string, Json>>(row.request_json).mcpEffectProof)
-    )
-      throw new AgentError('approval_denied');
-    savePermissionGrant(db, row, execution);
-    if (
-      row.kind === 'approval' &&
-      String(decode<Record<string, Json>>(row.answer_json).optionId).startsWith('family-')
-    ) {
+    const decision = decode<InteractionAnswer & { optionId?: string; decision?: string }>(
+      row.answer_json,
+    );
+    if (row.kind === 'approval') {
+      const request = decode<Record<string, Json>>(row.request_json);
+      verifySessionConsent(db, row, execution, request, decision);
+      if (
+        String(row.definition_id).startsWith('mcp.') &&
+        decision.decision === 'approve' &&
+        refusedMcpEffect(db, execution, request.mcpEffectProof)
+      )
+        throw new AgentError('approval_denied');
+      savePermissionGrant(db, row, execution, request, decision);
+    }
+    if (row.kind === 'approval' && String(decision.optionId).startsWith('family-')) {
       // Resolve the existing queue only after the issuing owner validated and
       // accepted the human answer. Later requests take the same path on insert.
       for (const card of pendingFamily(db, row)) {

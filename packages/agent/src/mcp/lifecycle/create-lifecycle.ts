@@ -101,17 +101,18 @@ export function createLifecycle(
         entry.stopRequested ||
         entry.server.configDigest !== target.configDigest ||
         !entry.scope ||
-        !entry.adapter?.getCatalogue().available ||
         live.has(child) ||
         tickets.has(child) ||
         tickets.has(root)
       )
         return;
+      const catalogue = entry.adapter?.getCatalogue();
+      if (!catalogue?.available) return;
       const proof = await entry.source.borrow(
         {
           ...target,
           connectionExecutionId: entry.executionId,
-          catalogueGeneration: entry.adapter.getCatalogue().generation,
+          catalogueGeneration: catalogue.generation,
         },
         signal,
       );

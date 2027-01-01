@@ -217,4 +217,4 @@ Capability catalog disclosure 不再从内置模型窗口推导预算。
 
 后续：[Agent Note 0024](2026-07-23-context-compaction-manual-auto-only.md) 进一步规定模型能力和 token 估算不得生成容量型 hard block；本记录 的历史结论不改写
 
-关联：`docs/active/model-provider-boundary.md`、`docs/active/capability-progressive-disclosure.md`、`docs/space/plans/2026-07-21-context-compaction-production-rollout.md`
+关联：`docs/active/model-provider-boundary.md`、[原版 capability-progressive-disclosure.md](https://github.com/ferqx/kite-code/blob/c79ada12a09c5b0d55937081ea10efa37ec6e8d6/docs/active/capability-progressive-disclosure.md)、`docs/space/plans/2026-07-21-context-compaction-production-rollout.md`

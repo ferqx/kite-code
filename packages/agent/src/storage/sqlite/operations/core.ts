@@ -1414,13 +1414,18 @@ export class SqliteOperations {
       if (run.status !== status) throw new AgentError('terminal_conflict');
       return this.runRecord(run);
     }
-    const userStopped = status === 'cancelled' && userStopCommand(this, input.runId);
-    if (status === 'cancelled' && run.cancel_requested) {
-      const history = stoppedModelHistory(this, input.runId);
+    const userStopped = status === 'cancelled' ? userStopCommand(this, input.runId) : undefined;
+    if (status === 'cancelled' && Number(run.cancel_requested) === 1) {
+      const history = stoppedModelHistory(this, input.runId, userStopped ?? null);
       if (history) {
         if (!matchesStoppedModelProof(history, input.stoppedModelOutput))
           throw new AgentError('recovery_tool_history_changed');
-        recordStoppedTools(this, input.expectedStoreId, input.stoppedModelOutput);
+        recordStoppedTools(
+          this,
+          input.expectedStoreId,
+          input.stoppedModelOutput,
+          Boolean(userStopped),
+        );
       }
     }
     // The same terminal boundary applies to a system interruption or failure

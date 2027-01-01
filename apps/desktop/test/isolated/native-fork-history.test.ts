@@ -15,7 +15,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
-import { forkSession as forkFromCli } from '../../../cli/src';
+import { forkSession as forkFromCli, lookupManagementOutcome } from '../../../cli/src';
 import { startService } from '../../../service/src';
 import { createPermissionManagement } from '../../../service/src/permission-management';
 import { createTrajectorySource } from '../../../service/src/trajectory';
@@ -94,6 +94,32 @@ test('Native Fork reopens with exact inherited settings, turn context and readon
           id: 'fixture',
           version: '1',
           apiMajor: 1,
+          records: [
+            {
+              contentType: 'fixture.copy',
+              contentVersion: 1,
+              schema: { type: 'object' },
+              fork: { mode: 'copy', version: '1', onUnsupported: 'omit' },
+            },
+            {
+              contentType: 'fixture.rebuild',
+              contentVersion: 1,
+              schema: { type: 'object' },
+              fork: {
+                mode: 'rebuild',
+                version: '1',
+                onUnsupported: 'omit',
+                async prepare({ records }) {
+                  return records.map(({ key, contentType, contentVersion, value }) => ({
+                    key,
+                    contentType,
+                    contentVersion,
+                    value,
+                  }));
+                },
+              },
+            },
+          ],
           tools: [
             {
               id: fixtureTool.definitionId,
@@ -236,6 +262,83 @@ test('Native Fork reopens with exact inherited settings, turn context and readon
       })
     ).totalInputTokens;
     expect(originalEstimate).toBeGreaterThan(1234);
+    // Each registered namespace contains one record from an older schema.
+    const records = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
+    try {
+      for (const mode of ['copy', 'rebuild']) {
+        for (const [suffix, value] of [
+          ['known', '{}'],
+          ['old', 'false'],
+        ] as const) {
+          records.run(
+            "INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) VALUES('fixture','session',?,?,1,?,1,?,?)",
+            [sourceId, `${mode}-${suffix}`, `fixture.${mode}`, storeId, value],
+          );
+        }
+      }
+    } finally {
+      records.close();
+    }
+    const report = [
+      {
+        extensionId: 'fixture',
+        contentType: 'fixture.copy',
+        mode: 'copy',
+        copied: 1,
+        rebuilt: 0,
+        omitted: 1,
+      },
+      {
+        extensionId: 'fixture',
+        contentType: 'fixture.rebuild',
+        mode: 'rebuild',
+        copied: 0,
+        rebuilt: 1,
+        omitted: 1,
+      },
+    ];
+    const later = source.messages.find((message) => message.content === 'later source request')!;
+    const beforeIntent = {
+      kind: 'session.fork',
+      sessionId: sourceId,
+      request: {
+        expectedStoreId: storeId,
+        commandId: 'cli-fork-before',
+        expectedContextSelectionId: source.session.contextSelectionId,
+        newSessionId: 'cli-branch-before',
+        title: 'CLI branch before the next request',
+        boundary: { messageId: later.id, seq: later.seq, before: true },
+      },
+    } as const;
+    const options = { client, write() {} };
+    const before = await forkFromCli(sourceId, beforeIntent.request, options);
+    const beforeReceipt = {
+      sourceUpperSeq: String(BigInt(later.seq) - 1n),
+      omittedExtensionState: true,
+      namespaceReport: report,
+    };
+    expect(await client.getCommand(beforeIntent.request.commandId)).toMatchObject({
+      status: 'applied',
+      receipt: beforeReceipt,
+    });
+    expect(before).toMatchObject({ status: 'applied', command: { receipt: beforeReceipt } });
+    expect(await lookupManagementOutcome(beforeIntent, options)).toMatchObject({
+      status: 'applied',
+      omittedExtensionState: true,
+      command: { receipt: beforeReceipt },
+    });
+    expect(
+      await lookupManagementOutcome(
+        {
+          ...beforeIntent,
+          request: {
+            ...beforeIntent.request,
+            boundary: { messageId: later.id, seq: later.seq },
+          },
+        },
+        options,
+      ),
+    ).toMatchObject({ status: 'outcome_unknown' });
     const sessions = new NativeSessionManagement(
       client,
       () => ({ generation: 1, selection: 1, storeId, sessionId: sourceId }),
@@ -247,7 +350,16 @@ test('Native Fork reopens with exact inherited settings, turn context and readon
       { kind: 'local', runId: cutRunId },
       modelSelection,
     );
-    expect(submission.phase).toBe('applied');
+    const nativeCommand = await client.getCommand(submission.intent.commandId);
+    expect(nativeCommand).toMatchObject({
+      status: 'applied',
+      receipt: { omittedExtensionState: true, namespaceReport: report },
+    });
+    expect(submission).toMatchObject({
+      phase: 'applied',
+      newSessionId: nativeCommand.sessionId,
+      omittedExtensionState: true,
+    });
     const branchId = submission.newSessionId!;
     const cliBranchId = 'cli-branch';
     const cliFork = await forkFromCli(
@@ -262,7 +374,11 @@ test('Native Fork reopens with exact inherited settings, turn context and readon
       },
       { client, write() {} },
     );
-    expect(cliFork.status).toBe('applied');
+    expect(cliFork).toMatchObject({
+      status: 'applied',
+      omittedExtensionState: true,
+      command: { sessionId: cliBranchId, receipt: { namespaceReport: report } },
+    });
     const inheritedEvents = async (sessionId: string) => {
       const scope = { storeId, sessionId };
       const snapshot = await client.openTrajectory(scope);

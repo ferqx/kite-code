@@ -38,9 +38,8 @@ export function createMcpExtension(
   registryState: ReturnType<typeof createRegistry>,
   connectionActions: ReturnType<typeof createConnections>,
 ) {
-  const { live, confirmPublication, wireFresh, servers, tickets, credentialFailure } =
-    registryState;
-  const { jobs, connect, refresh, reconnect } = connectionActions;
+  const { live, confirmPublication, wireFresh, tickets, credentialFailure } = registryState;
+  const { jobs, connect, refresh, reconnect, verifyLiveConnection } = connectionActions;
 
   async function read(
     id: (typeof mcpReadToolIds)[number],
@@ -67,62 +66,9 @@ export function createMcpExtension(
       const result = await registryState.skillActions.execute(id, request, own, context.signal);
       if (result) return result;
     }
-    const entry = live.get(
-      scopeKey(own.originStoreId, context.sessionId, String(request.serverId)),
-    );
-    if (entry) {
-      try {
-        await confirmPublication(entry);
-        wireFresh(entry);
-      } catch {
-        return reject('mcp_scope_transition_unconfirmed');
-      }
-    }
-    const server = servers.get(String(request.serverId)) ?? entry?.server;
-    if (!server || server.configDigest !== request.configDigest)
-      return reject('mcp_catalogue_stale');
-    const connection = await context.records.get(
-      `connection/${server.id}/${request.connectionKey}`,
-    );
-    const saved = object(connection?.value);
-    const originalRef = object(saved.operationRef);
-    if (
-      !connection ||
-      connection.originStoreId !== own.originStoreId ||
-      connection.sessionId !== context.sessionId ||
-      connection.forkProvenance ||
-      connection.contentType !== contentType ||
-      connection.contentVersion !== 1 ||
-      saved.originalStoreId !== own.originStoreId ||
-      saved.serverId !== server.id ||
-      saved.configDigest !== request.configDigest ||
-      !Number.isSafeInteger(saved.generation) ||
-      Number(saved.generation) > Number(request.generation) ||
-      !entry?.scope ||
-      entry.terminal ||
-      !entry.ref ||
-      entry.ref.executionId !== originalRef.executionId ||
-      entry.storeId !== own.originStoreId ||
-      entry.sessionId !== context.sessionId ||
-      entry.adapter?.getCatalogue().generation !== request.generation ||
-      !entry.adapter?.getCatalogue().available
-    )
-      return reject('mcp_historical_connection_unavailable');
-    const actualConnection = await context.getExecution(entry.executionId);
-    if (
-      !actualConnection ||
-      actualConnection.originStoreId !== own.originStoreId ||
-      actualConnection.sessionId !== context.sessionId ||
-      actualConnection.definitionId !== entry.definitionId ||
-      actualConnection.definitionVersion !== entry.definitionVersion ||
-      !['dispatching', 'running'].includes(actualConnection.status) ||
-      originalRef.key !== entry.ref.key ||
-      originalRef.commandId !== entry.ref.commandId ||
-      originalRef.sessionId !== context.sessionId ||
-      originalRef.originStoreId !== own.originStoreId ||
-      originalRef.extensionId !== mcpLifecycleExtensionId
-    )
-      return reject('operation_unverifiable');
+    const verified = await verifyLiveConnection(request, context, own.originStoreId, 'read');
+    if (typeof verified === 'string') return reject(verified);
+    const { entry, server } = verified;
     const family = id.startsWith('mcp.resources.') ? 'resources' : 'prompts';
     const recordType = readContentTypes[family];
     const resultKey = `${family}/${own.id}`;
@@ -214,9 +160,11 @@ export function createMcpExtension(
         };
       }
     }
+    const scope = entry.scope;
+    if (!scope) return reject('mcp_connection_unavailable');
     let result: ToolResult;
     try {
-      result = await entry.scope
+      result = await scope
         .captureRead(Number(request.generation))
         .execute(rpc, { signal: context.signal });
     } catch (error) {

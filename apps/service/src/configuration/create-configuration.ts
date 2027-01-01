@@ -120,6 +120,7 @@ export function createConfiguration(
       },
       {
         ...recovery,
+        originalManifest: manifest,
         signal: input.signal,
         runIdentity: { runId: input.run.id, sessionId: input.run.sessionId },
         allowProjectSkillContentChange: input.allowProjectSkillContentChange,
@@ -227,6 +228,7 @@ export function createConfiguration(
           restored
             ? {
                 ...restored.recovery,
+                originalManifest: input.originalConfiguration!.snapshot,
                 signal: input.signal,
                 ...(input.originalRun
                   ? {

@@ -620,7 +620,6 @@ export async function createWorkspaceAssembly(options: {
       );
       if (selection?.workspaceRead) return result;
       const current = await catalogue();
-      const bodies = new Map<string, Awaited<ReturnType<typeof body>> | undefined>();
       async function optionalManagedRead<T>(id: string, read: () => Promise<T>) {
         try {
           return await read();
@@ -657,12 +656,6 @@ export async function createWorkspaceAssembly(options: {
           throw error;
         }
       }
-      const checkpointBody = async (id: string) => {
-        if (bodies.has(id)) return bodies.get(id);
-        const value = await optionalManagedRead(id, () => body(id, undefined, current));
-        bodies.set(id, value);
-        return value;
-      };
       const builtin = current
         .filter((entry) => entry.builtin)
         .map(({ id, version, name, description, requiredCapabilities }) => {
@@ -725,7 +718,7 @@ export async function createWorkspaceAssembly(options: {
       for (const id of [...bodyIds].sort()) {
         const sourceId = skillKnowledgeSourceId(id);
         if (selection?.skillBodyIds && !selection.skillBodyIds.has(sourceId)) continue;
-        const selected = await checkpointBody(id);
+        const selected = await optionalManagedRead(id, () => body(id, undefined, current));
         if (selected) result.push(source(sourceId, 'skill', skillBodyContent(selected)));
       }
       return result;

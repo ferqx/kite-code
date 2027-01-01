@@ -28,6 +28,7 @@ test('Fork SDK seals the explicit source/new Session and selection, rejects loca
       omitted: 1,
     },
   ];
+  let reported = namespaceReport;
   const receipt = {
     sessionId: 'branch',
     selectionId: 'branch-selection',
@@ -69,7 +70,11 @@ test('Fork SDK seals the explicit source/new Session and selection, rejects loca
       return Response.json({
         command: {
           ...command,
-          receipt: { ...receipt, sourceSessionId: badReceipt ? 'other-source' : 'source' },
+          receipt: {
+            ...receipt,
+            sourceSessionId: badReceipt ? 'other-source' : 'source',
+            namespaceReport: reported,
+          },
         },
         session: {
           id: 'branch',
@@ -92,7 +97,7 @@ test('Fork SDK seals the explicit source/new Session and selection, rejects loca
           ranges: [{ afterSeq: '0', throughSeq: receipt.sourceUpperSeq }],
         },
         omittedExtensionState: true,
-        namespaceReport: badReport ? [{ ...namespaceReport[0]!, omitted: 2 }] : namespaceReport,
+        namespaceReport: badReport ? [{ ...reported[0]!, omitted: 2 }] : reported,
         futureField: { preserved: true },
       });
     },
@@ -185,6 +190,22 @@ test('Fork SDK seals the explicit source/new Session and selection, rejects loca
       'invalid_context_cursor',
     );
     expect(posts).toBe(6);
+    for (const invalid of [
+      { ...namespaceReport[0]!, copied: 1 },
+      { ...namespaceReport[0]!, rebuilt: 1 },
+      { ...namespaceReport[0]!, omitted: 0 },
+    ]) {
+      reported = [invalid];
+      await failure(client.forkSession('source', before), 'network_outcome_unknown');
+    }
+    reported = [...namespaceReport, ...namespaceReport];
+    await failure(client.forkSession('source', before), 'network_outcome_unknown');
+    const extended = { ...namespaceReport[0]!, futureDetail: 'preserved' };
+    reported = [extended];
+    const branch = await client.forkSession('source', before);
+    expect(branch.command.status).toBe('applied');
+    expect(branch.namespaceReport).toEqual([extended]);
+    expect(posts).toBe(11);
   } finally {
     client.disposeNetwork();
     server.stop(true);

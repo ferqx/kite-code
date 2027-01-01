@@ -8,7 +8,7 @@ import {
   sessionScope,
 } from '../../permission-grants';
 import type { PermissionControlRead, Store } from '../port';
-import { AgentError, type InteractionRecord, type Json } from '../types';
+import { AgentError, type InteractionAnswer, type InteractionRecord, type Json } from '../types';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
 import { proof } from './permission-grants';
@@ -447,8 +447,13 @@ export function originalApprovalRequest(
   return { request: { ...original, options }, commandId: familyCommandId(source, card.id) };
 }
 
-export function familyCard(db: SqliteOperations, row: Row, execution: Row, current: boolean) {
-  const request = JSON.parse(String(row.request_json)) as Record<string, Json>;
+export function familyCard(
+  db: SqliteOperations,
+  row: Row,
+  execution: Row,
+  current: boolean,
+  request = JSON.parse(String(row.request_json)) as Record<string, Json>,
+) {
   if (
     !Array.isArray(request.options) ||
     row.kind !== 'approval' ||
@@ -609,11 +614,16 @@ function sourceFor(db: SqliteOperations, row: Row, local: ScopeOption, sourceId?
       !card ||
       card.request.mcpReadSource ||
       card.request.sessionGrantSource ||
-      !matchesReader(original, card.option, row, local) ||
-      JSON.parse(String(original.answer_json)).optionId !== card.option.optionId
+      !matchesReader(original, card.option, row, local)
     )
       continue;
-    proof(db, grant);
+    const answer = JSON.parse(String(original.answer_json)) as InteractionAnswer & {
+      optionId?: string;
+    };
+    if (answer.optionId !== card.option.optionId) continue;
+    proof(db, grant, {
+      issuer: { interaction: original, execution: source, request: card.request, answer },
+    });
     return String(grant.id);
   }
   return;
@@ -655,16 +665,21 @@ export function derivedAnswer(
   };
 }
 
-export function verifySessionConsent(db: SqliteOperations, row: Row, execution: Row) {
-  if (row.kind !== 'approval') return;
-  const request = JSON.parse(String(row.request_json)) as Record<string, Json>;
-  const answer = JSON.parse(String(row.answer_json)) as Record<string, Json>;
+export function verifySessionConsent(
+  db: SqliteOperations,
+  row: Row,
+  execution: Row,
+  request: Record<string, Json>,
+  answer: InteractionAnswer,
+) {
+  const decision = answer as InteractionAnswer & { optionId?: string };
   if (!Object.hasOwn(request, 'mcpReadSource') && !Object.hasOwn(request, 'sessionGrantSource')) {
-    if (typeof answer.optionId !== 'string' || !answer.optionId.startsWith('family-')) return;
-    const original = familyCard(db, row, execution, true);
+    const { optionId } = decision;
+    if (typeof optionId !== 'string' || !optionId.startsWith('family-')) return;
+    const original = familyCard(db, row, execution, true, request);
     if (
       !original ||
-      original.option.optionId !== answer.optionId ||
+      original.option.optionId !== optionId ||
       !db.row(
         `SELECT 1 FROM permission_grant_change WHERE origin_store_id=? AND subject_id=?
           AND session_id=? AND kind='read-family:'||?`,
@@ -677,12 +692,12 @@ export function verifySessionConsent(db: SqliteOperations, row: Row, execution: 
       throw new AgentError('permission_grant_changed');
     return;
   }
-  const card = familyCard(db, row, execution, true);
+  const card = familyCard(db, row, execution, true, request);
   const source = request.mcpReadSource ?? request.sessionGrantSource;
   if (
     !card ||
     typeof source !== 'string' ||
-    answer.optionId !== 'once' ||
+    decision.optionId !== 'once' ||
     !sourceFor(db, row, card.option, source)
   )
     throw new AgentError('permission_grant_changed');

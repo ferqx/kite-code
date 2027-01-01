@@ -192,20 +192,13 @@ export async function submitCommand(
           ...input,
           reconciliationAdmission: {
             expectedOwnerGeneration: session.ownerGeneration,
-            toolHistoryProofs: await this.validatedRecoveryToolProofs({
+            ...(await this.validatedRecoveryProofs({
               expectedStoreId: input.expectedStoreId,
               sessionId: input.sessionId,
               subjectId: input.subjectId,
               expectedOwnerGeneration: session.ownerGeneration,
               reconciledOnly: true,
-            }),
-            stoppedModelProofs: await this.validatedStoppedModelProofs({
-              expectedStoreId: input.expectedStoreId,
-              sessionId: input.sessionId,
-              subjectId: input.subjectId,
-              expectedOwnerGeneration: session.ownerGeneration,
-              reconciledOnly: true,
-            }),
+            })),
           },
         };
         break;

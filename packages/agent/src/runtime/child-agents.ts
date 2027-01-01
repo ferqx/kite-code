@@ -18,7 +18,11 @@ import { isAgentCreationTaskTool, isAgentFollowUpTaskTool } from '../extensions/
 import { canonicalJson, semanticDigest } from '../json';
 import { semanticDigestBytes } from '../model-body/digest';
 import type { LocalImageSource } from '../model-body/image-delivery';
-import { approvalOptions, intersectGrantOffers, sameCapability } from '../permission-grants';
+import {
+  approvalOptions,
+  intersectGrantOffers,
+  reuseOfferedGrantRevision,
+} from '../permission-grants';
 import { autoCheckOptions } from '../permissions/auto-check';
 import { cloneFileDecision } from '../permissions/dispatch-scope';
 import { sealWorktreeDecision } from '../permissions/worktree-authorization';
@@ -66,20 +70,7 @@ export function childPermissions(
       : {}),
     shellReviewer: child?.shellReviewer ?? parent.shellReviewer,
     toolDispatchOrder: parent.toolDispatchOrder ?? child?.toolDispatchOrder,
-    async reuseRevision(_request, capability, candidate, decision) {
-      const binding = decision.grantOffers
-        ?.find((offer) => offer.scopeDigest === candidate.scopeDigest)
-        ?.policyBindings.find((binding) => sameCapability(binding.capability, capability));
-      return binding
-        ? {
-            reuseRevision: binding.reuseRevision,
-            ...(binding.satisfiesCheck ? { satisfiesCheck: true as const } : {}),
-            ...(binding.requireApproval === undefined
-              ? {}
-              : { requireApproval: binding.requireApproval }),
-          }
-        : null;
-    },
+    reuseRevision: reuseOfferedGrantRevision,
     async authorize(request) {
       const decisions: PermissionDecision[] = [];
       const originalDecisions: PermissionDecision[] = [];

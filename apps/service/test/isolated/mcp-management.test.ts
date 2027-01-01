@@ -811,18 +811,21 @@ for (const transport of ['http', 'stdio'] as const)
           operationRef: obj(oldProjection.value).operationRef,
         });
         const count = f.wire.length;
-        const otherId = (await f.binding('b')).connectionExecutionId;
-        expect(
-          (
-            await f.invoke('mcp.catalogue.refresh', {
-              ...(await f.binding()),
-              connectionExecutionId: otherId,
-            } as Json)
-          ).status,
-        ).toBe('failed');
-        expect(f.wire).toHaveLength(count);
-        expect((await f.invoke('mcp.catalogue.refresh', original as Json)).status).toBe('failed');
-        expect(f.wire).toHaveLength(count);
+        const otherConnection = {
+          ...(await f.binding()),
+          connectionExecutionId: other.connectionExecutionId,
+        } as Json;
+        for (const input of [otherConnection, original as Json]) {
+          expect(await f.invoke('mcp.catalogue.refresh', input)).toMatchObject({
+            status: 'failed',
+            result: {
+              outcome: 'failed',
+              content: 'mcp_historical_connection_unavailable',
+              details: { adapterAttempted: false },
+            },
+          });
+          expect(f.wire).toHaveLength(count);
+        }
         await f.run();
         expect(JSON.stringify(f.providerBodies.at(-1)!.tools)).toContain('new schema');
         expect(JSON.stringify(f.providerBodies.at(-1)!.tools)).not.toContain('old schema');

@@ -73,8 +73,14 @@ for (const sessionId of ['a', 'child']) {
     const request = bridge.request;
     const lookups: string[] = [];
     const rows = new Map<string, NativeCallerMetadata>();
-    const settle = (commandId: string, phase: NativeCallerMetadata['phase']) => {
-      const row: NativeCallerMetadata = {
+    const settle = (id: string, phase: NativeCallerMetadata['phase']) => {
+      const next = { ...rows.get(id)!, phase };
+      rows.set(id, next);
+      return next;
+    };
+    let receipt: 'rejected' | 'accepted' | 'applied' | 'unknown' = 'unknown';
+    const restoreStop = async (commandId: string, phase: NativeCallerMetadata['phase']) => {
+      rows.set(commandId, {
         request: { kind: 'execution.cancel', commandId, expectedStoreId: 'store' },
         target: { kind: 'execution', id: card.executionId },
         scope: { storeId: 'store', workspaceId: 'w', sessionId },
@@ -82,11 +88,9 @@ for (const sessionId of ['a', 'child']) {
         bodyDigest: 'body',
         requestDigest: 'request',
         phase,
-      };
-      rows.set(commandId, row);
-      return row;
+      });
+      await f.refreshFacts();
     };
-    let receipt: 'rejected' | 'accepted' | 'applied' | 'unknown' = 'unknown';
     bridge.request = async (input) => {
       if (input.method === 'caller.prepare' || input.method === 'caller.submit')
         throw Error('unexpected new cancellation');
@@ -106,7 +110,11 @@ for (const sessionId of ['a', 'child']) {
         (button) => button.textContent === '停止此操作',
       );
     const status = () => f.host.querySelector('.approval-submission')?.textContent;
-    const ready = () => approve()?.disabled === false && !stop() && !status();
+    const ready = () =>
+      approve()?.disabled === false &&
+      !stop() &&
+      f.host.querySelector('.approval-actions .approval-deny:enabled') !== null &&
+      !status();
     const assertLocked = () => {
       expect(approve()?.disabled).toBe(true);
       expect(stop()).toBeUndefined();
@@ -116,20 +124,24 @@ for (const sessionId of ['a', 'child']) {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
       await f.until(ready);
-      expect(stop()).toBeUndefined();
-      expect(f.host.querySelector('.approval-actions .approval-deny')).toBeTruthy();
-      // A rejected historic command cannot mask a different unsettled receipt.
-      settle('prior', 'rejected');
-      settle('lost', 'unknown');
-      await f.refreshFacts();
+      await restoreStop('old', 'rejected');
+      expect(ready()).toBe(true);
+      // An older rejected attempt must not unlock a new unconfirmed command.
+      await restoreStop('first', 'unknown');
       await f.until(() => status() === '停止结果未知');
       assertLocked();
-      await f.until(() => lookups.includes('lost'));
+      await f.until(() => lookups.length > 0);
+      expect(lookups).toEqual(['first']);
+      expect(status()).toBe('停止结果未知');
+      assertLocked();
       receipt = 'rejected';
       await f.until(ready);
-      expect(stop()).toBeUndefined();
+      expect(lookups).toEqual(['first', 'first']);
+
+      // Restart while the reply is lost. Applied only confirms the stop request.
       receipt = 'unknown';
-      settle('late', 'unknown');
+      await restoreStop('second', 'unknown');
+      await f.until(() => status() === '停止结果未知');
       await f.remount();
       await f.click('Original A');
       await f.until(() => status() === '停止结果未知');
@@ -138,11 +150,15 @@ for (const sessionId of ['a', 'child']) {
       await f.until(() => status()?.includes('正在停止') === true);
       assertLocked();
       receipt = 'applied';
-      await f.until(() => rows.get('late')?.phase === 'applied');
+      await f.until(() => rows.get('second')?.phase === 'applied');
       expect(status()).toContain('正在停止');
       assertLocked();
-      expect(lookups.at(-1)).toBe('late');
-      expect(f.calls.some((input) => input.method === 'interaction.answer')).toBe(false);
+      expect(lookups.at(-1)).toBe('second');
+      expect(
+        f.calls.some(({ method }) =>
+          ['caller.prepare', 'caller.submit', 'interaction.answer'].includes(method),
+        ),
+      ).toBe(false);
     } finally {
       await f.close();
     }

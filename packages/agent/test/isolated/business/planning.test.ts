@@ -13,6 +13,7 @@ import {
   planningExtensionId,
 } from '../../../src/business/planning';
 import type { Extension, Json, ToolContext } from '../../../src/extensions';
+import { publicExecution } from '../../../src/extensions/host/contracts';
 import { createWindowsArtifactTemporary } from '../../../src/platform/windows-artifact-files';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { InteractionAnswer } from '../../../src/storage/types';
@@ -1365,6 +1366,96 @@ test('after actual accepted full-plan proof read, concurrent seal revision commi
   }
 });
 
+test('only children of the approved plan may delay completion or supply a receipt correction', async () => {
+  const f = await fixture({ requirePlan: true, completionGuidance: true }, async (step) => {
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
+    if (step === 2) return call('update_plan_progress', { step_id: 'a', status: 'running' });
+    if (step === 3) return call('fixture.effect');
+    return [finish];
+  });
+  try {
+    await f.submit();
+    await f.answer({ kind: 'plan_review', decision: 'approve' });
+    const run = (await f.done())!;
+    expect(run.status).toBe('failed');
+    const rows = await f.store.listExecutions('s');
+    const parent = (await publicExecution(rows.find((e) => e.definitionId === 'fixture.effect')!))!;
+    const before = (await publicExecution(
+      rows.find((e) => e.definitionId === 'planning.review')!,
+    ))!;
+    const check = async (pendingChildIds: string[], childReceiptIds: string[] = []) => {
+      const context = {
+        boundary: {
+          sessionId: 's',
+          runId: run.id,
+          executionId: null,
+          kind: null,
+          definitionId: null,
+          definitionVersion: null,
+          attempt: null,
+        },
+        forRequirement: async () => ({
+          sessionId: 's',
+          records: { get: (key: string) => f.record(key) },
+          getRun: (id: string) => f.runtime.getRun(id),
+          getInteraction: (interactionId: string) =>
+            f.runtime.getInteraction({ ...f.base, interactionId }),
+          readRunExecutionSafety: async () => ({
+            sessionId: 's',
+            runId: run.id,
+            originStoreId: f.base.expectedStoreId,
+            revision: '1',
+            unconfirmed: false,
+            excludedExecutionId: null,
+            unconfirmedExecutionIds: [],
+            pendingChildIds,
+            childReceiptIds,
+          }),
+          async getExecution(id: string) {
+            if (id !== 'earlier' && id !== 'current')
+              return publicExecution(await f.store.getExecution(id));
+            return {
+              ...parent,
+              id,
+              kind: 'job' as const,
+              definitionId: 'agent/general',
+              runId: null,
+              parentExecutionId: parent.id,
+              status: pendingChildIds.includes(id) ? ('running' as const) : ('succeeded' as const),
+              sources: id === 'earlier' ? before.sources : parent.sources,
+            };
+          },
+        }),
+      };
+      const requirements = run.requirements;
+      const evaluations = await f.business.conditions.evaluate(requirements, 'completion', context);
+      const directive = await f.business.extension.completionGovernance!.prepare({
+        runId: run.id,
+        requirements,
+        evaluations,
+        context,
+      });
+      return { evidence: evaluations[0]!.evidence, directive };
+    };
+    expect(await check(['earlier'])).toMatchObject({
+      evidence: { reason: 'plan_progress_unconfirmed' },
+      directive: null,
+    });
+    expect(await check(['earlier', 'current'])).toMatchObject({
+      evidence: { reason: 'plan_child_pending' },
+      directive: null,
+    });
+    expect((await check([], ['earlier'])).directive).toBeNull();
+    expect((await check(['earlier'], ['current'])).directive).toMatchObject({
+      kind: 'continue',
+      key: `plan-receipt:${run.id}`,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('historical completed plan receipt retains original approval source while current contribution and next Run have none', async () => {
   const f = await fixture({ requirePlan: true }, async (step, f) => {
     if (step === 0) return call('write_plan', modelPlan());
@@ -1424,26 +1515,50 @@ test('historical completed plan receipt retains original approval source while c
       .sourcesFor(async () => ({ ...read, records: { ...read.records, list: async () => [] } }))
       .capture({ sessionId: 's', workspaceId: 'w', definitionId: 'fixed', input: {} });
     expect(JSON.parse(sources[0]!.content).approval).toBeNull();
-    const evaluate = () =>
-      f.business.conditions.evaluate(original.requirements, 'completion', {
-        boundary: {
-          sessionId: 's',
-          runId: next.id,
-          executionId: null,
-          kind: null,
-          definitionId: null,
-          definitionVersion: null,
-          attempt: null,
-        },
-        forRequirement: async () => read,
-      });
-    expect((await evaluate())[0]!.outcome).toBe('satisfied');
     const effect = (await f.store.listExecutions('s')).find(
       (e) => e.definitionId === 'fixture.effect',
     )!;
+    const evaluate = async () => {
+      let receiptReads = 0;
+      const [evaluation] = await f.business.conditions.evaluate(
+        original.requirements,
+        'completion',
+        {
+          boundary: {
+            sessionId: 's',
+            runId: next.id,
+            executionId: null,
+            kind: null,
+            definitionId: null,
+            definitionVersion: null,
+            attempt: null,
+          },
+          forRequirement: async () => ({
+            ...read,
+            getExecution(id) {
+              if (id === effect.id) receiptReads++;
+              return read.getExecution(id);
+            },
+          }),
+        },
+      );
+      expect(receiptReads).toBe(1);
+      return evaluation!;
+    };
+    expect((await evaluate()).outcome).toBe('satisfied');
+    const unconfirmed = {
+      outcome: 'unsatisfied',
+      evidence: { reason: 'plan_progress_unconfirmed' },
+    };
     const decision = effect.decisionSource as { sources: { id: string; digest: string }[] };
     const db = new Database(join(f.root, 'data', 'new', 'core.db'));
     try {
+      db.run('UPDATE execution SET result_revision=result_revision+1 WHERE id=?', [effect.id]);
+      expect(await evaluate()).toMatchObject(unconfirmed);
+      db.run('UPDATE execution SET result_revision=? WHERE id=?', [
+        BigInt(effect.resultRevision),
+        effect.id,
+      ]);
       db.run('UPDATE execution SET decision_source_json=? WHERE id=?', [
         JSON.stringify({
           ...decision,
@@ -1454,7 +1569,7 @@ test('historical completed plan receipt retains original approval source while c
     } finally {
       db.close();
     }
-    expect((await evaluate())[0]!.outcome).toBe('unsatisfied');
+    expect(await evaluate()).toMatchObject(unconfirmed);
     expect(f.effects).toBe(1);
   } finally {
     await f.close();

@@ -25,8 +25,8 @@ function fixture(changes = true, labels?: ReturnType<typeof createTuiToolLabelsR
   } as unknown as SessionView;
   const client = {
     serverInfo: { instanceId: 'connection', capabilities: changes ? ['message_changes'] : [] },
-    getView: async () => {
-      calls.push('view');
+    getView: async (_id: string, options?: { includeMessages?: false }) => {
+      calls.push(options?.includeMessages === false ? 'view' : 'view-with-messages');
       return view;
     },
     listMessages: async () => {
@@ -104,6 +104,10 @@ test('default split host executes bounded domains independently; message cursor 
   const base = await f.reader.readSession('session', signal());
   expect(base.domains?.admission?.phase).toBe('fresh');
   expect(base.connectionInstanceId).toBe('connection');
+  expect(f.calls.filter((call) => call.startsWith('view') || call === 'messages')).toEqual([
+    'view',
+    'messages',
+  ]);
   f.calls.length = 0;
   expect(await f.reader.readSessionDomain!('history', base, '2', signal())).toMatchObject({
     domain: 'history',
@@ -207,7 +211,10 @@ test('child label sidecars use the admitted child view, isolate metadata failure
     ...f.view,
     session: { ...f.view.session, id: 'child', parentSessionId: 'session' },
   };
-  f.client.getView = async () => child;
+  f.client.getView = async (_id, options) => {
+    expect(options?.includeMessages).toBeUndefined();
+    return child;
+  };
   const update = await f.reader.readSessionDomain!('jobs', base, undefined, signal());
   expect(update).toMatchObject({
     domain: 'jobs',

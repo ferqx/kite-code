@@ -163,6 +163,94 @@ test('startup recovery pages accepted inputs and original Runs without picking u
   }
 });
 
+test('startup recovery pages root Sessions with active children and keeps only original root Run IDs', async () => {
+  const f = await fixture();
+  const { expectedStoreId, subjectId } = f.scope;
+  const db = new Database(f.databasePath);
+  try {
+    async function prepareRoot(sessionId: string, subject = subjectId, completed = false) {
+      const identity = { expectedStoreId, sessionId, subjectId: subject };
+      const commandId = `input-${sessionId}`;
+      await f.store.createSession({
+        ...identity,
+        commandId: `create-${sessionId}`,
+        workspaceId: f.attempt.workspaceId,
+        title: sessionId,
+      });
+      await f.store.acceptCommand({ ...identity, commandId, request });
+      const owner = (await f.store.acquireSessionOwner(sessionId, 'previous-startup'))!;
+      const run = await f.store.startRun({ expectedStoreId, owner, commandId, configuration: {} });
+      if (completed)
+        await f.store.finishRun({
+          expectedStoreId,
+          owner,
+          runId: run.id,
+          status: 'completed',
+          requirements: [],
+        });
+      return { identity, owner, run };
+    }
+    function addActiveChild(
+      root: Awaited<ReturnType<typeof prepareRoot>>,
+      childId: string,
+      storeId = expectedStoreId,
+    ) {
+      const rootId = root.identity.sessionId;
+      const selectionId = `selection-${childId}`;
+      const commandId = `child-start-${childId}`;
+      const work = [root.run.rootWorkCommandId, BigInt(root.run.rootWorkSeq)] as const;
+      db.run(
+        'INSERT INTO session(id,workspace_id,parent_id,root_id,title,context_selection_id) VALUES(?,?,?,?,?,?)',
+        [childId, f.attempt.workspaceId, rootId, rootId, childId, selectionId],
+      );
+      db.run(
+        `INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,
+          origin_store_id,root_work_command_id,root_work_seq)
+          VALUES(?,?,1,'child.start',?,'fixture','{}','applied',?,?,?)`,
+        [commandId, childId, root.identity.subjectId, storeId, ...work],
+      );
+      db.run(
+        `INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,
+          root_work_seq,status,is_active,config_json,started_at,context_selection_id)
+          VALUES(?,?,?,?,?,?,'running',1,'{}','1',?)`,
+        [`run-${childId}`, childId, commandId, storeId, ...work, selectionId],
+      );
+    }
+
+    const active = await prepareRoot('a-active-root');
+    const childOnly = await prepareRoot('b-child-only', subjectId, true);
+    const foreign = await prepareRoot('c-foreign-store', subjectId, true);
+    const otherSubject = await prepareRoot('d-other-subject', 'other', true);
+    db.transaction(() => {
+      addActiveChild(active, 'child-a');
+      addActiveChild(childOnly, 'child-b1');
+      addActiveChild(childOnly, 'child-b2');
+      addActiveChild(foreign, 'child-c', 'restored-store');
+      addActiveChild(otherSubject, 'child-d');
+    })();
+
+    const root = {
+      sessionId: 'a-active-root',
+      ownerGeneration: active.owner.generation,
+      runId: active.run.id,
+    };
+    const pureChildren = {
+      sessionId: 'b-child-only',
+      ownerGeneration: childOnly.owner.generation,
+      runId: null,
+    };
+    const page = (afterId: string, limit = 1) =>
+      f.store.listStartupRecoveryTargets({ expectedStoreId, subjectId, afterId, limit });
+    expect(await page('', 20)).toMatchObject([root, pureChildren]);
+    expect(await page('')).toMatchObject([root]);
+    expect(await page(root.sessionId)).toMatchObject([pureChildren]);
+    expect(await page(pureChildren.sessionId)).toEqual([]);
+  } finally {
+    db.close();
+    await f.close();
+  }
+});
+
 test('authored startup messages belong to the published session before Git and enter context only at Run startup', async () => {
   const f = await fixture();
   const { store, scope, attempt } = f;

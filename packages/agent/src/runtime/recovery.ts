@@ -45,17 +45,17 @@ export async function recoverDesktopWork(this: AgentRuntime, subjectId: string):
       .digest('hex')}`;
   type Target = Awaited<ReturnType<Store['listStartupRecoveryTargets']>>[number];
   const waiting = new Map<string, Target>();
-  const recover = async (target: Target) => {
-    const { sessionId, runId } = target;
+  const resumableRunId = async (runId: string | null) => {
+    if (!runId) return null;
+    const run = await this.options.store.getRun(runId);
+    return run?.isActive || run?.reason === 'owner_lost' ? runId : null;
+  };
+  const recover = async (initial: Target) => {
+    let target = initial;
+    const { sessionId } = target;
     const identity = { expectedStoreId, subjectId, sessionId };
-    let generation = target.ownerGeneration;
-    // Retain this startup's exact Run while the previous Service drains. Never
-    // adopt a replacement Run from a later input during the same startup.
-    if (runId) {
-      const run = await this.options.store.getRun(runId);
-      if (!run || (!run.isActive && run.reason !== 'owner_lost')) return;
-    }
     for (let attempt = 0; !this.closing; attempt++) {
+      const { runId, ownerGeneration: generation } = target;
       try {
         const [pending] = await this.options.store.listAcceptedCommands(
           sessionId,
@@ -63,28 +63,33 @@ export async function recoverDesktopWork(this: AgentRuntime, subjectId: string):
           undefined,
           true,
         );
-        if (!runId && !pending) return;
+        // The original root Run may have finished while the old owner held the
+        // lock, leaving child work that was not active during the startup scan.
+        if (!runId && !pending && !target.hasActiveChild) return;
         const result = await this.reconcileSession({
           ...identity,
           expectedOwnerGeneration: generation,
           commandId: stableId('reconcile', sessionId, generation),
         });
         if (result.outcome === 'owner_held') {
-          waiting.set(sessionId, { ...target, ownerGeneration: generation });
+          waiting.set(sessionId, target);
           return;
         }
-        if (pending || !runId || this.closing) return;
+        if (pending || this.closing) return;
+        // Only the original root Run may resume.
+        const original = await resumableRunId(runId);
+        if (!original) return;
         const resumeGeneration = result.report?.generation ?? generation;
         await this.resumeRun({
           ...identity,
-          runId,
+          runId: original,
           expectedOwnerGeneration: resumeGeneration,
-          commandId: stableId('resume', sessionId, runId, resumeGeneration),
+          commandId: stableId('resume', sessionId, original, resumeGeneration),
         });
         return;
       } catch (error) {
         if (error instanceof AgentError && ['owner_busy', 'run_resume_busy'].includes(error.code)) {
-          waiting.set(sessionId, { ...target, ownerGeneration: generation });
+          waiting.set(sessionId, target);
           return;
         }
         // Native activation can close the same abandoned frontier first.
@@ -92,7 +97,13 @@ export async function recoverDesktopWork(this: AgentRuntime, subjectId: string):
           throw error;
         const session = await this.options.store.getSession(sessionId);
         if (!session || session.ownerGeneration === generation) throw error;
-        generation = session.ownerGeneration;
+        // A completed root or child observed under the old owner cannot justify
+        // reconciling a new generation.
+        target = {
+          sessionId,
+          runId: await resumableRunId(runId),
+          ownerGeneration: session.ownerGeneration,
+        };
       }
     }
   };
@@ -184,21 +195,20 @@ export async function recoverSession(
   };
   if (await this.options.store.getCommand(original.commandId))
     return this.options.store.recoverSession(original);
-  const toolHistoryProofs = await this.validatedRecoveryToolProofs(original);
-  const stoppedModelProofs = await this.validatedStoppedModelProofs(original);
+  const proofs = await this.validatedRecoveryProofs(original);
   if (this.closing) throw new AgentError('runtime_draining');
   return this.options.store.recoverSession({
     ...original,
-    toolHistoryProofs,
-    stoppedModelProofs,
+    ...proofs,
   });
 }
 
-export async function validatedRecoveryToolProofs(
+export async function validatedRecoveryProofs(
   this: AgentRuntime,
   input: Parameters<Store['readRecoveryToolHistory']>[0],
 ) {
-  const histories = await this.options.store.readRecoveryToolHistory(input);
+  const history = await this.options.store.readRecoveryHistory?.(input);
+  const histories = history?.histories ?? (await this.options.store.readRecoveryToolHistory(input));
   const outputs = new Map<string, ModelOutputSnapshot>();
   for (const history of histories) {
     let snapshot = outputs.get(history.modelExecutionId);
@@ -221,22 +231,40 @@ export async function validatedRecoveryToolProofs(
     )
       throw new AgentError('recovery_tool_history_unverifiable');
   }
-  return histories.map(({ executionId, bindingDigest }) => ({ executionId, bindingDigest }));
+  return {
+    toolHistoryProofs: histories.map(({ executionId, bindingDigest }) => ({
+      executionId,
+      bindingDigest,
+    })),
+    stoppedModelProofs: await this.validatedStoppedModelProofs(
+      input,
+      history && { batches: history.stoppedBatches, outputs },
+    ),
+  };
 }
 
 export async function validatedStoppedModelProofs(
   this: AgentRuntime,
   input: Parameters<Store['readStoppedModelHistory']>[0],
+  observed?: {
+    batches: readonly import('../storage/recovery-history').StoppedModelHistory[];
+    outputs: ReadonlyMap<string, ModelOutputSnapshot>;
+  },
 ) {
-  const histories = await this.options.store.readStoppedModelHistory(input);
+  const histories = observed?.batches ?? (await this.options.store.readStoppedModelHistory(input));
   return Promise.all(
     histories.map(async (history) => {
-      const snapshot = await this.readModelOutput({
-        expectedStoreId: input.expectedStoreId,
-        sessionId: history.sessionId,
-        subjectId: input.subjectId,
-        executionId: history.executionId,
-      });
+      const prior = observed?.outputs.get(history.executionId);
+      // Reuse the complete output only for the same identity in the combined observation.
+      const snapshot =
+        prior?.sessionId === history.sessionId
+          ? prior
+          : await this.readModelOutput({
+              expectedStoreId: input.expectedStoreId,
+              sessionId: history.sessionId,
+              subjectId: input.subjectId,
+              executionId: history.executionId,
+            });
       if (!snapshot.output.complete || snapshot.runId !== history.runId)
         throw new AgentError('recovery_tool_history_unverifiable');
       return {
@@ -416,12 +444,6 @@ export async function prepareRunCheckpoint(
     // An empty sealed set proves that no Skill body or directory was disclosed.
     result.sealedSkillSources = skills;
   }
-  // Before removal, an ordinary Run could pause at an in-band input
-  // interpreter without a processing Run configuration. Retire that exact
-  // verified checkpoint before a fresh-model retry discards its source.
-  // Earlier interpretation rows remain audit history, not a recovery barrier.
-  if (source.humanInputInterpretation !== undefined)
-    throw new AgentError('input_processing_removed');
   const windowRecovery = (await import('../execution/image-window-recovery')).imageWindowRecovery(
     last,
     source,

@@ -402,8 +402,20 @@ for (const mode of [
       if (!attempted) expect(histories[0]!.modelOutput !== null).toBe(mode.endsWith('sealed'));
       const originalRunId = (await store.getExecution(ready.executionId))!.runId!;
       let reconciliations = 0;
+      const candidateReads: string[] = [];
       const observedStore = new Proxy(store, {
         get(target, key) {
+          if (
+            key === 'readRecoveryHistory' ||
+            key === 'readRecoveryToolHistory' ||
+            key === 'readStoppedModelHistory'
+          ) {
+            if (mode === 'reconciled' && key === 'readRecoveryHistory') return undefined;
+            return (input: object) => {
+              if (!('runId' in input)) candidateReads.push(key);
+              return Reflect.apply(target[key]!, target, [input]);
+            };
+          }
           if (key === 'reconcileSession')
             return async (input: Parameters<Store['reconcileSession']>[0]) => {
               reconciliations++;
@@ -495,6 +507,7 @@ for (const mode of [
           expect(bodies).toHaveLength(1);
         }
         await runtime.submitCommand(nextInput);
+        if (mode === 'direct_auto') expect(candidateReads).toEqual(['readRecoveryHistory']);
         if (mode === 'direct_auto_handoff' || mode === 'direct_auto_lost_receipt')
           expect(reconciliations).toBe(2);
         await until(async () => {
@@ -619,6 +632,9 @@ for (const mode of [
       const reads = fullReads;
       expect(await runtime.recoverSession(input)).toEqual(report);
       expect(fullReads).toBe(reads);
+      if (mode === 'inline') expect(candidateReads).toEqual(['readRecoveryHistory']);
+      if (mode === 'reconciled')
+        expect(candidateReads).toEqual(['readRecoveryToolHistory', 'readStoppedModelHistory']);
       expect((await store.getMetadata()).lastChangeCursor).toBe(cursor);
       expect(bodies).toHaveLength(1);
       await runtime.submitCommand({

@@ -38,7 +38,7 @@
 | 历史和恢复 | [授权存储](../../packages/agent/src/storage/sqlite/authorization-check.ts)、[证据](../../packages/agent/src/storage/sqlite/authorization-policy-evidence.ts)、[最终派发](../../packages/agent/src/storage/sqlite/owner-dispatch.ts)承担不同职责。 | 保留历史解码与原始审批事实，切断旧结果对新派发的授权。 |
 | 文件恢复 | [Files 检查点](../../packages/agent/src/business/file-checkpoints/README.md)覆盖特定 write/edit 的前后内容和恢复。普通工作区 Files 在 Auto 已可直接执行。 | 复用可验证的内容和恢复能力。不能据此承诺 Shell 任意写入、重命名、删除或 Git 状态均可回滚。 |
 
-现行模式名称为 accept_edits（请求批准）、auto（自动审核）、full（完全访问）。请求批准下，满足条件的 workspace_write + none 可直接通过，不能依靠改名得到新的安全边界。Full 仍受硬限制、信任和独立确认约束。[现行授权契约](../../docs/active/authorization.md#L28-L60)
+现行模式名称为 accept_edits（请求批准）、auto（自动审核）、full（完全访问）。请求批准下，满足条件的 workspace_write + none 可直接通过，不能依靠改名得到新的安全边界。Full 仍受硬限制、信任和独立确认约束。[现行授权契约](https://github.com/ferqx/kite-code/blob/01202341d5b488205f7bd95fa57d69ec91d9da85/docs/active/authorization.md#L28-L60)
 
 ## 4. 沙箱实际缺口
 
@@ -46,7 +46,7 @@
 |---|---|---|
 | macOS 普通 Shell | [策略生成](../../packages/agent/src/jobs/host-preparation.ts#L248-L309)允许广泛读取，工作区写入范围包含工作区、受管临时目录及特定附加根。网络为 none / internet，另有限制 Unix socket 的规则。 | 默认改为最小可读视图，分别列出工作区、附件、运行时和专属临时根。阻止访问宿主私有配置、数据库、认证材料、其他会话和宿主控制接口。限制工作区内敏感文件、可执行配置和 Git 元数据。 |
 | macOS 宿主装配 | [默认 host](../../apps/service/src/process-service.ts#L915-L946)传 protectedRoots 空数组，有单独运行时只读资产。另有[受限配置](../../packages/agent/src/execution-runtime/seatbelt.ts)，不能据此推断普通命令都使用该配置。 | 核验最终生成的策略。注意 [guiAllowed](../../packages/agent/src/permissions/shell.ts#L776)与保护列表耦合，直接填数组可能影响 GUI。把 GUI 放到独立受控执行器。 |
-| Windows 受限模式 | [现行约束](../../docs/active/windows-shell-sandbox.md#L95)是 WRITE_RESTRICTED 和 ACL 限写，读取沿宿主 ACL。[离线设置](../../packages/agent/src/jobs/windows-shell.ts#L752-L773)提供应用提示，未承诺系统级禁网。Job Object 监管进程。 | 读隔离和强制网络隔离分别验收。候选为无额外网络能力的 [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) 配合最小文件授权，或隔离 VM。验证 Git Bash、PowerShell、OfficeCLI、IPC 与清理兼容性。仅有 Runner 文件或环境变量不能视作具备能力。 |
+| Windows 受限模式 | [现行约束](https://github.com/ferqx/kite-code/blob/01202341d5b488205f7bd95fa57d69ec91d9da85/docs/active/windows-shell-sandbox.md#L95)是 WRITE_RESTRICTED 和 ACL 限写，读取沿宿主 ACL。[离线设置](../../packages/agent/src/jobs/windows-shell.ts#L752-L773)提供应用提示，未承诺系统级禁网。Job Object 监管进程。 | 读隔离和强制网络隔离分别验收。候选为无额外网络能力的 [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) 配合最小文件授权，或隔离 VM。验证 Git Bash、PowerShell、OfficeCLI、IPC 与清理兼容性。仅有 Runner 文件或环境变量不能视作具备能力。 |
 | Windows 原装 Git Bash、原生 GUI | [原装分支](../../packages/agent/src/jobs/windows-shell.ts#L562-L599)具有普通用户文件和网络访问，受限准备失败不应回退。 | 按真实能力单独申请，不能用“工作区离线”授权启动。 |
 | Linux | [默认 Service](../../apps/service/src/process-service.ts#L827)仅为 darwin / win32 装配该 Shell。仓库有 Linux 进程证据代码。 | 不把进程证据当成可用沙箱。保持现有支持范围，未装配时返回不可用。 |
 | 共用范围 | [Shell scope](../../packages/agent/src/execution-runtime/sandbox.ts)只有少数文件、网络和 GUI 组合。 | 加入读根、写回目标、执行资产、网络端点、IPC、凭据、子进程、运行预算和输出去向。宿主报告能强制执行的上限，不采信工具自报。 |
@@ -79,7 +79,7 @@
 | MCP、扩展、外部 Action | 已受控并明确授权的服务、账户、准确工具和参数范围 | [当前查询启发式](../../packages/agent/src/permissions/mcp-session.ts#L125-L188)不能独立证明只读。未验证服务器按实际暴露的权限询问。无法约束的宿主插件不加载到可信进程。 |
 | 浏览器、电脑、桌面应用 | 保留真实的人授站点、应用与固定动作范围，状态观察走已授权通道 | 站点许可不自动授权提交、发送、付款或文件上传。若任意脚本能操作整个已登录页面，就按全量交互授权或限于隔离浏览器。 |
 | 图片生成、模型服务 | [现有图片生成豁免](../../packages/agent/src/permissions/capabilities.ts#L186-L198)已有产品约定。保留已启用的业务调用及费用披露 | 审批模型移除不代表没有模型请求。新增提供商、额外附件和敏感内容传输不继承本地文件许可。 |
-| 子 Agent、Planning、后台任务 | 保留父子求交、取消、归属和工作区切换规则。观察和停止由原所有者控制 | [explore 当前只读指导](../../docs/active/authorization.md#L32)不等同系统禁写。若宣称只读，必须同时收紧 Shell、工具、MCP 和子调用。后台任务不得通过 detached 延长授权。 |
+| 子 Agent、Planning、后台任务 | 保留父子求交、取消、归属和工作区切换规则。观察和停止由原所有者控制 | [explore 当前只读指导](https://github.com/ferqx/kite-code/blob/01202341d5b488205f7bd95fa57d69ec91d9da85/docs/active/authorization.md#L32)不等同系统禁写。若宣称只读，必须同时收紧 Shell、工具、MCP 和子调用。后台任务不得通过 detached 延长授权。 |
 
 **人工授权粒度。** 默认一次；稳定的目录、站点或固定业务动作可显式选本会话。外发绑定接收方、账户、目标和载荷摘要。拒绝后禁止重复弹同一请求，目标或能力实质变化才重新核对。旧的命令前缀、模型颁发的 MCP 查询许可、应用许可不得扩大为新权限。不能只用相同命令文本证明脚本、解释器和目标未变化。
 

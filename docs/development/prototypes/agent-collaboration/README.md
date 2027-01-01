@@ -30,12 +30,12 @@
 
 等待是 Runtime 的协作行为，界面方案以 Kite Desktop 的会话页为准。TUI 使用同一执行语义，Web 依现有只读能力读取状态；本稿的布局、文案和原型面向 Desktop。
 
-原型沿用 Desktop 的 48 px 顶栏、236 px 侧栏、740 px 阅读列及同宽输入框。用户和引导沿用右侧气泡，子任务和结果沿用带图标、相邻展开箭头和详情竖线的工具行。右栏用现有会话摘要与详情形态。 [会话样式](../../../../packages/ui/src/desktop/style.css) · [Desktop 交互规则](../../../handbook/clients/desktop/README.md#L215)
+原型沿用 Desktop 的 48 px 顶栏、236 px 侧栏、740 px 阅读列及同宽输入框。用户和引导沿用右侧气泡，子任务和结果沿用带图标、相邻展开箭头和详情竖线的工具行。右栏用现有会话摘要与详情形态。 [会话样式](../../../../packages/ui/src/desktop/style.css) · [Desktop 交互规则](https://github.com/ferqx/kite-code/blob/5e390dc31d61ad892e44a0a349359f739666902a/docs/handbook/clients/desktop/README.md#L215)
 
 | 问题 | 改动前行为及依据 | 已确认设计 |
 | --- | --- | --- |
 | 无变化时反复调用等待与目录 | 默认 `wait_agent` 到 30 秒无事件时返回，工具批次结算后 Agent Loop 发起下一次模型请求。`list_agents` 带回任务和最近结果。 [等待与目录](../../../../packages/agent/src/extensions/task/index.ts#L425) · [Agent Loop](../../../../packages/agent/src/loop.ts#L103) | 主 Agent 一次选定所需派发，安静等待交给 Runtime。阶段进展由原子任务行显示。 |
-| 回执缺少收件人 | Desktop 显示「发送 Agent 消息」，成功回执为「消息已提交」。 [Desktop 手册](../../../handbook/clients/desktop/README.md#L400) · [投影](../../../../apps/desktop/src/native-tool-messages.tsx#L502) | 工具行直接显示收件人，展开阅读本次正文及回执。 |
+| 回执缺少收件人 | 当时的 Desktop 显示「发送 Agent 消息」，成功回执为「消息已提交」。 [Desktop 手册](https://github.com/ferqx/kite-code/blob/02b1c2a843ada01745ec3bfd3e7c39a23090245a/docs/handbook/clients/desktop/README.md#L400) · [投影](../../../../apps/desktop/src/native-tool-messages.tsx#L502) | 工具行直接显示收件人，展开阅读本次正文及回执。 |
 | 子报告占用会话篇幅 | 父轮运行中，子结果归入原处理过程。实际触发后续轮的报告在父会话显示完整输入气泡。 [结果接收与展示](../../../handbook/features/execution.md#运行中引导与后台执行) | 活动轮更新原子任务行；触发续跑时在原位置放一条默认折叠的结果行。 |
 
 ### 1. 等待所需的子任务
@@ -80,7 +80,7 @@
 
 行默认折叠。点击整行或用键盘展开，查看原委派、完整报告以及「打开子会话」。如果详情暂不可读，在展开区域说明原因并提供已有的子会话入口。成功用「已完成」，其他终态分别显示「失败」「已取消」「结果未知」。颜色辅助识别，文字表达状态。失败报告应能说明已确认的部分工作及失败原因。
 
-独立结果行复用工具视觉样式、箭头和详情排版。它的来源是子任务终态及父轮的真实接纳记录。父 Agent 使用同一份报告汇总，用户展开与否只作用于本地会话视图。按原派发和结果来源合并临时状态与持久结果，保留用户在当前视图展开的项目、焦点和阅读位置。冷重开按会话现有折叠策略展示，并以原结果来源重建顺序。同名协作者或同一协作者后续派发各有自己的结果。 [Desktop 结果规则](../../../handbook/clients/desktop/README.md#L318) · [结果投影](../../../../packages/agent/src/storage/sqlite/agent-result-display.ts#L27)
+独立结果行复用工具视觉样式、箭头和详情排版。它的来源是子任务终态及父轮的真实接纳记录。父 Agent 使用同一份报告汇总，用户展开与否只作用于本地会话视图。按原派发和结果来源合并临时状态与持久结果，保留用户在当前视图展开的项目、焦点和阅读位置。冷重开按会话现有折叠策略展示，并以原结果来源重建顺序。同名协作者或同一协作者后续派发各有自己的结果。 [Desktop 结果规则](https://github.com/ferqx/kite-code/blob/5e390dc31d61ad892e44a0a349359f739666902a/docs/handbook/clients/desktop/README.md#L318) · [结果投影](../../../../packages/agent/src/storage/sqlite/agent-result-display.ts#L27)
 
 ### 原型评审与验收
 

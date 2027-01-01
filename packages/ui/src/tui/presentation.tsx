@@ -273,6 +273,7 @@ export const tuiChinese: Readonly<Record<string, string>> = {
   '/ stop Command': '/ 停止 Command',
   ' · cancel requested; await actual Job terminal': ' · 取消已请求；等待 Job 实际终态',
   'Observation unknown: new stop requests disabled': '观察未知：禁止提交新停止申请',
+  'Session state unavailable · R to refresh': '无法读取会话状态 · 按 R 刷新',
   'Original read': '原输出读取',
   'Recorded output through': '已保存输出截至',
   '; gaps remain unavailable': '；缺口内容仍不可用',

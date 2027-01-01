@@ -78,7 +78,7 @@ export function TuiManagementRequestsPanel({ controller }: { controller: TuiCont
           {t('Original request query failed:')} {terminalText(requests.error)}
         </Text>
       )}
-      {state.stale && <Text>{t('Stale')}</Text>}
+      {state.observationState === 'unknown' && <Text>{t('Stale')}</Text>}
     </TuiOverlayFrame>
   );
 }

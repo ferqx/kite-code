@@ -79,18 +79,132 @@ export function parallelBinding(directory: string): RunConfiguration {
   };
 }
 
+/** Controlled adapters exercise the ordinary production admission paths without remote servers or processes. */
+export function orderedParallelBinding(
+  directory: string,
+  nextBatch: 'connections' | 'reads',
+): RunConfiguration {
+  const effect = (name: string) => {
+    appendFileSync(join(directory, 'effects'), `${name}\n`);
+    return { outcome: 'succeeded' as const, content: `effect ${name} completed` };
+  };
+  return {
+    modelId: 'parallel-fixed',
+    snapshot: { fixture: 'ordered-parallel-resume', nextBatch },
+    model: {
+      async *stream(request) {
+        appendFileSync(join(directory, 'models'), `${request.requestId}\n`);
+        if (request.messages.some((message) => message.toolCallId === 'call-D')) {
+          yield { type: 'text_delta', text: 'all original and new results consumed' };
+          yield finish;
+          return;
+        }
+        const original = !request.messages.some((message) => message.role === 'tool');
+        for (const name of original ? ['A', 'B'] : ['C', 'D']) {
+          const mcp = original || nextBatch === 'connections';
+          yield {
+            type: 'tool_call',
+            id: `call-${name}`,
+            name: mcp ? 'mcp.connect' : 'shell.execute',
+            arguments: JSON.stringify(mcp ? { serverId: name } : { probe: name }),
+          };
+        }
+        yield { ...finish, reason: 'tool_calls' };
+      },
+    },
+    permissions: {
+      toolDispatchOrder: 'model',
+      async authorize(request) {
+        if (request.definitionId === 'shell.execute')
+          return {
+            allowed: true,
+            revision: 'fixture',
+            snapshot: {
+              namespace: 'builtin.permissions',
+              version: '1',
+              data: {
+                capability: {
+                  kind: 'tool',
+                  definitionId: 'shell.execute',
+                  definitionVersion: '1',
+                  hardAllowed: true,
+                  safeRead: true,
+                  effects: ['read'],
+                },
+              },
+            },
+          };
+        const { serverId } = request.input as { serverId?: string };
+        if (
+          request.definitionId === 'mcp.connect' &&
+          typeof serverId === 'string' &&
+          serverId !== 'B'
+        )
+          return { allowed: false, revision: 'fixture', approval: { request: { serverId } } };
+        return { allowed: true, revision: 'fixture' };
+      },
+    },
+    extensions: [
+      {
+        id: 'builtin.mcp',
+        version: '1',
+        apiMajor: 1,
+        tools: [
+          {
+            id: 'mcp.connect',
+            version: '1',
+            description: 'Controlled connection effect',
+            inputSchema: {
+              type: 'object',
+              properties: { serverId: { type: 'string' } },
+              required: ['serverId'],
+            },
+            async execute(input) {
+              return effect((input as { serverId: string }).serverId);
+            },
+          },
+        ],
+      },
+      {
+        id: 'builtin.shell',
+        version: '1',
+        apiMajor: 1,
+        tools: [
+          {
+            id: 'shell.execute',
+            version: '1',
+            description: 'Controlled independent read',
+            inputSchema: {
+              type: 'object',
+              properties: { probe: { type: 'string' } },
+              required: ['probe'],
+            },
+            async execute(input) {
+              return effect((input as { probe: string }).probe);
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
 if (import.meta.main) {
-  const [directory] = process.argv.slice(2);
+  const [directory, nextBatch] = process.argv.slice(2);
   if (!directory) throw Error('Explicit disposable parallel fixture root required.');
   for (const name of ['models', 'permissions', 'effects']) writeFileSync(join(directory, name), '');
   const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
+  const selected =
+    nextBatch === 'connections' || nextBatch === 'reads'
+      ? orderedParallelBinding(directory, nextBatch)
+      : parallelBinding(directory);
   const runtime = createRuntime({
     store,
-    permissions: parallelBinding(directory).permissions!,
+    permissions: selected.permissions!,
     artifacts: createArtifactStore({ profile, store }),
-    resolveRunConfiguration: async () => parallelBinding(directory),
+    resolveRunConfiguration: async () => selected,
   });
   await runtime.createWorkspace({
     expectedStoreId,
@@ -116,8 +230,8 @@ if (import.meta.main) {
   const deadline = Date.now() + 3000;
   for (;;) {
     const view = await store.getView('s');
-    const a = view.executions.find((row) => row.definitionId === 'effect.A');
-    const b = view.executions.find((row) => row.definitionId === 'effect.B');
+    const a = view.executions.find((row) => row.callId === 'call-A');
+    const b = view.executions.find((row) => row.callId === 'call-B');
     const cards = await runtime.listInteractions({
       expectedStoreId,
       sessionId: 's',

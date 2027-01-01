@@ -614,14 +614,14 @@ export function listInteractions(
 
 export async function listPendingInputs(
   this: AgentRuntime,
-  input: Parameters<Store['listPendingInputs']>[0],
+  input: Omit<Parameters<Store['listPendingInputs']>[0], 'publicOnly'>,
 ) {
   if ((await this.options.store.getMetadata()).storeId !== input.expectedStoreId)
     throw new AgentError('store_identity_mismatch');
   const session = await this.options.store.getSession(input.sessionId);
   if (!session) throw new AgentError('session_not_found');
   if (session.parentSessionId !== null) throw new AgentError('group_root_required');
-  return this.options.store.listPendingInputs(input);
+  return this.options.store.listPendingInputs({ ...input, publicOnly: true });
 }
 
 export async function getPendingInputQueue(

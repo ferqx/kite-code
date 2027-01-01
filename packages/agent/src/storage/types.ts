@@ -689,6 +689,13 @@ export interface RecoveryReport {
   partialMessageIds: string[];
   snapshotCursor: string;
 }
+export interface StartupRecoveryTarget {
+  sessionId: string;
+  ownerGeneration: string;
+  /** Only a root Run is eligible for automatic resume. */
+  runId: string | null;
+  hasActiveChild?: true;
+}
 export interface SessionReconciliation {
   storeId: string;
   sessionId: string;

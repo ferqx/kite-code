@@ -185,6 +185,8 @@ export function createCompression(
     capture,
     sourceProjection,
   } = liveRun;
+  let skipInterruptedWindow = resumed?.interruptedCompression !== undefined;
+  const interruptedWindowUpperSeq = resumed?.sourceHistoryUpperSeq;
   const compress = async (
     originalMessages: ModelMessage[],
     trigger: 'manual' | 'automatic',
@@ -194,11 +196,18 @@ export function createCompression(
   ) => {
     signal.throwIfAborted();
     const compressor = liveRun.selectedCompressor;
-    if (
-      !compressor ||
-      (trigger === 'automatic' && (resumed?.interruptedCompression || !compressor.shouldCompress))
-    )
-      return false;
+    if (!compressor || (trigger === 'automatic' && !compressor.shouldCompress)) return false;
+    if (trigger === 'automatic' && skipInterruptedWindow) {
+      // A resume command can advance the Store sequence without changing the selected history.
+      skipInterruptedWindow = false;
+      const upper =
+        interruptedWindowUpperSeq === undefined ? undefined : BigInt(interruptedWindowUpperSeq);
+      if (
+        upper === undefined ||
+        !liveRun.historySnapshot.positions?.some(({ seq }) => BigInt(seq) > upper)
+      )
+        return false;
+    }
     const imageSources = orderedImageSources(originalMessages, liveRun.localImages);
     const imageScope = imageSources.length ? await liveRun.windowQuery() : undefined;
     const confirmed = imageScope

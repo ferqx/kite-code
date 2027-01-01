@@ -2,13 +2,17 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import type { ArtifactContentStore } from '../../../src/artifact-port';
 import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
+import type { UnifiedExecution } from '../../../src/execution/dispatch/core';
+import type { AuthorizationRequest } from '../../../src/extensions';
+import { bodyReference } from '../../../src/model-body';
 import { openSqliteStore } from '../../../src/sqlite';
+import type { ArtifactReference } from '../../../src/storage/types';
 
 const finish: ModelEvent = {
   type: 'finish',
@@ -20,16 +24,23 @@ const call = (name: string): ModelEvent[] => [
   { ...finish, type: 'finish', reason: 'tool_calls' } as ModelEvent,
 ];
 const body = `begin\n${'x'.repeat(17 * 1024 * 1024)}\nend`;
+const dispatchBody = 'verified external model body 你好\n'.repeat(4096);
 async function setup(
   mode:
     | 'normal'
     | 'corrupt'
+    | 'tool-error'
     | 'cancel'
     | 'foreign'
     | 'source'
     | 'ask'
     | 'receipt'
     | 'origin' = 'normal',
+  dispatch?: {
+    content: string;
+    authorize(request: AuthorizationRequest): void;
+    corruptRead?(reference: ArtifactReference): boolean;
+  },
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-model-body-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'new' };
@@ -38,6 +49,7 @@ async function setup(
   let effects = 0,
     readEntered = false;
   const cacheRequests: { bytes: number; request: unknown }[] = [];
+  const bodyReads: { reference: ArtifactReference; bytes?: number }[] = [];
   let releaseRead: () => void = () => {};
   const readGate = new Promise<void>((resolve) => {
     releaseRead = resolve;
@@ -58,23 +70,36 @@ async function setup(
       return artifacts.publish(input);
     },
     read: (input) => holdRead(artifacts.read(input)),
-    readReference: (input) => holdRead(artifacts.readReference(input)),
+    async readReference(input) {
+      const reading = holdRead(artifacts.readReference(input));
+      if (!dispatch || !input.reference.id.startsWith('model-body-')) return reading;
+      const observed: (typeof bodyReads)[number] = { reference: input.reference };
+      bodyReads.push(observed);
+      const bytes = await reading;
+      observed.bytes = bytes.byteLength;
+      if (!dispatch.corruptRead?.(input.reference)) return bytes;
+      const corrupted = Uint8Array.from(bytes);
+      corrupted[0] = corrupted[0]! ^ 1;
+      return corrupted;
+    },
   };
   const model = createFixedModel(
-    mode === 'corrupt' || mode === 'foreign'
-      ? [
-          call('sample.body'),
-          [
-            {
-              type: 'text_delta',
-              text: 'The original result could not be verified; no effect was requested.',
-            },
-            finish,
-          ],
-        ]
-      : mode === 'source' || mode === 'origin'
-        ? [call('sample.effect'), [finish]]
-        : [call('sample.body'), call('sample.effect'), [finish]],
+    dispatch
+      ? [[finish]]
+      : mode === 'corrupt' || mode === 'tool-error' || mode === 'foreign'
+        ? [
+            call('sample.body'),
+            [
+              {
+                type: 'text_delta',
+                text: 'The original result could not be verified; no effect was requested.',
+              },
+              finish,
+            ],
+          ]
+        : mode === 'source' || mode === 'origin'
+          ? [call('sample.effect'), [finish]]
+          : [call('sample.body'), call('sample.effect'), [finish]],
   );
   const reviewer = createFixedModel([
     [
@@ -105,6 +130,7 @@ async function setup(
               content: Buffer.from(body),
               mediaType: 'text/plain',
             });
+            if (mode === 'tool-error') throw new Error('fixture failure after publication');
             if (mode === 'corrupt') {
               const full = await store.getArtifactReference({
                 expectedStoreId,
@@ -113,12 +139,10 @@ async function setup(
                 refId: ref.id,
                 scope: ref.scope!,
               });
-              const path = artifactPath(
-                join(profile.dataRoot, 'profiles', profile.profile),
-                full!.hash,
-              );
+              const path = artifactPath(fileURLToPath(artifacts.resourceRootUri), full!.hash);
               chmodSync(path, 0o600);
               writeFileSync(path, body.replace('begin', 'WRONG'));
+              chmodSync(path, 0o400);
             }
             return {
               outcome: 'succeeded' as const,
@@ -203,6 +227,7 @@ async function setup(
       : {}),
     permissions: {
       async authorize(request) {
+        if (request.kind === 'model') dispatch?.authorize(request);
         return request.kind === 'model' || request.definitionId === 'sample.body'
           ? { allowed: true, revision: 'p1' }
           : mode === 'ask'
@@ -248,9 +273,10 @@ async function setup(
       request: {
         kind: 'run.start',
         content:
-          mode === 'origin'
+          dispatch?.content ??
+          (mode === 'origin'
             ? '\0'.repeat(1024 * 1024)
-            : 'read complete body and perform harmless effect',
+            : 'read complete body and perform harmless effect'),
       },
     });
   };
@@ -267,6 +293,7 @@ async function setup(
     start,
     effects: () => effects,
     cacheRequests,
+    bodyReads,
     readEntered: () => readEntered,
     releaseRead,
     async close() {
@@ -434,8 +461,151 @@ test('17 MiB Tool body reaches only the actual Model through immutable Model int
   }
 }, 30000);
 
-test('corrupt immutable Tool body returns the original unknown failure for the next Model decision without authorizing an effect', async () => {
-  const f = await setup('corrupt');
+for (const storage of ['inline', 'external'] as const)
+  test(`final model authorization has its own ${storage} input`, async () => {
+    const content = storage === 'inline' ? 'verified inline model body' : dispatchBody;
+    const authorizations: { sealed: boolean; bodyReads: number }[] = [];
+    const f = await setup('normal', {
+      content,
+      authorize(request) {
+        const input = request.input as unknown as ModelRequest & { body?: unknown };
+        authorizations.push({ sealed: !!input.body, bodyReads: f.bodyReads.length });
+        if (authorizations.length === 2)
+          Object.assign(input.messages.find((message) => message.role === 'user')!, {
+            content: 'fixture policy edit',
+          });
+      },
+    });
+    try {
+      await f.start();
+      await f.runtime.waitForCommand('work');
+      expect(authorizations).toEqual(
+        storage === 'inline'
+          ? [
+              { sealed: false, bodyReads: 0 },
+              { sealed: false, bodyReads: 0 },
+            ]
+          : [
+              { sealed: true, bodyReads: 1 },
+              { sealed: false, bodyReads: 2 },
+            ],
+      );
+      expect(f.model.requests).toHaveLength(1);
+      const sent = f.model.requests[0]!;
+      expect(sent.messages.find((message) => message.role === 'user')?.content).toBe(content);
+      const execution = await f.store.getExecution(sent.requestId);
+      expect(execution).toMatchObject({ status: 'succeeded', modelDispatched: true });
+      const descriptor = (execution!.input as { body?: unknown }).body;
+      const archived = bodyReference(descriptor);
+      expect(!!archived).toBe(storage === 'external');
+      let persisted = execution!.input as unknown as ModelRequest;
+      if (archived) {
+        const { reference } = archived;
+        const dispatchReads = f.bodyReads.slice(0, authorizations[1]!.bodyReads);
+        expect(dispatchReads.map((read) => ({ id: read.reference.id, bytes: read.bytes }))).toEqual(
+          [
+            { id: reference.id, bytes: Number(reference.size) },
+            { id: reference.id, bytes: Number(reference.size) },
+          ],
+        );
+        const bytes = await f.artifacts.readReference({
+          expectedStoreId: f.expectedStoreId,
+          reference,
+        });
+        persisted = JSON.parse(Buffer.from(bytes).toString('utf8')) as ModelRequest;
+      }
+      expect(persisted.messages.find((message) => message.role === 'user')?.content).toBe(content);
+    } finally {
+      await f.close();
+    }
+  });
+
+test('model body corrupted while waiting for a model slot fails before final authorization', async () => {
+  let corruptRefId: string | undefined;
+  const authorizations: string[] = [];
+  const f = await setup('normal', {
+    content: dispatchBody,
+    authorize(request) {
+      authorizations.push(request.executionId);
+    },
+    corruptRead: (reference) => reference.id === corruptRefId,
+  });
+  const { execution } = f.runtime as unknown as { execution: UnifiedExecution };
+  const { resources } = execution.options;
+  const acquire = resources.acquire.bind(resources);
+  const releaseSlot = await acquire(
+    { slot: 'model' },
+    { sessionId: 's', workspaceId: 'w' },
+    new AbortController().signal,
+  );
+  const queued = Promise.withResolvers<void>();
+  resources.acquire = (request, scope, signal) => {
+    const pending = acquire(request, scope, signal);
+    if (request?.slot === 'model') queued.resolve();
+    return pending;
+  };
+  try {
+    await f.start();
+    const completed = f.runtime.waitForCommand('work');
+    await Promise.race([
+      queued.promise,
+      completed.then(() => {
+        throw new Error('model never requested its slot');
+      }),
+    ]);
+    expect(authorizations).toHaveLength(1);
+    expect(f.bodyReads).toHaveLength(1);
+    const { reference, bytes } = f.bodyReads[0]!;
+    expect(bytes).toBe(Number(reference.size));
+    expect(await f.store.getExecution(authorizations[0]!)).toMatchObject({
+      status: 'planned',
+      modelDispatched: false,
+    });
+    corruptRefId = reference.id;
+    releaseSlot();
+    await completed;
+    expect(f.bodyReads).toEqual([
+      { reference, bytes },
+      { reference, bytes },
+    ]);
+    expect(authorizations).toHaveLength(1);
+    expect(f.model.requests).toHaveLength(0);
+    expect(await f.store.getExecution(authorizations[0]!)).toMatchObject({
+      status: 'failed',
+      modelDispatched: false,
+      result: { code: 'model_body_invalid' },
+    });
+  } finally {
+    releaseSlot();
+    await f.close();
+  }
+});
+
+// Windows publication ACLs prevent this direct disk mutation.
+test.skipIf(process.platform === 'win32')(
+  'corrupt Tool bytes stop the Run before another model call without rewriting the Tool receipt',
+  async () => {
+    const f = await setup('corrupt');
+    try {
+      await f.start();
+      const command = await f.runtime.waitForCommand('work');
+      const { runId } = command.receipt as { runId: string };
+      expect(await f.store.getRun(runId)).toMatchObject({
+        status: 'failed',
+        reason: 'artifact_content_mismatch',
+      });
+      const tools = (await f.store.listExecutions('s')).filter((e) => e.kind === 'tool');
+      expect(tools).toMatchObject([{ definitionId: 'sample.body', status: 'succeeded' }]);
+      expect(f.model.requests).toHaveLength(1);
+      expect(f.effects()).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test('Tool failure after publication returns the original unknown failure without authorizing an effect', async () => {
+  const f = await setup('tool-error');
   try {
     await assertInvalidBodyFeedback(
       f,

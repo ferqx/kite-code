@@ -2,6 +2,7 @@ import type { ModelSettingsRequest, ModelSettingsView } from '@kite-ai/client';
 import { Box, useInput, useStdout } from 'ink';
 import { useLayoutEffect, useState } from 'react';
 import { type TuiController, terminalText } from './controller';
+import { sessionSnapshotReadFailed } from './controller/contracts';
 import TuiOverlayFrame, { OverlayShortcutBar, OverlayStatusColumn } from './ink/OverlayFrame';
 import {
   OverlayEmptyState,
@@ -32,6 +33,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     facts = state.models;
   const selectedId = state.sessionModelId ?? state.snapshot?.environment?.modelId;
   const effortPanel = state.panel === 'effort';
+  const snapshotFailed = sessionSnapshotReadFailed(state);
   const { stdout } = useStdout();
   const compact = (stdout.rows ?? 24) < 32;
   const page = Math.max(2, Math.min(8, (stdout.rows ?? 24) - 13));
@@ -88,7 +90,10 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     }
     if (input === 'r') {
       setPending(undefined);
-      void controller.openModels(effortPanel ? 'effort' : 'models');
+      if (state.errorSource === 'snapshot' && state.sessionId)
+        void controller.select(state.sessionId);
+      else if (snapshotFailed) void controller.refresh(['execution', 'admission']);
+      else if (!state.snapshotStale) void controller.openModels(effortPanel ? 'effort' : 'models');
       return;
     }
     if (input === 'k') {
@@ -178,7 +183,9 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
       }
     >
       {!facts ? (
-        <OverlayMessage tone="busy">{t('Reading actual configured models')}</OverlayMessage>
+        !snapshotFailed && (
+          <OverlayMessage tone="busy">{t('Reading actual configured models')}</OverlayMessage>
+        )
       ) : (
         <>
           {effortPanel ? (
@@ -301,7 +308,6 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
               {terminalText(error)}
             </OverlayMessage>
           ))}
-          {state.stale && <OverlayMessage tone="warning">{t('stale / read only')}</OverlayMessage>}
           {testDiagnostics && (
             <Text>
               {t(
@@ -322,6 +328,15 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
             </Text>
           )}
         </>
+      )}
+      {state.observationState === 'unknown' ? (
+        <OverlayMessage tone="warning">{t('stale / read only')}</OverlayMessage>
+      ) : (
+        snapshotFailed && (
+          <OverlayMessage tone="error">
+            {t('Session state unavailable · R to refresh')}
+          </OverlayMessage>
+        )
       )}
       {pending && (
         <OverlayMessage tone="warning" callout>

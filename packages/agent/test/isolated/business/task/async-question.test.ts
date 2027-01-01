@@ -195,6 +195,19 @@ for (const answerWhileRunning of [false, true])
           ({ id }) => id,
         ),
       ).toEqual([card.id]);
+      if (answerWhileRunning) {
+        await store.acceptCommand({
+          ...identity,
+          commandId: 'editable',
+          request: {
+            kind: 'input.follow_up',
+            content: 'Withdraw before the current work finishes.',
+            afterRunId: original.id,
+            contextSelectionId: original.contextSelectionId,
+          },
+        });
+      }
+      const beforeReply = await store.getPendingInputQueue(identity);
       const answer = {
         ...identity,
         commandId: 'answer-async-question',
@@ -211,14 +224,33 @@ for (const answerWhileRunning of [false, true])
         expect(existsSync(dependent)).toBe(false);
         const delivery = (saved.receipt as { deliveryCommandId: string }).deliveryCommandId;
         expect(delivery).toBeTruthy();
-        const publicQueue = await store.getPendingInputQueue(identity);
-        expect(publicQueue.commands).toEqual([]);
+        const publicQueue = await runtime.getPendingInputQueue({
+          ...identity,
+          expectedRevision: beforeReply.revision,
+        });
+        expect(publicQueue.commands.map(({ id }) => id)).toEqual(['editable']);
+        expect(publicQueue.revision).toBe(beforeReply.revision);
+        expect(publicQueue.snapshotCursor).not.toBe(beforeReply.snapshotCursor);
+        const page = await runtime.listPendingInputs({ ...identity, limit: 1 });
+        expect(page.commands.map(({ id }) => id)).toEqual(['editable']);
+        expect(page.nextAfterSeq).toBeNull();
+        await store.withdrawPendingInput({
+          ...identity,
+          commandId: 'withdraw-editable',
+          kind: 'input.withdraw',
+          targetCommandId: 'editable',
+          expectedRevision: beforeReply.revision,
+        });
         expect(await store.getCommand(delivery)).toMatchObject({
           kind: 'input.steer',
           status: 'accepted',
         });
-        hold.resolve();
       }
+      const beforeDelivery = answerWhileRunning
+        ? await store.getPendingInputQueue(identity)
+        : beforeReply;
+      expect(beforeDelivery.commands).toEqual([]);
+      hold.resolve();
       const finished = await until('answer delivery completes', async () => {
         const view = await store.getView(identity.sessionId);
         return view.runs.length === (answerWhileRunning ? 1 : 2) &&
@@ -226,6 +258,7 @@ for (const answerWhileRunning of [false, true])
           ? view
           : undefined;
       });
+      expect((await store.getPendingInputQueue(identity)).revision).toBe(beforeDelivery.revision);
       const target = answerWhileRunning
         ? original
         : finished.runs.find((run) => run.id !== original.id)!;
@@ -400,6 +433,7 @@ for (const variant of ['reverse', 'rollback', 'race-fast', 'race-active'] as con
           answer: { kind: 'question' as const, answers },
         });
         if (variant === 'race-fast' || variant === 'race-active') {
+          const beforeAnswers = await store.getPendingInputQueue(identity);
           const first = reply(1, { q2: { text: 'SECOND-IMMEDIATE' } }, 'race-q2');
           const second = reply(2, { q3: { text: 'THIRD-IMMEDIATE' } }, 'race-q3');
           const [accepted2, accepted3] = await Promise.all([
@@ -462,6 +496,9 @@ for (const variant of ['reverse', 'rollback', 'race-fast', 'race-active'] as con
             },
           );
           const { view, replies } = delivered;
+          expect((await store.getPendingInputQueue(identity)).revision).toBe(
+            beforeAnswers.revision,
+          );
           expect(view.runs.every((row) => row.status === 'completed')).toBe(true);
           expect(view.runs.length).toBeGreaterThan(1);
           expect(view.runs.length).toBeLessThanOrEqual(3);

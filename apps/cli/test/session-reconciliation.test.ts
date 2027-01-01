@@ -30,16 +30,20 @@ function fixture() {
       calls.push('workspaces');
       return [workspace];
     },
-    async reconcileSessionState(id: string, options: { signal?: AbortSignal }) {
+    async reconcileSessionState(
+      id: string,
+      options: { signal?: AbortSignal; lightweight?: boolean },
+    ) {
       expect(id).toBe(session.id);
       expect(options.signal).toBeInstanceOf(AbortSignal);
+      expect(options.lightweight).toBe(true);
       calls.push('reconcile');
     },
   } as unknown as AgentClient;
   return { client, calls };
 }
 
-test('CLI continuing an admitted existing session reconciles before returning it', async () => {
+test('CLI continuing an admitted existing session reconciles without loading its history', async () => {
   const { client, calls } = fixture();
   const result = await ensureSession(
     args,

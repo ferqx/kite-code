@@ -545,7 +545,7 @@ export function effectiveModelInputCapacity(
   return modelInputCapacity({ contextWindowTokens: window, maxOutputTokens: reserve }, reserve);
 }
 
-export function instructionTokenBudget(configuration: unknown, modelId: string) {
+export function instructionTokenBudget(configuration: unknown, modelId?: string) {
   const model = frozenTokenModel(configuration, modelId);
   const window = (model?.modelCapabilities as { contextWindowTokens?: unknown } | undefined)
     ?.contextWindowTokens;

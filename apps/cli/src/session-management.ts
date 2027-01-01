@@ -5,8 +5,10 @@ import {
   type CompressContextRequest,
   type DeleteSessionRequest,
   type ForkSessionRequest,
+  forkSourceUpperSeq,
   type RenameSessionRequest,
   type ResetCompressionRequest,
+  validForkNamespaceReport,
 } from '@kite-ai/client';
 
 export type ManagementIntent =
@@ -38,37 +40,6 @@ const journals = new WeakMap<
   AgentClient,
   Map<string, { digest: string; promise: Promise<ManagementOutcome> }>
 >();
-function forkReport(
-  receipt: { omittedExtensionState?: unknown; namespaceReport?: unknown } | null,
-): boolean {
-  if (typeof receipt?.omittedExtensionState !== 'boolean') return false;
-  if (receipt.namespaceReport === undefined) return receipt.omittedExtensionState === true;
-  if (!Array.isArray(receipt.namespaceReport)) return false;
-  const identities = new Set<string>();
-  for (const row of receipt.namespaceReport) {
-    if (
-      !row ||
-      typeof row !== 'object' ||
-      Array.isArray(row) ||
-      Object.keys(row).sort().join(',') !==
-        'contentType,contentVersion,copied,extensionId,mode,omitted,rebuilt,ruleVersion' ||
-      typeof row.extensionId !== 'string' ||
-      typeof row.contentType !== 'string' ||
-      !Number.isSafeInteger(row.contentVersion) ||
-      row.contentVersion < 1 ||
-      !['copy', 'rebuild', 'omit'].includes(row.mode) ||
-      !(row.ruleVersion === null || typeof row.ruleVersion === 'string') ||
-      ['copied', 'rebuilt', 'omitted'].some(
-        (key) => !Number.isSafeInteger(row[key]) || row[key] < 0,
-      )
-    )
-      return false;
-    const identity = `${row.extensionId}/${row.contentType}/${row.contentVersion}`;
-    if (identities.has(identity)) return false;
-    identities.add(identity);
-  }
-  return receipt.omittedExtensionState === receipt.namespaceReport.some((row) => row.omitted > 0);
-}
 function outcome(intent: ManagementIntent, command: Command): ManagementOutcome {
   const expectedSession =
     intent.kind === 'session.fork' ? intent.request.newSessionId : intent.sessionId;
@@ -94,9 +65,9 @@ function outcome(intent: ManagementIntent, command: Command): ManagementOutcome 
     (receipt?.sourceSessionId === intent.sessionId &&
       receipt.sourceSelectionId === intent.request.expectedContextSelectionId &&
       receipt.sessionId === intent.request.newSessionId &&
-      forkReport(receipt) &&
+      validForkNamespaceReport(receipt.namespaceReport, receipt.omittedExtensionState) &&
       (intent.request.boundary === undefined ||
-        receipt.sourceUpperSeq === (intent.request.boundary?.seq ?? '0')));
+        receipt.sourceUpperSeq === forkSourceUpperSeq(intent.request.boundary)));
   const mutationExact =
     command.status !== 'applied' ||
     (intent.kind === 'session.rename'

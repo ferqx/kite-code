@@ -14,7 +14,7 @@ export function createTuiWorkspaceObserver(
     signal?.throwIfAborted();
     if (!expected || workspaceId !== expected.workspaceId) return false;
     const [view, workspace] = await Promise.all([
-      source.getView(expected.sessionId, { signal }),
+      source.getView(expected.sessionId, { signal, includeMessages: false }),
       source.getWorkspace(expected.workspaceId, { signal }),
     ]);
     if (

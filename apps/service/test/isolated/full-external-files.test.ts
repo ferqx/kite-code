@@ -25,10 +25,25 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
-import { type Call, fixture, type Program } from './full-external-files.fixture';
+import {
+  type Call,
+  fixture,
+  observeBatchTargets,
+  type Program,
+} from './full-external-files.fixture';
 
-for (const scenario of ['allow', 'deny', 'drift', 'target-change'] as const) {
-  test(`same-file batch ${scenario}: one exact human card, one durable result for each original call`, async () => {
+for (const scenario of [
+  'allow',
+  'deny',
+  'drift',
+  'target-change',
+  'replace-before-group',
+] as const) {
+  const outcome =
+    scenario === 'replace-before-group'
+      ? 'grouped preparation rejects the replacement before approval'
+      : 'one exact human card, one durable result for each original call';
+  test(`same-file batch ${scenario}: ${outcome}`, async () => {
     const cards: import('@kite-ai/agent/storage').InteractionRecord[] = [];
     const original = 'const a = 1;\r\nconst b = 2;\r\n// original\r\n';
     const changed = original.replace('b = 2', 'b = 7');
@@ -56,13 +71,37 @@ for (const scenario of ['allow', 'deny', 'drift', 'target-change'] as const) {
         cards.push(card);
         if (scenario === 'drift') writeFileSync(paths.target, drifted);
         if (scenario === 'target-change') writeFileSync(paths.target, changed);
-        return scenario === 'deny' ? 'deny' : 'approve';
+        return scenario === 'deny' || scenario === 'replace-before-group' ? 'deny' : 'approve';
       },
+    });
+    const observations = observeBatchTargets(f.runtime, () => {
+      if (scenario !== 'replace-before-group') return;
+      const replacement = `${f.target}.replacement`;
+      writeFileSync(replacement, original);
+      renameSync(replacement, f.target);
     });
     try {
       mkdirSync(join(f.target, '..'), { recursive: true });
       writeFileSync(f.target, original);
       await f.run();
+      if (scenario === 'replace-before-group') {
+        expect(observations.map(({ grouped, verified }) => [grouped, verified])).toEqual([
+          [false, true],
+          [false, true],
+          [true, false],
+        ]);
+        expect(cards).toHaveLength(2);
+        for (const card of cards) expect(card.request).not.toHaveProperty('fileEditBatch');
+        expect(readFileSync(f.target, 'utf8')).toBe(original);
+        return;
+      }
+      if (scenario === 'allow') {
+        expect(observations).toEqual([
+          { grouped: false, modelReads: 1, verified: true },
+          { grouped: false, modelReads: 1, verified: true },
+          { grouped: true, modelReads: 1, verified: true },
+        ]);
+      }
       expect(cards).toHaveLength(1);
       expect(cards[0]?.request).toMatchObject({
         options: [{ kind: 'once', optionId: 'once' }],

@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test';
 import type { CompressionInput } from '@kite-ai/agent';
 import {
   estimateModelContext,
+  instructionTokenBudget,
   modelInputCapacity,
   projectModelContext,
 } from '@kite-ai/agent/context-estimate';
 import type { ModelMessage, ModelTool } from '@kite-ai/ai';
+import { assembleModelContext } from '../../../../packages/agent/src/model-context';
 import { createSummaryCompressor } from '../../src/compression-configuration';
 
 const tools: ModelTool[] = [];
@@ -540,6 +542,69 @@ test('parent-Agent task and correction originals remain fixed costs with their d
     }),
   ).toBe(false);
   expect(value.retainedMessages).toEqual(originals);
+});
+
+test('compression separates clipped project instructions from user history at the frozen Run budget', async () => {
+  const sources = [
+    {
+      id: 'project:workspace:AGENTS.md',
+      kind: 'project_instruction',
+      scope: 'workspace',
+      role: 'user',
+      placement: 'after_history',
+      digest: 'original',
+      content:
+        '<project-instructions role="directory">\nAGENTS.md\n' +
+        '雪'.repeat(7000) +
+        '\n</project-instructions>',
+    } as const,
+  ];
+  const configuration = {
+    modelId: 'fixed',
+    snapshot: {
+      configuration: {
+        models: [{ id: 'fixed', modelCapabilities: { contextWindowTokens: 32000 } }],
+      },
+    },
+  };
+  const budget = instructionTokenBudget(configuration, 'fixed');
+  const user: ModelMessage = { role: 'user', content: 'Only real task.' };
+  const messages = assembleModelContext(sources, [user], [], budget);
+  expect(messages[1]!.content).toContain('[Truncated by instruction budget.]');
+  const base = input(messages, {
+    sources,
+    retainedMessages: [user],
+    tokenBaseline: {
+      executionId: 'measured',
+      request: { modelId: 'fixed', messages, tools },
+      inputTokens: 12000,
+    },
+  });
+  const value = { ...base, run: { ...base.run, configuration } };
+  const compressor = createSummaryCompressor({ automatic: { thresholdTokens: 10000 } });
+  expect(await compressor.prepare(value)).toBeNull();
+  expect(await compressor.prepare({ ...value, trigger: 'manual', modelId: undefined })).toBeNull();
+  expect(await compressor.shouldCompress!(value)).toBe(false);
+  await expect(compressor.shouldCompress!({ ...value, recoveringOverflow: true })).rejects.toThrow(
+    'compression_insufficient_space',
+  );
+
+  const summary = 'Short summary';
+  const report = await compressor.validateSummaryReport!({
+    ...value,
+    summary,
+    renderedSummary: summary,
+  });
+  expect(report.accounting!.afterTokens).toBe(
+    estimateModelContext({
+      messages: [...messages, { role: 'user', content: summary }],
+      tools,
+    }).estimate.totalInputTokens,
+  );
+
+  // A real user message can repeat the exact text and source ID of a prefix slot.
+  const repeated = structuredClone(messages[1]!);
+  expect(await compressor.prepare({ ...value, messages: [...messages, repeated] })).not.toBeNull();
 });
 
 test('Host Source ID collisions do not hide reducible history or add its cost to fixed context', async () => {

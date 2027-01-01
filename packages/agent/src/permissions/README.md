@@ -138,6 +138,8 @@ Shell 的模型启动入口为 exec_command。受管访问由[共享输入解析
 
 可信行为还可声明 `executionConfirmation`：原 Execution 在 planned、未取得资源时发布一次 owner 人卡，准确绑定原调用及最多16个封闭内部 Job。`Permissions.consumesExecutionConfirmation` 仅消费本方软挑战；默认策略和业务／AND／父子组合逐方核实。原本 allowed 仍需 owner 人答；硬拒绝不建卡，未支持的独立挑战在建卡前失败，内部新增不支持条件也不发第二张卡。批准后跳过本次重复人卡／默认 reviewer，不建立 grant。准确证明及一次消费由[最终 SQL](../storage/sqlite/interaction-operations.ts)重核，信息回执不进入此路径。真实 FileRestore owner 由[Service](../../../../apps/service/src/file-checkpoint-configuration.ts)注册，通用 constraints 不再按恢复工具名称强制审批。
 
+权限继承、业务约束与父子权限共用[授权匹配](../permission-grants.ts)。先取首个范围摘要相同的选项，再在该选项内核对能力种类、ID 和版本。未命中不复用，显式免审与未声明审批要求分别传递。[组合策略回归](../../test/isolated/permissions/grant-policy.test.ts)
+
 AND 与真实子 Agent 组合按本次返回的完整 `PermissionDecision` 对象保存各原策略决定，供本方消费 hook 核验；不以可选、可能复用的 `snapshot` 对象充当来源键。没有 snapshot 的合法策略仍可消费自己的挑战；并发授权复用 snapshot 也不能覆盖另一调用的独立 checker。聚合与封存仍使用原隔离副本，传给 hook 的是其原策略决定。[策略交错](../../test/isolated/permissions/grant-policy.test.ts)、[真实并发调用](../../test/isolated/execution/confirmation-policy-interleaving.test.ts)及[真实子 Agent](../../test/isolated/child/execution-confirmation.test.ts)覆盖这条边界。
 
 确认声明只在当前策略未硬拒绝时准备；已接纳的人答事实在同一活跃 Execution 的资源排队与模式刷新中保留，不再次调用 owner 声明。每次派发仍重新读取当前策略、逐方核挑战并核原卡和实际展示材料，不能把这项事实当成缓存权限。2026-11-07 本轮 apply 审查后的九个相关整文件97项／1022断言通过，覆盖硬拒绝时零声明、同次声明变化、真实单槽排队时切换模式及有限 Job；当前真实模型资格另归[模型验证](../../../../tests/e2e/live/model/README.md#计划业务人答与当前工具权限)。

@@ -2,6 +2,11 @@ import { canonicalJson } from '../json';
 import type { ModelOutputReference } from '../model-output';
 import type { Json, ToolCall } from './types';
 
+export interface RecoveryHistory {
+  histories: RecoveryToolHistory[];
+  stoppedBatches: StoppedModelHistory[];
+}
+
 export function matchesReconciledResult(status: 'cancelled' | 'outcome_unknown', code: unknown) {
   return status === 'cancelled'
     ? code === 'owner_lost_before_dispatch' || code === 'recovery_switch_not_activated'

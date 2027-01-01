@@ -30,6 +30,7 @@ async function fixture(
   {
     keepOwner = false,
     dispatchTool = false,
+    recoveryVersion = '',
     peer = false,
     compact = false,
     definitionId = 'fixture.tool',
@@ -76,7 +77,19 @@ async function fixture(
         : { kind: 'run.start', content: 'fixed planned boundary' },
   });
   const originalOwner = (await store.acquireSessionOwner('s', 'original'))!;
-  const configuration = { model: 'fixed', extensionVersion: '1' },
+  const toolSource = {
+    kind: 'model_decision',
+    modelExecutionId: 'model',
+    sources: [],
+    ...(recoveryVersion && { toolRecoveryVersion: '1' }),
+  };
+  const configuration = {
+      model: 'fixed',
+      extensionVersion: '1',
+      ...(recoveryVersion && {
+        tools: [{ id: definitionId, version: definitionVersion, recoveryVersion }],
+      }),
+    },
     run =
       mode === 'follow_up'
         ? (
@@ -183,7 +196,7 @@ async function fixture(
         definitionId,
         definitionVersion,
         input: toolInput,
-        decisionSource: { kind: 'model_decision', modelExecutionId: 'model', sources: [] },
+        decisionSource: toolSource,
       });
   }
   const interaction =
@@ -224,7 +237,7 @@ async function fixture(
       requirements: [],
       freshness: {
         checked: true,
-        source: { kind: 'model_decision', modelExecutionId: 'model', sources: [] },
+        source: toolSource,
       },
     });
   }
@@ -865,6 +878,29 @@ for (const mode of ['tool', 'completion', 'length'] as const)
       await f.close();
     }
   });
+
+test('in-flight Tool recovery binds the original version and rechecks cancellation', async () => {
+  for (const recoveryVersion of ['1', '2', '']) {
+    const f = await fixture('tool', { dispatchTool: true, recoveryVersion });
+    try {
+      if (recoveryVersion === '1') {
+        for (const state of ['dispatching', 'running'] as const) {
+          if (state === 'running') f.db.run("UPDATE execution SET state='running' WHERE id='tool'");
+          const original = (await f.store.getExecution('tool'))!;
+          expect(original.status).toBe(state);
+          expect((await f.store.verifyRunResume(f.input)).executions).toContainEqual(original);
+        }
+        f.db.run("UPDATE execution SET cancel_requested=1 WHERE id='tool'");
+      }
+      const before = await f.store.getExecution('tool');
+      await denied(f.store.verifyRunResume(f.input), 'run_resume_checkpoint_unavailable');
+      expect(await f.store.getExecution('tool')).toEqual(before);
+      expect(await f.store.getCommand(f.input.commandId)).toBeNull();
+    } finally {
+      await f.close();
+    }
+  }
+});
 
 test('a partially persisted file edit batch cannot be adopted for explicit resume', async () => {
   const f = await fixture('tool');

@@ -1008,7 +1008,7 @@ export interface Store {
     subjectId: string;
     afterId: string;
     limit: number;
-  }): Promise<{ sessionId: string; ownerGeneration: string; runId: string | null }[]>;
+  }): Promise<import('./types').StartupRecoveryTarget[]>;
   /** Pure admission observation before automatic lifecycle reconciliation.
    * Acceptance independently rechecks the same constraints in its write transaction. */
   prepareMessageEditAttachments(
@@ -1376,7 +1376,9 @@ export interface Store {
       cancelled: boolean;
     },
   ): Promise<CommandRecord>;
-  /** Explicit local interruption only. It acquires the OS lock and never dispatches an adapter. */
+  readRecoveryHistory?(
+    input: Parameters<Store['readRecoveryToolHistory']>[0],
+  ): Promise<import('./recovery-history').RecoveryHistory>;
   readRecoveryToolHistory(
     input: WriteContext & {
       sessionId: string;
@@ -1653,6 +1655,7 @@ export interface Store {
   applyInput(input: ApplyInputInput): Promise<InputApplication>;
   listPendingInputs(
     input: WriteContext & {
+      publicOnly?: true;
       sessionId: string;
       kind?: 'input.steer' | 'input.follow_up';
       targetRunId?: string;

@@ -80,4 +80,4 @@ admission。[Agent Note 0137](2026-08-25-shell-sandbox-durable-approval-queue.md
 
 `docs/active/cancel-resume-cleanup.md`、`docs/active/runtime-resilience-qualification.md`、
 
-`docs/active/six-concept-runtime-architecture.md`
+[原版 six-concept-runtime-architecture.md](https://github.com/ferqx/kite-code/blob/c79ada12a09c5b0d55937081ea10efa37ec6e8d6/docs/active/six-concept-runtime-architecture.md)

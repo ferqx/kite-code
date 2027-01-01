@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import { createCanvas } from '@napi-rs/canvas';
 import { createRuntime, type RuntimeOptions } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ArtifactRef, Extension, Json, OperationRef } from '../../../src/extensions';
@@ -481,6 +482,210 @@ test('effects followed by nonexistent, foreign, wrong-scope or forged metadata r
     await f.close();
   }
 }, 10000);
+
+test('a Tool result reads its original Command once across Artifact groups and again on the next result', async () => {
+  const png = await createCanvas(2, 2).encode('png');
+  const modes = ['image and body', 'body only', 'plain', 'invalid image'] as const;
+  const observations: {
+    executionId: string;
+    originCommandId: string;
+    reads: string[];
+    references: string[];
+  }[] = [];
+  let current: (typeof observations)[number] | undefined;
+  const f = await fixture(
+    {
+      id: 'fixture',
+      version: '1',
+      apiMajor: 1,
+      tools: [
+        {
+          id: 'fixture.result',
+          version: '1',
+          description: 'Publish actual Tool content and image data',
+          inputSchema: { type: 'object' },
+          async execute(input, context) {
+            const { mode } = input as { mode: (typeof modes)[number] };
+            const body =
+              mode === 'plain'
+                ? undefined
+                : await context.artifacts!.publish({
+                    key: 'body',
+                    mediaType: 'text/plain',
+                    content: Buffer.from('original complete output'),
+                  });
+            const image =
+              mode === 'image and body' || mode === 'invalid image'
+                ? await context.artifacts!.publish({
+                    key: 'image',
+                    mediaType: 'image/png',
+                    content: png,
+                  })
+                : undefined;
+            const original = (await f.store.getRun(context.runId!))!;
+            current = {
+              executionId: context.executionId,
+              originCommandId: original.originCommandId,
+              reads: [],
+              references: [],
+            };
+            observations.push(current);
+            return {
+              outcome: 'succeeded',
+              content: mode,
+              ...(body
+                ? {
+                    modelContent: {
+                      kind: 'artifact' as const,
+                      reference: body,
+                      encoding: mode === 'invalid image' ? ('utf-16' as 'utf-8') : 'utf-8',
+                    },
+                    artifactRefs: image ? [body, image] : [body],
+                  }
+                : {}),
+              ...(image
+                ? {
+                    modelImages: [
+                      mode === 'invalid image' ? { ...image, mediaType: 'text/plain' } : image,
+                    ],
+                  }
+                : {}),
+            };
+          },
+        },
+      ],
+    },
+    createFixedModel([...modes.map((mode) => call('fixture.result', { mode })), [finish]]),
+  );
+  const getCommand = f.store.getCommand.bind(f.store);
+  const getArtifactReference = f.store.getArtifactReference.bind(f.store);
+  const finishExecution = f.store.finishExecution.bind(f.store);
+  f.store.getCommand = (id) => {
+    if (id === current?.originCommandId) current.reads.push(id);
+    return getCommand(id);
+  };
+  f.store.getArtifactReference = (input) => {
+    current?.references.push(input.refId);
+    return getArtifactReference(input);
+  };
+  f.store.finishExecution = (input) => {
+    if (input.executionId === current?.executionId) current = undefined;
+    return finishExecution(input);
+  };
+  try {
+    await f.run();
+    expect(observations).toHaveLength(modes.length);
+    for (const [index, observation] of observations.entries()) {
+      const execution = (await f.store.getExecution(observation.executionId))!;
+      if (modes[index] === 'invalid image') {
+        expect(execution).toMatchObject({
+          status: 'outcome_unknown',
+          result: { content: 'tool_images_invalid' },
+        });
+      } else {
+        expect(execution).toMatchObject({ status: 'succeeded', result: { content: modes[index] } });
+      }
+    }
+    expect(new Set(observations.map(({ originCommandId }) => originCommandId)).size).toBe(1);
+    expect(observations.map(({ references }) => references.length)).toEqual([2, 1, 0, 0]);
+    expect(observations.map(({ reads }) => reads.length)).toEqual([1, 1, 0, 0]);
+  } finally {
+    await f.close();
+  }
+}, 10000);
+
+for (const [mode, content, attachmentCount] of [
+  ['limit', 'delivered', 64],
+  ['overflow', 'artifact_references_too_large', 65],
+  ['encoding', 'model_content_invalid', 65],
+  ['metadata', 'artifact_reference_invalid', 1],
+  ['media type', 'artifact_reference_invalid', 1],
+  ['scope kind', 'artifact_scope_denied', 1],
+  ['scope id', 'artifact_scope_denied', 1],
+] as const) {
+  test(`Action validates the model body and the original attachment list: ${mode}`, async () => {
+    let published: ArtifactRef | undefined;
+    const f = await fixture({
+      id: 'fixture',
+      version: '1',
+      apiMajor: 1,
+      actions: [
+        {
+          id: 'deliver',
+          version: '1',
+          description: 'Return a body and attachments',
+          inputSchema: { type: 'object' },
+          async prepare() {
+            return {};
+          },
+          async execute(_input, context) {
+            published ??= await context.artifacts!.publish({
+              key: 'body',
+              content: Buffer.from('body'),
+              mediaType: 'text/plain',
+            });
+            const reference = published;
+            let attachment = reference;
+            if (mode === 'metadata') attachment = { ...reference, size: '999' };
+            if (mode === 'media type') attachment = { ...reference, mediaType: 'text/markdown' };
+            if (mode === 'scope kind')
+              attachment = {
+                ...reference,
+                scope: { kind: 'session', id: context.executionId },
+              };
+            if (mode === 'scope id')
+              attachment = {
+                ...reference,
+                scope: { kind: 'execution', id: 'missing-execution' },
+              };
+            return {
+              outcome: 'succeeded',
+              content: 'delivered',
+              modelContent: {
+                kind: 'artifact',
+                reference,
+                encoding: mode === 'encoding' ? ('utf-16' as 'utf-8') : 'utf-8',
+              },
+              artifactRefs: Array.from({ length: attachmentCount }, () =>
+                structuredClone(attachment),
+              ),
+            };
+          },
+        },
+      ],
+    });
+    let lookups = 0;
+    const getArtifactReference = f.store.getArtifactReference.bind(f.store);
+    f.store.getArtifactReference = (input) => {
+      lookups++;
+      return getArtifactReference(input);
+    };
+    try {
+      const command = await f.action('deliver');
+      const { executionId } = command.receipt as { executionId: string };
+      const execution = await f.store.getExecution(executionId);
+      expect(execution).toMatchObject({
+        status: mode === 'limit' ? 'succeeded' : 'outcome_unknown',
+        result: { content },
+      });
+      if (mode === 'limit') {
+        const result = execution!.result as { artifactRefs: Json[] };
+        expect(result.artifactRefs).toHaveLength(attachmentCount);
+        expect(lookups).toBe(1);
+        const next = await f.action('deliver', {}, 'deliver-again');
+        const { executionId: nextExecutionId } = next.receipt as { executionId: string };
+        expect(nextExecutionId).not.toBe(executionId);
+        expect(await f.store.getExecution(nextExecutionId)).toMatchObject({
+          status: 'succeeded',
+          result,
+        });
+        expect(lookups).toBe(2);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 test('Action and Job terminal references are also validated after the effect, without Model calls or replay', async () => {
   for (const kind of ['action', 'job'] as const) {

@@ -196,8 +196,18 @@ test('models stale observation and obsolete panel observations cannot mutate; la
   f.controller.observationUnavailable('lost');
   await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(0);
-  f.controller.observationReady('store');
-  expect(f.controller.state.snapshotStale).toBe(true);
+  const panel = render(<TuiModelPanel controller={f.controller} />);
+  try {
+    await Bun.sleep(25);
+    expect(panel.lastFrame()).toContain('stale / read only');
+    f.controller.observationReady('store');
+    expect(f.controller.state.snapshotStale).toBe(true);
+    panel.rerender(<TuiModelPanel controller={f.controller} />);
+    await Bun.sleep(25);
+    expect(panel.lastFrame()).not.toContain('stale / read only');
+  } finally {
+    panel.unmount();
+  }
   await f.controller.refresh();
   await f.controller.openModels();
   await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false }, original);

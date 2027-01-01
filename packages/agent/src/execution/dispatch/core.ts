@@ -5,6 +5,7 @@ import type {
   JobDefinition,
   JobHandle,
   ResourceRequest,
+  ToolResult,
 } from '../../extensions';
 import { canonicalJson, semanticDigest } from '../../json';
 import { adapterGrantScope } from '../../permission-grants';
@@ -29,6 +30,7 @@ import {
   InputProcessingDecidedAdmission,
   identity,
   type RequirementObservation,
+  type ResultArtifactValidation,
   type ToolScope,
 } from './contracts';
 import * as jobOps from './job';
@@ -59,6 +61,27 @@ export class UnifiedExecution {
       options.waitForChange,
     );
   }
+  async validateResultArtifacts(
+    scope: ToolScope,
+    result: ToolResult,
+    validation: ResultArtifactValidation = { verified: new Map() },
+  ) {
+    // A model body is separate from the attachment list and its count limit.
+    if (result.modelContent) {
+      if (
+        result.modelContent.kind !== 'artifact' ||
+        result.modelContent.encoding !== 'utf-8' ||
+        !this.options.validateArtifacts
+      )
+        throw new AgentError('model_content_invalid');
+      await this.options.validateArtifacts(scope, [result.modelContent.reference], validation);
+    }
+    if (result.artifactRefs?.length) {
+      if (!this.options.validateArtifacts) throw new AgentError('artifact_references_unavailable');
+      await this.options.validateArtifacts(scope, result.artifactRefs, validation);
+    }
+  }
+
   interactionScope(scope: ToolScope, executionId: string) {
     return {
       artifacts: this.options.artifacts,
@@ -824,9 +847,11 @@ export class UnifiedExecution {
       executionId,
       definitionId,
       definitionVersion,
+      // Isolate inline input before opening. An external body is verified and
+      // decoded into a fresh request here, after the model slot wait.
       input:
         kind === 'model' && 'run' in scope && this.options.openModelInput
-          ? (JSON.parse(JSON.stringify(await this.options.openModelInput(scope, input))) as Json)
+          ? ((await this.options.openModelInput(scope, structuredClone(input))) as unknown as Json)
           : input,
       signal: scope.signal,
     };

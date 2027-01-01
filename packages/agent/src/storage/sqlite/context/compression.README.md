@@ -68,7 +68,7 @@ Runtime 先放摘要，再按原序合并被覆盖的用户／父 Agent 任务�
 
 排队 Command 与实际输入的最终事务边界由稳定 commit barrier 验证：摘要完整后仅受理 follow-up，Messages 不变时压缩与后继 Run 都完成，后继 Provider 实际收到完整摘要；两个独立 SQL writer 对照分别添加真实 Message/result_ref，均拒绝发布、保原上下文且零下一 Provider。compression/source collision/restored-media 三文件本机 24 tests/298 assertions；实际 TUI 与其他平台仍需对应消费者证据。
 
-自动压缩冷恢复使用统一的[长任务恢复协议](../run-resume.README.md)：未闭合 Model 尝试保留 partial 并保存中断结果，完整但未提交摘要仍属 pending，不成为 selected 上下文；接续原轮次时跳过未发布的摘要，用旧已发布点或原上下文继续。已经核实原请求超限且减量摘要尚未发布时，原轮次以 `model_context_overflow` 结束。压缩 Model 同样封存来源请求和工具失败 streak 的 continuation。首次在摘要期间退出、再次在后继业务请求准备前退出后，第三进程仍可恢复同一 Run，跳过旧摘要，原工具效果只发生一次，见[真实多次强杀](../../../../test/isolated/recovery/run-resume-repeated-runtime.test.ts)。这不重放任意半完成初始化或外部效果，也不把测试等同于数周运行资格。
+自动压缩冷恢复使用统一的[长任务恢复协议](../run-resume.README.md)：未闭合 Model 尝试保留 partial 并保存中断结果，完整但未提交摘要仍属 pending，不成为 selected 上下文；接续原轮次时跳过未发布的摘要，用旧已发布点或原上下文继续。只为未变化的原窗口让出一次普通决策机会。选入的消息超过原历史上界时，立即按正常条件判断是否压缩。已经核实原请求超限且减量摘要尚未发布时，原轮次以 `model_context_overflow` 结束。压缩 Model 同样封存来源请求和工具失败 streak 的 continuation。首次在摘要期间退出、再次在后继业务请求准备前退出后，第三进程仍可恢复同一 Run，跳过旧摘要，原工具效果只发生一次，见[真实多次强杀](../../../../test/isolated/recovery/run-resume-repeated-runtime.test.ts)。这不重放任意半完成初始化或外部效果，也不把测试等同于数周运行资格。
 
 [公开引导交错回归](../../../../test/isolated/context/compression-steering-boundaries.test.ts)从 `submitCommand(input.steer)` 贯通摘要成功、Provider 失败、校验拒绝、真实摘要取消与整 Run 取消，核旧摘要不因 pending 更正发布、后继原文一次及发布后的新相反纠正。引用式引导的原文保留不意味着资料全文永久保留；同例使用真实 Files 工具在原允许次数内找回摘要遗漏的随机事实，不以固定最终文本证明模型遵循。[真实压缩强杀与引导恢复](../../../../test/isolated/recovery/run-resume-compression-steering.test.ts)核摘要成功未发布、已发布未派发业务两个切点，冷读零调用，显式接续保原 Run／引导来源和已成功工具，unknown 对照仍拒绝。
 

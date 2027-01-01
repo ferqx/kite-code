@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { TuiChildSessionPanel } from './child-session-panel';
 import { TuiOverlayFrame } from './chrome';
 import { type TuiController, terminalText } from './controller';
+import { sessionSnapshotReadFailed } from './controller/contracts';
 import { inkToolArguments } from './execution-projection';
 import { TuiPanelViewport } from './panel-viewport';
 import { TuiText as Text, useTuiPresentation } from './presentation';
@@ -173,7 +174,13 @@ export function TuiExecutionPanel({
           {intent.phase === 'applied' ? t(' · cancel requested; await actual Job terminal') : ''}
         </Text>
       ))}
-      {state.stale && <Text>{t('Observation unknown: new stop requests disabled')}</Text>}
+      {state.observationState === 'unknown' ? (
+        <Text>{t('Observation unknown: new stop requests disabled')}</Text>
+      ) : (
+        sessionSnapshotReadFailed(state) && (
+          <Text color="red">{t('Session state unavailable · R to refresh')}</Text>
+        )
+      )}
       {state.error && <Text>{terminalText(state.error)}</Text>}
       {reading && (
         <Text>

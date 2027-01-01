@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
+import type { Store } from '../../../src/storage/port';
 import { hash } from '../../../src/storage/sqlite/operations/contracts';
 import type { AuditRow } from '../../../src/storage/sqlite/recovery-audit-validation';
 import { intentText } from '../../../src/storage/sqlite/request-bodies';
@@ -667,6 +668,58 @@ for (const relation of ['claimed-root', 'actual-root', 'claimed-orphan'])
       f.close();
     }
   });
+
+test('an effect linked during resume preparation blocks adoption from the cached scope', async () => {
+  const f = await auditFixture(1);
+  const writer = trackedAudit(f.path, false);
+  const { db, operations } = writer;
+  try {
+    operations.tx(() => {
+      db.run(
+        `UPDATE execution SET state='dispatching',dispatched=1,
+         decision_source_json='{"kind":"model_request","requestId":"next"}' WHERE id='next'`,
+      );
+      db.run("UPDATE execution SET kind='job',run_id=NULL WHERE id='history-0'");
+    });
+    // Inject the provenance change after the preparation scan, before its snapshot is recorded.
+    db.exec(`CREATE TRIGGER fixture_link_effect AFTER INSERT ON change_event
+      WHEN NEW.type='run.resume_prepared' BEGIN
+        UPDATE execution SET decision_source_json='{"kind":"model_decision","modelExecutionId":"next"}'
+        WHERE id='history-0';
+      END`);
+    const state = writer.verify(f.input);
+    const original = operations.call('getExecution', ['next']);
+    const begun = operations.call('beginRunResume', [
+      { ...f.input, checkpoint: state.checkpoint!, instanceId: 'new' },
+    ]) as Awaited<ReturnType<Store['beginRunResume']>>;
+    expect(begun.lease).not.toBeNull();
+    expect(
+      db
+        .query(
+          "SELECT json_extract(decision_source_json,'$.modelExecutionId') AS source FROM execution WHERE id='history-0'",
+        )
+        .get(),
+    ).toEqual({ source: 'next' });
+    expect(() =>
+      operations.call('commitRunResume', [
+        {
+          expectedStoreId: f.input.expectedStoreId,
+          lease: begun.lease!,
+          expectedConfiguration: f.configuration,
+          checkpoint: state.checkpoint!,
+        },
+      ]),
+    ).toThrow('run_resume_checkpoint_unavailable');
+    expect(operations.call('getExecution', ['next'])).toEqual(original);
+    expect(operations.call('getCommand', ['resume'])).toMatchObject({
+      status: 'accepted',
+      receipt: null,
+    });
+  } finally {
+    writer.close();
+    f.close();
+  }
+});
 
 test('a valid old source change after lease acquisition rejects final CAS without adopting any attempt', async () => {
   const f = await auditFixture();

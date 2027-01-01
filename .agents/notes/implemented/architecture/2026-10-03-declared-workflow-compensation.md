@@ -32,4 +32,4 @@ required 验证失败后需要修复、重新规划、准确豁免或执行原�
 
 资格限 macOS 禁止派生子进程模式，需要子进程的声明脚本会失败；Linux/Windows 与全部默认 Shell 隔离没有由本决定完成。Job stop 未确认时保留未知和 runtime 资产，不能删除仍可能使用的代码。完整正式客户端和 V1.3 §35 继续独立验证。
 
-既有尝试与用户决定仍由[已实施记录](2026-10-03-workflow-verification-attempts-and-user-decisions.md)指导；受限后端的真实取舍见[Shell记录](2026-10-03-macos-confined-shell-refuses-fork-and-temp-exec.md)。当前事实仍归 [Workflow owner](../../../../packages/agent/src/business/skill-workflow/README.md)，完整日志与冻结适用范围归 [实施进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。
+既有尝试与用户决定仍由[已实施记录](2026-10-03-workflow-verification-attempts-and-user-decisions.md)指导；受限后端的真实取舍见[Shell记录](2026-10-03-macos-confined-shell-refuses-fork-and-temp-exec.md)。当前事实仍归 [当时的 Workflow 实现](https://github.com/ferqx/kite-code/blob/c79ada12a09c5b0d55937081ea10efa37ec6e8d6/packages/agent/src/business/skill-workflow/README.md)，完整日志与冻结适用范围归 [实施进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。

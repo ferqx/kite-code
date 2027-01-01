@@ -44,6 +44,7 @@ import {
   type ExecutionScope,
   identity,
   PendingUserCancellation,
+  type ResultArtifactValidation,
   type ToolExecutionResult,
   type ToolScope,
   toolResultSnapshot,
@@ -680,26 +681,18 @@ export async function performTool(
             );
       })(),
     );
+    let validation: ResultArtifactValidation | undefined;
     if (result.modelImages !== undefined) {
       if (!this.options.validateArtifacts) throw new AgentError('artifact_references_unavailable');
+      validation = { verified: new Map() };
       await this.options.validateArtifacts(
         scope,
         toolImages(result.modelImages, executionId, definition),
+        validation,
       );
     }
-    if (result.modelContent) {
-      if (
-        result.modelContent.kind !== 'artifact' ||
-        result.modelContent.encoding !== 'utf-8' ||
-        !this.options.validateArtifacts
-      )
-        throw new AgentError('model_content_invalid');
-      await this.options.validateArtifacts(scope, [result.modelContent.reference]);
-    }
-    if (result.artifactRefs?.length) {
-      if (!this.options.validateArtifacts) throw new AgentError('artifact_references_unavailable');
-      await this.options.validateArtifacts(scope, result.artifactRefs);
-    }
+    if (result.modelContent || result.artifactRefs?.length)
+      await this.validateResultArtifacts(scope, result, validation);
   } catch (cause) {
     const pause = scope.signal.reason;
     if (

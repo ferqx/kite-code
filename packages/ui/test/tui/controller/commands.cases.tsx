@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { Command, Interaction, SessionView } from '@kite-ai/client';
+import {
+  ClientError,
+  type Command,
+  type Interaction,
+  type ModelSettingsView,
+  type SessionView,
+} from '@kite-ai/client';
 import { render } from 'ink-testing-library';
 import {
   activity,
@@ -180,6 +186,124 @@ export function registerCommandsTests() {
     c.dispose();
     expect(f.cancels).toHaveLength(1);
   });
+  for (const scenario of [
+    'read succeeds',
+    'settings unavailable',
+    'explicit model',
+    'saved effort not applied',
+    'saved effort already active',
+    'saved effort cleared',
+    'saved effort clear not active',
+    'foreign settings identity',
+  ] as const) {
+    test(`steer model checkpoint respects ${scenario}`, async () => {
+      const f = fixture();
+      const modelId = 'original-model';
+      const current = { ...snapshot(), environment: { modelId, workspacePath: 'w' } };
+      const effort = scenario === 'saved effort already active' ? 'high' : 'low';
+      const clearing = scenario.startsWith('saved effort clear');
+      current.view.runs[0]!.configuration = {
+        modelId,
+        snapshot: {
+          configuration: {
+            models: [
+              scenario === 'saved effort cleared'
+                ? { id: modelId }
+                : { id: modelId, options: { reasoningEffort: effort } },
+            ],
+          },
+        },
+      };
+      f.port.readSession = async () => current;
+      let ready = true;
+      const readSet = {
+        userEtag: 'user',
+        workspaceEtag: null,
+        explicitDigest: 'explicit',
+        effectiveDigest: 'effective',
+      };
+      const settings: ModelSettingsView = {
+        storeId: 'store',
+        scope: 'user',
+        readSet,
+        errors: [],
+        models: [
+          {
+            id: modelId,
+            configured: true,
+            enabled: true,
+            diagnostics: [],
+            reasoningEffort: clearing ? null : 'high',
+            reasoningEffortSupport: 'compatible_wire',
+            reasoningEffortChoices: ['low', 'high'],
+          },
+        ],
+      };
+      f.port.models = {
+        async read() {
+          if (ready || scenario === 'read succeeds') return settings;
+          if (scenario === 'foreign settings identity') return { ...settings, storeId: 'foreign' };
+          throw new ClientError('service_unavailable', 'settings temporarily unavailable', 503);
+        },
+        async submit(intent) {
+          return { intent, status: 'applied' };
+        },
+        async lookup(intent) {
+          return { intent, status: 'applied' };
+        },
+      };
+      const c = new TuiController(f.port);
+      try {
+        await c.select('a');
+        if (scenario === 'explicit model') c.selectSessionModel('a', modelId);
+        if (scenario.startsWith('saved effort')) {
+          await c.openModels('effort');
+          await c.chooseModel({
+            kind: 'effort',
+            modelId,
+            reasoningEffort: clearing ? null : 'high',
+          });
+          expect(c.state.modelOutcome?.status).toBe('applied');
+          c.closePanel();
+        }
+
+        ready = false;
+        c.setDraft('Same Run feedback');
+        await c.send();
+
+        if (
+          scenario === 'explicit model' ||
+          scenario === 'saved effort not applied' ||
+          scenario === 'saved effort clear not active' ||
+          scenario === 'foreign settings identity'
+        ) {
+          expect(f.writes).toHaveLength(0);
+          expect(c.state.draft).toBe('Same Run feedback');
+          expect(c.state.error).toBe(
+            scenario === 'foreign settings identity'
+              ? 'model_settings_scope_mismatch'
+              : 'settings temporarily unavailable',
+          );
+        } else {
+          expect(f.writes).toHaveLength(1);
+          expect(f.writes[0]).toMatchObject({
+            id: 'a',
+            intent: { kind: 'input.steer', targetRunId: 'run', content: 'Same Run feedback' },
+          });
+          const { intent } = f.writes[0] as { intent: Record<string, unknown> };
+          if (scenario === 'read succeeds') {
+            expect(intent).toMatchObject({ modelId, reasoningEffort: 'high' });
+          } else {
+            expect(intent).not.toHaveProperty('modelId');
+            expect(intent).not.toHaveProperty('reasoningEffort');
+          }
+          expect(c.state.draft).toBe('');
+        }
+      } finally {
+        c.dispose();
+      }
+    });
+  }
   for (const boundary of ['session return', 'reconnect'] as const) {
     test(`a pre-Run rejection missed during ${boundary} is recovered from the original receipt`, async () => {
       const f = fixture();

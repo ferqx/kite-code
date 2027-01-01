@@ -372,7 +372,7 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
       association: async (row) => {
         if (row.storeId !== storeId) return 'unavailable';
         try {
-          const view = await client.getView(row.sessionId);
+          const view = await client.getView(row.sessionId, { includeMessages: false });
           return view.storeId === row.storeId &&
             view.session.id === row.sessionId &&
             view.session.workspaceId === row.workspaceId &&
@@ -483,7 +483,7 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
       fileRecovery: createFileRecoveryPort({ client, journal: fileRecoveryOwner! }),
       management: {
         async readSessionControl(sessionId, signal) {
-          const view = await client.getView(sessionId, { signal });
+          const view = await client.getView(sessionId, { signal, includeMessages: false });
           if (
             view.storeId !== storeId ||
             view.session.id !== sessionId ||
@@ -583,7 +583,6 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
           };
         },
       },
-      activeInputKind: 'input.follow_up',
       nextCommandId: () => crypto.randomUUID(),
       executions: {
         getExecution: (id, signal) => client.getExecution(id, { signal }),
@@ -624,7 +623,7 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
           !workspaceObserver.active &&
           originalClient.serverInfo?.capabilities.includes('session_reconciliation')
         )
-          await originalClient.reconcileSessionState(sessionId, { signal });
+          await originalClient.reconcileSessionState(sessionId, { signal, lightweight: true });
       },
       ...createTuiSessionReader({
         client,

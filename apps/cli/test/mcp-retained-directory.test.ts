@@ -76,8 +76,10 @@ test('MCP directory port performs only original scoped public Query and cancels 
   const port = createTuiMcpPort(
     {
       serverInfo: { storeId: 'store', subjectId: 'subject' },
-      async getView() {
+      async getView(_id: string, options: { includeMessages?: boolean }) {
+        expect(options.includeMessages).toBe(false);
         reads++;
+        if (reads === 4) return { ...view, session: { ...view.session, workspaceId: 'other' } };
         return view;
       },
       async queryExtension(...args: unknown[]) {
@@ -105,5 +107,11 @@ test('MCP directory port performs only original scoped public Query and cancels 
   await expect(port.readDirectory!('s', 'prompts', cancelled.signal)).rejects.toThrow();
   expect(reads).toBe(2);
   expect(queries).toBe(1);
+  expect(posts).toBe(0);
+  await expect(port.readDirectory!('s', 'prompts', new AbortController().signal)).rejects.toThrow(
+    'mcp_read_directory_scope_mismatch',
+  );
+  expect(reads).toBe(4);
+  expect(queries).toBe(2);
   expect(posts).toBe(0);
 });

@@ -14,13 +14,18 @@ const report = {
   snapshotCursor: '3',
 };
 
-function fixture() {
-  const requests: { method: string; path: string; body?: ReconcileSessionRequest }[] = [];
+function fixture({ supportsState = false, historySize = 0 } = {}) {
+  const requests: {
+    method: string;
+    path: string;
+    body?: ReconcileSessionRequest;
+    messageCount?: number;
+  }[] = [];
   let mode = 'held',
     active = true,
     job = false,
     rootInactive = false;
-  const view = (id: string) => ({
+  const view = (id: string, lightweight: boolean) => ({
     storeId: 'store',
     snapshotCursor: '2',
     session: {
@@ -30,7 +35,17 @@ function fixture() {
       parentSessionId: id === 'root' ? null : 'root',
       ownerGeneration: id === 'root' ? '7' : '3',
     },
-    messages: [],
+    messages: lightweight
+      ? []
+      : Array.from({ length: historySize }, (_, index) => ({
+          id: `message-${index}`,
+          sessionId: id,
+          runId: null,
+          seq: String(index + 1),
+          status: 'complete',
+          role: 'user',
+          content: `Saved history ${index}`,
+        })),
     executions:
       job && id === 'root'
         ? [
@@ -76,14 +91,22 @@ function fixture() {
           buildId: 'build',
           apiMajor: 1,
           profile,
-          capabilities: ['sessions', 'commands', 'session_reconciliation'],
+          capabilities: [
+            'sessions',
+            'commands',
+            'session_reconciliation',
+            ...(supportsState ? ['session_state'] : []),
+          ],
           storeId: 'store',
           dataAvailability: 'available',
         });
-      const body =
-        request.method === 'POST' ? ((await request.json()) as ReconcileSessionRequest) : undefined;
-      requests.push({ method: request.method, path, ...(body ? { body } : {}) });
-      if (request.method === 'GET') return Response.json(view(path.split('/')[3]!));
+      if (request.method === 'GET') {
+        const result = view(path.split('/')[3]!, path.endsWith('/state'));
+        requests.push({ method: request.method, path, messageCount: result.messages.length });
+        return Response.json(result);
+      }
+      const body = (await request.json()) as ReconcileSessionRequest;
+      requests.push({ method: request.method, path, body });
       const result =
         mode === 'held'
           ? {
@@ -97,7 +120,7 @@ function fixture() {
               storeId: 'store',
               sessionId: 'root',
               outcome: 'reconciled',
-              commandId: body!.commandId,
+              commandId: body.commandId,
               report,
             };
       if (mode === 'wrong_store') result.storeId = 'foreign';
@@ -158,7 +181,13 @@ test('explicit state handoff freezes the observed root generation, uses a stable
     expect(original.expectedOwnerGeneration).toBe('7');
     expect(original.commandId).toMatch(/^session-reconcile-[a-f0-9]{64}$/);
     f.requests.length = 0;
-    await f.client.reconcileSessionState('child');
+    await f.client.reconcileSessionState('child', { lightweight: true });
+    expect(f.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      'GET /v1/sessions/child/view',
+      'GET /v1/sessions/root/view',
+      'POST /v1/sessions/root/reconcile',
+      'GET /v1/sessions/child/view',
+    ]);
     expect(f.requests[2]!.body).toEqual(original);
     f.requests.length = 0;
     f.active(false);
@@ -180,6 +209,38 @@ test('explicit state handoff freezes the observed root generation, uses a stable
         '/v1/sessions/root/reconcile',
       );
       expect(f.requests.find((request) => request.method === 'POST')?.body).toEqual(original);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('lightweight reconciliation preserves receipt and state reads without loading saved messages', async () => {
+  const f = fixture({ supportsState: true, historySize: 80 });
+  try {
+    await f.client.connect();
+    for (const id of ['root', 'child']) {
+      f.requests.length = 0;
+      const full = await f.client.reconcileSessionState(id);
+      const requests = [...f.requests];
+      expect(requests.filter((request) => request.messageCount !== undefined)).toHaveLength(
+        id === 'root' ? 2 : 3,
+      );
+      expect(requests.reduce((total, request) => total + (request.messageCount ?? 0), 0)).toBe(
+        id === 'root' ? 160 : 240,
+      );
+      expect(full.messages).toHaveLength(80);
+      f.requests.length = 0;
+      const lightweight = await f.client.reconcileSessionState(id, { lightweight: true });
+      expect(f.requests).toEqual(
+        requests.map((request) =>
+          request.method === 'GET'
+            ? { ...request, path: request.path.replace('/view', '/state'), messageCount: 0 }
+            : request,
+        ),
+      );
+      expect(lightweight).toEqual({ ...full, messages: [] });
+      expect(await f.client.getView(id)).toEqual(full);
     }
   } finally {
     await f.close();

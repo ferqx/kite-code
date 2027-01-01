@@ -28,7 +28,7 @@
 | `--model <ID>` | 新会话首次运行需指定可用的模型 ID。继续已有会话可省略，沿用本会话的选择 |
 | `--ask` / `--auto` / `--full` | run/resume 三选一；ask 选择 accept_edits，未指定时用有效配置 |
 | `--skill <名称或ID>` | 可重复，选择已配置知识，不自动启用工具 |
-| `--activate-skill <名称或ID>` | 显式合格 Workflow 请求，保留原单次完整 envelope |
+
 | `--execution-status` / `--release-status` / `--telemetry-status` | run 的状态查询，先核连接与适用信任，不创建工作；不附加 `--json` |
 
 JSON 管理入口只接受相应 DTO 的闭合字段。命令回执 applied 不等于 Run/Job 完成；旧身份、错误 scope、缺少本地原申请或未知回执不能换 ID 重发。当前严格解析拒绝已退役的 `--feature`、`--checkpoints`、`--no-sandbox`、旧授权覆盖和 `--stdio`，未知参数也不能获得权限或绕过制品验证。准确词汇见[参数 owner](../../../apps/cli/src/arguments.ts)，工具与信任含义见[授权](../features/tools-and-approvals.md)。
@@ -45,13 +45,9 @@ Windows 正式安装版的同一 `--server` 入口已接私有 named pipe 源码
 
 开发配对与共享路径均支持重复 `--skill <名称或ID>`，只选择该次任务中已经配置、实际发现的 Skill。名称须唯一，未知或重名会拒绝该任务；不传选项时使用配置目录。共享 Service 必须支持每次任务的 Skill 选择，其他会话和已运行任务的选择不受影响。选择本身不授予工具权限或工作区信任。开发入口现已支持三种状态查询，具体边界见下方。开发管理命令 `session/context` 同样接受 `--server <本地socket>`，作用于该 daemon 工作区内明确指定的原会话；不传时使用配套服务。读取或提交前 Ctrl+C 只结束本地等待，已核实原管理事实后才请求取消；冲突或结果无法核实时保留原身份，不猜测取消其他操作。当前共享 socket 验证限 macOS，其他平台范围见服务手册。
 
-通用开发 `run/resume` 另支持可重复的 `--activate-skill <名称或Skill ID>`，显式请求 Workflow；可与知识选择 `--skill` 同时使用。名称来自宿主当前编译目录，或使用准确的 `skill:<名称>`；未知、重名、开关关闭或空对象输入不合法时拒绝，不自动改配置或猜测输入字段。任务文字只作内容。显式 thread 若有活动 Run，激活排为绑定原 Run 与上下文的 follow-up；原 Run 的契约和知识选择不变。目录和激活能力缺失时不提交执行，丢失回执只查原命令。该参数不用于状态查询、维护或会话管理命令。
-
-Workflow 的 replan/waive 问题使用普通 stdin JSON 答案，例如 `{"decision":"replan","detail":"调整实现后再验证"}`，可选值以当前问题为准，detail 必须非空。问题答案不批准其他调用，verifier Job 仍可能独立要求人工审批。答复提交或查询回执丢失时，CLI 保留原答复命令并查询原 ID，不换 ID 重答；无法核实时保留 unknown 结果。普通 EOF 仍返回等待状态。
-
 ## 通用开发入口的持久普通申请
 
-普通开发 `run/resume`、显式 Workflow 激活和下面的有限 JSON 入口，在首次发送前保存完整原申请。`resume` 仍表示在所选会话输入新任务，不是崩溃后接续原 Run；显式 Workflow 激活遇到实际活动 Run 时，沿现有分支保存绑定原 Run/context 的 follow-up。单次 Plan/Workflow 输入完整保存，不裁剪正文或改成永久权限。
+普通开发 `run/resume` 和下面的有限 JSON 入口在首次发送前保存完整原申请。`resume` 在所选会话输入新任务。崩溃后接续原 Run 另见[恢复手册](../features/recovery.md)。单次计划输入只对原请求生效。
 
 | 命令 | 输入与用途 |
 | --- | --- |
@@ -71,7 +67,7 @@ Workflow 的 replan/waive 问题使用普通 stdin JSON 答案，例如 `{"decis
 
 原任务可以先完成。用同一份原 Work 申请重新连接共享服务时，CLI 继续读取这次任务的待答问题。保存回复后，正在执行的会话接收引导，空闲会话创建续答。原任务的完成状态与后续回复的执行状态分别记录。
 
-普通 CLI 邻接实测为 30 项、589 条断言；独立实际 main argv 正例为 3 项、83 条断言，使用一次原 Tool 审批、一次真实文件效果和三次本机 Provider 请求核原 Run completed 后才关闭配对服务。完整 Workflow queued/accepted 强杀例只证明原完整申请与冷查回，尚未证明 queued follow-up 全等待至终态，不称 Workflow 业务执行成功。对应源码、测试与 source-free shared 范围见 [CLI owner](../../../apps/cli/README.md#普通-cli-caller-的持久原申请)。这些资格不切换正式旧入口，也不代表三平台或完整 §35。
+普通 CLI 邻接实测为 30 项、589 条断言；独立实际 main argv 正例为 3 项、83 条断言，使用一次原 Tool 审批、一次真实文件效果和三次本机 Provider 请求核原 Run completed 后才关闭配对服务。对应源码、测试与 source-free shared 范围见 [CLI owner](../../../apps/cli/README.md#普通-cli-caller-的持久原申请)。这些资格不切换正式旧入口，也不代表三平台或完整 §35。
 
 ## 通用开发入口离线维护
 
@@ -103,7 +99,6 @@ GC 默认宽限7天，可显式设为1–365天。先普通退出使用该Profil
 
 当前范围包括SQLite与被引用不可变媒体，并分别采集实际profile的config.jsonc原字节、Desktop私有UI一致副本、真实TUI未提交文本文件和旧终端偏好文件 `ui/preferences.jsonc` 原字节；每项记录存在/缺失、采集时间与摘要，不能当作跨介质同一瞬间原子。原配置可能含敏感内容，备份按私有0600保存，不解析vault或自动脱敏。恢复发布备份中存在的这些文件，保留原草稿/创建身份，不重放旧意图。credentials/vault及未采集宿主私有文件仍排除，旧当前字节保存在保留目录。TUI草稿保留原Store/Workspace/Session且不自动发送或改绑，JSON保留 `coverage.profileComplete:false`；本命令尚不满足整个W19或三平台发行资格。实现与实际临时制品验证见 [CLI owner](../../../apps/cli/README.md#开发-cli-离线维护)。
 
-
 Windows x64 的开发维护和安装版标准命令已接入相同的离线入口。安装版 `kite.exe` 先验证候选，再用随包 Electron 内置的 Node 执行维护。私有文件须通过当前用户的 SID/DACL 校验，权限异常会拒绝。当前 Windows 安装及完整维护仍待原机验收。 [维护 owner](../../../packages/agent/src/maintenance/README.md#windows-维护文件端口与验收边界)
 
 ## 通用开发入口核实原 Job
@@ -111,7 +106,6 @@ Windows x64 的开发维护和安装版标准命令已接入相同的离线入�
 `bun run cli:dev job reconcile <根会话ID> --input '<JSON>' [--server <本地socket>]` 核实原外部任务；JSON 必须提供 `kind:"job.reconcile"`、原 `expectedStoreId`、新的 `commandId`、原 `executionId` 和观察到的 `expectedResultRevision`。不传server时使用所选profile的配套Service，传入时只连接该工作区的原共享Service。
 
 输出先保存原申请身份，随后显示核实结果。退出0只表示原结果与结束事实已经核实；拒绝为1，仍运行/未知/查询中/无法确认回执为2。丢回复只查询原commandId，不换ID自动重发。Ctrl+C结束本客户端等待（130），共享模式不取消原任务；配套进程按自身关闭规则收尾。此入口不同于继续新任务的resume，也不执行离线maintenance reconcile。默认适配器没有可靠冷核实能力时明确拒绝或保留未知，不能据命令存在推导支持任意Shell/MCP恢复。
-
 
 ## 通用开发入口状态查询
 
@@ -122,7 +116,6 @@ Windows x64 的开发维护和安装版标准命令已接入相同的离线入�
 ## 通用终端候选入口
 
 新候选可通过明确安装目录下的 `<prefix>/bin/kite` 调用通用 CLI，TUI 为 `<prefix>/bin/kite-tui`；默认使用 `~/.kite-code/unified-agent` 下 `default` profile，隔离验证可显式给 `--data-root`。它不读取旧正式配置和数据库，需要为新 profile 配置模型与工作区信任。构建/安装/回滚/卸载命令见[终端制品说明](../../../apps/cli/docs/terminal-release.md)。根正式入口已固定新候选，当前本机资格限 macOS；已有服务保持原版本，卸载前须显式停止仍使用候选的服务。
-
 
 ## 导出生成的图片
 

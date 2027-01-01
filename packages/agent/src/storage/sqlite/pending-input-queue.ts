@@ -8,6 +8,7 @@ import type { SqliteOperations } from './operations';
 export const pendingInputPredicate =
   "kind IN ('input.steer','input.follow_up','result.include') AND status='accepted' AND cancelled=0";
 export const pendingOrder = 'COALESCE(pending_order,seq)';
+export const publicPendingInputPredicate = `${pendingInputPredicate} AND json_type(receipt_json,'$.questionAnswerCommandId') IS NULL`;
 /** Shared by the live stream observer and the final publication transaction. */
 export const steeredRunPredicate = `r.is_active=1 AND r.cancel_requested=0
   AND EXISTS (SELECT 1 FROM session WHERE id=r.session_id AND parent_id IS NULL)
@@ -37,19 +38,33 @@ function members(
   includeQuestionReplies = false,
 ) {
   return db.rows(
-    `SELECT id,seq,pending_order,request_digest,kind,subject_id,input_target_run_id,json_type(request_json,'$.content') AS content_type FROM command WHERE session_id=? AND origin_store_id=? AND ${pendingInputPredicate}${includeQuestionReplies ? '' : " AND json_type(receipt_json,'$.questionAnswerCommandId') IS NULL"} AND ((SELECT parent_id FROM session WHERE id=command.session_id) IS NULL OR agent_source_execution_id IS NOT NULL) ORDER BY ${pendingOrder},seq`,
+    `SELECT id,seq,pending_order,request_digest,kind,subject_id,input_target_run_id,json_type(request_json,'$.content') AS content_type FROM command WHERE session_id=? AND origin_store_id=? AND ${includeQuestionReplies ? pendingInputPredicate : publicPendingInputPredicate} AND ((SELECT parent_id FROM session WHERE id=command.session_id) IS NULL OR agent_source_execution_id IS NOT NULL) ORDER BY ${pendingOrder},seq`,
     input.sessionId,
     input.expectedStoreId,
   );
 }
-function revision(db: SqliteOperations, sessionId: string, rows: ReturnType<typeof members>) {
-  const hash = createHash('sha256');
-  hash.update(
-    String(
-      db.row('SELECT revision FROM pending_input_queue_revision WHERE session_id=?', sessionId)
-        ?.revision ?? 0,
-    ),
+function revision(
+  db: SqliteOperations,
+  sessionId: string,
+  rows: ReturnType<typeof members>,
+  includeQuestionReplies = false,
+) {
+  // Discount the enqueue and, once no longer pending, the exit of each hidden
+  // delivery. Only the answer retains the link after settlement. Keep the Store
+  // counter for all other transitions, including reorders back to the same order.
+  const counter = db.row(
+    includeQuestionReplies
+      ? 'SELECT revision FROM pending_input_queue_revision WHERE session_id=?'
+      : `SELECT revision - (
+          SELECT COALESCE(SUM(CASE WHEN d.status='accepted' AND d.cancelled=0 THEN 1 ELSE 2 END),0)
+          FROM command a JOIN command d ON d.id=json_extract(a.receipt_json,'$.deliveryCommandId')
+          WHERE a.session_id=q.session_id AND a.kind='interaction.answer'
+            AND d.session_id=a.session_id AND d.kind IN ('input.steer','input.follow_up')
+        ) AS revision FROM pending_input_queue_revision q WHERE session_id=?`,
+    sessionId,
   );
+  const hash = createHash('sha256');
+  hash.update(String(counter?.revision ?? 0));
   for (const row of rows)
     hash.update(
       canonicalJson([
@@ -96,8 +111,9 @@ export function readPendingInputQueue(
     throw new AgentError('invalid_input_cursor');
   // Only the Run owner needs the answer's internal transport. Public input
   // editing cannot discard a reply after the question has durably accepted it.
-  const all = members(db, input, Boolean(input.owner)),
-    current = revision(db, input.sessionId, all);
+  const includeQuestionReplies = Boolean(input.owner);
+  const all = members(db, input, includeQuestionReplies);
+  const current = revision(db, input.sessionId, all, includeQuestionReplies);
   if (input.expectedRevision !== undefined && input.expectedRevision !== current)
     throw new AgentError('input_queue_changed');
   const rows = all.filter(

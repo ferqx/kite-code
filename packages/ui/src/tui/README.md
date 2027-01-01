@@ -4,7 +4,9 @@
 
 [生成图片的工具卡](execution-projection.tsx)只对准确内置绑定的成功回执显示原文件名和 `/export image` 命令。[导出控制](controller/commands.ts)按原会话和选择代次申请[宿主保存](../../../../apps/cli/host/image-export.ts)，切换后丢弃旧回执，普通 `/export` 仍只使用已加载的文本。[导出回归](../../test/tui/export.test.ts)
 
-直接引导和明确恢复在提交时读取当前会话选择的模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
+[会话控制器](controller/session.ts)在执行或准入信息刷新时仍限制写入。模型、执行、管理面板和测试诊断栏只在观察状态未知时提示失联。执行或准入读取失败时，模型和执行面板在原处提示按 R 重读。模型面板保留当前选择，快照重读成功不能替代观察恢复。[观察回归](../../test/tui/observation.test.tsx)
+
+直接引导和明确恢复在提交时读取当前会话选择的模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。普通同轮引导遇到模型设置服务暂不可用时，若无显式会话选模或待生效的档位选择，可省略覆盖字段沿用原轮。最近一次相关档位保存结果未确认、已清除覆盖或与当前轮不一致时，保留草稿等设置恢复。身份校验、草稿版本检查和明确恢复不变。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
 
 原报告恢复的 `report_deferred` 通过专用 decoder 和原申请绑定校验后显示 `deferred`，不要求不存在的 Run，不改成 unknown。提交中到暂缓的状态与渲染由 [恢复回归](../../test/tui/recovery.test.tsx)核验；Service 的权限与工作优先顺序保持，界面不重新提交。
 

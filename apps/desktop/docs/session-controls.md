@@ -16,7 +16,7 @@
 
 普通审批点击后收起原卡并锁定该答复。只有已核对的原回执才能显示已提交；无回执时超时提供「核对原答复」，只读取原审批和现有回执，不重新提交。仅在确认请求没有提交时恢复原审批卡。 原提交和回执查询同时在途时，已经核实的接受或拒绝不会被另一侧的迟到错误改回未知。
 
-普通审批只提供原拒绝和批准方式。共用卡片不再提交单项停止。对既有[停止申请](../src/desktop/native-approval-cancellation.ts)，继续核对 Store、会话、执行和原请求记录，防止未确认时重复答复。
+普通工具、网站和应用审批卡只提供拒绝与适用的授权选项，不再发起单项取消。对既有[停止申请](../src/desktop/native-approval-cancellation.ts)，继续核对 Store、会话、执行和原请求记录，防止未确认时重复答复。
 
 调用取消接口后失联或重开时仍无确证的记录保持锁定，[桌面恢复](../src/desktop/use-conversation-summary.tsx)只按原命令 ID 查回，包含父会话展示的子会话审批。404、身份或摘要不符均不能推断未发送。只有本次请求的明确拒绝能解除本次锁定。applied 表示停止请求已受理，执行终态继续看原执行。见[身份与重开](../test/isolated/native-pending-approval-cancel.test.ts)、[私库跨进程重开](../test/isolated/native-caller-journal-host.test.ts)、[配套服务](../test/isolated/native-pending-approval-cancel-host.test.ts)和[整卡交互](../test/isolated/native-pending-approval-cancel-dom.test.tsx)。
 

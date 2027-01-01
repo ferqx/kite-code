@@ -106,6 +106,7 @@ export function recordStoppedTools(
   db: SqliteOperations,
   expectedStoreId: string,
   batch: StoppedModelProof,
+  userStopped: boolean,
   recoveryCommandId?: string,
 ) {
   const callIds = new Set(batch.calls.map(({ id }) => id));
@@ -146,9 +147,8 @@ export function recordStoppedTools(
     throw new AgentError('recovery_tool_history_unverifiable');
   // A system interruption does not manufacture missing calls or result messages. Preserve
   // the whole step only when all calls have actual, settled receipts.
-  const rollback =
-    !userStopCommand(db, batch.runId) && uncommittedModelStep(db, batch.runId)?.id === model.id;
-  const stoppedContent = userStopCommand(db, batch.runId)
+  const rollback = !userStopped && uncommittedModelStep(db, batch.runId)?.id === model.id;
+  const stoppedContent = userStopped
     ? USER_STOPPED_UNDISPATCHED_TOOL
     : '上一轮已停止，此工具未执行';
   // Compute all companion receipts while the exact original group is still

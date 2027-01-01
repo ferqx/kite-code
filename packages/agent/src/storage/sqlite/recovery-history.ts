@@ -205,6 +205,16 @@ export function incompleteRecoverySteps(db: SqliteOperations, runs: readonly Row
   return models;
 }
 
+// A verified unpublished switch has a real cancellation receipt even when
+// the incomplete call group is rolled back from the next model request.
+export function shouldRecordToolReceipt(
+  history: RecoveryToolHistory,
+  incomplete: ReadonlyMap<string, Row>,
+  code: string,
+) {
+  return code === 'recovery_switch_not_activated' || !incomplete.has(history.modelExecutionId);
+}
+
 /** Both retirement paths commit original receipts before projecting the next
  * request. A complete, refused batch may now be a valid protocol group. */
 export function finishRecoveryHistory(
@@ -217,9 +227,17 @@ export function finishRecoveryHistory(
   const stopped = validateStoppedModelProofs(history.stoppedBatches, proofs);
   appendRecoveredFileEdits(db, history.fileEdits, history.histories);
   const denials = new Set<string>();
-  for (const batch of stopped.values())
-    for (const id of recordStoppedTools(db, command.expectedStoreId, batch, command.commandId))
-      denials.add(id);
+  for (const batch of stopped.values()) {
+    const userStopped = Boolean(userStopCommand(db, batch.runId));
+    const denied = recordStoppedTools(
+      db,
+      command.expectedStoreId,
+      batch,
+      userStopped,
+      command.commandId,
+    );
+    for (const id of denied) denials.add(id);
+  }
   for (const model of incomplete.values()) {
     if (uncommittedModelStep(db, String(model.run_id))?.id === model.id)
       markRolledBackModelStep(db, model, modelStepTools(db, model));
@@ -253,10 +271,11 @@ export function readReconciledInputHistory(
   return partitionRecoveryHistory(db, input.sessionId, tools, true);
 }
 
-export function readRecoveryToolHistory(
+function readRootHistory<T>(
   db: SqliteOperations,
   input: Parameters<Store['readRecoveryToolHistory']>[0],
-) {
+  read: () => T,
+): T | undefined {
   db.db.run('BEGIN');
   try {
     db.identity(input.expectedStoreId);
@@ -268,7 +287,7 @@ export function readRecoveryToolHistory(
       )
     ) {
       db.db.run('COMMIT');
-      return [];
+      return undefined;
     }
     const root = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
     if (!root || root.delete_requested) throw new AgentError('session_not_found');
@@ -282,27 +301,36 @@ export function readRecoveryToolHistory(
       throw new AgentError('permission_denied');
     if (String(root.owner_generation) !== input.expectedOwnerGeneration)
       throw new AgentError('owner_changed');
-    const result = withReconciledFrontier(db, input, () => {
-      if (input.reconciledOnly) return readReconciledInputHistory(db, input);
-      // Only a verified shared edit needs the attempted leader's original call
-      // proof here. Other attempted effects keep their existing unknown boundary.
-      const executions = activeRecoveryExecutions(db, input.sessionId);
-      if (executions.length > 4096) throw new AgentError('recovery_too_large');
-      return partitionRecoveryHistory(db, input.sessionId, executions);
-    });
+    const result = withReconciledFrontier(db, input, read);
     db.db.run('COMMIT');
-    return result.histories;
+    return result;
   } catch (error) {
     return db.rollback(error);
   }
 }
 
+export function readRecoveryHistory(
+  db: SqliteOperations,
+  input: Parameters<Store['readRecoveryToolHistory']>[0],
+) {
+  const result = readRootHistory(db, input, () => {
+    if (input.reconciledOnly) return readReconciledInputHistory(db, input);
+    // Only a verified shared edit needs the attempted leader's original call
+    // proof here. Other attempted effects keep their existing unknown boundary.
+    const executions = activeRecoveryExecutions(db, input.sessionId);
+    if (executions.length > 4096) throw new AgentError('recovery_too_large');
+    return partitionRecoveryHistory(db, input.sessionId, executions);
+  });
+  if (!result) return { histories: [], stoppedBatches: [] };
+  return { histories: result.histories, stoppedBatches: result.stoppedBatches };
+}
+
+// Callers have verified cancel_requested in this transaction.
 export function stoppedModelHistory(
   db: SqliteOperations,
   runId: string,
+  stop: string | null,
 ): StoppedModelHistory | null {
-  if (!db.row('SELECT id FROM run WHERE id=? AND cancel_requested=1', runId)) return null;
-  const stop = userStopCommand(db, runId) ?? null;
   const assistant = db.row(
     `SELECT m.id,m.seq,m.source_json,e.id AS model_id,e.result_json,e.result_revision,e.session_id
      FROM execution e JOIN run r ON r.id=e.run_id JOIN message m ON m.run_id=r.id
@@ -357,7 +385,10 @@ function reconciledStoppedModelHistories(db: SqliteOperations, rootSessionId: st
   );
   if (runs.length > 4096) throw new AgentError('recovery_too_large');
   return runs
-    .map((run) => stoppedModelHistory(db, String(run.id)))
+    .map((run) => {
+      const runId = String(run.id);
+      return stoppedModelHistory(db, runId, userStopCommand(db, runId) ?? null);
+    })
     .filter((history) => history !== null);
 }
 
@@ -392,48 +423,27 @@ export function readStoppedModelHistory(
   db: SqliteOperations,
   input: Parameters<Store['readStoppedModelHistory']>[0],
 ): StoppedModelHistory[] {
+  if (!('runId' in input))
+    return (
+      readRootHistory(db, input, () => reconciledStoppedModelHistories(db, input.sessionId)) ?? []
+    );
   db.db.run('BEGIN');
   try {
     db.identity(input.expectedStoreId);
-    let histories: StoppedModelHistory[] = [];
-    if ('runId' in input) {
-      if (
-        !db.row(
-          'SELECT r.id FROM run r JOIN command c ON r.origin_command_id=c.id WHERE r.id=? AND r.session_id=? AND r.origin_store_id=? AND c.subject_id=?',
-          input.runId,
-          input.sessionId,
-          input.expectedStoreId,
-          input.subjectId,
-        )
-      )
-        throw new AgentError('operation_unverifiable');
-      const history = stoppedModelHistory(db, input.runId);
-      if (history) histories = [history];
-    } else if (
-      !input.reconciledOnly ||
-      db.row(
-        'SELECT root_session_id FROM session_reconciliation WHERE root_session_id=?',
-        input.sessionId,
-      )
-    ) {
-      const root = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
-      if (!root || root.delete_requested) throw new AgentError('session_not_found');
-      if (root.parent_id !== null) throw new AgentError('group_root_required');
-      if (
-        db.row(
-          "SELECT subject_id FROM command WHERE session_id=? AND kind='session.create'",
-          input.sessionId,
-        )?.subject_id !== input.subjectId
-      )
-        throw new AgentError('permission_denied');
-      if (String(root.owner_generation) !== input.expectedOwnerGeneration)
-        throw new AgentError('owner_changed');
-      histories = withReconciledFrontier(db, input, () =>
-        reconciledStoppedModelHistories(db, input.sessionId),
-      );
-    }
+    const run = db.row(
+      'SELECT r.cancel_requested FROM run r JOIN command c ON r.origin_command_id=c.id WHERE r.id=? AND r.session_id=? AND r.origin_store_id=? AND c.subject_id=?',
+      input.runId,
+      input.sessionId,
+      input.expectedStoreId,
+      input.subjectId,
+    );
+    if (!run) throw new AgentError('operation_unverifiable');
+    const history =
+      Number(run.cancel_requested) === 1
+        ? stoppedModelHistory(db, input.runId, userStopCommand(db, input.runId) ?? null)
+        : null;
     db.db.run('COMMIT');
-    return histories;
+    return history ? [history] : [];
   } catch (error) {
     return db.rollback(error);
   }

@@ -7,11 +7,12 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { buildOwnedDaemon } from '../../../apps/cli/test/fixtures/daemon-host-build';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
 import { submitCommand } from '../harness/input-helpers';
-import { type PtyProcess, spawnReadyTui } from '../harness/pty-process';
+import { type PtyProcess, spawnTui, waitForTuiReady } from '../harness/pty-process';
 import { screenContains, waitForCondition } from '../harness/terminal-screen';
 import { createTestWorkspace, translateOriginalTestConfig } from '../harness/test-workspace';
 
@@ -74,6 +75,7 @@ test('a malformed record reached on page two shows a TUI history error without e
     await client.startRun(firstId, {
       expectedStoreId,
       commandId: 'first-turn',
+      modelId: routeId('mock-model', 'mock-model'),
       kind: 'run.start',
       content: 'Durable first question',
     });
@@ -169,13 +171,15 @@ test('a malformed record reached on page two shows a TUI history error without e
 
     // Reuse the already configured public-Service Profile; its Provider has
     // already handled the original request, so no new mock contract binding.
-    tui = await spawnReadyTui({
+    tui = spawnTui({
       cols: 120,
       rows: 40,
       mockServer: model,
       workspace,
       noPreConfig: true,
     });
+    tui.setRawMode(true);
+    await waitForTuiReady(tui, 'main', workspace, true);
     try {
       await submitCommand(tui, '/resume');
     } catch (error) {

@@ -4,6 +4,7 @@ import {
   type Command,
   parseCursorSequence,
   type Session,
+  validForkNamespaceReport,
 } from '@kite-ai/client';
 import type { ForkReplySource } from '../src/message-fork';
 import {
@@ -13,59 +14,6 @@ import {
   type NativeSessionSubmission,
 } from '../src/native-bridge';
 
-function validNamespaceReport(value: unknown, omitted: unknown) {
-  // The Store omits the report when no namespace copy or rebuild was configured.
-  if (value === undefined) return omitted === true;
-  if (typeof omitted !== 'boolean' || !Array.isArray(value)) return false;
-  const seen = new Set<string>();
-  let anyOmitted = false;
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
-    const row = entry as Record<string, unknown>;
-    if (
-      Object.keys(row).some(
-        (key) =>
-          ![
-            'extensionId',
-            'contentType',
-            'contentVersion',
-            'ruleVersion',
-            'mode',
-            'copied',
-            'rebuilt',
-            'omitted',
-          ].includes(key),
-      ) ||
-      !['extensionId', 'contentType'].every(
-        (key) =>
-          typeof row[key] === 'string' &&
-          String(row[key]).length > 0 &&
-          String(row[key]).length <= 256,
-      ) ||
-      !Number.isSafeInteger(row.contentVersion) ||
-      Number(row.contentVersion) < 1 ||
-      !(
-        row.ruleVersion === null ||
-        (typeof row.ruleVersion === 'string' &&
-          row.ruleVersion.length > 0 &&
-          row.ruleVersion.length <= 128)
-      ) ||
-      !['copy', 'rebuild', 'omit'].includes(String(row.mode)) ||
-      !['copied', 'rebuilt', 'omitted'].every(
-        (key) => Number.isSafeInteger(row[key]) && Number(row[key]) >= 0,
-      ) ||
-      (row.mode !== 'copy' && row.copied !== 0) ||
-      (row.mode !== 'rebuild' && row.rebuilt !== 0) ||
-      (row.mode !== 'omit' && row.omitted !== 0)
-    )
-      return false;
-    const key = JSON.stringify([row.extensionId, row.contentType, row.contentVersion]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    anyOmitted ||= Number(row.omitted) > 0;
-  }
-  return omitted === anyOmitted;
-}
 type Scope = {
   generation: number;
   selection: number;
@@ -481,7 +429,7 @@ export class NativeSessionManagement {
         receipt.sourceSelectionId !== input.expectedContextSelectionId ||
         receipt.sessionId !== input.newSessionId ||
         (input.boundary && receipt.sourceUpperSeq !== input.boundary.seq) ||
-        !validNamespaceReport(receipt.namespaceReport, receipt.omittedExtensionState) ||
+        !validForkNamespaceReport(receipt.namespaceReport, receipt.omittedExtensionState) ||
         typeof receipt.selectionId !== 'string'
       )
         throw new ClientError('network_outcome_unknown');

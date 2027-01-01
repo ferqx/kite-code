@@ -388,24 +388,45 @@ export class AgentRuntime {
         }
       },
       jobAdmission: (definition) => this.childAdmissions.get(definition),
-      validateArtifacts: async (scope, references) => {
-        const command =
-          'run' in scope
-            ? await options.store.getCommand(scope.run.originCommandId)
-            : scope.command;
-        if (!command) throw new AgentError('command_not_found');
-        if (references.length > 64) throw new AgentError('artifact_references_too_large');
-        for (const ref of references) {
-          if (!ref.scope) throw new AgentError('artifact_scope_required');
-          const original = await options.store.getArtifactReference({
+      validateArtifacts: async (scope, references, validation) => {
+        if (!validation.origin) {
+          const command =
+            'run' in scope
+              ? await options.store.getCommand(scope.run.originCommandId)
+              : scope.command;
+          if (!command) throw new AgentError('command_not_found');
+          // The immutable origin identity belongs to this result only.
+          validation.origin = {
             expectedStoreId: command.originStoreId,
             sessionId: command.sessionId,
             subjectId: command.subjectId,
+          };
+        }
+        const { origin, verified } = validation;
+        if (references.length > 64) throw new AgentError('artifact_references_too_large');
+        for (const ref of references) {
+          if (!ref.scope) throw new AgentError('artifact_scope_required');
+          // Only reuse Store metadata verified for this result, never the adapter's object.
+          const prior = verified.get(ref.id);
+          if (
+            prior &&
+            prior.storeId === origin.expectedStoreId &&
+            prior.sessionId === origin.sessionId &&
+            prior.subjectId === origin.subjectId &&
+            prior.scope.kind === ref.scope.kind &&
+            prior.scope.id === ref.scope.id &&
+            prior.mediaType === ref.mediaType &&
+            prior.size === ref.size
+          )
+            continue;
+          const original = await options.store.getArtifactReference({
+            ...origin,
             refId: ref.id,
             scope: ref.scope,
           });
           if (!original || original.mediaType !== ref.mediaType || original.size !== ref.size)
             throw new AgentError('artifact_reference_invalid');
+          verified.set(original.id, original);
         }
       },
     });
@@ -1462,8 +1483,8 @@ export class AgentRuntime {
     return recoveryOps.recoverSession.call(this, ...args);
   }
 
-  validatedRecoveryToolProofs(...args: Parameters<typeof recoveryOps.validatedRecoveryToolProofs>) {
-    return recoveryOps.validatedRecoveryToolProofs.call(this, ...args);
+  validatedRecoveryProofs(...args: Parameters<typeof recoveryOps.validatedRecoveryProofs>) {
+    return recoveryOps.validatedRecoveryProofs.call(this, ...args);
   }
 
   validatedStoppedModelProofs(...args: Parameters<typeof recoveryOps.validatedStoppedModelProofs>) {

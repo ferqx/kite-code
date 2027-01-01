@@ -15,6 +15,8 @@ const finish: ModelEvent = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
+export const detachedChildStartupMode = 'group_detached_child_startup';
+
 export function groupOptions(
   directory: string,
   mode: string,
@@ -27,6 +29,8 @@ export function groupOptions(
   | 'permissions'
   | 'resolveChildRunConfiguration'
 > {
+  const detachedChild = mode === detachedChildStartupMode;
+  const childEffect = mode === 'group_approval' || detachedChild;
   const disposed = new Set<string>();
   // Fixed controlled-operation fixture, independent of the builtin Agent tool protocol.
   const delegate = async (input: Json, context: ToolContext): Promise<ToolResult> => {
@@ -37,9 +41,10 @@ export function groupOptions(
       request: background
         ? { kind: 'job', definitionId: 'fixture/background', definitionVersion: '1', input: {} }
         : { kind: 'agent', configurationId: 'worker', input: { content } },
-      cancellation: background ? 'detached' : 'attached',
+      cancellation: background || detachedChild ? 'detached' : 'attached',
     });
-    if (background) return { outcome: 'succeeded', content: 'Background operation accepted' };
+    if (background || detachedChild)
+      return { outcome: 'succeeded', content: 'Background operation accepted' };
     const result = await context.operations.wait(ref, { signal: context.signal });
     return { outcome: result.status as ToolResult['outcome'], content: 'Controlled child settled' };
   };
@@ -139,7 +144,9 @@ export function groupOptions(
         yield finish;
         return;
       }
-      for (const key of mode === 'group_background_job'
+      if (detachedChild)
+        while (!existsSync(`${directory}/release-detached-child`)) await Bun.sleep(5);
+      for (const key of mode === 'group_background_job' || detachedChild
         ? ['one']
         : mode === 'group_queued'
           ? ['one', 'two', 'three', 'four']
@@ -174,10 +181,7 @@ export function groupOptions(
         yield { ...finish, reason: 'tool_calls' };
         return;
       }
-      if (
-        mode === 'group_approval' &&
-        !request.messages.some((message) => message.role === 'tool')
-      ) {
+      if (childEffect && !request.messages.some((message) => message.role === 'tool')) {
         yield {
           type: 'tool_call',
           id: `effect-${key}`,
@@ -206,10 +210,11 @@ export function groupOptions(
         .split('\n')
         .filter((line) => line === `child-model:${key}`).length;
       if (
-        attempts === 1 &&
-        mode !== 'group_approval' &&
         !existsSync(`${directory}/resuming`) &&
-        !(mode === 'group_terminal' && key === 'one')
+        (detachedChild ||
+          (attempts === 1 &&
+            mode !== 'group_approval' &&
+            !(mode === 'group_terminal' && key === 'one')))
       ) {
         yield { type: 'text_delta', text: `partial ${key}` };
         await new Promise<void>(() => {});
@@ -222,7 +227,7 @@ export function groupOptions(
   const configuration = {
     model: parent,
     modelId: 'parent',
-    extensions: mode === 'group_approval' ? [task, effect] : [task],
+    extensions: childEffect ? [task, effect] : [task],
     permissions,
     snapshot: { fixture: 'group-resume', mode },
     maxConcurrentSubagents: mode === 'group_queued' ? 2 : 3,
@@ -283,8 +288,8 @@ export function groupOptions(
         version: '1',
         model: child,
         modelId: 'worker',
-        extensions: mode === 'group_approval' ? [task, effect] : [task],
-        toolIds: mode === 'group_approval' ? ['fixture/child-effect'] : [],
+        extensions: childEffect ? [task, effect] : [task],
+        toolIds: childEffect ? ['fixture/child-effect'] : [],
         snapshot: { worker: true },
       },
     ],

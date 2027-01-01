@@ -148,20 +148,8 @@ export async function performJob(
           throw new AgentError('invalid_job_result');
         result = event.result;
         if (result.modelImages !== undefined) throw new AgentError('job_images_unsupported');
-        if (result.modelContent) {
-          if (
-            result.modelContent.kind !== 'artifact' ||
-            result.modelContent.encoding !== 'utf-8' ||
-            !this.options.validateArtifacts
-          )
-            throw new AgentError('model_content_invalid');
-          await this.options.validateArtifacts(scope, [result.modelContent.reference]);
-        }
-        if (result.artifactRefs?.length) {
-          if (!this.options.validateArtifacts)
-            throw new AgentError('artifact_references_unavailable');
-          await this.options.validateArtifacts(scope, result.artifactRefs);
-        }
+        if (result.modelContent || result.artifactRefs?.length)
+          await this.validateResultArtifacts(scope, result);
         observedTerminal = true;
         supervisionEnded = event.supervision === 'ended';
         if (!supervisionEnded)

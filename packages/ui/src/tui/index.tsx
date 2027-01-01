@@ -1132,7 +1132,7 @@ function TuiSessionView({
           {t('Session')} {terminalText(state.sessionId ?? t('not selected'))} {'·'}{' '}
           {t(activity(state.snapshot))}
           {state.loading ? t(' · Loading') : ''}
-          {state.stale ? t(' · Stale') : ''}
+          {state.observationState === 'unknown' ? t(' · Stale') : ''}
         </Text>
       ) : (
         (state.creatingSession || state.loading) && (

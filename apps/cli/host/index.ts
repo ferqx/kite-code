@@ -204,7 +204,7 @@ export async function ensureSession(
       options.reconcile !== false &&
       client.serverInfo?.capabilities.includes('session_reconciliation')
     )
-      await client.reconcileSessionState(sessionId, { signal });
+      await client.reconcileSessionState(sessionId, { signal, lightweight: true });
     return { session: original, workspace };
   }
   if (args.kind === 'resume') throw new CLIHostError('session_not_found');

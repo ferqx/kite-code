@@ -92,11 +92,8 @@ test('compiled paired CLI report recovery and journal reference lookup preserve 
         ],
         {
           cwd: f.workspace,
-          env: {
-            ...f.userConfiguration.homeEnvironment,
-            PATH: process.env.PATH ?? '',
-            LANG: 'C.UTF-8',
-          },
+          // Match the host environment that prepared the original report.
+          env: { ...process.env, ...f.userConfiguration.homeEnvironment },
           stdout: 'pipe',
           stderr: 'pipe',
         },

@@ -6,7 +6,7 @@
 
 验证：`bun test packages/agent/test/isolated/business/planning.test.ts packages/agent/test/isolated/business/planning-files.test.ts packages/agent/test/isolated/business/planning-progress-view.test.ts apps/service/test/isolated/planning-configuration.test.ts`、`bun run typecheck`。这些是当前验证入口；实际通过与失败范围按本次运行结果保留，文件存在不代表全部场景或平台已取得资格。
 
-产品定义见[计划与任务](../handbook/features/planning-and-tasks.md)与[工具和审批](../handbook/features/tools-and-approvals.md)，客户端操作见[TUI 计划指南](../handbook/clients/tui/guides/planning.md)。实现由 [Planning owner](../../packages/agent/src/business/planning/README.md)、[Service 装配](../../apps/service/README.md)及[现行八 workspace 边界](unified-agent-boundary.md)负责。
+产品定义见[计划与任务](../handbook/features/planning-and-tasks.md)与[工具和审批](../handbook/features/tools-and-approvals.md)，客户端操作见[TUI 计划指南](../handbook/clients/tui/guides/planning.md)。实现由 [Planning owner](../../packages/agent/src/business/planning/README.md)、[Service 装配](../../apps/service/README.md)及[现行工作区边界](unified-agent-boundary.md)负责。
 
 ## 计划模式与独立权限
 
@@ -26,6 +26,8 @@ Planning 是计划模式。请求批准、Auto、Full 是工具权限模式。�
 
 `planning.update` 保存独立 progress revision。步骤完成必须引用该 Run 真实成功 Tool／Job 的原 Store、attempt、定义版本、input digest 与 result revision，并核它执行时捕获的准确计划来源；自报成功、未知效果、旧 Run 或旧计划回执不能替代。完成阶段重新读取完整计划、批准、progress 和原 receipt，最终事务核验后才可完成原 Run。
 
+启用完成纠正时，运行中步骤的等待对象和可供核对的成功子任务均须匹配原轮获批计划的来源标识及摘要。明确登记的必要依赖独立核验。完成评估与纠正指令准备各自核实当前计划和原轮批准，同一项条件只在本次检查中复用这些记录，最终提交继续核对读集。
+
 有实施义务的计划在模型登记最后一个步骤完成时自动核验整份计划。完成候选和最终核验沿 [Planning owner](../../packages/agent/src/business/planning/README.md) 的既有条件处理。
 
 模型只提交步骤、状态及完成或补偿所需的执行 ID。Planning 从已封存的决策来源核对当前计划，已有进度必须匹配同轮成功回执或恢复来源。写入时仍对进度修订做 CAS。缺少可核实完成记录时，轮次返回计划进度专用失败原因，已有执行结果保留。
@@ -42,6 +44,4 @@ Planning 是计划模式。请求批准、Auto、Full 是工具权限模式。�
 
 TUI、Native 和 Web 的实际操作入口与能力差异由各自手册负责。查看历史、客户端选择计划意图、显示旧方案或重新打开会话，都不能生成批准或回放效果。
 
-## 历史机制
-
-删除前的 Kernel Task、事件 reducer、PlanDocument V2、旧 `update_plan`、阶段 ceiling、专用验证工具和固定 completion guard 不定义当前实现。相关历史理由保留在[原计划生命周期](../../.agents/notes/implemented/process/2026-07-02-plan-lifecycle.md)及[旧 Shell 审批队列决定](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)；它们仍有价值的准确身份、未知结果、数据保护与独立授权要求由上文和当前 owner 承接，不能据旧事件或旧 TUI 行为恢复另一套执行阶段或审批规则。
+计划版本与审批分开核验的理由见[计划生命周期](../../.agents/notes/implemented/process/2026-07-02-plan-lifecycle.md)和[审批队列取舍](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)。历史事件不能产生新的执行阶段或审批资格。

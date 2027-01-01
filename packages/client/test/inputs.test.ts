@@ -99,6 +99,16 @@ test('additional input SDK keeps explicit original intent, rejects authority/con
     expect(() =>
       client.listPendingInputs('s', { storeId: 'original-store', afterSeq: '9223372036854775808' }),
     ).toThrow('signed SQLite 64-bit range');
+    expect(() => client.followUp('s', { ...follow, content: '', files: [], images: [] })).toThrow(
+      'Invalid input content',
+    );
+    expect(() =>
+      client.followUp('s', {
+        ...follow,
+        content: '',
+        files: [{ name: 'remote', uri: 'https://example.invalid/file' }],
+      }),
+    ).toThrow('Invalid FollowUpCommandRequest');
     expect(requests).toBe(2);
     expect(writes).toHaveLength(0);
     const receipt = await client.steer('s', steer);
@@ -109,6 +119,30 @@ test('additional input SDK keeps explicit original intent, rejects authority/con
       status: 'accepted',
     });
     expect(writes).toEqual([steer, follow]);
+    const files = [{ name: 'note.txt', uri: 'file:///note.txt' }];
+    const images = [
+      {
+        name: 'photo.png',
+        reference: {
+          id: 'photo',
+          storeId: steer.expectedStoreId,
+          sessionId: 's',
+          subjectId: 'owner',
+          scope: { kind: 'session' as const, id: 's' },
+          hash: 'a'.repeat(64),
+          size: '42',
+          mediaType: 'image/png' as const,
+        },
+      },
+    ];
+    for (const [name, attachment] of Object.entries({ files: { files }, images: { images } })) {
+      const now = { ...steer, commandId: `steer-${name}`, content: '', ...attachment };
+      const later = { ...follow, commandId: `follow-${name}`, content: '  ', ...attachment };
+      await client.steer('s', now);
+      await client.followUp('s', later);
+      expect(writes.slice(-2)).toEqual([now, later]);
+    }
+    expect(writes).toHaveLength(6);
     expect(steer.targetRunId).toBe('original-run');
     expect(follow.afterRunId).toBe('original-run');
     const page = await client.listPendingInputs('s', {

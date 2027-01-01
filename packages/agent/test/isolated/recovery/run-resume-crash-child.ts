@@ -5,8 +5,8 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
-import { binding } from './run-resume-fixture';
-import { groupOptions } from './run-resume-group-fixture';
+import { binding, compressionNextWindowMode } from './run-resume-fixture';
+import { detachedChildStartupMode, groupOptions } from './run-resume-group-fixture';
 
 const [directory, mode, recoveryPhase] = process.argv.slice(2) as [
   string,
@@ -19,14 +19,15 @@ if (!recoveryPhase && mode === 'planned_context_change')
 const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
 const store = await openSqliteStore(profile);
 const expectedStoreId = (await store.getMetadata()).storeId;
-async function stop(executionId: string) {
-  const run = (await store.getView('s')).runs.find((r) => r.isActive)!;
+async function stop(executionId: string, terminalRootRunId?: string) {
+  const runId =
+    terminalRootRunId ?? (await store.getView('s')).runs.find((run) => run.isActive)!.id;
   const session = (await store.getSession('s'))!;
   writeFileSync(
     join(directory, 'ready.tmp'),
     JSON.stringify({
       expectedStoreId,
-      runId: run.id,
+      runId,
       expectedOwnerGeneration: session.ownerGeneration,
       executionId,
     }),
@@ -102,6 +103,13 @@ const wrapped = new Proxy(store, {
       return async (input: Parameters<Store['persistModelPartial']>[0]) => {
         const result = await store.persistModelPartial(input);
         const ex = await store.getExecution(input.executionId);
+        if (mode === detachedChildStartupMode && ex && ex.sessionId !== 's') {
+          for (;;) {
+            const root = (await store.getView('s')).runs.find((run) => run.status === 'completed');
+            if (root) await stop(ex.id, root.id);
+            await Bun.sleep(5);
+          }
+        }
         if (mode === 'group_background_job' && ex?.sessionId !== 's') {
           for (;;) {
             const root = await store.getView('s');
@@ -186,7 +194,11 @@ const wrapped = new Proxy(store, {
             (['length_planned', 'retry_planned', 'continuation_planned'].includes(mode) &&
               dispatchedModels === 2) ||
             (mode === 'length_history' && dispatchedModels === 3) ||
-            (['compression_planned', 'compression_overflow_planned'].includes(mode) &&
+            ([
+              'compression_planned',
+              'compression_overflow_planned',
+              compressionNextWindowMode,
+            ].includes(mode) &&
               (ex.decisionSource as { compressionId?: string })?.compressionId)
           )
             await stop(ex.id);

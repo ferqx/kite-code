@@ -161,6 +161,155 @@ function fixture() {
   };
 }
 
+test('model selection reports a failed admission read and R restores the same panel', async () => {
+  const f = fixture(),
+    held = deferred<void>();
+  let fail = true;
+  f.port.readSessionDomain = async (domain, source, cursor, signal) => {
+    if (domain === 'admission' && fail) {
+      await held.promise;
+      throw Error('admission_read_failed');
+    }
+    return f.read(domain, source, cursor, signal);
+  };
+  f.port.models = {
+    read: async () => ({
+      storeId: 'store',
+      scope: 'user',
+      readSet: {
+        userEtag: 'a'.repeat(64),
+        workspaceEtag: null,
+        explicitDigest: 'b'.repeat(64),
+        effectiveDigest: 'c'.repeat(64),
+      },
+      models: [
+        {
+          id: 'model-one',
+          model: 'Example model',
+          configured: true,
+          enabled: true,
+          diagnostics: [],
+        },
+      ],
+      errors: [],
+    }),
+    submit: async () => {
+      throw Error('unexpected_model_write');
+    },
+    lookup: async () => {
+      throw Error('unexpected_model_lookup');
+    },
+  };
+  await f.controller.select('a');
+  f.controller.observationReady('store');
+  await f.controller.openModels();
+  const app = render(<TuiSession controller={f.controller} />);
+  try {
+    const unavailable = 'Session state unavailable · R to refresh';
+    await until(() => app.lastFrame()?.includes('Example model') === true);
+    const refreshing = f.controller.refresh(['admission']);
+    await Bun.sleep(40);
+    expect(app.lastFrame()).toContain('Example model');
+    expect(app.lastFrame()).not.toContain(unavailable);
+    expect(app.lastFrame()).not.toContain('stale / read only');
+    expect(f.controller.state.stale).toBe(true);
+    held.resolve();
+    await refreshing;
+    expect(f.controller.state.observationState).toBe('ready');
+    expect(f.controller.state.domains?.admission?.phase).toBe('unavailable');
+    await until(() => app.lastFrame()?.includes(unavailable) === true);
+    app.stdin.write('\r');
+    await Bun.sleep(40);
+    expect(f.controller.state.panel).toBe('models');
+    expect(f.controller.state.sessionModelId).toBeUndefined();
+
+    fail = false;
+    f.calls.length = 0;
+    app.stdin.write('r');
+    await until(() => f.controller.state.stale === false);
+    expect(f.calls).toEqual(['execution', 'admission']);
+    await until(() => app.lastFrame()?.includes(unavailable) === false);
+    expect(app.lastFrame()).toContain('Example model');
+    expect(f.controller.state.panel).toBe('models');
+    app.stdin.write('\r');
+    await until(() => f.controller.state.panel === undefined);
+    expect(f.controller.state.sessionModelId).toBe('model-one');
+    expect(f.counts).toEqual({ fullReads: 1, reconciliations: 1, writes: 0 });
+  } finally {
+    held.resolve();
+    app.unmount();
+    f.controller.dispose();
+  }
+});
+
+test('execution details keep the original Job readable and restore stop confirmation after refreshing', async () => {
+  const f = fixture();
+  const job = {
+    id: 'original-job',
+    originStoreId: 'store',
+    sessionId: 'a',
+    runId: null,
+    kind: 'job' as const,
+    status: 'running' as const,
+    definitionId: 'fixture.job',
+    definitionVersion: '1',
+    result: null,
+    resultRevision: '0',
+    cancelRequestedAt: null,
+    parentExecutionId: null,
+    childSessionId: null,
+  };
+  const readSession = f.port.readSession;
+  f.port.readSession = async (id, signal) => {
+    const current = await readSession(id, signal);
+    return { ...current, view: { ...current.view, executions: [job] } };
+  };
+  f.port.readSessionDomain = async (domain, source, cursor, signal) => {
+    if (domain === 'execution') throw Error('execution_read_failed');
+    return f.read(domain, source, cursor, signal);
+  };
+  const unexpected = async (): Promise<never> => {
+    throw Error('unexpected_execution_request');
+  };
+  f.port.executions = {
+    getExecution: unexpected,
+    getRun: unexpected,
+    output: unexpected,
+    getView: unexpected,
+    messages: unexpected,
+    modelOutput: unexpected,
+    getCommand: unexpected,
+    stop: unexpected,
+  };
+  await f.controller.select('a');
+  f.controller.observationReady('store');
+  f.controller.openExecutions(job.id);
+  const app = render(<TuiSession controller={f.controller} />);
+  try {
+    await f.controller.refresh(['execution']);
+    await until(
+      () => app.lastFrame()?.includes('Session state unavailable · R to refresh') === true,
+    );
+    expect(app.lastFrame()).toContain('fixture.job');
+    expect(app.lastFrame()).not.toContain('Observation unknown');
+    app.stdin.write('s');
+    await Bun.sleep(40);
+    expect(app.lastFrame()).not.toContain('Confirm stop original Job');
+    expect(f.controller.state.jobStops.size).toBe(0);
+
+    app.stdin.write('r');
+    await until(() => !f.controller.state.stale);
+    app.stdin.write('s');
+    await until(() => app.lastFrame()?.includes('Confirm stop original Job') === true);
+    expect(app.lastFrame()).not.toContain('Session state unavailable');
+    expect(f.controller.state.executionSelectedId).toBe(job.id);
+    expect(f.counts).toEqual({ fullReads: 2, reconciliations: 2, writes: 0 });
+  } finally {
+    app.unmount();
+    f.controller.dispose();
+  }
+});
+
 test('read-only onboarding preserves the selection and in-flight reset baseline', async () => {
   const f = fixture();
   const readSession = f.port.readSession;
@@ -196,6 +345,7 @@ test('read-only onboarding preserves the selection and in-flight reset baseline'
   try {
     await until(() => app.lastFrame()?.includes('Session a') === true);
     expect(f.controller.state.stale).toBe(true);
+    expect(app.lastFrame()).toContain(' · Stale');
     held.resolve();
     await reset;
     expect(f.counts).toEqual({ fullReads: 1, reconciliations: 1, writes: 0 });
@@ -204,6 +354,8 @@ test('read-only onboarding preserves the selection and in-flight reset baseline'
     f.controller.observationReady('store');
     await f.controller.refresh();
     expect(f.controller.state.stale).toBe(false);
+    await until(() => app.lastFrame()?.includes(' · Stale') === false);
+    expect(app.lastFrame()).toContain('Session a');
   } finally {
     held.resolve();
     app.unmount();
@@ -228,7 +380,7 @@ test('terminal execution publishes before held admission/history; draft and writ
   try {
     await f.controller.select('a');
     f.controller.setDraft('unfinished 中文 draft');
-    app = render(<TuiSession controller={f.controller} />);
+    app = render(<TuiSession controller={f.controller} testDiagnostics />);
     await Bun.sleep(60);
     expect(app.lastFrame()).toContain('Waiting · background results');
     const reading = f.controller.refresh(['admission']);
@@ -244,6 +396,8 @@ test('terminal execution publishes before held admission/history; draft and writ
     expect(f.counts.writes).toBe(0);
     await Bun.sleep(60);
     expect(app.lastFrame()).not.toContain('Waiting · background results');
+    expect(app.lastFrame()).toContain('Session a · Idle');
+    expect(app.lastFrame()).not.toContain(' · Stale');
     admission.resolve();
     await reading;
     await until(() => !f.controller.state.snapshotStale);

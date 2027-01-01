@@ -23,6 +23,10 @@ test('authenticated Client uploads image bytes and submits only immutable metada
       { type: 'text_delta', text: 'received' },
       { type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } },
     ],
+    [
+      { type: 'text_delta', text: 'received follow-up' },
+      { type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } },
+    ],
   ]);
   const runtime = createRuntime({
     store,
@@ -156,6 +160,23 @@ test('authenticated Client uploads image bytes and submits only immutable metada
     expect(filePublic.request).toMatchObject({ kind: 'run.start', content: '', files });
     expect(fileMessage?.runId).toBe(fileReceipt.runId);
     expect((await store.getRun(fileReceipt.runId))?.originCommandId).toBe(filePublic.id);
+    await client.followUp('s', {
+      expectedStoreId,
+      commandId: 'image-follow',
+      kind: 'input.follow_up',
+      afterRunId: imageReceipt.runId,
+      contextSelectionId: (await store.getSession('s'))!.contextSelectionId,
+      content: '',
+      images: [image],
+    });
+    await runtime.waitForCommand('image-follow', { timeoutMs: 5000 });
+    const latest = (await client.listMessages('s')).find(
+      (m) => m.originCommandId === 'image-follow',
+    );
+    expect(latest).toMatchObject({ content: '', images: [image] });
+    expect(
+      model.requests[2]!.messages.filter((m) => m.role === 'user').at(-1)?.images?.[0]?.data,
+    ).toBe(data);
     expect(() =>
       client.startRun('s', {
         expectedStoreId,

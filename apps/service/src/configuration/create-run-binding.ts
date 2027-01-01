@@ -108,6 +108,24 @@ import {
 } from './shared';
 import { normalEnvironment, shellInputs } from './shell-inputs';
 
+// The local reader is registered by the host, outside the workspace capability
+// snapshot. Only the original Run manifest records its selection.
+function selectedLocalReader(manifest: Json, reader: { id: string; version: string }) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return false;
+  return (
+    Array.isArray(manifest.tools) &&
+    manifest.tools.some(
+      (tool) =>
+        tool &&
+        typeof tool === 'object' &&
+        !Array.isArray(tool) &&
+        tool.id === reader.id &&
+        tool.extensionId === 'builtin.mcp' &&
+        tool.version === reader.version,
+    )
+  );
+}
+
 async function readSessionPreference(
   runtime: ReturnType<typeof createBindings>['policyRuntime'],
   command: ResolveInput['command'],
@@ -197,6 +215,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
       signal: AbortSignal;
+      originalManifest: Json;
       runIdentity?: { runId: string; sessionId: string };
 
       allowProjectSkillContentChange?: true;
@@ -621,19 +640,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         .map((tool) => tool.id);
       // This host-owned reader survives losing the checkout or all live transports.
       // It still requires the original successful registration and scoped artifact.
-      const localReader = 'mcp.result.read';
+      const manifest = recovery?.originalManifest ?? activeRun?.configuration;
+      const localReader = mcp.tools.get('mcp.result.read');
       if (
         processBindings.policyRuntime &&
-        mcp.tools.has(localReader) &&
+        localReader &&
         !selection?.readOnlyTask &&
         !recovery?.pendingWebApprovalTools &&
-        allowedTool(localReader) &&
-        !toolIds.includes(localReader) &&
-        (!selection?.toolIds || selection.toolIds.includes(localReader)) &&
-        !effective.tools?.some((t) => t.id === localReader && t.enabled === false) &&
-        (!existingRunIdentity || hasFrozenTool(localReader, 'builtin.mcp'))
+        allowedTool(localReader.id) &&
+        !toolIds.includes(localReader.id) &&
+        (!selection?.toolIds || selection.toolIds.includes(localReader.id)) &&
+        !effective.tools?.some((t) => t.id === localReader.id && t.enabled === false) &&
+        (manifest === undefined || selectedLocalReader(manifest, localReader))
       )
-        toolIds.push(localReader);
+        toolIds.push(localReader.id);
       if (searchBinding.extension) toolIds.push('web.search');
       if (imageExtension) toolIds.push(imageGenerationToolId);
       if (visualExtension) toolIds.push(visualTool);

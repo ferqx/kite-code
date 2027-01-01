@@ -10,8 +10,6 @@
 
 当前发行入口和资格以[本轮发行范围](release-control.md#本轮发行范围)、[V1.3](../plans/unified-agent-refactor-v1.md)及实际进度为准。下文旧 State/App Server/standalone 格式与 `release/oss-first-release/` 记录仅保留历史，不能用于新候选构建或放行；仍适用的安全/三平台/发布者认证约束没有撤销。面向使用者的 README 不重复发布门禁。
 
-2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
-
 ## 保留的安全与平台约束
 
 `G0` 只判断本地正确性和安全：规范测试通过；Workspace 越界、secret、network、MCP write、

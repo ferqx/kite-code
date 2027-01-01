@@ -6,8 +6,6 @@
 
 验证：`bun run check:runtime-packages`、`bun run check:unified-agent-boundary`、`bun test tests/integration/scripts/unified-ci.test.ts tests/isolated/unified-agent/release-tools.test.ts`、`bun run release:build`、`bun run release:verify`、`bun run release:smoke`、`bun run check:docs`、`bun run check:docs-impact`。具体平台范围见[实施证据](../plans/unified-agent-refactor-v1-progress.md)。
 
-2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
-
 ## 本轮发行范围
 
 从当前 0.1.0 完整数据结构建立兼容基线，早期同版本号制品不取得升级资格。后续跨版本发布按[升级和降级策略](../plans/2026-12-30-desktop-upgrade.md)独立核对程序与各数据格式。Windows 受管安装在覆盖或自动更新前核验两个程序目录，由较新版的助手处理默认 Profile。首次独立冷启动验证前保留上一可用目录并阻止连续覆盖。回退时从安装器的完整归档或切换前单独保存的 Node 和 FFI 副本准备运行时，核验回退目标，不依赖故障程序目录。其他平台、未采用此机制的安装器及未经跨结构验证的发布，只能向格式及写入语义相容的目标提供自动更新。主动降级必须保持最新数据，不能用自动恢复旧快照代替。[迁移目录](../../packages/agent/src/maintenance/desktop-upgrade.ts)目前仅登记基线。Windows Setup 从归档、Mac 签名构建从应用内读取 0001 至 0027 的实际字节并重算基线摘要，缺失或漂移即中止打包。0021 保留基线的混合换行。桌面 app/package.json 版本须与配套 Terminal 清单一致。首个变更格式的版本必须同时携带完整正反向脚本、校验和和实库往返验证，模拟后续结构的测试不授予发布资格。
@@ -38,7 +36,7 @@ Electron Node 的 [Terminal 构建](../../scripts/release/terminal-bundle.ts)和
 
 Marketplace Registry 的 Node、npm 和 uv 由现有 inner 制品清单保护。npm 闭包使用普通文件归档，候选继续沿原清单格式与安装器的目录约束。Service 只有在准确连接已获批准后才在 Profile 准备并校验 npm 闭包。Windows 本机核对了受管资产、便携准备和真实工具调用，完整签名候选和旧版在位升级仍须经相应消费入口验证。[Native 发行 owner](../../apps/desktop/docs/native-release.md)
 
-Required quality 与运行时／正式资格 workflow 当前均固定 Bun1.4.4，由[CI 基线守卫](../../tests/integration/scripts/ci-bun-baseline.test.ts)核对。聚合类型检查仍覆盖原根与八 workspace，`check:runtime-packages` 一次完成清单／正式消费／默认及额外入口边界检查；pre-commit 与 pre-release architecture 同样去除重复扫描。独立边界命令及原拒绝条件保留，CI 负例逐项确认输入确实变异后再核拒绝。本机 Windows1.4.3→1.4.4定向对照及既有失败归[测试体系](../../tests/README.md#运行时升级与模型连接池)；版本 pin 和源码回归不授予 hosted、三平台、installed 或发布资格，候选仍须实际核对所选 Electron Node、SQLite sourceId 和完整 inventory。
+Required quality 与运行时／正式资格 workflow 当前均固定 Bun1.4.4，由[CI 基线守卫](../../tests/integration/scripts/ci-bun-baseline.test.ts)核对。聚合类型检查仍覆盖根项目与正式工作区，`check:runtime-packages` 一次完成清单／正式消费／默认及额外入口边界检查；pre-commit 与 pre-release architecture 同样去除重复扫描。独立边界命令及原拒绝条件保留，CI 负例逐项确认输入确实变异后再核拒绝。本机 Windows1.4.3→1.4.4定向对照及既有失败归[测试体系](../../tests/README.md#运行时升级与模型连接池)；版本 pin 和源码回归不授予 hosted、三平台、installed 或发布资格，候选仍须实际核对所选 Electron Node、SQLite sourceId 和完整 inventory。
 
 quality 安装禁用 lifecycle scripts，并显式构建 Web 以准备公开资产导出；不运行 Files Rust 构建或全 workspace build，原全部质量检查及顺序保持在该准备之后。只缓存按平台、Bun和完整依赖输入隔离的下载目录，hit不跳过安装或门禁，不复用 workspace／原生构建产物。运行时／发布作业仍用原安装方式，Files 的固定编译、ABI／来源／binary hash 与许可证要求保持。冷安装步骤与守卫单次缓存边界归[本地开发](../development/local-development.md)，实际冷安装和负例证据归[测试体系](../../tests/README.md#质量作业冷安装与边界缓存)。
 
@@ -54,7 +52,7 @@ Windows原对象pin现以实际读取/遍历权限建立共享保护，区域锁
 
 [通用 canonical JSON](../../scripts/release/canonical-json.ts)与[artifact layout](../../scripts/release/artifact-layout.ts)由脚本目录直接负责，不再 re-export 旧 Service。通用 evidence、Gate、SBOM、provenance、rollback、admission 及独立 verifier 继续保留，原身份校验与拒绝条件不变；这些工具可读取其明确支持的 retained metadata，不能据此登记当前 Terminal/Native 或三平台资格。旧 OSS producer、installer、App Server 调用方仍删除。
 
-根 workspaces 精确为 AI、Agent、Client、UI、Service、CLI、Desktop、Web。正式 CLI/TUI 固定完整 Terminal，Desktop 固定完整 Native；独立 source/development 显式入口不发现旧发布包或旧用户数据。业务通过唯一 HTTP/SSE Client；私有 bootstrap/发现只负责配套进程，不是第二业务 carrier。
+正式构建范围见[工作区清单](../../scripts/runtime-workspaces.ts)。正式 CLI/TUI 固定完整 Terminal，Desktop 固定完整 Native；独立 source/development 显式入口不发现旧发布包或旧用户数据。业务通过唯一 HTTP/SSE Client；私有 bootstrap/发现只负责配套进程，不是第二业务 carrier。
 
 [Files Node-API companion](../../packages/agent/native/files/README.md)由 Agent build 使用固定 Rust／Cargo.lock 和明确本机目标编译，与 ABI／来源／binary hash manifest 及第三方许可证一起进入同一 Terminal／Native 完整 inventory。运行期不找编译器、源码、环境或旧 FFI 替代；正式 Service 仍校验加载器和资产目录，文件工具按普通权限处理这些路径。源码构建需要 Rust/linker，用户运行制品不需要；Windows 使用静态 CRT。搬迁 Bun/Node 与完整 Agent 包的通过不代替整产品 installed／publisher／三平台资格，实际 Windows 候选仍须经过原 ACL 和完整 manifest 验证。
 
@@ -110,7 +108,7 @@ release candidate 在 Terminal 和完整 Native 均完成 build／verify／smoke
 
 构建、运行和资格检查仅面向 Windows 与 macOS。下表列出 Windows 消费者及验收范围，移除其他平台不代表两端已取得发行资格。
 
-同一 transport 三端矩阵在八 workspace build 后独立执行原 Run 恢复、Job report 恢复、Job reconcile 与 `recovery-preparation-ownership` 四份完整文件，补齐 Windows 无根完整default job时遗漏的正式恢复消费者；原15分钟job、完整文件／断言／预算和所有原guard保持，没有新增矩阵或平台条件。实际执行状态为未运行，后续失败不得排除用例或改为容错。
+同一 transport 三端矩阵在正式工作区构建 后独立执行原 Run 恢复、Job report 恢复、Job reconcile 与 `recovery-preparation-ownership` 四份完整文件，补齐 Windows 无根完整default job时遗漏的正式恢复消费者；原15分钟job、完整文件／断言／预算和所有原guard保持，没有新增矩阵或平台条件。实际执行状态为未运行，后续失败不得排除用例或改为容错。
 
 | 用户入口与完整能力 | Windows 消费者 | 原验收条件 |
 | --- | --- | --- |
@@ -122,7 +120,7 @@ release candidate 在 Terminal 和完整 Native 均完成 build／verify／smoke
 
 CI 不再安装 Bubblewrap、Xvfb 或编译 Linux init。Windows 和 macOS 的原生检查仍须分别运行。
 
-transport 的共享 TUI 命令保持Windows 与 macOS 完整文件，追加 composer／Workflow 问题／Planning，不过滤 Windows。Workflow 夹具与原 CLI 消费者已选择正式 built 默认 Service。Windows 缺合格 script verifier 的门禁继续失败，不用替身、平台 skip 或局部绿色推导阶段退出；测试方法归[CLI owner](../../apps/cli/README.md#开发-tui-输入编辑)。
+共享 TUI 的 Windows 和 macOS 验证范围见[CLI owner](../../apps/cli/README.md#开发-tui-输入编辑)。不得用替身、跳过平台或局部通过推导完整资格。
 
 transport 另接Tools查看、Source修改／批准、强制重连、Auth、配置与冷配置七个完整MCP独立Bun进程，以及paired／shared Skills目录、正式Terminal导出／正文、默认三题问答、完整权限授权和Workspace文件候选。Windows MSVC准备及当前八workspace构建先于消费，这些完整调用者先于原transport／shared测试；不依赖Shell的导出／问答先于权限，原测试未移除。首DB前选择已审查候选engine的Source／重连／导出不能与已开库测试共进程；Mac原固定版本与nonMac准确builtin审查身份各保合同，manifest绑定保持。CI guard拒逐一漏文件／过滤／平台条件及合并进程。正式导出保包内Bun／TUI／Service及OS真实子进程来源，POSIX准确0600／Windows同文件原生隐私校验，不修ACL或换开发宿主；权限例保正式默认Shell与真实Reviewer。Windows Shell和POSIX文件候选后端缺项仍失败，独立能力不以缺后端为替身或资格。本机正常通过不替代fault cleanup、系统Vault／浏览器或原生平台资格；准确方法、原期限和运输资源差异归[CLI owner](../../apps/cli/README.md#tui-原生滚动与清屏)。Skills共享Windows保原SID pipe及绑定原Profile／instance的Lifecycle退出，POSIX仍保真实SIGTERM；原完整页／零效果／时限不改。RSS／完整观测与阶段完整回归仍保门禁。
 
@@ -212,7 +210,7 @@ G0 需要当前产品正确性、安全、安装、取消和恢复的实际证�
 
 平台 workflow 的源码外 Files/资产/SQLite/锁及 macOS 默认 Shell 诊断只证明报告范围；formal verifier 仍拒完整 effectful platform 缺资格。正式 soak 保固定8外层/≥60分钟/168分钟上界、混合场景、资源观测与后代身份要求；单次 macOS 450秒默认 continuous 组件不能代替整体资格。V1.3 D17 退役旧隐式累计预算，实际显式并发、取消和输出策略场景不重建旧资金账本。runner 保闭合 v2 七类 CI；当前 continuous 的实际默认 producer/时长证据与剩余资源条件归[韧性 owner](runtime-resilience-qualification.md)。失败及未知清理保原证据。
 
-旧 KASD [三平台 run33659494358](https://github.com/ferqx/kite-code/actions/runs/33659494358)只绑定其历史 implementation head，不证明新八 workspace。旧来源/字段不再用于当前发行。依赖补丁仍由 manifest/lock固定，不能绕过安装补丁。完整 V1.3 的37能力、T001—T114/E01—E14及§35仍由[计划](../plans/unified-agent-refactor-v1.md)与实际能力映射核对，状态保持 implementing。
+旧 KASD [三平台 run33659494358](https://github.com/ferqx/kite-code/actions/runs/33659494358)只绑定其历史 implementation head，不证明当前工作区的资格。旧来源/字段不再用于当前发行。依赖补丁仍由 manifest/lock固定，不能绕过安装补丁。完整 V1.3 的37能力、T001—T114/E01—E14及§35仍由[计划](../plans/unified-agent-refactor-v1.md)与实际能力映射核对，状态保持 implementing。
 
 ## Git Worktree 运行资产
 

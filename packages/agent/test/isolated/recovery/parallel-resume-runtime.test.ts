@@ -9,8 +9,9 @@ import {
 } from '../../../src/process-observation';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
+import type { Store } from '../../../src/storage/port';
 import type { ExecutionRecord, InteractionRecord, SessionView } from '../../../src/storage/types';
-import { parallelBinding, parallelResult } from './parallel-resume-fixture';
+import { orderedParallelBinding, parallelBinding, parallelResult } from './parallel-resume-fixture';
 
 async function until(check: () => Promise<boolean>) {
   const deadline = Date.now() + 3000;
@@ -19,9 +20,14 @@ async function until(check: () => Promise<boolean>) {
     await Bun.sleep(5);
   }
 }
-function spawnFixture(directory: string) {
+function spawnFixture(directory: string, nextBatch?: 'connections' | 'reads') {
   return Bun.spawn(
-    [process.execPath, join(import.meta.dir, 'parallel-resume-fixture.ts'), directory],
+    [
+      process.execPath,
+      join(import.meta.dir, 'parallel-resume-fixture.ts'),
+      directory,
+      ...(nextBatch ? [nextBatch] : []),
+    ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
 }
@@ -252,3 +258,135 @@ test('SIGKILL with original A planned and B succeeded resumes only A, preserves 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+for (const nextBatch of ['connections', 'reads'] as const)
+  test(`SIGKILL recovery preserves the original batch and admits new independent ${nextBatch}`, async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-next-tool-batch-')));
+    const child = spawnFixture(directory, nextBatch);
+    const stderr = new Response(child.stderr).text();
+    const heldRead = Promise.withResolvers<void>();
+    let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
+    let runtime: ReturnType<typeof createRuntime> | undefined;
+    try {
+      const marker = join(directory, 'ready.json');
+      await until(async () => existsSync(marker));
+      const ready = JSON.parse(readFileSync(marker, 'utf8')) as {
+        expectedStoreId: string;
+        runId: string;
+        expectedOwnerGeneration: string;
+        a: ExecutionRecord;
+        b: ExecutionRecord;
+        card: InteractionRecord;
+      };
+      child.kill('SIGKILL');
+      expect(await child.exited).not.toBe(0);
+      expect(await stderr).toBe('');
+      expect(ready.a.status).toBe('planned');
+      expect(ready.b.status).toBe('succeeded');
+      const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
+      const persisted = await openSqliteStore(profile);
+      store = persisted;
+      let holdingRead = false;
+      const runtimeStore =
+        nextBatch === 'reads'
+          ? new Proxy(persisted, {
+              get(target, key) {
+                if (key === 'markDispatching')
+                  return async (input: Parameters<Store['markDispatching']>[0]) => {
+                    if ((await target.getExecution(input.executionId))?.callId === 'call-C') {
+                      holdingRead = true;
+                      await heldRead.promise;
+                    }
+                    return target.markDispatching(input);
+                  };
+                const value = Reflect.get(target, key);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            })
+          : persisted;
+      const binding = orderedParallelBinding(directory, nextBatch);
+      runtime = createRuntime({
+        store: runtimeStore,
+        artifacts: createArtifactStore({ profile, store: persisted }),
+        permissions: binding.permissions!,
+        resolveRecoveryRunConfiguration: async () => binding,
+      });
+      const identity = {
+        expectedStoreId: ready.expectedStoreId,
+        sessionId: 's',
+        subjectId: 'owner',
+      };
+      const approve = (card: InteractionRecord, commandId: string) =>
+        runtime!.answerInteraction({
+          expectedStoreId: identity.expectedStoreId,
+          subjectId: identity.subjectId,
+          commandId,
+          presentationSessionId: 's',
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+      const effects = () => readFileSync(join(directory, 'effects'), 'utf8').trim().split('\n');
+      const tools = async () =>
+        (await persisted.listExecutions('s')).filter((execution) => execution.kind === 'tool');
+      expect(effects()).toEqual(['B']);
+      await runtime.resumeRun({
+        ...identity,
+        runId: ready.runId,
+        expectedOwnerGeneration: ready.expectedOwnerGeneration,
+        commandId: 'resume',
+      });
+      await approve(ready.card, 'answer-original');
+      let firstPending: InteractionRecord | undefined;
+      if (nextBatch === 'connections') {
+        let secondPending: InteractionRecord | undefined;
+        await until(async () => {
+          const executions = await tools();
+          const { interactions } = await runtime!.listInteractions({
+            expectedStoreId: identity.expectedStoreId,
+            sessionId: 's',
+            state: 'pending',
+          });
+          firstPending = interactions.find(
+            (card) =>
+              card.executionId ===
+              executions.find((execution) => execution.callId === 'call-C')?.id,
+          );
+          secondPending = interactions.find(
+            (card) =>
+              card.executionId ===
+              executions.find((execution) => execution.callId === 'call-D')?.id,
+          );
+          return !!firstPending && !!secondPending;
+        });
+        await approve(secondPending!, 'answer-second-connection');
+      } else await until(async () => holdingRead);
+      await until(async () =>
+        (await tools()).some(
+          (execution) => execution.callId === 'call-D' && execution.status === 'succeeded',
+        ),
+      );
+      expect((await tools()).find((execution) => execution.callId === 'call-C')?.status).toBe(
+        'planned',
+      );
+      expect(effects()).toEqual(['B', 'A', 'D']);
+      if (firstPending) await approve(firstPending, 'answer-first-connection');
+      else heldRead.resolve();
+      await until(async () => (await persisted.getRun(ready.runId))?.status === 'completed');
+      expect(await persisted.getExecution(ready.b.id)).toEqual(ready.b);
+      expect(await persisted.getExecution(ready.a.id)).toMatchObject({
+        status: 'succeeded',
+        attempt: ready.a.attempt,
+      });
+      expect(await tools()).toHaveLength(4);
+      expect(effects()).toEqual(['B', 'A', 'D', 'C']);
+    } finally {
+      heldRead.resolve();
+      if (child.exitCode === null) child.kill('SIGKILL');
+      await child.exited;
+      await stderr;
+      await runtime?.close();
+      await store?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 12000);

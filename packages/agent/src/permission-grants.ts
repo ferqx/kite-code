@@ -359,6 +359,26 @@ function childRead(request: AuthorizationRequest, offer: GrantOffer) {
   return canonicalJson({ ...offer.scope, registration: null });
 }
 
+export const reuseOfferedGrantRevision: NonNullable<Permissions['reuseRevision']> = async (
+  _request,
+  capability,
+  candidate,
+  decision,
+) => {
+  const binding = decision.grantOffers
+    ?.find((offer) => offer.scopeDigest === candidate.scopeDigest)
+    ?.policyBindings.find((binding) => sameCapability(binding.capability, capability));
+  return binding
+    ? {
+        reuseRevision: binding.reuseRevision,
+        ...(binding.satisfiesCheck ? { satisfiesCheck: true as const } : {}),
+        ...(binding.requireApproval === undefined
+          ? {}
+          : { requireApproval: binding.requireApproval }),
+      }
+    : null;
+};
+
 /** Every participant supplies a binding, including a participant that already allows this call. */
 export async function intersectGrantOffers(
   request: AuthorizationRequest,

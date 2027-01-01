@@ -178,8 +178,6 @@ export function freezeIntent<T>(value: T): T {
   return value;
 }
 export interface TuiPort {
-  /** The terminal's original busy composer queues the next turn; other embeddings may steer. */
-  activeInputKind?: 'input.follow_up';
   onboarding?: import('../onboarding').TuiOnboardingPort;
   preferences?: TuiPreferencePort;
   models?: TuiModelPort;
@@ -442,6 +440,14 @@ export function interactionAnswer(
   if (text === 'approve') return { kind: 'plan_review', decision: 'approve' };
   return undefined;
 }
+export function sessionSnapshotReadFailed(state: TuiState): boolean {
+  return (
+    state.errorSource === 'snapshot' ||
+    state.domains?.execution?.error !== undefined ||
+    state.domains?.admission?.error !== undefined
+  );
+}
+
 /** Legacy ports without connection identity retain their existing observation contract. */
 export function currentActivityVerified(snapshot?: TuiSnapshot): boolean {
   if (!snapshot?.connectionInstanceId || !snapshot.activityOwner) return true;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { consumesExecutionConfirmation } from '../execution-confirmation';
 import type { AuthorizationRequest, Json, PermissionDecision, Permissions } from '../extensions';
-import { sameCapability } from '../permission-grants';
+import { reuseOfferedGrantRevision } from '../permission-grants';
 import { sealWorktreeDecision } from './worktree-authorization';
 
 const object = (value: Json | undefined): value is Record<string, Json> =>
@@ -29,20 +29,7 @@ export function createBusinessPermissionPolicy(options: {
       return !!current && consumesExecutionConfirmation(options.current, request, current, owner);
     },
     toolDispatchOrder: options.current.toolDispatchOrder,
-    async reuseRevision(_request, capability, candidate, decision) {
-      const binding = decision.grantOffers
-        ?.find((offer) => offer.scopeDigest === candidate.scopeDigest)
-        ?.policyBindings.find((binding) => sameCapability(binding.capability, capability));
-      return binding
-        ? {
-            reuseRevision: binding.reuseRevision,
-            ...(binding.satisfiesCheck ? { satisfiesCheck: true as const } : {}),
-            ...(binding.requireApproval === undefined
-              ? {}
-              : { requireApproval: binding.requireApproval }),
-          }
-        : null;
-    },
+    reuseRevision: reuseOfferedGrantRevision,
     async authorize(request) {
       request.signal.throwIfAborted();
       const current = await options.current.authorize(request);

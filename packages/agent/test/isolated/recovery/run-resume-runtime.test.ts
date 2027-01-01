@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createArtifactStore } from '../../../src/artifacts';
 import { createRuntime } from '../../../src/runtime';
+import type { AgentRuntime as RuntimeCore } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 import type { CommandRecord, RunRecord } from '../../../src/storage/types';
@@ -281,6 +282,19 @@ for (const mode of [
         subjectId: 'owner',
         sessionId: 's',
       };
+      if (mode === 'planned_model') {
+        const model = original.find((execution) => execution.id === ready.executionId)!;
+        const core = runtime as RuntimeCore;
+        const signal = new AbortController().signal;
+        const source = await core.readResumeModelSource(model, input.subjectId, signal);
+        await expect(
+          core.readResumeModelSource(
+            { ...model, decisionSource: { ...source, humanInputInterpretation: null } },
+            input.subjectId,
+            signal,
+          ),
+        ).rejects.toMatchObject({ code: 'resume_checkpoint_unavailable' });
+      }
       const promise = runtime.resumeRun(input);
       if (mode === 'initializer' || mode === 'dispatched') {
         const error = await promise.catch((e) => e);

@@ -71,6 +71,7 @@ async function fixture() {
     input: Json,
     source: Json = {},
     definitionId = 'fixture',
+    callId = id,
   ) {
     return store.planExecution({
       ...owned,
@@ -79,7 +80,7 @@ async function fixture() {
       runId: run.id,
       originCommandId: 'start',
       stepId: id.replace(/^(model-|tool-)/, ''),
-      callId: id,
+      callId,
       kind,
       definitionId,
       definitionVersion: '1',
@@ -109,9 +110,10 @@ async function fixture() {
     epoch = '0',
     batchSize = 1,
     recordCall = false,
+    callId = `tool-${name}`,
   ) {
     const input: Json = action === 'use' ? { action, path: target.requestedPath } : { action };
-    const calls = [{ id: `tool-${name}`, name: 'git.worktree', arguments: JSON.stringify(input) }];
+    const calls = [{ id: callId, name: 'git.worktree', arguments: JSON.stringify(input) }];
     const reads: PermissionControlRead[] = [
       { kind: 'session.execution_root', scope: 'session:s', revision: epoch },
     ];
@@ -139,6 +141,7 @@ async function fixture() {
       input,
       { kind: 'model_decision', modelExecutionId: `model-${name}`, toolBatchSize: batchSize },
       'git.worktree',
+      callId,
     );
     await dispatch(`tool-${name}`, reads);
     return {
@@ -822,6 +825,23 @@ test('an already planned destructive Tool fences a new root reservation across S
   }
 });
 
+async function checkSwitchProjection(
+  store: Store,
+  base: Parameters<Store['getModelContext']>[0],
+  callId: string,
+) {
+  const context = (await store.getModelContext(base)).messages;
+  expect(context.some((message) => message.toolCallId === callId)).toBe(false);
+  expect(context.some((message) => message.toolCalls?.some((call) => call.id === callId))).toBe(
+    false,
+  );
+  expect(
+    context.find(
+      (message) => message.modelStepProjection && message.sourceIds?.includes('model-switch'),
+    )?.content,
+  ).toContain('recovery_switch_not_activated');
+}
+
 for (const action of ['use', 'exit'] as const)
   for (const prepared of [false, true]) {
     test(`explicit interruption pairs an unpublished ${action} once (prepared=${prepared})`, async () => {
@@ -855,6 +875,84 @@ for (const action of ['use', 'exit'] as const)
         );
         expect(replies).toHaveLength(1);
         expect(replies[0]?.content).toContain('recovery_switch_not_activated');
+        await checkSwitchProjection(cold, f.base, intent.executionId);
+      } finally {
+        await cold?.close();
+        await f.close();
+      }
+    });
+
+    test(`new input after reopening pairs an unpublished ${action} once (prepared=${prepared})`, async () => {
+      const f = await fixture();
+      let cold: Store | undefined;
+      try {
+        if (action === 'exit') {
+          const first = await f.tool('first');
+          await f.store.finishExecution(
+            f.terminal(first.executionId, await f.store.prepareSessionExecutionRoot(first)),
+          );
+        }
+        const before = await f.store.getSessionExecutionRoot({ sessionId: 's' });
+        const callId = 'worktree-switch-call';
+        const intent = await f.tool('switch', action, before.epoch, 1, true, callId);
+        if (prepared) await f.store.prepareSessionExecutionRoot(intent);
+        await f.store.close();
+        cold = await openSqliteStore(f.profile);
+
+        const reconcile = await cold.reconcileSession({
+          ...f.base,
+          commandId: 'cold-reconcile',
+          expectedOwnerGeneration: f.owned.owner.generation,
+        });
+        expect(reconcile.report).toMatchObject({
+          cancelledExecutionIds: [intent.executionId],
+          unknownExecutionIds: [],
+        });
+        const expectedOwnerGeneration = reconcile.report!.generation;
+        const isSwitchReply = (message: { toolCallId?: string }) => message.toolCallId === callId;
+        expect((await cold.listMessages('s')).filter(isSwitchReply)).toHaveLength(0);
+        const histories = await cold.readRecoveryToolHistory({
+          ...f.base,
+          expectedOwnerGeneration,
+          reconciledOnly: true,
+        });
+        expect(histories).toMatchObject([{ executionId: intent.executionId, callId }]);
+        const command: Parameters<Store['acceptCommand']>[0] = {
+          ...f.base,
+          commandId: 'next-input',
+          request: { kind: 'run.start', content: 'Start new work in the original directory' },
+          reconciliationAdmission: {
+            expectedOwnerGeneration,
+            toolHistoryProofs: histories.map(({ executionId, bindingDigest }) => ({
+              executionId,
+              bindingDigest,
+            })),
+            stoppedModelProofs: [],
+          },
+        };
+        const accepted = await cold.acceptCommand(command);
+        expect(accepted.status).toBe('accepted');
+        const messages = await cold.listMessages('s');
+        const cursor = (await cold.getMetadata()).lastChangeCursor;
+        expect(await cold.acceptCommand(command)).toEqual(accepted);
+        expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
+        expect(await cold.listMessages('s')).toEqual(messages);
+        expect(await cold.getSessionExecutionRoot({ sessionId: 's' })).toEqual(before);
+        expect(await cold.getExecution(intent.executionId)).toMatchObject({
+          id: intent.executionId,
+          callId,
+          status: 'cancelled',
+          result: { code: 'recovery_switch_not_activated' },
+        });
+        const replies = messages.filter(isSwitchReply);
+        expect(replies).toHaveLength(1);
+        expect(replies[0]).toMatchObject({
+          role: 'tool',
+          runId: f.run.id,
+          sourceIds: [intent.executionId],
+          content: expect.stringContaining('recovery_switch_not_activated'),
+        });
+        await checkSwitchProjection(cold, f.base, callId);
       } finally {
         await cold?.close();
         await f.close();

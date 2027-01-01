@@ -1,5 +1,6 @@
 import { verifyContextCompression } from '../context';
 import { ClientError, validateRequest } from '../decode';
+import { forkSourceUpperSeq, validForkNamespaceReport } from '../fork-receipt';
 import type {
   AnswerInteractionRequest,
   BeginSessionExportQuery,
@@ -331,12 +332,7 @@ export async function forkSession(
   this.requireCapability('sessions');
   const intent = structuredClone(input);
   validateRequest('ForkSessionRequest', intent);
-  let expectedUpperSeq = intent.boundary === null ? '0' : undefined;
-  if (intent.boundary) {
-    const seq = parseCursorSequence(intent.boundary.seq);
-    if (intent.boundary.before && seq === 0n) throw new ClientError('invalid_context_cursor');
-    expectedUpperSeq = String(intent.boundary.before ? seq - 1n : seq);
-  }
+  const expectedUpperSeq = forkSourceUpperSeq(intent.boundary);
   if (intent.expectedStoreId !== this.serverInfo!.storeId)
     throw new ClientError('store_identity_mismatch');
   const generation = this.connectionGeneration;
@@ -377,6 +373,7 @@ export async function forkSession(
     receipt.sourceUpperSeq !== result.selection.boundarySeq ||
     (expectedUpperSeq !== undefined && receipt.sourceUpperSeq !== expectedUpperSeq) ||
     receipt.omittedExtensionState !== result.omittedExtensionState ||
+    !validForkNamespaceReport(receipt.namespaceReport, receipt.omittedExtensionState, 'response') ||
     canonicalModelBody(receipt.namespaceReport ?? null) !==
       canonicalModelBody(result.namespaceReport ?? null)
   )

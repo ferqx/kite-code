@@ -508,8 +508,10 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       // only) and visit settled history even when there is nothing to recover.
       return this.rows(
         `WITH recoverable AS (
-             SELECT r.session_id, r.id AS run_id FROM run r
-             WHERE r.is_active=1 AND r.origin_store_id=?
+             SELECT member.root_id AS session_id,
+                    CASE WHEN member.id=member.root_id THEN r.id END AS run_id
+             FROM run r CROSS JOIN session member ON member.id=r.session_id
+             WHERE r.is_active=1 AND r.origin_store_id=? AND member.delete_requested=0
              UNION ALL
              SELECT p.root_session_id, r.id FROM session_reconciliation p
              JOIN json_each(CASE WHEN json_valid(p.checkpoint_json) THEN p.checkpoint_json END, '$.runs') b
@@ -531,7 +533,8 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
              UNION SELECT session_id FROM archives
            )
            SELECT s.id,s.owner_generation,
-             (SELECT min(run_id) FROM recoverable WHERE session_id=s.id HAVING count(DISTINCT run_id)=1) AS run_id
+             (SELECT min(run_id) FROM recoverable WHERE session_id=s.id HAVING count(DISTINCT run_id)=1) AS run_id,
+             EXISTS(SELECT 1 FROM recoverable WHERE session_id=s.id AND run_id IS NULL) AS active_child
            FROM targets t CROSS JOIN session s ON s.id=t.session_id
            CROSS JOIN command c ON c.session_id=s.id AND c.kind='session.create'
            WHERE s.id>? AND s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0
@@ -557,6 +560,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
         sessionId: String(row.id),
         ownerGeneration: String(row.owner_generation),
         runId: row.run_id === null ? null : String(row.run_id),
+        ...(row.active_child ? { hasActiveChild: true } : {}),
       }));
     }
     case 'ensureAgentFollowUp':

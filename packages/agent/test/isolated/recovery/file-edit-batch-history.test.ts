@@ -8,10 +8,14 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
+import { createArtifactStore } from '../../../src/artifacts';
 import { fileEditBatchApproval, fileEditBatchPlans } from '../../../src/file-edit-batch-plan';
+import { canonicalJson } from '../../../src/json';
+import { type ModelOutputReference, ModelOutputWriter } from '../../../src/model-output';
 import { grantDigest } from '../../../src/permission-grants';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
+import type { Json } from '../../../src/storage/types';
 import { createWorkspaceFiles } from '../../../src/tools/files';
 
 const phases = [
@@ -114,12 +118,37 @@ async function abandonBatch(dataRoot: string, phase: Phase) {
       requirements: [],
       freshness: { checked: true, source: modelSource },
     });
+    let output: ModelOutputReference | undefined;
+    if (phase === 'shutdown') {
+      const artifacts = createArtifactStore({ profile, store });
+      try {
+        let segment = 0;
+        const writer = new ModelOutputWriter(
+          { storeId: expectedStoreId, sessionId: 's', subjectId: 'owner', executionId: 'model' },
+          (value) =>
+            artifacts.publish({
+              ...scope,
+              refId: `output-${++segment}`,
+              scope: { kind: 'execution', id: 'model' },
+              mediaType: 'application/vnd.kite.model-output+json',
+              content: Buffer.from(canonicalJson(value)),
+            }),
+          (modelOutput) =>
+            store.persistModelPartial({ ...owned, executionId: 'model', content: '', modelOutput }),
+        );
+        for (const call of calls) await writer.call(call);
+        output = writer.descriptor(true)!;
+      } finally {
+        await artifacts.close();
+      }
+    }
+    const body = output ? { modelOutput: output } : { toolCalls: calls };
     await store.finishExecution({
       ...owned,
       executionId: 'model',
       status: 'succeeded',
-      result: { content: '', toolCalls: calls, finishReason: 'tool_calls' },
-      message: { role: 'assistant', content: '', toolCalls: calls, sourceIds: ['model'] },
+      result: { content: '', ...body, finishReason: 'tool_calls' } as unknown as Json,
+      message: { role: 'assistant', content: '', ...body, sourceIds: ['model'] },
     });
     const leader = edits[0]!;
     const source = {
@@ -237,14 +266,15 @@ async function abandonBatch(dataRoot: string, phase: Phase) {
   }
 }
 
-for (const scenario of phases)
+for (const scenario of [...phases, 'shutdown-legacy'] as const)
   test(`fresh run after reconciling a shared file edit: ${scenario}`, async () => {
     const root = temporaryDirectory('kite-file-edit-history-');
     let runtime: ReturnType<typeof createRuntime> | undefined;
     try {
+      const legacy = scenario === 'shutdown-legacy';
+      const shutdown = legacy || scenario === 'shutdown';
       const { profile, workspace, scope, planned, calls, runId, generation, digest } =
-        await abandonBatch(root, scenario);
-      const shutdown = scenario === 'shutdown';
+        await abandonBatch(root, legacy ? 'shutdown' : scenario);
       const phase = shutdown || scenario === 'approved-before-dispatch' ? 'pending' : scenario;
       const reconcile = { ...scope, commandId: 'observe', expectedOwnerGeneration: generation };
       // Reopening twice separates the recoverable checkpoint from its final retirement by new input.
@@ -269,8 +299,10 @@ for (const scenario of phases)
           { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
         ],
       ]);
+      const artifacts = shutdown ? createArtifactStore({ profile, store }) : undefined;
       runtime = createRuntime({
         store,
+        artifacts,
         model,
         modelId: 'fixed',
         permissions: {
@@ -312,12 +344,53 @@ for (const scenario of phases)
             details: { code: 'approval_denied' },
           });
       }
+      const modelReads: string[] = [];
+      const segmentReads: string[] = [];
+      if (artifacts) {
+        const history = await store.readRecoveryHistory!({
+          ...scope,
+          expectedOwnerGeneration: observation.report.generation,
+          reconciledOnly: true,
+        });
+        expect(
+          history.histories.map(({ executionId, modelExecutionId }) => [
+            executionId,
+            modelExecutionId,
+          ]),
+        ).toEqual([
+          ['a-member', 'model'],
+          ['other', 'model'],
+          ['z-leader', 'model'],
+        ]);
+        expect(history.stoppedBatches).toMatchObject([{ executionId: 'model', runId }]);
+        expect(history.histories[0]?.modelOutput).toMatchObject({
+          complete: true,
+          toolCallCount: calls.length,
+        });
+        if (legacy) store.readRecoveryHistory = undefined;
+        const readSegment = artifacts.readReference!.bind(artifacts);
+        artifacts.readReference = (input, reader) => {
+          if (input.reference.scope.id === 'model') segmentReads.push(input.reference.id);
+          return readSegment(input, reader);
+        };
+        const read = store.getModelOutputSnapshot.bind(store);
+        store.getModelOutputSnapshot = (input) => {
+          modelReads.push(input.executionId);
+          return read(input);
+        };
+      }
       const next = {
         ...scope,
         commandId: 'next',
         request: { kind: 'run.start' as const, content: 'Start an independent task.' },
       };
       await runtime.submitCommand(next);
+      if (shutdown) {
+        expect({ modelReads, segments: segmentReads.length }).toEqual({
+          modelReads: legacy ? ['model', 'model'] : ['model'],
+          segments: calls.length * (legacy ? 2 : 1),
+        });
+      }
       const command = await runtime.waitForCommand('next', { timeoutMs: 10000 });
       expect((await store.getRun((command.receipt as { runId: string }).runId))?.status).toBe(
         'completed',
@@ -335,7 +408,9 @@ for (const scenario of phases)
         (await store.listMessages('s')).find((m) => m.runId === runId && m.role === 'assistant'),
       ).toMatchObject({
         sourceIds: ['model'],
-        toolCalls: calls,
+        ...(shutdown
+          ? { modelOutput: { complete: true, toolCallCount: calls.length } }
+          : { toolCalls: calls }),
       });
       for (const [index, edit] of planned.entries()) {
         const tool = tools.find((e) => e.id === edit.id);
