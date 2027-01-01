@@ -13,6 +13,7 @@ import type {
   Permissions,
   ToolDefinition,
 } from '../extensions';
+import { JobStartError } from '../extensions';
 import { isAgentCreationTaskTool, isAgentFollowUpTaskTool } from '../extensions/task/roles';
 import { canonicalJson, semanticDigest } from '../json';
 import { semanticDigestBytes } from '../model-body/digest';
@@ -21,6 +22,7 @@ import { approvalOptions, intersectGrantOffers, sameCapability } from '../permis
 import { autoCheckOptions } from '../permissions/auto-check';
 import { cloneFileDecision } from '../permissions/dispatch-scope';
 import { sealWorktreeDecision } from '../permissions/worktree-authorization';
+import { isStorageTransactionUnconfirmed } from '../storage/transaction-state';
 import {
   AgentError,
   type ChildConfiguration,
@@ -886,23 +888,37 @@ export function childDefinition(
     start: async (_input, context) => {
       if (handle) throw new AgentError('child_already_started');
       if (!admitted) throw new AgentError('child_admission_required');
-      await (parent.checkAcceptedChildFreshness ?? parent.checkFreshness)?.();
-      context.signal.throwIfAborted();
-      const job = await this.options.store.getExecution(context.executionId);
-      if (!job) throw new AgentError('execution_not_found');
-      carrierExecutionId = job.id;
-      const evaluations = await this.execution.requirements(
-        { ...parent, requirements: job.requirements },
-        'dispatch',
-      );
-      activation = await this.options.store.activateChildRun({
-        expectedStoreId: parent.command.originStoreId,
-        owner: parent.owner,
-        executionId: context.executionId,
-        configuration: configured.configuration.snapshot,
-        requirementEvaluations: evaluations,
-        freshness: { checked: true, source },
-      });
+      // No child Run can start before activation. Once submitted, only a
+      // confirmed refusal proves the transaction did not create a Run.
+      let activating = false;
+      try {
+        await (parent.checkAcceptedChildFreshness ?? parent.checkFreshness)?.();
+        context.signal.throwIfAborted();
+        const job = await this.options.store.getExecution(context.executionId);
+        if (!job) throw new AgentError('execution_not_found');
+        carrierExecutionId = job.id;
+        const evaluations = await this.execution.requirements(
+          { ...parent, requirements: job.requirements },
+          'dispatch',
+        );
+        activating = true;
+        activation = await this.options.store.activateChildRun({
+          expectedStoreId: parent.command.originStoreId,
+          owner: parent.owner,
+          executionId: context.executionId,
+          configuration: configured.configuration.snapshot,
+          requirementEvaluations: evaluations,
+          freshness: { checked: true, source },
+        });
+      } catch (cause) {
+        const cancelled = cause instanceof AgentError && cause.code === 'cancelled_before_dispatch';
+        if (activating && (!cancelled || isStorageTransactionUnconfirmed(cause))) throw cause;
+        throw new JobStartError(
+          undefined,
+          cause instanceof AgentError ? cause.code : 'child_start_failed',
+          { cause },
+        );
+      }
       controller = new AbortController();
       jobSignal = context.signal;
       jobSignal.addEventListener('abort', abort, { once: true });

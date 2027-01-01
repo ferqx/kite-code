@@ -313,6 +313,72 @@ test('per-parent limit queues the second child before dispatch; durable root sto
   }
 }, 10000);
 
+test('cancelling an admitted child before activation releases its only slot for the next child', async () => {
+  const first = createFixedModel([[finish]]);
+  const next = createFixedModel([[{ type: 'text_delta', text: 'done' }, finish]]);
+  const refs: OperationRef[] = [];
+  const f = await fixture(
+    createFixedModel([call('fixture.delegate', {}), [finish]]),
+    [
+      delegate(async (_input, context) => {
+        for (const id of ['first', 'next'])
+          refs.push(
+            await context.operations.ensure({
+              key: id,
+              cancellation: 'detached',
+              request: { kind: 'agent', configurationId: id, input: { content: id } },
+            }),
+          );
+        return { outcome: 'succeeded', content: 'delegated' };
+      }),
+    ],
+    [configuration('first', first), configuration('next', next)],
+  );
+  const entered = Promise.withResolvers<string>();
+  const resume = Promise.withResolvers<void>();
+  const activate = f.store.activateChildRun.bind(f.store);
+  f.store.activateChildRun = async (input) => {
+    entered.resolve(input.executionId);
+    await resume.promise;
+    return activate(input);
+  };
+  try {
+    await f.submit();
+    const executionId = await entered.promise;
+    await f.done();
+    expect(executionId).toBe(refs[0]!.executionId!);
+    expect((await f.store.getExecution(executionId))?.status).toBe('dispatching');
+    expect((await f.store.getExecution(refs[1]!.executionId!))?.status).toBe('planned');
+    await f.runtime.cancelExecution({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 's',
+      subjectId: 'owner',
+      commandId: 'stop-before-activation',
+      executionId,
+    });
+    resume.resolve();
+    await eventually(
+      async () => (await f.store.getExecution(executionId))?.result != null,
+      'pre-activation stop receipt',
+    );
+    expect(await f.store.getExecution(executionId)).toMatchObject({
+      status: 'cancelled',
+      reference: null,
+      result: { outcome: 'cancelled', details: { adapterAttempted: false } },
+    });
+    expect((await f.store.getView(refs[0]!.childSessionId!)).runs).toHaveLength(0);
+    expect(first.requests).toHaveLength(0);
+    await eventually(
+      async () => (await f.store.getExecution(refs[1]!.executionId!))?.status === 'succeeded',
+      'sibling completed on the released slot',
+    );
+    expect(next.requests).toHaveLength(1);
+  } finally {
+    resume.resolve();
+    await f.close();
+  }
+}, 10000);
+
 test('precise cancellation of one child leaves a detached sibling running', async () => {
   const first = gatedModel('fixture.block-first');
   const second = gatedModel('fixture.block-second');

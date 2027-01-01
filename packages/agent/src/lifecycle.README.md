@@ -12,6 +12,8 @@ Session pump 在取得原 OS owner 前即计入派发工作，直到 owner 释�
 
 原根 Session 有本实例 hot operation 时，其已登记的 accepted-command 轮询资格保留，即使当前列表为空；peer 的新申请仍通过原 pump 和 Store owner/generation、未提交 Action检查。operation 实际清理后，后继空列表才释放该轮询登记。它沿已有有限 pendingSessions/operationSessions，不把冷 unknown 变成 hot，也不放宽关闭或资源许可。准确根 Session intake与有限资格由[Runtime owner](../README.md)和[原交接反例](../test/isolated/execution/owner-handoff.test.ts)维护。
 
+[子任务激活](runtime/child-agents.ts)区分取得派发名额与创建子 Run。激活前的准备失败或 Store 明确返回的派发前取消，通过无句柄的 `JobStartError` 告知[执行器](execution/dispatch/job.ts)尚未启动。确认取消后释放名额，后续任务可继续。仅有异常文本、丢失激活回执或事务结果未知时，仍保留资源和恢复约束。见[单名额交接](../test/isolated/child/runtime.test.ts)及[未启动与未知的对照](../test/isolated/execution/job-predispatch-cancellation.test.ts)。
+
 每个已派发 Job 额外保留一份原 Run 绑定，使其与实际 handle 和执行 permit 同寿命。停止未确认时，普通观察操作可以结束，但不会因此清理该绑定。停止确认且 handle 清理成功后，先释放 permit，再释放绑定；绑定 disposer 因而可以等待其 Workspace 资源协调器，不与后续 Job 清理形成循环。停止或 handle 清理失败时，保留该绑定和 permit。barrier 测试使用真实临时 Workspace OS 锁协调器，核对这一准确释放顺序。
 
 Tool 的失败、拒绝、adapter 异常和已落定 unknown 不结束 Agent Loop；原 Execution 与配对结果提交后，下一 Model 可以解释，五次同参失败也不触发 Run 取消。adapter 返回值先在其异常边界内脱离原引用为纯JSON快照，循环、BigInt、非有限值、accessor和可执行toJSON等非法结果准确结算为已尝试执行的unknown；不调用getter／toJSON，也不让序列化错误冒充Store失败。人工 deny 只停止本批后继效果，不等同用户取消。回复 Run completed 不解决原 unknown，也不证明后台 Job 已停止；准确 Run 内活动执行及 Model／Job unknown 的完成约束、仍活 Job 的 permit／binding、busy／drain_failed 和关闭门禁继续独立执行。原终态保存失败或 authority 损坏不能由 Loop 补造结果。

@@ -430,7 +430,11 @@ export async function performJob(
       // The durable cancellation can reach an ancestor/resource checkpoint
       // before the independent Job scope observes its AbortSignal. Settle only
       // the exact, still-undispatched original; never infer a stopped effect.
-      let cancelled = scope.signal.aborted;
+      let cancelled =
+        scope.signal.aborted ||
+        (error instanceof JobStartError &&
+          !handle &&
+          error.message === 'cancelled_before_dispatch');
       if (
         !attempted &&
         !cancelled &&
