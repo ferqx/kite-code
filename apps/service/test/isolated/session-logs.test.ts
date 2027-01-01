@@ -538,7 +538,7 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       ),
     ).toEqual([
       {
-        role: 'system',
+        role: 'user',
         content: `<project-instructions role="workspace-context">\nAGENTS.md\n${originalSource}\n</project-instructions>`,
         sourceIds: ['project:w:AGENTS.md'],
       },

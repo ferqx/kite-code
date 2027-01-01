@@ -380,7 +380,7 @@ test('finite trusted roles are inert, closed and captured; no unresolved templat
   ).toThrow('invalid_child_configuration');
 });
 
-test('one Model slot uses fresh SDK child binding and Workspace sources; a detached active child keeps its old route and Files lease across configuration changes', async () => {
+test('one Model slot uses fresh SDK child binding and inherits frozen Workspace instructions; a detached active child keeps its old route and Files lease across configuration changes', async () => {
   const entered = gate(),
     release = gate();
   let waited = false;
@@ -443,8 +443,8 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
     expect(f.b.requests.every((request) => request.model === 'child-old')).toBe(true);
     expect(f.b.requests.length).toBeGreaterThan(0);
     for (const request of f.b.requests) {
-      expect(JSON.stringify(request.messages)).toContain('actual new Workspace instruction');
-      expect(JSON.stringify(request.messages)).not.toContain('actual old Workspace instruction');
+      expect(JSON.stringify(request.messages)).toContain('actual old Workspace instruction');
+      expect(JSON.stringify(request.messages)).not.toContain('actual new Workspace instruction');
     }
     expect(f.resolutions).toBe(2);
     expect(

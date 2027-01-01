@@ -1213,7 +1213,7 @@ Browser 工具在授权和执行时读取当前开关，技能加载和资源读
 
 默认 Service 在主对话启用[会话前缀](../../packages/agent/src/runtime/session-prefix.ts)。首份已派发的业务请求固定系统来源和公开工具定义，当前工作目录变化通过用户级消息追加。后续请求复用当前历史分支的消息，压缩后以新摘要和保留消息重新开始。运行时仍检查当前工具绑定和权限。停用技能后只允许沿用窗口内已核验的读取结果，重复加载确认不能单独恢复已压缩的正文。
 
-默认 Service 只读取工作区根目录的两个项目指令文件。会话的首次模型上下文初始化原子保存 `AGENTS.md` 与 `CLAUDE.md` 的存在性、正文与摘要，后续按系统角色复用。已保存的文件内容不参与当前磁盘新鲜度比较，因此编辑子目录或改动根目录规则不会使该会话的待派发调用失效。首次在关联工作树或缺失目录中对话时，不会把该轮来源当作原项目指令。新会话在其初始化时读取当前工作区。方向与交付范围见[模型与配置](../../docs/handbook/features/models-and-configuration.md)及[持久化回归](test/isolated/assembly.test.ts)。
+默认 Service 通过[用户与项目指令](src/instruction-sources.ts)按用户配置目录、实际执行根、工作区内目标目录链发现两种可选文件。授权后调用 `discoverInstructions`，返回适用来源和绑定该次发现的 `activate`。常规派发提交后才激活。写入或 Shell 因新规则主动要求重新决策时，在撤回该次决策时激活。冷恢复从封存的来源和后续已确认的工具回执选择会话快照，不扫描当前目录。全局来源独立于 Profile。会话首次发现后复用同一目录的文件和缺失快照，关联工作树按根与宿主身份隔离。读取只允许实际根下非链接路径。模型按用户角色接收，工作区不可用时不以当前缺失状态初始化项目根。产品语义见[模型与配置](../../docs/handbook/features/models-and-configuration.md)，验证见[组装](test/isolated/assembly.test.ts)与[实际 HTTP 请求](test/isolated/assembly-http.test.ts)。
 
 配置源使用同一[Agent 知识读取作用域](../../packages/agent/src/platform/knowledge-reads.ts)，资源 owner 独立于重建的 metadata Map。会话初始项目指令和 Run 的 Skill 正文／资源读取沿原 assembly disposer 结算，准备失败沿现有 `ConfigurationPreparationCleanupError` 移交实际资源和两原错误。正文、目录、编译和取消 catch 先透传关闭未知；普通坏文件、缺能力和版本拒绝仍局部处理。Service 只组合原接口与错误，不执行知识文件 I/O 或建立第二份资源策略。
 

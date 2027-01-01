@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,6 +21,9 @@ import { ModelAttemptError } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
+import { jsonBody } from '../../../../packages/agent/src/model-body';
+import type { AgentRuntime as RuntimeCore } from '../../../../packages/agent/src/runtime/core';
+import { readSourceRequestJournal } from '../../../../packages/agent/src/source-request-journal';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
@@ -39,6 +50,10 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
     mkdirSync(workspace);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
     const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+    writeFileSync(
+      join(profile.profilePath, 'CLAUDE.md'),
+      'PERSONAL_RULE_STAYS' + (window === 70000 ? '雪'.repeat(12000) : ''),
+    );
     writeFileSync(join(workspace, 'AGENTS.md'), 'ROOT_RULE_STAYS\n');
     if (reuse) writeFileSync(join(workspace, 'details.txt'), 'ORIGINAL_DETAIL_雪');
     for (let i = 1; i <= 5; i++) {
@@ -61,6 +76,15 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
             typeof message.content === 'string' &&
             message.content.startsWith('Summarize the preceding recorded conversation'),
         );
+        if (summarizing) {
+          expect(JSON.stringify(body.messages)).not.toContain('TARGET_RULE_');
+          expect(JSON.stringify(body.messages)).not.toContain('ROOT_RULE_STAYS');
+          expect(JSON.stringify(body.messages)).not.toContain('PERSONAL_RULE_STAYS');
+          if (summaries === 0 && !reuse && cached === undefined) {
+            renameSync(join(workspace, 'area-1'), join(workspace, 'previous-area'));
+            writeFileSync(join(workspace, 'area-1'), 'replaced by ordinary file');
+          }
+        }
         if (summarizing && ++summaries === 1 && cached === undefined && !reuse)
           return Response.json(
             { error: { message: 'Temporary test-owned summary interruption' } },
@@ -372,11 +396,13 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
       expect(latest).not.toContain('## Task state');
       expect(latest).not.toContain('summarized at checkpoint 1');
       expect(latest).toContain(`summarized at checkpoint ${summaries}`);
-      expect(latest).toContain('ROOT_RULE_STAYS');
-      // Only root project instructions are loaded, even for the most recent nested read.
-      expect(latest).not.toContain('TARGET_RULE_5_END');
+      if (window === 70000) expect(latest.split('Truncated by instruction budget')).toHaveLength(2);
+      expect(latest.split('ROOT_RULE_STAYS')).toHaveLength(2);
+      expect(latest.split('PERSONAL_RULE_STAYS')).toHaveLength(2);
+      // Compression must preserve every active directory in this Run, exactly once.
+      for (let i = 1; i <= 5; i++)
+        expect(latest.split('TARGET_RULE_' + i + '_END')).toHaveLength(2);
       expect(latest).toContain('Original tool evidence 5');
-      expect(latest).not.toContain('TARGET_RULE_1_END');
       const failed = view.executions.filter(
         (execution) => execution.kind === 'model' && execution.status === 'failed',
       );
@@ -386,6 +412,70 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
         (message) => message.role === 'tool',
       );
       expect(originals).toHaveLength(5);
+      const models = (await store.listExecutions('s')).filter((e) => e.kind === 'model');
+      const checkpoints = await Promise.all(
+        models.map(
+          async (e) =>
+            await (runtime as RuntimeCore).readResumeModelSource(
+              e,
+              'owner',
+              new AbortController().signal,
+            ),
+        ),
+      );
+      const checkpoint = checkpoints.filter((c) => c.compressionId).at(-1)!;
+      const summary = checkpoint.continuation as Record<
+        string,
+        import('@kite-ai/agent/extensions').Json
+      >;
+      const business = checkpoints.at(-1)!.continuation as typeof summary;
+      const readWindow = async (head: import('@kite-ai/agent/extensions').Json) => {
+        let pages = 0;
+        const items = await readSourceRequestJournal(
+          head,
+          {
+            storeId: expectedStoreId,
+            sessionId: 's',
+            workspaceId: 'w',
+            subjectId: 'owner',
+            runId: view.runs[0]!.id,
+          },
+          async (ref) => {
+            pages++;
+            return jsonBody(await (runtime as RuntimeCore).readBody(ref));
+          },
+          new AbortController().signal,
+        );
+        return { pages, paths: [...items.values()].map((r) => (r.input as { path: string }).path) };
+      };
+      const tail = await readWindow(summary.retainedRequests!);
+      expect(tail.paths).not.toContain('area-1/input.txt');
+      expect(tail.paths).toContain('area-5/input.txt');
+      expect(tail.pages).toBe(1);
+      expect(business.sourceRequestJournal).toEqual(summary.retainedRequests);
+      expect(await readWindow(business.sourceRequestJournal!)).toEqual(tail);
+      expect((await readWindow(summary.sourceRequestJournal!)).paths.length).toBeGreaterThan(
+        tail.paths.length,
+      );
+      const last = requests.length;
+      await runtime.submitCommand({
+        expectedStoreId,
+        sessionId: 's',
+        subjectId: 'owner',
+        commandId: 'new-task',
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
+          content: 'Independent task after compression',
+        },
+      });
+      await runtime.waitForCommand('new-task', { timeoutMs: 10000 });
+      const fresh = requests.slice(last).filter((req) => req.tools?.length);
+      expect(fresh).toHaveLength(1);
+      const messages = JSON.stringify(fresh[0]!.messages);
+      expect(messages).not.toContain('TARGET_RULE_');
+      expect(messages.split('ROOT_RULE_STAYS')).toHaveLength(2);
+      expect(messages.split('PERSONAL_RULE_STAYS')).toHaveLength(2);
     } finally {
       await runtime.close();
       await workspaceSerialLocks.close();

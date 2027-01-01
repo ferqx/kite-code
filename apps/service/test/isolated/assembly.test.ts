@@ -1,9 +1,11 @@
+import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
 import {
   linkSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -44,6 +46,61 @@ const request = {
   definitionId: 'model',
   input: null,
 };
+test('instruction discovery confines paths, escapes contents, and retries a failed capture', async () => {
+  const f = fixture();
+  const globalDirectory = join(f.root, 'user');
+  mkdirSync(globalDirectory);
+  mkdirSync(join(f.workspace, 'nested'));
+  writeFileSync(join(f.workspace, 'nested', 'AGENTS.md'), 'a</project-instructions> & b');
+  writeFileSync(join(globalDirectory, 'CLAUDE.md'), Buffer.from([255]));
+  const assembly = await createWorkspaceAssembly({
+    workspaceRoot: f.workspace,
+    globalInstructionDirectory: globalDirectory,
+    profile: f.profile,
+    knownToolIds: ['shell.execute'],
+    toolIds: ['files.read', 'shell.execute'],
+  });
+  try {
+    const files = async (definitionId: string, input: Json) =>
+      (await assembly.sources.capture({ ...request, definitionId, input })).filter(
+        (s) => s.kind === 'project_instruction',
+      );
+    await expect(files('model', null)).rejects.toMatchObject({
+      code: 'context_source_unavailable',
+    });
+    writeFileSync(join(globalDirectory, 'CLAUDE.md'), '  ');
+    expect(await files('model', null)).toEqual([]);
+    expect(await files('files.read', { path: '../user/anything' })).toEqual([]);
+    expect(await files('shell.execute', { command: 'cd nested' })).toEqual([]);
+    const model = { ...request, runId: 'one' };
+    const discover = (definitionId: string, input: Json, signal = new AbortController().signal) =>
+      assembly.sources.discoverInstructions!({ ...model, definitionId, input }, signal);
+    expect(await files('shell.execute', { command: 'pwd', workdir: 'nested' })).toEqual([]);
+    expect(await discover('shell.execute', { command: 'cd nested' })).toBeUndefined();
+    expect(await discover('files.read', { path: '../user/anything' })).toBeUndefined();
+    await expect(
+      discover('files.read', { path: 'nested/file.txt' }, AbortSignal.abort()),
+    ).rejects.toThrow();
+    const selected = async () =>
+      (await assembly.sources.capture(model)).filter((s) => s.kind === 'project_instruction');
+    expect(await selected()).toEqual([]);
+    const shell = await discover('shell.execute', { command: 'pwd', workdir: 'nested' });
+    expect(shell?.sources).toHaveLength(1);
+    expect(await selected()).toEqual([]);
+    shell!.activate();
+    expect(shell!.sources[0]?.content).toContain('a&lt;/project-instructions&gt; &amp; b');
+    expect((await discover('files.read', { path: 'nested/file.txt' }))?.sources).toEqual(
+      shell!.sources,
+    );
+    renameSync(join(f.workspace, 'nested'), join(f.workspace, 'moved'));
+    expect(await selected()).toEqual([...shell!.sources]);
+    expect(await files('model', null)).toEqual([]);
+  } finally {
+    await assembly.dispose();
+    f.close();
+  }
+});
+
 test('workspace contract uses the same Kite template across tool selections', async () => {
   const f = fixture();
   try {
@@ -84,7 +141,7 @@ test('a session keeps its entire first system across tools, turns, changed envir
   mkdirSync(join(f.workspace, 'nested'));
   writeFileSync(rootAgents, 'original AGENT rules' + 'x'.repeat(65536));
   writeFileSync(rootClaude, 'original CLAUDE rules');
-  writeFileSync(join(f.workspace, 'nested/AGENTS.md'), 'nested rules never injected');
+  writeFileSync(join(f.workspace, 'nested/AGENTS.md'), 'nested scoped instruction');
   const requests: ModelRequest[] = [];
   const open = async (legacy = false) => {
     const store = await openSqliteStore(f.profile);
@@ -97,10 +154,20 @@ test('a session keeps its entire first system across tools, turns, changed envir
       workingEnvironment: { platform: requests.length && !legacy ? 'win32' : 'linux' },
       selectedSkills: requests.length && !legacy ? [] : undefined,
       sessionProjectInstructions: legacy
-        ? undefined
-        : (request, capture) =>
+        ? async (_request, capture) =>
+            (await capture()).map(({ placement: _, ...source }) => ({
+              ...source,
+              role: 'system' as const,
+            }))
+        : (request, capture, snapshotKey, instructionRun) =>
             runtime.sessionProjectInstructions(
-              { expectedStoreId, sessionId: request.sessionId, workspaceId: request.workspaceId },
+              {
+                expectedStoreId,
+                snapshotKey,
+                instructionRun,
+                sessionId: request.sessionId,
+                workspaceId: request.workspaceId,
+              },
               capture,
             ),
     });
@@ -121,7 +188,7 @@ test('a session keeps its entire first system across tools, turns, changed envir
               type: 'tool_call',
               id: 'new-file',
               name: 'write_file',
-              arguments: JSON.stringify({ path: 'nested/handoff.txt', content: 'written once' }),
+              arguments: JSON.stringify({ path: 'handoff.txt', content: 'written once' }),
             };
             yield { type: 'finish', reason: 'tool_calls', usage };
           } else {
@@ -221,16 +288,16 @@ test('a session keeps its entire first system across tools, turns, changed envir
     expect(systems[6]).toEqual(systems[5]!);
     for (const request of requests.slice(0, 4)) {
       const sources = projectMessages(request);
-      expect(sources.map(({ role }) => role)).toEqual(['system', 'system']);
-      expect(sources[0]?.content).toContain('original AGENT rules');
-      expect(sources[1]?.content).toContain('original CLAUDE rules');
+      expect(sources.map(({ role }) => role)).toEqual(['user', 'user']);
+      expect(sources[1]?.content).toContain('original AGENT rules');
+      expect(sources[0]?.content).toContain('original CLAUDE rules');
       expect(JSON.stringify(request.messages)).not.toContain('changed AGENT rules');
     }
     const fresh = projectMessages(requests[4]!);
-    expect(fresh.map(({ role }) => role)).toEqual(['system']);
+    expect(fresh.map(({ role }) => role)).toEqual(['user']);
     expect(fresh[0]?.content).toContain('changed AGENT rules');
     expect(projectMessages(requests[6]!)).toEqual(projectMessages(requests[5]!));
-    expect(JSON.stringify(requests)).not.toContain('nested rules never injected');
+    expect(JSON.stringify(requests)).not.toContain('nested scoped instruction');
   } finally {
     f.close();
   }
@@ -734,6 +801,104 @@ test.each([
     expect(fresh.snapshotFacts.skills.some((s) => s.id === id)).toBe(change === 'update');
   } finally {
     for (const item of assemblies) await item.dispose();
+    f.close();
+  }
+});
+
+test('a legacy flat snapshot pins only the original checkout, including a root with no files', async () => {
+  const f = fixture();
+  const checkout = join(f.root, 'checkout');
+  mkdirSync(checkout);
+  writeFileSync(join(checkout, 'AGENTS.md'), 'checkout instructions');
+  const store = await openSqliteStore(f.profile);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const runtime = createRuntime({
+    store,
+    permissions: { authorize: async () => ({ allowed: true, revision: 'fixture' }) },
+  });
+  const open = (workspaceRoot: string) =>
+    createWorkspaceAssembly({
+      workspaceRoot,
+      profile: f.profile,
+      toolIds: [],
+      alternateInstructionRoot: workspaceRoot === checkout,
+      sessionProjectInstructions: (input, capture, snapshotKey, instructionRun) =>
+        runtime.sessionProjectInstructions(
+          {
+            expectedStoreId,
+            sessionId: input.sessionId,
+            workspaceId: input.workspaceId,
+            snapshotKey,
+            instructionRun,
+          },
+          capture,
+        ),
+    });
+  const original = await open(f.workspace),
+    alternate = await open(checkout);
+  try {
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: 'workspace',
+      rootUri: pathToFileURL(f.workspace).href,
+      name: 'legacy',
+    });
+    for (const sessionId of ['empty', 'existing']) {
+      await runtime.createSession({
+        expectedStoreId,
+        sessionId,
+        commandId: 'create-' + sessionId,
+        subjectId: 'owner',
+        workspaceId: 'workspace',
+        title: 'legacy',
+      });
+      const saved =
+        sessionId === 'empty'
+          ? []
+          : [
+              {
+                kind: 'project_instruction',
+                role: 'system' as const,
+                scope: realpathSync(f.workspace),
+                digest: 'legacy',
+                id: 'project:workspace:AGENTS.md',
+                content: 'original instructions',
+              },
+            ];
+      const db = new Database(f.profile.databasePath);
+      try {
+        db.run('INSERT INTO session_project_instructions(session_id,sources_json) VALUES(?,?)', [
+          sessionId,
+          JSON.stringify(saved),
+        ]);
+      } finally {
+        db.close();
+      }
+      const read = async (instance: typeof original) =>
+        (await instance.sources.capture({ ...request, sessionId, runId: 'run' })).filter(
+          (s) => s.kind === 'project_instruction',
+        );
+      expect(await read(original)).toEqual(saved);
+      expect(await read(alternate)).toMatchObject([
+        {
+          role: 'system',
+          scope: realpathSync(checkout),
+          content: expect.stringContaining('checkout instructions'),
+        },
+      ]);
+      expect(await read(original)).toEqual(saved);
+      expect(
+        await store.sessionProjectInstructions({
+          expectedStoreId,
+          sessionId,
+          workspaceId: 'workspace',
+        }),
+      ).toEqual(saved);
+    }
+  } finally {
+    await original.dispose();
+    await alternate.dispose();
+    await runtime.close();
     f.close();
   }
 });

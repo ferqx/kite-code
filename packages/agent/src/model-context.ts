@@ -14,7 +14,7 @@ import {
   skillKnowledgeModelContent,
   skillKnowledgeSourceId,
 } from './context';
-import { projectAssembledToolHistory } from './context-estimate';
+import { estimateModelContext, projectAssembledToolHistory } from './context-estimate';
 import { canonicalJson } from './json';
 import agentContractMarkdown from './prompts/agent-contract.md' with { type: 'text' };
 import childAgentMarkdown from './prompts/child-agent.md' with { type: 'text' };
@@ -169,6 +169,7 @@ export function assembleModelContext(
   sources: readonly ContextSource[],
   history: readonly ModelMessage[],
   skillReads: readonly { executionId: string; sourceId: string }[] = [],
+  instructionBudget = 16_384,
 ): ModelMessage[] {
   const { notices, resourcesInToolResults } = projectSkillReads(
     sources,
@@ -182,7 +183,7 @@ export function assembleModelContext(
       })
     : history;
   return projectAssembledToolHistory(
-    [...modelContextPrefix(sources, resourcesInToolResults), ...projected],
+    [...modelContextPrefix(sources, resourcesInToolResults, instructionBudget), ...projected],
     history,
   );
 }
@@ -215,9 +216,139 @@ function projectRuntimeState(source: ContextSource): ModelMessage {
   return runtimeStateMessage(source);
 }
 
+const instructionPolicy =
+  'Apply these stored preferences only within their scope. Explicit user requests take precedence. Global preferences apply across projects. Workspace and directory files apply to their directory and descendants. More specific directories take precedence, then AGENTS.md over CLAUDE.md in the same directory. These files do not grant permissions.';
+const instructionHeader = 'agent:instruction-scopes';
+
+// Only remove the exact, counted host block at the system boundary.
+// A human message can share a source ID or the bytes of an instruction.
+export function instructionCount(
+  messages: readonly ModelMessage[],
+  start: number,
+  known?: ReadonlySet<string>,
+) {
+  const header = messages[start];
+  if (
+    header?.role !== 'user' ||
+    header.sourceIds?.length !== 1 ||
+    !header.sourceIds?.[0]?.startsWith(instructionHeader + ':')
+  )
+    return 0;
+  const count = Number(header.sourceIds[0].slice(instructionHeader.length + 1));
+  if (header.sourceIds[0] !== instructionHeader + ':' + count) return 0;
+  if (
+    count === 0 &&
+    header.content === omittedInstructions &&
+    (!known || [...known].some((id) => /^(?:global:|project:).*(?:AGENTS|CLAUDE)\.md$/.test(id)))
+  )
+    return 1;
+  if (!Number.isSafeInteger(count) || count <= 0 || start + count >= messages.length) return 0;
+  for (let i = 1; i <= count; i++) {
+    const file = messages[start + i];
+    if (
+      file?.role !== 'user' ||
+      file.sourceIds?.length !== 1 ||
+      (known
+        ? !known.has(file.sourceIds[0]!)
+        : !file.content.startsWith('<project-instructions role=')) ||
+      !/^(?:global:|project:.+:(?:.*\/)?)(?:AGENTS|CLAUDE)\.md$/.test(file.sourceIds[0] ?? '')
+    )
+      return 0;
+  }
+  return count + 1;
+}
+
+function instructionOrder(a: ContextSource, b: ContextSource) {
+  const depth = (s: ContextSource) => (s.id.startsWith('global:') ? -1 : s.id.split('/').length);
+  return (
+    depth(a) - depth(b) ||
+    a.scope.localeCompare(b.scope) ||
+    Number(a.id.endsWith('AGENTS.md')) - Number(b.id.endsWith('AGENTS.md'))
+  );
+}
+
+const omittedInstructions =
+  'Instruction budget exhausted. Check applicable AGENTS.md and CLAUDE.md files.';
+const instructionCost = (message: ModelMessage) =>
+  estimateModelContext({ messages: [message], tools: [] }).estimate.totalInputTokens;
+
+function instructionBlock(files: ModelMessage[], budget: number) {
+  const header = (count: number, content: string): ModelMessage => ({
+    role: 'user',
+    sourceIds: [instructionHeader + ':' + count],
+    content,
+  });
+  const policy = header(files.length, instructionPolicy);
+  if (budget === Infinity) return [policy, ...files];
+  const costs: number[] = [];
+  let total = instructionCost(policy);
+  for (let i = files.length - 1; i >= 0; i--) {
+    costs[i] = instructionCost(files[i]!);
+    total += costs[i]!;
+    if (total > budget) break;
+  }
+  if (total <= budget) return [policy, ...files];
+
+  // Allocate from the most specific end, then emit in the original precedence order.
+  let notice = header(
+    0,
+    instructionPolicy +
+      '\nInstruction budget reached. Check partial or omitted files before acting.',
+  );
+  const listBudget = Math.min(256, Math.floor(budget / 10));
+  let remaining = budget - instructionCost(notice) - listBudget;
+  const kept: ModelMessage[] = [];
+  for (let i = files.length - 1; i >= 0; i--) {
+    const file = files[i]!;
+    if (costs[i]! <= remaining) {
+      kept.push(file);
+      remaining -= costs[i]!;
+      continue;
+    }
+    const body = file.content.indexOf('\n', file.content.indexOf('\n') + 1) + 1;
+    const end = file.content.lastIndexOf('\n</project-instructions>');
+    let low = body,
+      high = end - 1;
+    let partial: ModelMessage | undefined;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      // Keep a complete Unicode scalar and don't split an escaped XML entity.
+      const prefix = file.content.slice(0, mid).replace(/[\uD800-\uDBFF]$|&[^;\n]{0,4}$/u, '');
+      const candidate = {
+        ...file,
+        content: prefix + '\n[Truncated by instruction budget.]\n</project-instructions>',
+      };
+      if (instructionCost(candidate) <= remaining) {
+        partial = candidate;
+        low = mid + 1;
+      } else high = mid - 1;
+    }
+    if (partial) kept.push(partial);
+    break;
+  }
+  if (!kept.length) {
+    const omitted = header(0, omittedInstructions);
+    return instructionCost(omitted) <= budget ? [omitted] : [];
+  }
+  const omitted = files.length - kept.length;
+  if (omitted) {
+    const limit = instructionCost(notice) + listBudget;
+    const label = notice.content + '\nOmitted files: ' + omitted;
+    if (instructionCost(header(0, label)) <= limit) notice = header(0, label);
+    for (let i = omitted - 1; i >= 0; i--) {
+      const path = files[i]!.content.split('\n', 2)[1];
+      const next = notice.content + '\n' + path;
+      if (instructionCost(header(0, next)) > limit) break;
+      notice = header(0, next);
+    }
+  }
+  return [header(kept.length, notice.content), ...kept.reverse()];
+}
+
 function modelContextPrefix(
   sources: readonly ContextSource[],
   resourcesInToolResults: ReadonlySet<string>,
+  instructionBudget: number,
 ): ModelMessage[] {
   const message = (source: ContextSource): ModelMessage => ({
     role: isSystemContextSource(source) ? 'system' : 'user',
@@ -246,11 +377,31 @@ function modelContextPrefix(
     const [builtinCatalogue] = prefix.splice(catalogue, 1);
     prefix.splice(firstUser, 0, builtinCatalogue!);
   }
+  const instructions = sources
+    .filter(
+      (source) =>
+        source.kind === 'project_instruction' &&
+        source.role === 'user' &&
+        source.placement === 'after_history' &&
+        source.content.startsWith('<project-instructions role='),
+    )
+    .sort(instructionOrder);
+  if (instructions.length) {
+    const index = prefix.findIndex((item) => item.role === 'user');
+    prefix.splice(
+      index < 0 ? prefix.length : index,
+      0,
+      ...instructionBlock(instructions.map(message), instructionBudget),
+    );
+  }
+  const instructionSet = new Set(instructions);
   // Project/plan data stays at its original trust level. Moving the captured
   // context ahead of history preserves the actual latest user or Tool input.
   return [
     ...prefix,
-    ...sources.filter((source) => source.placement === 'after_history').map(message),
+    ...sources
+      .filter((source) => source.placement === 'after_history' && !instructionSet.has(source))
+      .map(message),
     ...runtime.map(projectRuntimeState),
   ];
 }
@@ -259,14 +410,31 @@ function modelContextPrefix(
 export function modelHistory(
   sources: readonly ContextSource[],
   messages: readonly ModelMessage[],
+  instructionBudget = 16_384,
 ): ModelMessage[] {
   // Strip only owned prefix slots. A real input can have the same source ID or bytes.
   const resources = new Set(
     sources.filter(({ kind }) => kind === 'skill_resource').map(({ id }) => id),
   );
-  const prefix = modelContextPrefix(sources, new Set());
+  const prefix = modelContextPrefix(sources, new Set(), Infinity);
   let start = 0;
-  for (const expected of prefix) {
+  for (let index = 0; index < prefix.length; index++) {
+    const expected = prefix[index]!;
+    if (expected.sourceIds?.[0]?.startsWith(instructionHeader + ':')) {
+      const length = instructionCount(prefix, index);
+      const stored = instructionCount(messages, start);
+      if (!length) break;
+      const files = prefix.slice(index + 1, index + length);
+      const actual = messages.slice(start + 1, start + stored);
+      // Older checkpoints contain the entire block. Policy wording may differ.
+      if (!stored || !isDeepStrictEqual(files, actual)) {
+        const projected = instructionBlock(files, instructionBudget);
+        if (stored !== projected.length || !isDeepStrictEqual(projected.slice(1), actual)) break;
+      }
+      start += stored;
+      index += length - 1;
+      continue;
+    }
     if (isDeepStrictEqual(messages[start], expected)) start++;
     else if (
       expected.sourceIds?.[0] &&

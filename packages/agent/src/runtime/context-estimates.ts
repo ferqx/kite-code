@@ -17,7 +17,7 @@ import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import type { LocalImageSource } from '../model-body/image-delivery';
-import { childAgentNamingSourceId } from '../model-context';
+import { childAgentNamingSourceId, instructionCount } from '../model-context';
 import { modelToolMessages } from '../model-tools';
 import { isChildDeadlineMessage } from '../run-budget-context';
 import type {
@@ -497,6 +497,9 @@ export async function projectContextEstimate(
   )
     throw new AgentError('context_estimate_changed');
   const sourceIds = new Set(saved.metadata.context?.sources.map((source) => source.id) ?? []);
+  const boundary = saved.request.messages.findIndex((m) => m.role !== 'system');
+  if (boundary >= 0 && instructionCount(saved.request.messages, boundary, sourceIds))
+    sourceIds.add(saved.request.messages[boundary]!.sourceIds![0]!);
   const isSource = (message: ModelMessage) =>
     !!message.sourceIds?.length && message.sourceIds.every((id) => sourceIds.has(id));
   const firstHistory = saved.request.messages.findIndex((message) => !isSource(message));

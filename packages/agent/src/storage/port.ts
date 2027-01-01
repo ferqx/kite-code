@@ -963,6 +963,14 @@ export interface Store {
     input: WriteContext & {
       sessionId: string;
       workspaceId: string;
+      snapshotKey?: string;
+      instructionRun?: {
+        id: string;
+        epoch: string;
+        rootKey: string;
+        restore?: readonly { id: string; scope: string; digest: string }[];
+        directories?: readonly string[];
+      };
       initialize?: readonly import('../context').ContextSource[];
     },
   ): Promise<import('../context').ContextSource[] | null>;

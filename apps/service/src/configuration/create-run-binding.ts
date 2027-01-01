@@ -1045,7 +1045,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const makeAssembly = (
         workspaceRoot: string,
         scopedShell: typeof shell,
-        rootUri = workspace.rootUri,
+        binding?: NonNullable<typeof rootSelection>['binding'],
       ) =>
         createWorkspaceAssembly({
           systemSkills: processBindings.options.systemSkills,
@@ -1053,11 +1053,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
           workspaceRoot,
           workspaceUnavailable: withoutWorkspace(),
-          ...(instructionRuntime && !withoutWorkspace() && rootUri === workspace.rootUri
+          globalInstructionDirectory: dirname(userConfiguration.path),
+          instructionEpoch: binding?.epoch,
+          alternateInstructionRoot: !!binding && binding.effectiveRootUri !== workspace.rootUri,
+          instructionRootIdentity:
+            binding?.identity && binding.effectiveRootUri !== workspace.rootUri
+              ? JSON.stringify([binding.identity.dev, binding.identity.ino])
+              : undefined,
+          ...(instructionRuntime
             ? {
-                sessionProjectInstructions: async (request, capture) =>
+                sessionProjectInstructions: async (request, capture, snapshotKey, instructionRun) =>
                   instructionRuntime.sessionProjectInstructions(
                     {
+                      snapshotKey,
+                      instructionRun,
                       expectedStoreId: (await instructionRuntime.getMetadata()).storeId,
                       sessionId: request.sessionId,
                       workspaceId: request.workspaceId,
@@ -1147,7 +1156,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(unifiedBrowser && browser.executionAvailable ? ['browser.execute'] : []),
           ],
         });
-      const assembly = await makeAssembly(root, shell, rootSelection?.binding.effectiveRootUri);
+      const assembly = await makeAssembly(root, shell, rootSelection?.binding);
       const epochAssemblies = new Set([assembly]);
       const ownedRuns = new Set<string>();
       let webBinding: ReturnType<typeof web.bind> | undefined;
@@ -1346,6 +1355,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ): NonNullable<RunConfiguration['sources']> => ({
           freezeSessionSystem: true,
           finalFile,
+          discoverInstructions: assembly.sources.discoverInstructions,
           verifyWorktreeActivity: assembly.sources.verifyWorktreeActivity,
           modelEnvironment: assembly.sources.modelEnvironment,
           async capture(
@@ -1431,11 +1441,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               // Epochs are local to a session. Keep the child assembly and policy distinct
               // even when it starts on the same checkout as its parent.
               const nextShell = await shellForRoot(bound);
-              const nextAssembly = await makeAssembly(
-                bound.root,
-                nextShell,
-                bound.binding.effectiveRootUri,
-              );
+              const nextAssembly = await makeAssembly(bound.root, nextShell, bound.binding);
               epochAssemblies.add(nextAssembly);
               nextAssembly.extensions.push(...nextShell.extensions);
               if (searchBinding.extension) nextAssembly.extensions.push(searchBinding.extension);

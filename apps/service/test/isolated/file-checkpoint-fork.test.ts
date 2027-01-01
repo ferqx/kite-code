@@ -647,6 +647,18 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
       };
       const firstFork = await client.forkSession('s', forkInput);
       expect(firstFork.command.status).toBe('applied');
+      const frozen = (sessionId: string) =>
+        reader!.sessionProjectInstructions({
+          sessionId,
+          workspaceId: 'w',
+          expectedStoreId: storeId,
+          snapshotKey: 'root:' + JSON.stringify([realpathSync(workspace), null]),
+        });
+      const initialInstructions = await frozen('s');
+      expect(initialInstructions).toMatchObject([
+        { role: 'user', content: expect.stringContaining(agents) },
+      ]);
+      expect(await frozen('fork-one')).toEqual(initialInstructions);
       expect(firstFork.omittedExtensionState).toBe(
         firstFork.namespaceReport?.some((entry) => entry.omitted > 0) ?? false,
       );

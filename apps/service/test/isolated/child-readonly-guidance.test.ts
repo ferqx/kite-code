@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type ContextSource, createRuntime } from '@kite-ai/agent';
@@ -40,7 +40,13 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
   const workspace = join(root, 'workspace');
   privateDirectory(profile.profilePath);
   privateDirectory(workspace);
-  writeFileSync(join(workspace, 'source.txt'), 'fixture source\n');
+  const src = join(workspace, 'src');
+  privateDirectory(src);
+  privateDirectory(join(src, 'empty'));
+  privateDirectory(join(src, 'fresh'));
+  writeFileSync(join(src, 'empty/source.txt'), 'fixture source\n');
+  writeFileSync(join(src, 'fresh/source.txt'), 'child source\n');
+  writeFileSync(join(workspace, 'CLAUDE.md'), 'BASE_SNAPSHOT\n' + 'x'.repeat(70000));
   const configPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
     agent: {
@@ -50,7 +56,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
       local: {
         type: 'openai-compatible',
         baseURL: 'http://127.0.0.1:9/v1',
-        models: { original: {}, later: {} },
+        models: { original: { contextWindowTokens: 64000, maxOutputTokens: 1024 }, later: {} },
       },
     },
   };
@@ -89,9 +95,10 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
       roles.map((role) => [
         role,
         createFixedModel([
+          call('read_file', { path: 'src/empty/source.txt' }),
           call('spawn_agent', {
             task_name: 'Read source',
-            message: 'Read source.txt and report the actual value.',
+            message: 'Read both source files under src and report the actual values.',
             ...(role === 'general' ? {} : { agent_type: role }),
           }),
           [finish],
@@ -101,7 +108,11 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     const children = new Map(
       roles.map((role) => [
         role,
-        createFixedModel([call('read_file', { path: 'source.txt' }), [finish]]),
+        createFixedModel([
+          call('read_file', { path: 'src/empty/source.txt' }),
+          call('read_file', { path: 'src/fresh/source.txt' }),
+          [finish],
+        ]),
       ]),
     );
     runtime = createRuntime({
@@ -114,6 +125,10 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         return { ...binding, model: parents.get(input.session.id as (typeof roles)[number])! };
       },
       async resolveChildRunConfiguration(input) {
+        // Change the filesystem after the parent read, before the child's first request.
+        writeFileSync(join(src, 'AGENTS.md'), 'CHANGED_PARENT_RULE');
+        writeFileSync(join(src, 'empty/CLAUDE.md'), 'LATE_RULE');
+        writeFileSync(join(src, 'fresh/CLAUDE.md'), 'FRESH_RULE');
         if (legacyParent) {
           // Probe inheritance on the second host, but never dispatch its private
           // file behaviors against a different runtime's registered definitions.
@@ -184,6 +199,8 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         mode: 'full',
         trusted: true,
       });
+      writeFileSync(join(src, 'AGENTS.md'), 'FROZEN_PARENT_RULE');
+      rmSync(join(src, 'empty/CLAUDE.md'), { force: true });
       await client.startRun(role, {
         expectedStoreId: storeId,
         commandId: `work-${role}`,
@@ -206,8 +223,21 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         await Bun.sleep(5);
       }
       const readonly = role === 'explore';
-      expect(parents.get(role)!.requests).toHaveLength(2);
-      expect(children.get(role)!.requests).toHaveLength(2);
+      const parent = parents.get(role)!.requests;
+      const child = children.get(role)!.requests.map((r) => JSON.stringify(r.messages));
+      expect(parent).toHaveLength(3);
+      expect(JSON.stringify(parent[1]!.messages)).toContain('FROZEN_PARENT_RULE');
+      expect(child).toHaveLength(3);
+      expect(child[0]).not.toContain('FROZEN_PARENT_RULE');
+      for (const input of child) {
+        expect(input).toContain('BASE_SNAPSHOT');
+        expect(input).toContain('Truncated by instruction budget');
+      }
+      expect(child[1]).toContain('FROZEN_PARENT_RULE');
+      expect(child[1]).not.toContain('FRESH_RULE');
+      expect(child[2]).toContain('FRESH_RULE');
+      expect(child.join('')).not.toContain('CHANGED_PARENT_RULE');
+      expect(child.join('')).not.toContain('LATE_RULE');
       for (const request of parents.get(role)!.requests)
         expect(request.messages.some((m) => m.sourceIds?.includes(sourceId))).toBe(false);
       for (const request of children.get(role)!.requests) {
@@ -337,7 +367,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
 }
 
 test(
-  'actual child requests receive semantic read-only guidance; root and ordinary children do not',
+  'children activate inherited snapshots on access and only read-only roles receive guidance',
   () => scenario(false),
   20000,
 );

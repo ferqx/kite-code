@@ -290,7 +290,7 @@ test(
           ),
         ).toEqual([
           {
-            role: 'system',
+            role: 'user',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
           },
         ]);
@@ -317,7 +317,7 @@ test(
           ),
         ).toEqual([
           {
-            role: 'system',
+            role: 'user',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
             sourceIds: ['project:w:AGENTS.md'],
           },

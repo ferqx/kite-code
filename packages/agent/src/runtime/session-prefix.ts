@@ -8,7 +8,7 @@ import {
 import type { ScopedBindings } from '../execution';
 import { isParentInteractionTaskTool } from '../extensions/task/roles';
 import { canonicalJson } from '../json';
-import { isProjectedHistoricalInput } from '../model-context';
+import { instructionCount, isProjectedHistoricalInput } from '../model-context';
 import { modelExecutionId } from '../model-identifier';
 import { type createModelToolSurface, currentToolBindings } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
@@ -57,6 +57,7 @@ export class SessionPrefix {
   };
   private system?: readonly ModelMessage[];
   private previous?: readonly ModelMessage[];
+  private previousSourceIds?: ReadonlySet<string>;
   private baseline?: { ids: readonly string[]; tools: readonly ModelTool[] };
   private advertised = new Map<string, ModelTool>();
   private originals = new Map<string, ModelTool>();
@@ -130,6 +131,8 @@ export class SessionPrefix {
   ) {
     this.system = first.request.messages.filter((message) => message.role === 'system');
     this.previous = previous?.request.messages;
+    const recorded = previous?.metadata.context?.sources;
+    this.previousSourceIds = recorded ? new Set(recorded.map((source) => source.id)) : undefined;
     // The first degraded turn preserves the system prefix, but never freezes a reduced tool list.
     if (!workspace) return;
     const context = workspace.metadata.context;
@@ -403,7 +406,8 @@ export class SessionPrefix {
     return this.previous?.some((m) => m.sourceIds?.[0] === 'agent:current-workspace');
   }
 
-  remember(messages: readonly ModelMessage[]) {
+  remember(messages: readonly ModelMessage[], sources?: readonly { id: string }[]) {
+    this.previousSourceIds = sources ? new Set(sources.map((s) => s.id)) : undefined;
     this.optimization = undefined;
     this.previous = messages;
   }
@@ -470,12 +474,15 @@ export class SessionPrefix {
     if (!isDeepStrictEqual(system(previous), system(context)))
       throw new AgentError('session_prefix_mismatch');
     const ids = new Set(incoming.map(key));
-    const prior: ModelMessage[] = [];
+    const systemLength = this.system.length;
+    const currentCount = instructionCount(context, systemLength);
+    const oldCount = instructionCount(previous, systemLength, this.previousSourceIds);
+    const prior: ModelMessage[] = [...context.slice(0, systemLength + currentCount)];
     const sent = new Map<string, string>();
     const originals = new Map<number, ModelMessage>();
     const lastContext = new Map<string, ModelMessage>();
     let used = 0;
-    for (const message of previous) {
+    for (const message of previous.slice(systemLength + oldCount)) {
       const identity = key(message);
       if (ids.has(identity)) {
         const fresh = incoming[used++];
@@ -507,9 +514,9 @@ export class SessionPrefix {
         prior.push(message);
       }
     }
-    const additions = context.filter(
-      (message) => !isDeepStrictEqual(lastContext.get(key(message)), message),
-    );
+    const additions = context
+      .slice(systemLength + currentCount)
+      .filter((message) => !isDeepStrictEqual(lastContext.get(key(message)), message));
     // Keep the complete new assistant/tool group together after its new sources.
     const combined = [...prior, ...additions, ...incoming.slice(used)];
     if (!originals.size || !executions) return projectAssembledToolHistory(combined, history);

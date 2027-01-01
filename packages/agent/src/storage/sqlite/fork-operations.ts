@@ -21,6 +21,7 @@ import { forkReplyTiming, sealForkHistory } from './fork-history';
 import { applyNamespacePlan, validateNamespacePlan } from './fork-namespaces';
 import { initializeForkPermissionMode } from './host-mutation-operations';
 import { readBoundInputFileInTransaction } from './input-file-imports';
+import { inheritInstructions } from './instruction-snapshots';
 import type { SqliteOperations } from './operations';
 import { forkSessionExecutionRoot } from './session-execution-root';
 import { startupWorktreeMessageId } from './startup-worktree';
@@ -356,6 +357,7 @@ export function forkSession(
     );
     bindDesktopShell(db, input.expectedStoreId, input.newSessionId, desktopShell);
     forkSessionExecutionRoot(db, input.sourceSessionId, input.newSessionId);
+    inheritInstructions(db, input.sourceSessionId, input.newSessionId, upper);
     const permission = initializeForkPermissionMode(db, input);
     applyNamespacePlan(db, input, String(upper));
     db.insertCommand(

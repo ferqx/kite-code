@@ -324,7 +324,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
     expect(
       model.request.messages.some(
         (message) =>
-          message.role === 'system' &&
+          message.role === 'user' &&
           message.content ===
             `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
       ),

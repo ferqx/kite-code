@@ -417,7 +417,7 @@ TUI 对 tool 和 Subagent 生命周期的可见标签可以按用户语言本地
 stage、commit 等已知 mutation 按 mode 治理；remote、未知 raw Git 与其他无法完整确定 effects 的命令请求 exact 真人审批。
 Git 进程由 Shell executor 承载，其 stdout/stderr 继续按 Shell 的有界输出与 receipt 规则处理。
 
-V2 写入前还执行项目指令 snapshot guard。edit/write 使用目标路径，shell 与 code task 至少使用已解析 cwd/Workspace 根；若目标首次引入当前模型快照未见的嵌套 `CLAUDE.md`/`AGENTS.md`，或适用文档 digest 已变化，本次副作用以可恢复的 `project_instructions_changed` 拒绝。下一轮重新投影后模型可重新发起，审批与 sandbox 不得绕过此检查。
+默认 Service 在工具参数校验与授权通过后发现指令，普通调用在 Store 派发提交后才激活目录。无效参数、拒绝、派发前取消与派发失败均不激活目录。出现原模型未见的适用来源时，通过 `context_refresh_required` 撤回旧决策，下一次模型请求带上对应规则。已冻结目录不比较后续磁盘编辑。Shell 仅使用显式的工作区内工作目录，不推断脚本内部路径。审批与沙箱独立执行。
 
 `resourceBudget` 启用时，策略/审批仍先于 child reservation；只有调用已经可执行时才原子写入
 reservation，再单独写入 `dispatch_started`，最后进入 adapter。Subagent parent 只代表一次

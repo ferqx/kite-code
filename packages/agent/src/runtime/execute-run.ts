@@ -7,10 +7,12 @@ import {
   type ContextCompressor,
   type ContextSource,
   type ContextSourceSelection,
+  instructionTarget,
+  instructionToolKind,
   isSystemContextSource,
   type SourceRequest,
 } from '../context';
-import { runtimeModelInputLimit } from '../context-estimate';
+import { instructionTokenBudget, runtimeModelInputLimit } from '../context-estimate';
 import { type SkillReceiptCursor, selectedSkillReads } from '../context-skill-receipts';
 import { DesktopWebApprovalPaused, PendingUserCancellation } from '../execution';
 import { isRegisteredSkillReadTool } from '../execution/definition-owner';
@@ -41,7 +43,7 @@ import {
 } from '../model-context';
 import type { DecodedModelOutput } from '../model-output';
 import { isOrdinaryContextRefreshRequest } from '../model-request-identity';
-import { sourceRequestJournalNode } from '../source-request-journal';
+import { createSourceRequestJournal, pruneCoveredToolRequests } from '../source-request-journal';
 import {
   AgentError,
   type CommandRecord,
@@ -436,7 +438,19 @@ export async function executeRunWithThread(
         digest: createHash('sha256').update(content).digest('hex'),
       };
     }
-    const sourceRequests = new Map<string, SourceRequest>();
+    const journal = createSourceRequestJournal(
+      {
+        storeId: run.originStoreId,
+        sessionId: run.sessionId,
+        subjectId: command.subjectId,
+        workspaceId: session.workspaceId,
+        runId: run.id,
+      },
+      this.options.artifacts ? (node) => this.publishBody(scope, node) : undefined,
+      resumed,
+    );
+    const sourceRequests = journal.requests;
+    for (const request of sourceRequests.values()) freeze(request);
     const failureStreak = resumed?.toolFailureStreak ?? { signature: null, count: 0 };
     const completionGuidance = new Map(
       resumed?.completionGuidance?.delivered.map(({ extensionId, key }) => [extensionId, key]),
@@ -455,68 +469,38 @@ export async function executeRunWithThread(
       ].some((id) => !guidanceOwners.has(id))
     )
       throw new AgentError('run_continuation_invalid');
-    let sourceRequestJournal = resumed?.sourceRequestJournal ?? null;
-    const pendingSourceRequests: SourceRequest[] = [];
-    for (const request of resumed?.sourceRequests ?? []) {
-      freeze(request);
-      sourceRequests.set(`${request.definitionId}:${await semanticDigest(request.input)}`, request);
-      if (this.options.artifacts && resumed?.sourceRequestJournal === undefined)
-        pendingSourceRequests.push(request);
-    }
     sourceRequests.set('model', {
       sessionId: session.id,
       workspaceId: session.workspaceId,
       definitionId: modelId,
       input: { kind: 'model_request' },
     });
-    const continuationState = async (): Promise<Json> => {
-      const guidance = {
-        delivered: [...completionGuidance].map(([extensionId, key]) => ({ extensionId, key })),
-        pending: continuationDirective,
-      };
-      const sourceBoundary: Record<string, Json> =
-        historySnapshot.inputHighWaterSeq === undefined
-          ? {}
-          : { sourceHistoryUpperSeq: historySnapshot.inputHighWaterSeq };
-      if (this.options.artifacts) {
-        if (pendingSourceRequests.length) {
-          sourceRequestJournal = await this.publishBody(
-            scope,
-            sourceRequestJournalNode(
-              {
-                storeId: run.originStoreId,
-                sessionId: run.sessionId,
-                subjectId: command.subjectId,
-                workspaceId: session.workspaceId,
-                runId: run.id,
-              },
-              sourceRequestJournal,
-              pendingSourceRequests,
-            ),
-          );
-          pendingSourceRequests.length = 0;
-        }
-        return {
-          version: 3,
-          runId: run.id,
-          contextSelectionId: run.contextSelectionId,
-          ...sourceBoundary,
-          sourceRequestJournal: sourceRequestJournal as unknown as Json,
-          toolFailureStreak: { ...failureStreak },
-          completionGuidance: guidance,
-        };
-      }
-      return {
-        version: 2,
+    const prepareContinuation = async (summary?: { retained?: Map<string, SourceRequest> }) => {
+      const state: Record<string, Json> = {
+        version: this.options.artifacts ? 3 : 2,
         runId: run.id,
         contextSelectionId: run.contextSelectionId,
-        ...sourceBoundary,
-        sourceRequests: [...sourceRequests.entries()]
-          .filter(([key]) => key !== 'model')
-          .map(([, request]) => request as unknown as Json),
         toolFailureStreak: { ...failureStreak },
-        completionGuidance: guidance,
+        completionGuidance: {
+          delivered: [...completionGuidance].map(([extensionId, key]) => ({ extensionId, key })),
+          pending: continuationDirective,
+        },
       };
+      if (historySnapshot.inputHighWaterSeq !== undefined)
+        state.sourceHistoryUpperSeq = historySnapshot.inputHighWaterSeq;
+      // Ordinary decisions already seal their sources. Only summaries omit user rules.
+      if (summary && scope.bindings.sources?.discoverInstructions) {
+        state.instructionWindow = {
+          epoch: scope.bindings.executionRoot?.epoch ?? '0',
+          files: captured
+            .filter((s) => s.kind === 'project_instruction' && s.role === 'user')
+            .map(({ id, scope, digest }) => ({ id, scope, digest })),
+        };
+      }
+      const { fields, commit } = await journal.checkpoint(
+        scope.bindings.sources?.discoverInstructions ? summary?.retained : undefined,
+      );
+      return { state: { ...state, ...fields }, commit };
     };
     let sessionSystem: ContextSource[] | undefined;
     let captured: ContextSource[] = [];
@@ -552,6 +536,8 @@ export async function executeRunWithThread(
           sources.set(source.id, source);
         }
       };
+      if (selection && resumed?.instructionResume && configuredSources?.discoverInstructions)
+        selection = { ...selection, instructionResume: resumed.instructionResume };
       if (configuredSources?.captureBatch)
         addHostSources(await configuredSources.captureBatch(requestList, selection));
       if (!configuredSources?.captureBatch)
@@ -613,15 +599,24 @@ export async function executeRunWithThread(
           )?.scope;
           if (
             currentRoot &&
-            (currentRoot !== originalRoot || scope.sessionPrefix?.hasWorkspaceUpdate)
+            (currentRoot !== originalRoot || scope.sessionPrefix?.hasWorkspaceUpdate) &&
+            (environment?.id !== environmentId ||
+              sessionSystem.some((source) => source.kind === 'project_instruction') ||
+              [...sources.values()].some(
+                (s) => s.kind === 'project_instruction' && s.role === 'system',
+              ) ||
+              scope.sessionPrefix?.hasWorkspaceUpdate)
           ) {
-            // Preserve the sealed system prefix. The latest root update carries only
-            // this checkout's instructions, including an empty set after a switch.
+            // Legacy sessions retain their sealed system rules. Modern requests
+            // already project the active checkout at the user instruction boundary.
             const content = JSON.stringify({
               ...(environment?.id !== environmentId && { current_workspace_root: currentRoot }),
               current_project_instructions: [...sources.values()]
                 .filter(
-                  (source) => source.kind === 'project_instruction' && source.scope === currentRoot,
+                  (source) =>
+                    source.kind === 'project_instruction' &&
+                    source.scope === currentRoot &&
+                    source.role === 'system',
                 )
                 .map((source) => source.content),
             });
@@ -648,15 +643,8 @@ export async function executeRunWithThread(
       return result;
     };
     const projectToolPath = ({ definitionId, input }: SourceRequest) => {
-      if (
-        !['files.read', 'files.write', 'files.edit'].includes(definitionId) ||
-        !input ||
-        typeof input !== 'object' ||
-        Array.isArray(input) ||
-        typeof input.path !== 'string'
-      )
-        return undefined;
-      return input.path;
+      const target = instructionTarget(definitionId, input);
+      return target?.kind === 'directory' ? undefined : target?.path;
     };
     const sourceProjection = ({
       recentMessages,
@@ -670,7 +658,14 @@ export async function executeRunWithThread(
       recentHistoryTokens?: number;
     }) => {
       const requests = new Map(sourceRequests);
-      if (recentMessages) {
+      if (recentMessages && scope.bindings.sources?.discoverInstructions) {
+        pruneCoveredToolRequests(
+          requests,
+          recentMessages,
+          toolSourceRequest,
+          historySnapshot.toolEpochs ?? new Map(),
+        );
+      } else if (recentMessages) {
         const recentPaths = new Set<string>();
         for (const message of recentMessages) {
           for (const call of message.toolCalls ?? []) {
@@ -733,6 +728,7 @@ export async function executeRunWithThread(
       };
       return { requests, selection };
     };
+    const instructionBudget = () => instructionTokenBudget(run.configuration, modelId);
     const prepareModelSources = async (
       includeChildNaming: boolean,
       sealed?: SealedModelSources,
@@ -745,7 +741,7 @@ export async function executeRunWithThread(
         cutoff === undefined
           ? undefined
           : sealed
-            ? modelHistory(sealed.sources, sealed.request.messages)
+            ? modelHistory(sealed.sources, sealed.request.messages, instructionBudget())
             : selectedHistory.filter(
                 (_, index) => BigInt(historySnapshot.positions![index]!.seq) > cutoff,
               );
@@ -776,8 +772,19 @@ export async function executeRunWithThread(
       environment = sealed
         ? sealed.sources.find(({ id }) => id === environmentId || id === 'agent:workspace-paths')
         : await environmentSource(this.options.store, scope.bindings, historySnapshot, run.id);
+      // A committed summary seals the old journal. The next decision references
+      // just the retained window; its predecessors keep their original proofs.
+      if (
+        cutoff !== undefined &&
+        scope.bindings.sources?.discoverInstructions &&
+        projection.requests.size < sourceRequests.size
+      ) {
+        journal.replace(projection.requests);
+      }
       capturedRequests = projection.requests;
-      sourceSelection = projection.selection;
+      sourceSelection = sealed
+        ? { ...projection.selection, instructionIds: new Set(sealed.sources.map((s) => s.id)) }
+        : projection.selection;
       const spawn = scope.bindings.tools.get('task.spawn');
       childNaming =
         includeChildNaming &&
@@ -834,7 +841,7 @@ export async function executeRunWithThread(
         return selectedCompressor;
       },
       scope,
-      continuationState,
+      prepareContinuation,
       get captured() {
         return captured;
       },
@@ -945,7 +952,12 @@ export async function executeRunWithThread(
         const history = await readSelectedModelHistory(compressionOnly, undefined, signal);
         captured = await captureModelSources(!compressionOnly);
         signal.throwIfAborted();
-        const assembled = assembleModelContext(captured, history, historySnapshot.skillProjection);
+        const assembled = assembleModelContext(
+          captured,
+          history,
+          historySnapshot.skillProjection,
+          instructionBudget(),
+        );
         return (
           scope.sessionPrefix?.append(
             assembled,
@@ -1060,6 +1072,11 @@ export async function executeRunWithThread(
       return {
         sessionId: session.id,
         workspaceId: session.workspaceId,
+        ...(scope.bindings.sources?.freezeSessionSystem &&
+        scope.bindings.executionRoot &&
+        instructionToolKind(call.name)
+          ? { instructionEpoch: scope.bindings.executionRoot.epoch }
+          : {}),
         definitionId: call.name,
         input,
       };
@@ -1070,15 +1087,7 @@ export async function executeRunWithThread(
         !scope.bindings.extensions.some((extension) => extension.context)
       )
         return;
-      for (const call of calls) {
-        const request = toolSourceRequest(call);
-        const key = `${call.name}:${await semanticDigest(request.input)}`;
-        if (!sourceRequests.has(key)) {
-          freeze(request);
-          sourceRequests.set(key, request);
-          if (this.options.artifacts) pendingSourceRequests.push(request);
-        }
-      }
+      for (const call of calls) await journal.register(freeze(toolSourceRequest(call)));
     };
     let toolAdmission: ReturnType<typeof createToolDispatchBatch> | undefined;
     let toolBatchSize: number | undefined;
@@ -1159,7 +1168,7 @@ export async function executeRunWithThread(
       get continuationDirective() {
         return continuationDirective;
       },
-      continuationState,
+      continuationState: async () => (await prepareContinuation()).state,
       get captured() {
         return captured;
       },
@@ -1420,7 +1429,7 @@ export async function executeRunWithThread(
           run,
           session,
           modelId,
-          messages: assembleModelContext(captured, expanded),
+          messages: assembleModelContext(captured, expanded, undefined, instructionBudget()),
           tools: modelTools(),
           sources: captured,
           signal: controller.signal,

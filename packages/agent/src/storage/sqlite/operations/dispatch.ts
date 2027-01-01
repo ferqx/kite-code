@@ -54,6 +54,7 @@ import {
 } from '../input-file-imports';
 import { assertFirstInputAdmission, validateInputAdmission } from '../input-operations';
 import { getWorkingInput, getWorkingInputRoot, registerWorkingInput } from '../input-working-files';
+import { projectSnapshots } from '../instruction-snapshots';
 import {
   dispatchInternalModel,
   ensureInternalModel,
@@ -407,32 +408,8 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
           ...(latest ? { latestId: String(latest.id) } : {}),
         };
       }
-      const read = (): ContextSource[] | null => {
-        checkSession();
-        const row = this.row(
-          'SELECT sources_json FROM session_project_instructions WHERE session_id=?',
-          scope.sessionId,
-        );
-        return row
-          ? (JSON.parse(String(row.sources_json)) as import('../../../context').ContextSource[])
-          : null;
-      };
-      const saved = read();
-      if (saved) return saved;
-      return this.tx(() => {
-        const initialized = read();
-        if (initialized) return initialized;
-        // Only a physical capture at the registered project root initializes
-        // this snapshot. A session's first request may belong to another checkout.
-        const sources = scope.initialize;
-        if (!sources) return null;
-        this.run(
-          'INSERT INTO session_project_instructions(session_id,sources_json) VALUES(?,?)',
-          scope.sessionId,
-          JSON.stringify(sources),
-        );
-        return sources;
-      });
+      checkSession();
+      return projectSnapshots(this, scope, () => !!firstModelSources());
     }
     case 'reserveStartupWorktree':
       return reserveStartupWorktree(this, ...(args as Parameters<Store['reserveStartupWorktree']>));
