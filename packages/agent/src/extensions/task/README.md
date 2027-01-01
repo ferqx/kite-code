@@ -7,7 +7,7 @@
 | 模型名称 | 内部 ID | 行为 |
 | --- | --- | --- |
 | `spawn_agent(task_name,message,agent_type?)` | `task.spawn` | 创建并启动子 Run，返回稳定 `target` 和原派发标识 |
-| `send_agent_message(message,target?,needs_reply?)` | `task.message` | 给直接协作者或直接父级转告事实、交接信息或阻塞问题。入队仅表示受理。v1 的可选布尔字段 `needs_reply` 仅供子任务向父级明确求助，省略或为假时不唤醒空闲收件人 |
+| `send_agent_message(message,target?)` | `task.message` | 给直接协作者或直接父级转告事实、交接信息或阻塞问题。入队仅表示受理，子任务来信不启动父轮 |
 | `follow_up_agent(target,message)` | `task.follow_up` | 用户要求原子 Agent 实际工作时直接提交，消息包含具体工作和新材料。在安全边界引导活动子 Run，或让空闲协作者在原 Session 开始新轮 |
 | `wait_agent` | `task.events` | 冻结的旧父轮与可信嵌入仍可使用。无参等待当前父轮已派发的直接子工作，`dispatch_ids` 等待所选派发，`timeout_ms` 有限观察父邮箱 |
 | `list_agents()` | `task.list` | 用单行文本列出每个直接子 Agent 的名称、稳定目标和当前状态 |
@@ -69,9 +69,9 @@ Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Ru
 
 发送已提交但调度前退出时，原父轮接续只交接已确认、未收取的原消息，复用原控制命令身份。旧轮已收、失败、已停止和来源变化时不补发。见[投递回归](../../../test/isolated/business/task/collaboration-surface/messages.cases.ts)、[强杀续作](../../../test/isolated/business/task/late-mail-resume.test.ts)、[权限撤销后接收](../../../../../apps/service/test/isolated/child-followup-current-binding.test.ts)及[投递取舍](../../../../../.agents/notes/implemented/architecture/2026-10-23-unified-message-reception.md)。
 
-既有会话在新请求中仅对来源、版本及内外两份声明均符合原 v1 的工具投影可选字段。旧请求、旧回执和省略字段时的语义保持不变。其他声明差异继续阻止绑定。
+旧会话曾保存带 `needs_reply` 的 v1 声明。[新请求](../../model-tools.ts)仅在来源、版本及内外两份声明完整匹配该历史版本时移除旧字段。已保存的请求和回执保持原样。其他声明差异继续阻止绑定。
 
-仍在工作的直属子任务向主会话发出需答复的消息时，原发送确认与接续申请一同保存。活动父轮沿原检查点接收，空闲父会话按原派发的接续资格和当前许可接收一次。该消息不结算子任务，不消费最终报告。
+子任务来信由活动父轮在检查点接收。主会话空闲时，已确认的信件等待下一个合格父轮，可与[同批完成通知](../../../test/isolated/business/task/collaboration-notifications.test.ts)一起交付。问题本身不申请续轮，也不结算子任务。
 
 普通消息持久排队。使用 `send_agent_message` 发给父级时，省略 `target` 与显式 `target: "parent"` 等价，按原子任务的执行归属定位并核验直接父会话。主 Agent 必须指定直接子 Agent，缺少或无效目标不会入队；同级不能直发。Store 在入队事务内记录实际活动父轮，已确认且未收的邮件可由同一选择下的后继父轮接收。父发子邮件优先交给入队时的活动子轮。空闲入队的邮件在明确续作时同时核对入队和发送确认的截止位置。已绑定活动子轮的在途邮件按上文的迟到规则接收。Runtime 为子模型提供角色说明。父发子的模型邮件携带 `sender.relation: "parent"` 和 `content`。子发父携带 `sender.relation: "child"`、发送者 `name` 和按父会话首次委派顺序分配的 `ordinal`，以及原邮件和发送执行的来源字段。模型消息保留原 source IDs。公开会话显示原正文和发送者名称。[双向模型输入回归](../../../test/isolated/business/task/mailbox.test.ts)
 

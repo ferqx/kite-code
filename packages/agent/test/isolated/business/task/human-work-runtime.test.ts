@@ -7,6 +7,7 @@ import type { ModelAdapter, ModelEvent, ModelRequest } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../../src/artifacts';
 import { createTaskExtension } from '../../../../src/extensions/task';
+import { canonicalJson, semanticDigest } from '../../../../src/json';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
 
@@ -550,8 +551,9 @@ test('direct ordinary admission still rejects a foreign subject before saving in
   }
 });
 
-test('explicit parent reply request wakes once before a child finishes and never fabricates completion', async () => {
+test('a queued child question does not start a parent turn before the completion report', async () => {
   const send = gate(),
+    saved = gate(),
     finishChild = gate();
   let childCalls = 0;
   const child: ModelAdapter = {
@@ -562,10 +564,11 @@ test('explicit parent reply request wakes once before a child finishes and never
           type: 'tool_call',
           id: 'blocking',
           name: 'send_agent_message',
-          arguments: JSON.stringify({ message: 'PARENT_DECISION_NEEDED', needs_reply: true }),
+          arguments: JSON.stringify({ message: 'PARENT_DECISION_NEEDED' }),
         };
         yield { ...finish, reason: 'tool_calls' };
       } else {
+        saved.release();
         await finishChild.promise;
         yield { type: 'text_delta', text: 'CHILD_FINISHED' };
         yield finish;
@@ -593,31 +596,64 @@ test('explicit parent reply request wakes once before a child finishes and never
   try {
     await f.start('A', 'Check palette');
     await f.runtime.waitForCommand('A', { timeoutMs: 5000 });
+    const parentCalls = f.requests.length;
     send.release();
-    await until(async () => f.requests.length >= 3).catch((error) => {
-      throw Error(
-        JSON.stringify(f.db.query('select kind,status,receipt_json from command').all()) +
-          String(error),
-      );
-    });
-    const mail = (await f.store.listAgentMessages(f.scope)).items.filter(
-      (m) => m.kind === 'message',
-    );
-    expect(mail).toHaveLength(1);
-    expect(mail[0]!.state).toBe('received');
-    expect(
-      f.requests[2]!.messages.filter((m) => m.content.includes('PARENT_DECISION_NEEDED')),
-    ).toHaveLength(1);
-    expect((await f.store.listExecutions('root')).find((e) => e.childSessionId)?.status).not.toBe(
-      'succeeded',
-    );
+    await saved.promise;
+    const [mail] = (await f.store.listAgentMessages(f.scope)).items;
+    expect(mail).toMatchObject({ kind: 'message', state: 'accepted', receivedRunId: null });
+    expect(f.db.query("SELECT id FROM command WHERE kind='job.report'").all()).toEqual([]);
+    expect(f.requests).toHaveLength(parentCalls);
+
+    // Recreate the redundant command a previous v1 sender persisted before upgrade.
+    const parent = (await f.store.getView('root')).runs[0]!;
+    const carrier = (await f.store.listExecutions('root')).find((e) => e.childSessionId)!;
+    const wakeId = 'question-' + mail!.id;
+    const wake = {
+      kind: 'job.report',
+      blockingMessageId: mail!.id,
+      parentRunId: parent.id,
+      executionId: carrier.id,
+      contextSelectionId: parent.contextSelectionId,
+    };
+    const digest = await semanticDigest(wake);
+    const db = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    try {
+      db.transaction(() => {
+        db.run("UPDATE session SET next_seq=next_seq+1 WHERE id='root'");
+        db.run(
+          `INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,
+             receipt_json,origin_store_id,root_work_command_id,root_work_seq)
+           SELECT ?,s.id,s.next_seq,'job.report',c.subject_id,?,?,'accepted',
+             '{"outcome":"question_pending"}',c.origin_store_id,c.root_work_command_id,c.root_work_seq
+           FROM session s JOIN command c ON c.session_id=s.id WHERE c.id='A'`,
+          [wakeId, digest, canonicalJson(wake)],
+        );
+      })();
+    } finally {
+      db.close();
+    }
     finishChild.release();
     await until(async () =>
       f.requests.some((r) => r.messages.some((m) => m.content.includes('CHILD_FINISHED'))),
     );
-    expect(
-      (await f.store.listAgentMessages(f.scope)).items.filter((m) => m.kind === 'message'),
-    ).toHaveLength(1);
+    const messages = (await f.store.listAgentMessages(f.scope)).items;
+    expect(messages).toHaveLength(2);
+    const report = messages.find((m) => m.kind === 'result')!;
+    await f.runtime.waitForCommand(report.id, { timeoutMs: 5000 });
+    expect(await f.store.getCommand(wakeId)).toMatchObject({
+      status: 'rejected',
+      receipt: { reason: 'parent_message_wake_retired' },
+    });
+    expect(report.state).toBe('received');
+    expect(messages.find((m) => m.id === mail!.id)).toMatchObject({
+      state: 'received',
+      receivedRunId: report.receivedRunId,
+    });
+    expect(f.requests).toHaveLength(parentCalls + 1);
+    for (const content of ['PARENT_DECISION_NEEDED', 'CHILD_FINISHED'])
+      expect(f.requests.at(-1)!.messages.filter((m) => m.content.includes(content))).toHaveLength(
+        1,
+      );
   } finally {
     send.release();
     finishChild.release();

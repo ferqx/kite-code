@@ -3,11 +3,7 @@ import { canonicalJson } from '../../json';
 import { reportAuthorizedAtDispatch } from '../agent-collaboration';
 import type { DispatchInput, Store } from '../port';
 import { type AfterTurnAuthorization, AgentError, type Json } from '../types';
-import {
-  associateAgentMailWithResult,
-  receiveAgentMessages,
-  sealParentAgentMailAdoption,
-} from './agent-mail-operations';
+import { associateAgentMailWithResult, sealParentAgentMailAdoption } from './agent-mail-operations';
 import { agentReportContext } from './agent-report-context';
 import { groupedReportRunSql, reportGroupParentsSql } from './agent-report-groups';
 import { latestReportConversationTurn } from './agent-result-display';
@@ -416,196 +412,6 @@ function suppression(
   if (execution.delivery !== 'pending' && !reportCancellation) return 'result_not_pending';
   return null;
 }
-function startReportRun(
-  db: SqliteOperations,
-  command: Row,
-  parent: Row,
-  runId: string,
-  selectionId: string,
-) {
-  db.run(
-    "INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,requirements_json,started_at,deadline_at,context_selection_id) VALUES(?,?,?,?,?,?,'running',1,?,?,?,?,?)",
-    runId,
-    command.session_id!,
-    command.id!,
-    command.origin_store_id!,
-    command.root_work_command_id!,
-    command.root_work_seq!,
-    parent.config_json!,
-    parent.requirements_json!,
-    Date.now(),
-    parent.deadline_at!,
-    selectionId,
-  );
-}
-
-// Confirmed questions use the same continuation authority as the original
-// assignment, but never claim or consume a child completion.
-export function registerQuestionReport(db: SqliteOperations, mail: Row, sender: Row) {
-  const envelope = parse(mail.request_json);
-  const carrier = db.row('SELECT * FROM execution WHERE id=?', String(envelope.carrierExecutionId));
-  if (
-    !carrier?.after_turn_json ||
-    carrier.child_session_id !== sender.session_id ||
-    carrier.session_id !== mail.mail_target_session_id ||
-    carrier.cancel_requested ||
-    carrier.session_id !== carrier.root_session_id ||
-    !sender.dispatched ||
-    sender.cancel_requested
-  )
-    return;
-  const binding = parse(carrier.after_turn_json);
-  if (
-    binding.kind !== 'agent_completion' ||
-    !binding.authorization ||
-    binding.contextSelectionId !== mail.mail_selection_id
-  )
-    return;
-  const commandId = 'question-' + String(mail.id);
-  const request: Json = {
-    kind: 'job.report',
-    blockingMessageId: String(mail.id),
-    parentRunId: binding.parentRunId!,
-    executionId: String(carrier.id),
-    contextSelectionId: binding.contextSelectionId!,
-  };
-  db.insertCommand(
-    {
-      expectedStoreId: String(mail.origin_store_id),
-      commandId,
-      sessionId: String(carrier.session_id),
-      subjectId: String(mail.subject_id),
-    } as Parameters<SqliteOperations['insertCommand']>[0],
-    request,
-    digest(request),
-    'accepted',
-    { outcome: 'question_pending' },
-  );
-  db.run(
-    'UPDATE command SET root_work_command_id=?,root_work_seq=? WHERE id=?',
-    carrier.root_work_command_id!,
-    carrier.root_work_seq!,
-    commandId,
-  );
-  db.event(String(carrier.session_id), commandId, 'job.report_registered');
-}
-
-function applyQuestionReport(
-  db: SqliteOperations,
-  command: Row,
-  input: Parameters<Store['applyJobReport']>[0],
-) {
-  const request = parse(command.request_json);
-  const id = String(request.blockingMessageId);
-  const mail = db.row("SELECT * FROM command WHERE kind='agent.message' AND id=?", id);
-  const carrier = db.row('SELECT * FROM execution WHERE id=?', String(request.executionId));
-  const parent = db.row('SELECT * FROM run WHERE id=?', String(request.parentRunId));
-  const binding = carrier?.after_turn_json ? parse(carrier.after_turn_json) : undefined;
-  const source =
-    carrier && db.row('SELECT * FROM execution WHERE id=?', carrier.parent_execution_id!);
-  const done = (reason: string) => {
-    db.run(
-      "UPDATE command SET status='rejected',receipt_json=? WHERE id=?",
-      canonicalJson({ outcome: 'suppressed', reason }),
-      command.id!,
-    );
-    db.event(String(command.session_id), String(command.id), 'command.settled');
-    return {
-      command: db.command(db.row('SELECT * FROM command WHERE id=?', command.id!)!),
-      run: null,
-      started: false,
-    };
-  };
-  if (
-    !mail ||
-    !parent ||
-    !carrier ||
-    !source ||
-    !binding ||
-    command.id !== 'question-' + id ||
-    mail.extension_id !== 'builtin.task' ||
-    !mail.mail_confirmed ||
-    mail.status !== 'applied' ||
-    mail.mail_received_message_id ||
-    mail.cancelled ||
-    command.cancelled ||
-    mail.subject_id !== command.subject_id ||
-    mail.mail_target_session_id !== command.session_id ||
-    carrier.session_id !== command.session_id ||
-    carrier.child_session_id !== mail.session_id ||
-    carrier.cancel_requested ||
-    !['dispatching', 'running'].includes(String(carrier.state)) ||
-    binding.kind !== 'agent_completion' ||
-    binding.parentRunId !== parent.id ||
-    binding.sourceExecutionId !== source.id ||
-    source.state !== 'succeeded' ||
-    source.cancel_requested ||
-    source.run_id !== parent.id ||
-    source.session_id !== parent.session_id ||
-    parent.session_id !== command.session_id ||
-    parent.status !== 'completed' ||
-    parent.cancel_requested ||
-    parent.context_selection_id !== mail.mail_selection_id ||
-    binding.contextSelectionId !== mail.mail_selection_id ||
-    [parent, carrier, source, mail].some(
-      (row) =>
-        row.origin_store_id !== input.expectedStoreId ||
-        row.root_work_command_id !== command.root_work_command_id ||
-        row.root_work_seq !== command.root_work_seq,
-    ) ||
-    parse(mail.request_json).carrierExecutionId !== carrier.id ||
-    db.row('SELECT id FROM run WHERE session_id=? AND is_active=1', command.session_id!) ||
-    db.row(
-      "SELECT id FROM command WHERE session_id=? AND kind IN('run.start','input.follow_up','input.steer') AND agent_source_execution_id IS NULL AND cancelled=0 AND (status='accepted' OR seq>?)",
-      command.session_id!,
-      command.root_work_seq!,
-    )
-  )
-    return done('question_not_current');
-  const eligibility = readWorkEligibility(db, {
-    sessionId: String(command.session_id),
-    rootWorkCommandId: String(command.root_work_command_id),
-    rootWorkSeq: String(command.root_work_seq),
-    contextSelectionId: String(mail.mail_selection_id),
-  });
-  const authorization = reportAuthorizedAtDispatch(binding)
-    ? (binding.authorization as unknown as AfterTurnAuthorization)
-    : input.authorization;
-  if (eligibility.state !== 'eligible' || !authorization || input.recovery || input.activeOnly)
-    return done('question_wake_denied');
-  validateAfterTurnAuthorization(db, source, authorization);
-  assertNoExecutionGroupFence(db, String(command.session_id));
-  db.active(input.owner, String(command.id));
-  const runId = randomUUID();
-  startReportRun(db, command, parent, runId, String(mail.mail_selection_id));
-  const received = receiveAgentMessages(
-    db,
-    { owner: input.owner, expectedStoreId: input.expectedStoreId, runId, messageIds: [id] },
-    true,
-  );
-  if (received.length !== 1) throw new AgentError('agent_message_unverifiable');
-  db.run(
-    "UPDATE command SET status='applied',receipt_json=? WHERE id=?",
-    canonicalJson({
-      runId,
-      executionId: String(carrier.id),
-      contextSelectionId: String(mail.mail_selection_id),
-      mode: 'idle_new_turn',
-      outcome: 'question_received',
-      receivedMessageId: received[0]!,
-      generation: input.owner.generation,
-      controlRevision: eligibility.controlRevision,
-    }),
-    command.id!,
-  );
-  db.event(String(command.session_id), runId, 'run.started');
-  return {
-    command: db.command(db.row('SELECT * FROM command WHERE id=?', command.id!)!),
-    run: db.runRecord(db.row('SELECT * FROM run WHERE id=?', runId)!),
-    started: true,
-  };
-}
-
 export function registerJobReport(db: SqliteOperations, executionId: string): void {
   const execution = db.row('SELECT * FROM execution WHERE id=?', executionId);
   if (!execution?.after_turn_json) return;
@@ -891,8 +697,6 @@ export function applyJobReport(
       return { command: db.command(command), run: run ? db.runRecord(run) : null, started: false };
     }
     const request = parse(command.request_json);
-    if (typeof request.blockingMessageId === 'string')
-      return applyQuestionReport(db, command, input);
     const execution = db.row('SELECT * FROM execution WHERE id=?', String(request.executionId));
     if (!execution?.after_turn_json || String(execution.result_revision) !== request.resultRevision)
       throw new AgentError('report_unverifiable');
@@ -1055,7 +859,21 @@ export function applyJobReport(
         })
       : undefined;
     const runId = active ? String(active.id) : randomUUID();
-    if (!active) startReportRun(db, command, parent!, runId, String(binding.contextSelectionId));
+    if (!active)
+      db.run(
+        "INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,requirements_json,started_at,deadline_at,context_selection_id) VALUES(?,?,?,?,?,?,'running',1,?,?,?,?,?)",
+        runId,
+        command.session_id!,
+        command.id!,
+        command.origin_store_id!,
+        command.root_work_command_id!,
+        command.root_work_seq!,
+        parent!.config_json!,
+        parent!.requirements_json!,
+        Date.now(),
+        parent!.deadline_at!,
+        binding.contextSelectionId as string,
+      );
     // The target and ack exist only in this transaction; Source publication below
     // rolls back the Run and this binding together on any failure.
     const batchRemaining = batchStatus

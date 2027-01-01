@@ -398,7 +398,7 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
     const sent = messages[0]!;
     branch(
       sent.sessionId === held.sessionId &&
-        object(sent.input).target === 'parent' &&
+        object(sent.input).agentId === 'parent' &&
         typeof object(sent.input).content === 'string',
       'actual_supported_parent_question_target_not_reached',
     );
@@ -423,7 +423,12 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
     const scope = { expectedStoreId, sessionId: 'root', subjectId: 'live-idle-question-owner' };
     const mail = (await owned.listAgentMessages(scope)).items
       .filter((item) => item.kind === 'message')
-      .find((item) => item.sourceSessionId === held.sessionId);
+      .find(
+        (item) =>
+          item.sourceSessionId === held.sessionId &&
+          item.sourceExecutionId === sent.executionId &&
+          item.targetSessionId === scope.sessionId,
+      );
     branch(mail, 'actual_original_question_mail_not_saved');
     const mailBody = new TextDecoder('utf-8', { fatal: true }).decode(
       (
@@ -521,6 +526,9 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
         successor.rootWorkSeq === originalParent.rootWorkSeq &&
         successor.contextSelectionId === source.selectionId &&
         final.rootView.runs.length === 2 &&
+        final.rootView.executions.filter(
+          (row) => row.kind === 'model' && row.runId === successor.id,
+        ).length === 1 &&
         final.carrier.resultRevision === '1' &&
         source.resultRevision === '1' &&
         final.carrier.delivery === 'consumed',
@@ -607,11 +615,10 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
         if (row.sessionId === held.sessionId) {
           completeReadPrepared ||= saved.request.messages.some(
             (message) =>
+              message.role === 'tool' &&
               message.sourceIds?.includes(held.executionId) &&
-              (message.content.includes(String(object(reads[0]!.result).content)) ||
-                message.content.includes(
-                  JSON.stringify(String(object(reads[0]!.result).content)).slice(1, -1),
-                )),
+              message.content.includes(`base_ref=${JSON.stringify(completeMaterial.base_ref)}\n`) &&
+              message.content.endsWith(`\n${requirements}`),
           );
           assert(
             !saved.request.tools.some((tool) => tool.id === 'wait_agent_events'),
@@ -649,9 +656,12 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
         checked++;
       }
     assert(
-      completeReadPrepared &&
-        queueAcknowledgmentPrepared &&
-        completeSourcePrepared &&
+      completeReadPrepared,
+      'actual_child_input_has_the_complete_file_body_and_matching_base_ref',
+    );
+    assert(queueAcknowledgmentPrepared, 'actual_child_input_has_the_exact_queue_receipt');
+    assert(
+      completeSourcePrepared &&
         parentAnswers.some(
           (answer) =>
             answer.includes('BUSINESS_PENDING') &&
@@ -659,7 +669,7 @@ export async function runLiveIdleQuestion(options: Options): Promise<{ cases: Re
             /Blue/.test(answer) &&
             /Green/.test(answer),
         ),
-      'real_child_read_queue_ack_and_parent_complete_pending_answer_prepared',
+      'actual_parent_complete_pending_answer_prepared',
     );
     for (const item of [reads[0]!, sent]) {
       const saved = await owned.getExecution(item.executionId);

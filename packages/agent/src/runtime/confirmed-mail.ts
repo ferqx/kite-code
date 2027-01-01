@@ -34,17 +34,9 @@ export async function deliverConfirmedMail(
   if (original?.status !== 'applied') return;
   const envelope = original.request as Record<string, Json>;
   const target = envelope.stableTarget;
-  if (target === 'parent') {
-    // The sender never waits for a parent model or a human answer.
-    if (
-      (sender.input as Record<string, Json>)?.needsReply === true &&
-      typeof envelope.targetSessionId === 'string'
-    )
-      runtime.schedule(envelope.targetSessionId);
-    return;
-  }
   if (
     typeof target !== 'string' ||
+    target === 'parent' ||
     typeof envelope.targetRunId !== 'string' ||
     envelope.sourceExecutionId !== sender.id ||
     envelope.targetSessionId !== target

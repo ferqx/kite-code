@@ -224,8 +224,8 @@ export async function readBoundJobReportParent(
       planningSnapshotDigest(carrier.childConfiguration as unknown as Json)
   )
     throw unavailable();
-  // Both causes inherit the exact same assignment. A committed inbox receipt
-  // proves a question without requiring (or fabricating) a terminal Job result.
+  // Compatibility for a parent run already started by a historical question.
+  // New reports start only from completed work.
   const messageId = command.request.blockingMessageId;
   if (typeof messageId === 'string') {
     if (

@@ -127,7 +127,7 @@ function endpoint(
         await childQuestion;
         call = {
           name: 'send_agent_message',
-          input: { message: 'NEED_PARENT_CHOICE', needs_reply: true },
+          input: { message: 'NEED_PARENT_CHOICE' },
         };
       }
       if (child && !call) {
@@ -353,6 +353,11 @@ async function fixture(
     },
     configurationPath,
     configuration,
+    parentRequests: () =>
+      a.requests.filter(
+        (request) =>
+          request.model === 'parent' && !childAssignment(request.messages as SdkMessage[]),
+      ),
     a,
     b,
     workspace,
@@ -1109,7 +1114,7 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
     expect(
       tools.find((tool) => tool.function.name === 'send_agent_message')?.function.description,
     ).toBe(
-      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
     );
     expect(tools.find((tool) => tool.function.name === 'follow_up_agent')?.function).toMatchObject({
       description: expect.stringContaining('Pass only target and message.'),
@@ -1327,10 +1332,6 @@ test('Service waits for staggered child results before starting one automatic pa
     secondChildFinal: secondChild.promise,
     omitWaitTool: true,
   });
-  const parentRequests = () =>
-    f.a.requests.filter(
-      (request) => request.model === 'parent' && !childAssignment(request.messages as SdkMessage[]),
-    );
   try {
     await f.submit();
     const original = await f.done();
@@ -1365,7 +1366,7 @@ test('Service waits for staggered child results before starting one automatic pa
         .map(({ id }) => id);
       return carriers.every(({ id }) => running.includes(id)) ? true : undefined;
     });
-    const beforeReports = parentRequests().length;
+    const beforeReports = f.parentRequests().length;
     expect(beforeReports).toBe(4);
 
     firstChild.resolve();
@@ -1395,7 +1396,7 @@ test('Service waits for staggered child results before starting one automatic pa
       first.report.id,
     );
     expect((await f.store.getView('s')).runs.map(({ id }) => id)).toEqual([originalRun.id]);
-    expect(parentRequests()).toHaveLength(beforeReports);
+    expect(f.parentRequests()).toHaveLength(beforeReports);
 
     secondChild.resolve();
     const reports = await until(async () => {
@@ -1424,7 +1425,7 @@ test('Service waits for staggered child results before starting one automatic pa
       { id: originalRun.id, status: 'completed' },
       { id: continuationId, originCommandId: trigger.id, status: 'completed' },
     ]);
-    const continuedRequests = parentRequests().slice(beforeReports);
+    const continuedRequests = f.parentRequests().slice(beforeReports);
     expect(continuedRequests).toHaveLength(1);
     const wireReports = (continuedRequests[0]!.messages as SdkMessage[]).filter(
       ({ role, content }) => role === 'user' && content?.startsWith(childReportPrefix),
@@ -1459,7 +1460,7 @@ test('Service waits for staggered child results before starting one automatic pa
   }
 }, 15000);
 
-test('an acknowledged blocking message and a later completion both reach the original service binding', async () => {
+test('an idle parent receives a queued child question and its completion in one summary', async () => {
   const ask = Promise.withResolvers<void>(),
     finish = Promise.withResolvers<void>();
   const f = await fixture({
@@ -1471,49 +1472,83 @@ test('an acknowledged blocking message and a later completion both reach the ori
   try {
     await f.submit();
     await f.done();
+    const before = f.parentRequests().length;
     ask.resolve();
     const mail = await until(async () =>
       (await f.store.listAgentMessages(f.base)).items.find(
-        (m) => m.kind === 'message' && m.state === 'received',
+        (m) => m.kind === 'message' && m.state !== 'pending_sender',
       ),
     );
-    const run = await f.store.getRun(mail.receivedRunId!);
-    await f.done(run!.originCommandId);
-    expect(await f.store.getRun(run!.id)).toMatchObject({ status: 'completed', reason: null });
-    expect(
-      f.a.requests.filter((r) =>
-        (r.messages as SdkMessage[]).some(
-          (m) => m.role === 'user' && m.content?.includes('NEED_PARENT_CHOICE'),
-        ),
-      ),
-    ).toHaveLength(1);
-    expect(
-      (await f.store.listAgentMessages(f.base)).items.filter((m) => m.kind === 'result'),
-    ).toHaveLength(0);
+    expect(mail).toMatchObject({ state: 'accepted', receivedRunId: null });
+    expect((await f.store.getView('s')).runs).toHaveLength(1);
+    expect(f.parentRequests()).toHaveLength(before);
     finish.resolve();
     const { report } = await f.childReport();
-    expect(report.receivedRunId).not.toBe(run!.id);
-    expect((await f.store.getRun(report.receivedRunId!))?.status).toBe('completed');
+    const run = await f.store.getRun(report.receivedRunId!);
+    expect(run).toMatchObject({ status: 'completed', reason: null });
+    expect(await f.store.getAgentMessage({ ...f.base, messageId: mail.id })).toMatchObject({
+      state: 'received',
+      receivedRunId: run!.id,
+    });
+    expect(f.parentRequests()).toHaveLength(before + 1);
+    const modelMessages = f.parentRequests().at(-1)!.messages as SdkMessage[];
+    for (const content of ['NEED_PARENT_CHOICE', 'SERVICE_CHILD_FINISHED'])
+      expect(
+        modelMessages.filter((m) => m.role === 'user' && m.content?.includes(content)),
+      ).toHaveLength(1);
     const command = (await f.store.getCommand(run!.originCommandId))!;
     const identity = {
       sessionId: 's',
       runId: (command.request as { parentRunId: string }).parentRunId,
     };
-    const mismatched = Object.create(f.runtime, {
-      getCommand: {
-        value: async (id: string) => {
-          const saved = await f.store.getCommand(id);
-          return saved && id === mail.id ? { ...saved, sessionId: 'unrelated-child' } : saved;
+    expect(run!.originCommandId).toBe(report.id);
+    expect((await f.store.getView('s')).runs).toHaveLength(2);
+
+    // Already applied question turns keep their original lineage after upgrade.
+    const legacyId = 'question-' + mail.id;
+    const legacyRun = { ...run!, originCommandId: legacyId };
+    const history = (differentChild: boolean) =>
+      Object.create(f.runtime, {
+        getCommand: {
+          value: async (id: string) => {
+            if (id === legacyId)
+              return {
+                ...command,
+                id,
+                request: {
+                  kind: 'job.report',
+                  parentRunId: identity.runId,
+                  executionId: report.result!.executionId,
+                  contextSelectionId: legacyRun.contextSelectionId,
+                  blockingMessageId: mail.id,
+                },
+                receipt: {
+                  outcome: 'question_received',
+                  mode: 'idle_new_turn',
+                  executionId: report.result!.executionId,
+                  runId: legacyRun.id,
+                  contextSelectionId: legacyRun.contextSelectionId,
+                  receivedMessageId: 'agent-mail-' + mail.id,
+                },
+              };
+            const saved = await f.store.getCommand(id);
+            return differentChild && saved && id === mail.id
+              ? { ...saved, sessionId: 'unrelated-child' }
+              : saved;
+          },
         },
-      },
-    }) as typeof f.runtime;
-    const failure = await readBoundJobReportParent(
-      mismatched,
-      f.base.expectedStoreId,
-      identity,
-      run!,
-    ).catch((error) => error);
-    expect(failure).toMatchObject({ code: 'planning_run_scope_unavailable' });
+      }) as typeof f.runtime;
+    const readParent = (differentChild: boolean) =>
+      readBoundJobReportParent(
+        history(differentChild),
+        f.base.expectedStoreId,
+        identity,
+        legacyRun,
+      );
+    expect((await readParent(false)).id).toBe(identity.runId);
+    expect(await readParent(true).catch((error) => error)).toMatchObject({
+      code: 'planning_run_scope_unavailable',
+    });
   } finally {
     ask.resolve();
     finish.resolve();

@@ -519,25 +519,28 @@ function shellGuidance(
   );
 }
 
-// The optional reply flag was added within task.message v1. Compare BOTH
-// old declarations in full and only update the projection of a new request.
+// Sessions frozen with the short-lived v1 reply flag can still send ordinary
+// mail. Match both exact former declarations before projecting today's surface.
 function previousMessageMatches(saved: ModelTool, current: ModelTool, field: string) {
   const properties = current.inputSchema.properties;
-  if (
-    !properties ||
-    typeof properties !== 'object' ||
-    Array.isArray(properties) ||
-    !Object.hasOwn(properties, field)
-  )
-    return false;
-  const { [field]: _reply, ...previous } = properties;
+  if (!object(properties)) return false;
   return sameContract(
     saved,
     {
       ...current,
       description:
-        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
-      inputSchema: { ...current.inputSchema, properties: previous },
+        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Ordinary messages do not start a new turn. Queueing does not confirm receipt. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
+      inputSchema: {
+        ...current.inputSchema,
+        properties: {
+          ...properties,
+          [field]: {
+            type: 'boolean',
+            description:
+              'For a child blocked on a decision from its direct parent only. Request a reply even if the parent turn is idle. Omit for status updates.',
+          },
+        },
+      },
     },
     false,
   );

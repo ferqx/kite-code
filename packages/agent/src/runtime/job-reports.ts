@@ -478,10 +478,14 @@ export async function authorizeJobReport(
 }
 
 export async function runJobReport(this: AgentRuntime, command: CommandRecord, owner: OwnerRef) {
+  const request = command.request as {
+    parentRunId: string;
+    executionId: string;
+    blockingMessageId?: string;
+  };
   let retained = this.reportBindings.get(command.id);
   if (!retained) {
-    const parentRunId = (command.request as { parentRunId?: string }).parentRunId;
-    const parent = parentRunId && this.runBindingLeases.get(parentRunId);
+    const parent = this.runBindingLeases.get(request.parentRunId);
     if (parent) {
       retained = { binding: parent.binding, release: parent.retain() };
       this.reportBindings.set(command.id, retained);
@@ -491,36 +495,43 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
   const release = this.trackLive(command, owner, controller);
   let deferred = false;
   try {
-    const originalCarrier = await this.options.store.getExecution(
-      (command.request as { executionId: string }).executionId,
-    );
+    // Earlier task.message v1 senders could enqueue a separate parent wake.
+    // Retire only that command. The message stays available in the inbox.
+    if (typeof request.blockingMessageId === 'string') {
+      await this.options.store.rejectCommand({
+        expectedStoreId: command.originStoreId,
+        owner,
+        commandId: command.id,
+        reason: 'parent_message_wake_retired',
+      });
+      return;
+    }
+    const originalCarrier = await this.options.store.getExecution(request.executionId);
     const subscription = originalCarrier?.afterTurn as
       | { kind?: string; authorization?: unknown }
       | null
       | undefined;
     if (!originalCarrier || subscription?.kind !== 'agent_completion')
       throw new AgentError('report_unverifiable');
-    const question =
-      typeof (command.request as Record<string, Json>).blockingMessageId === 'string';
-    const carriedMessageIds = question
-      ? []
-      : await this.carriedAgentMessageIds(command, originalCarrier, controller.signal);
-    if (!question) {
-      const active = await this.receiveResultWithReceipt({
-        expectedStoreId: command.originStoreId,
-        owner,
-        commandId: command.id,
-        authorization: null,
-        activeOnly: true,
-        carriedMessageIds,
-      });
-      if (active.command.status !== 'accepted') return;
-      const reason = (active.command.receipt as { reason?: string }).reason;
-      if (reason !== 'idle_authorization_required') {
-        deferred = true;
-        this.watchDeferredReport(active.command);
-        return;
-      }
+    const carriedMessageIds = await this.carriedAgentMessageIds(
+      command,
+      originalCarrier,
+      controller.signal,
+    );
+    const active = await this.receiveResultWithReceipt({
+      expectedStoreId: command.originStoreId,
+      owner,
+      commandId: command.id,
+      authorization: null,
+      activeOnly: true,
+      carriedMessageIds,
+    });
+    if (active.command.status !== 'accepted') return;
+    const reason = (active.command.receipt as { reason?: string }).reason;
+    if (reason !== 'idle_authorization_required') {
+      deferred = true;
+      this.watchDeferredReport(active.command);
+      return;
     }
     // Queue-only results need no retained configuration or automatic wake.
     // A later active Run consumes the durable mail through its regular checkpoint.
@@ -535,7 +546,6 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
       });
       return;
     }
-    const request = command.request as { parentRunId: string };
     const run = await this.options.store.getRun(request.parentRunId);
     const dispatchSnapshot = (
       run?.configuration as {
@@ -557,20 +567,13 @@ export async function runJobReport(this: AgentRuntime, command: CommandRecord, o
           controller.signal,
         )
       : null;
-    const applied = question
-      ? await this.options.store.applyJobReport({
-          expectedStoreId: command.originStoreId,
-          owner,
-          commandId: command.id,
-          authorization,
-        })
-      : await this.receiveResultWithReceipt({
-          expectedStoreId: command.originStoreId,
-          owner,
-          commandId: command.id,
-          authorization,
-          carriedMessageIds,
-        });
+    const applied = await this.receiveResultWithReceipt({
+      expectedStoreId: command.originStoreId,
+      owner,
+      commandId: command.id,
+      authorization,
+      carriedMessageIds,
+    });
     if (applied.started && applied.run) {
       if (this.runBindingLeases.has(applied.run.id)) return;
       this.reportBindings.delete(command.id);

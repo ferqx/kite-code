@@ -432,7 +432,7 @@ Runtime 只接收直接输入。旧输入解释、归属决定和由此派生的
 
 上述 context 八项旧预期已在当前直接输入契约下修正：本目录完整 85 项／2070 断言、普通输入与结果交付四文件 27 项／267 断言通过，未修改 Agent／Store 生产源码。准确分类、保留及新增的断言、原失败与本次日志见[context 测试 owner](test/isolated/context/README.md)。
 
-用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱。只有直属子任务明确要求答复的来信可按原接续资格唤醒空闲主会话，结果保留原 Source 与条件续跑；当前事务及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
+用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱。子任务来信在活动父轮的检查点接收。主会话空闲时，合格的完成报告按原订阅接续，结果保留原 Source。当前事务及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
 
 父轮的原模型目录开放内置 `task.events` 时，可在 Host 显式等待原派发。正常部分成功由同一父 Run 继续观察，全部结算、发生需处理的异常结果或收到需处理的原输入时返回。状态只读快照仅在原 Model 绑定证明内置等待工具时传递其有限公开参数。 [Task owner](src/extensions/task/README.md#完成通知与观察)
 

@@ -6,7 +6,7 @@
 
 验证：当前正式链路使用 `bun test packages/agent/test/isolated/permissions/policy.test.ts packages/agent/test/isolated/permissions/shell-scoped-permissions.test.ts apps/service/test/isolated/web-permissions.test.ts packages/agent/test/isolated/execution/authorization-check.test.ts`、`bun run typecheck`；下面历史 Kernel/SAQ 使用 `bun test packages/agent-kernel/test packages/runtime-spi/test packages/runtime-host/test packages/builtin-runtime/test tests/runtime tests/sandbox`。
 
-直属子任务明确发出的 `needs_reply` 仅请求父会话接收这封信。它不授予执行许可、不结算子任务，也不改变普通邮件的排队语义。空闲唤醒必须能核实原委派、当前历史和接续资格。
+子任务发信只提交消息，不申请父会话续轮。空闲父会话按已有的完成订阅接收同批结果，仍须核实原委派、当前历史和接续资格。用户输入、停止与结果未知的处理规则保持不变。
 
 附加验证：`bun run check:core-boundary`、`bun run check:runtime-packages`。
 
