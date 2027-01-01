@@ -153,6 +153,7 @@ export class AgentRuntime {
     string,
     {
       revocation: boolean;
+      reserved: boolean;
       command: CommandRecord;
       ownerKey: string;
       controller: AbortController;

@@ -288,12 +288,18 @@ export async function dispatchLiveControl(
   );
   if (!live || this.hasUnconfirmedCleanup(live.owner.sessionId)) return undefined;
   const revocation = isBrowserRevocation(definition, request.input as Json);
-  if (this.liveControlCommands.size >= 32) {
+  const key = this.ownerReleaseKey(live.owner);
+  const predecessors = [];
+  let ordinary = 0;
+  for (const control of this.liveControlCommands.values()) {
+    if (!control.reserved) ordinary++;
+    if (control.ownerKey === key) predecessors.push(control);
+  }
+  // A revocation that fits in ordinary capacity leaves its owner's reserve free.
+  const reserved = ordinary >= 32;
+  if (reserved) {
     if (!revocation) return undefined;
-    // One reserved slot lets a trusted stop break a saturated continuation
-    // queue, including when other Sessions occupy all ordinary slots. Never
-    // queue another stop behind an occupied reserve without a visible result.
-    if (this.liveControlCommands.size >= 33) {
+    if (predecessors.some((control) => control.reserved)) {
       return this.options.store.rejectCommand({
         expectedStoreId: command.originStoreId,
         owner: live.owner,
@@ -303,13 +309,15 @@ export async function dispatchLiveControl(
       });
     }
   }
-  const key = this.ownerReleaseKey(live.owner);
   const prior = this.liveControlTasks.get(key);
-  const predecessors = [...this.liveControlCommands.values()].filter(
-    (value) => value.ownerKey === key,
-  );
   const controller = new AbortController();
-  this.liveControlCommands.set(command.id, { command, ownerKey: key, controller, revocation });
+  this.liveControlCommands.set(command.id, {
+    command,
+    ownerKey: key,
+    controller,
+    revocation,
+    reserved,
+  });
   const release = this.trackLive(command, live.owner, controller);
   const task = (async () => {
     for (const previous of predecessors) {

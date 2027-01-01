@@ -37,49 +37,51 @@ async function until(read: () => boolean | Promise<boolean>) {
 async function fixture(
   waiting: 'approval' | 'question' | 'async',
   copied = false,
-  closeGate?: Promise<void>,
+  gates?: { firstClose?: Promise<void>; secondHandoff?: Promise<void> },
 ) {
   const root = mkdtempSync(join(tmpdir(), 'kite-host-revocation-'));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const storeId = (await store.getMetadata()).storeId;
-  let complete!: (value: { confirmed: boolean }) => void;
-  const completion = new Promise<{ confirmed: boolean }>((resolve) => {
-    complete = resolve;
-  });
-
   let closeStarted = false;
   let closes = 0,
     handoffs = 0,
     resumes = 0;
-  const transport: NativeBrowserTransport = {
-    ready: Promise.resolve(),
-    completion,
-    async request() {
-      return { success: true, data: {} };
-    },
-    async capture() {
+  const closed = new Set<string>();
+  const controller = createBrowserController({
+    createTransport({ sessionId }): NativeBrowserTransport {
+      const completion = Promise.withResolvers<{ confirmed: boolean }>();
       return {
-        frame: { mimeType: 'image/jpeg', data: 'small', width: 800, height: 600 },
-        annotations: [],
+        ready: Promise.resolve(),
+        completion: completion.promise,
+        async request() {
+          return { success: true, data: {} };
+        },
+        async capture() {
+          return {
+            frame: { mimeType: 'image/jpeg', data: 'small', width: 800, height: 600 },
+            annotations: [],
+          };
+        },
+        async close() {
+          if (sessionId === 'session') {
+            closeStarted = true;
+            await gates?.firstClose;
+          }
+          closes++;
+          closed.add(sessionId);
+          completion.resolve({ confirmed: true });
+          return { confirmed: true };
+        },
+        async dispose() {},
+        async handoff() {
+          if (sessionId === 'second') await gates?.secondHandoff;
+          handoffs++;
+        },
+        async resume() {
+          resumes++;
+        },
       };
     },
-    async close() {
-      closeStarted = true;
-      await closeGate;
-      closes++;
-      complete({ confirmed: true });
-      return { confirmed: true };
-    },
-    async dispose() {},
-    async handoff() {
-      handoffs++;
-    },
-    async resume() {
-      resumes++;
-    },
-  };
-  const controller = createBrowserController({
-    createTransport: () => transport,
     captureIntervalMs: 60000,
   });
   let runtime!: AgentRuntime;
@@ -117,7 +119,10 @@ async function fixture(
   const model: ModelAdapter = {
     async *stream(request, streaming) {
       turns++;
-      if (turns === 1) {
+      if (
+        turns === 1 ||
+        (streaming.session?.sessionId === 'second' && !controller.view('second'))
+      ) {
         yield* createFixedModel([
           [
             {
@@ -233,7 +238,7 @@ async function fixture(
     commandId = actionId,
     sessionId = 'session',
   ) => {
-    const view = controller.view('session')!;
+    const view = controller.view(sessionId) ?? controller.view('session')!;
     return runtime.submitCommand({
       expectedStoreId: storeId,
       sessionId,
@@ -260,6 +265,7 @@ async function fixture(
     controller,
     original,
     authorizationCalls,
+    closed,
     invoke,
     close,
     get turns() {
@@ -656,52 +662,60 @@ test('a saturated stop preserves an unrelated same-owner approval and waits for 
   }
 });
 
-test('a reserved stop survives other Session saturation and excess stops reject without cross-Session revocation', async () => {
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
-  const f = await fixture('async', false, closeGate);
-  try {
+type ControlFixture = Awaited<ReturnType<typeof fixture>>;
+
+async function occupyControls(f: ControlFixture, count: number) {
+  for (const sessionId of ['other', 'second']) {
+    const turns = f.turns;
     await f.runtime.createSession({
       expectedStoreId: f.storeId,
-      sessionId: 'other',
+      sessionId,
       workspaceId: 'workspace',
       subjectId: 'owner',
-      commandId: 'create-other',
-      title: 'other',
+      commandId: 'create-' + sessionId,
+      title: sessionId,
     });
     await f.runtime.submitCommand({
       expectedStoreId: f.storeId,
-      sessionId: 'other',
+      sessionId,
       subjectId: 'owner',
-      commandId: 'work-other',
+      commandId: 'work-' + sessionId,
       request: { kind: 'run.start', content: 'Keep working independently' },
     });
-    await until(() => f.turns >= 4);
-    // Deliberately identical page identifiers: Session identity must still
-    // prevent the stop from cancelling these unrelated continuations.
-    for (let index = 0; index < 32; index++)
-      await f.invoke(
-        index === 0 ? 'fixture.wait' : 'browser.resume',
-        undefined,
-        `other-continue-${index}`,
-        'other',
-      );
-    await until(async () =>
-      (
-        await f.runtime.listInteractions({
-          expectedStoreId: f.storeId,
-          sessionId: 'other',
-          state: 'pending',
-        })
-      ).interactions.some((row) => row.definitionId === 'builtin.browser/fixture.wait'),
+    await until(() => f.turns > turns);
+  }
+  await until(() => f.controller.view('second')?.state === 'agent');
+  expect(f.controller.view('second')!.browserId).not.toBe(f.controller.view('session')!.browserId);
+  // Deliberately identical page identifiers: Session identity must still
+  // prevent the stop from cancelling these unrelated continuations.
+  for (let index = 0; index < count; index++)
+    await f.invoke(
+      index === 0 ? 'fixture.wait' : 'browser.resume',
+      undefined,
+      `other-continue-${index}`,
+      'other',
     );
-    const controls = (
-      f.runtime as unknown as {
-        liveControlCommands: Map<string, { controller: AbortController }>;
-      }
-    ).liveControlCommands;
+  await until(async () =>
+    (
+      await f.runtime.listInteractions({
+        expectedStoreId: f.storeId,
+        sessionId: 'other',
+        state: 'pending',
+      })
+    ).interactions.some((row) => row.definitionId === 'builtin.browser/fixture.wait'),
+  );
+  return (
+    f.runtime as unknown as {
+      liveControlCommands: Map<string, { controller: AbortController }>;
+    }
+  ).liveControlCommands;
+}
+
+test("a busy stop cannot consume another owner's reserve or revoke its unrelated approvals", async () => {
+  const close = Promise.withResolvers<void>();
+  const f = await fixture('async', false, { firstClose: close.promise });
+  try {
+    const controls = await occupyControls(f, 32);
     expect(controls.size).toBe(32);
     await f.invoke('browser.close');
     await until(() => f.closeStarted);
@@ -725,8 +739,15 @@ test('a reserved stop survives other Session saturation and excess stops reject 
     expect(controls.size).toBe(33);
     for (let index = 0; index < 32; index++)
       expect(controls.get(`other-continue-${index}`)?.controller.signal.aborted).toBe(false);
-    releaseClose();
-    await until(() => f.closes === 1);
+    const second = await f.invoke('browser.close', undefined, 'stop-second', 'second');
+    expect(second.status).toBe('accepted');
+    const result = await f.runtime.waitForCommand(second.id, { timeoutMs: 4000 });
+    expect(result.status).toBe('applied');
+    expect(f.controller.view('second')?.state).toBe('closed');
+    expect([...f.closed]).toEqual(['second']);
+    expect(controls.get('other-continue-0')?.controller.signal.aborted).toBe(false);
+    close.resolve();
+    await until(() => f.closes === 2);
     await f.runtime.waitForCommand('browser.close', { timeoutMs: 4000 });
     expect(
       (
@@ -739,7 +760,29 @@ test('a reserved stop survives other Session saturation and excess stops reject 
     ).toBe(true);
     expect(f.resumes).toBe(0);
   } finally {
-    releaseClose();
+    close.resolve();
+    await f.close();
+  }
+});
+
+test("a handoff in the last ordinary slot keeps its owner's stop reserve available", async () => {
+  const handoff = Promise.withResolvers<void>();
+  const f = await fixture('async', false, { secondHandoff: handoff.promise });
+  try {
+    const controls = await occupyControls(f, 31);
+    await f.invoke('browser.handoff', undefined, 'handoff-second', 'second');
+    await until(() => f.controller.view('second')?.state === 'pausing');
+    expect(controls.size).toBe(32);
+    const stop = await f.invoke('browser.close', undefined, 'stop-second', 'second');
+    expect(stop.status).toBe('accepted');
+    expect(f.closes).toBe(0);
+    handoff.resolve();
+    expect((await f.runtime.waitForCommand(stop.id, { timeoutMs: 4000 })).status).toBe('applied');
+    expect(f.controller.view('second')?.state).toBe('closed');
+    expect([...f.closed]).toEqual(['second']);
+    expect(controls.get('other-continue-0')?.controller.signal.aborted).toBe(false);
+  } finally {
+    handoff.resolve();
     await f.close();
   }
 });
