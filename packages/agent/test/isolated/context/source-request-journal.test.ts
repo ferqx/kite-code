@@ -9,9 +9,55 @@ import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import { canonicalJson } from '../../../src/json';
 import { jsonBody, type ModelBodyReference } from '../../../src/model-body';
-import { readSourceRequestJournal } from '../../../src/source-request-journal';
+import {
+  createSourceRequestJournal,
+  readSourceRequestJournal,
+} from '../../../src/source-request-journal';
 import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError, type Json } from '../../../src/storage/types';
+
+test('only a committed summary switches the journal and the next checkpoint reuses its page', async () => {
+  const identity = {
+    storeId: 'store',
+    sessionId: 's',
+    subjectId: 'owner',
+    workspaceId: 'w',
+    runId: 'r',
+  };
+  const pages: Json[] = [];
+  const journal = createSourceRequestJournal(identity, async (node) => {
+    pages.push(node);
+    return {
+      kind: 'model_body',
+      version: 1,
+      reference: { id: String(pages.length) },
+    } as ModelBodyReference;
+  });
+  for (const path of ['covered', 'retained']) {
+    await journal.register({
+      sessionId: 's',
+      workspaceId: 'w',
+      definitionId: 'files.read',
+      input: { path },
+    });
+  }
+  const tail = new Map([...journal.requests].slice(1));
+  const summary = await journal.checkpoint(tail);
+  expect(journal.requests.size).toBe(2);
+  expect((await journal.checkpoint()).fields.sourceRequestJournal).toEqual(
+    summary.fields.sourceRequestJournal,
+  );
+  summary.commit!();
+  expect(journal.requests).toEqual(tail);
+  expect((await journal.checkpoint()).fields.sourceRequestJournal).toEqual(
+    summary.fields.retainedRequests,
+  );
+  expect(pages).toHaveLength(2);
+  const empty = await journal.checkpoint(new Map());
+  empty.commit!();
+  expect((await journal.checkpoint()).fields.sourceRequestJournal).toBeNull();
+  expect(pages).toHaveLength(2);
+});
 
 test('a long real Run seals source inputs as linear deltas and preserves every capture after host mutation', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-source-journal-')));
@@ -143,7 +189,7 @@ test('a long real Run seals source inputs as linear deltas and preserves every c
     };
     let journalBytes = 0,
       journalNodes = 0;
-    const restored = await readSourceRequestJournal(
+    const restoredMap = await readSourceRequestJournal(
       finalHead,
       identity,
       async (reference) => {
@@ -154,6 +200,7 @@ test('a long real Run seals source inputs as linear deltas and preserves every c
       },
       new AbortController().signal,
     );
+    const restored = [...restoredMap.values()];
     expect(restored.map((request) => (request.input as { index: number }).index)).toEqual(
       Array.from({ length: total }, (_, index) => index),
     );

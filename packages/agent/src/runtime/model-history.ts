@@ -601,6 +601,26 @@ export async function modelMessages(
         for (const id of message.sourceIds ?? []) {
           const execution = executionFacts.get(id) ?? (await this.options.store.getExecution(id));
           const value = execution?.result;
+          // The tool's durable decision identifies the issuing model even for
+          // inline assistant messages without a separate model output body.
+          if (
+            historySnapshot &&
+            execution?.kind === 'tool' &&
+            execution.runId === resultWork?.id &&
+            execution.callId === message.toolCallId
+          ) {
+            const decision = execution.decisionSource as {
+              modelExecutionId?: string;
+              executionRoot?: { epoch: string };
+            };
+            if (decision?.modelExecutionId && decision.executionRoot) {
+              historySnapshot.toolEpochs ??= new Map();
+              historySnapshot.toolEpochs.set(
+                decision.modelExecutionId,
+                decision.executionRoot.epoch,
+              );
+            }
+          }
           if (
             historySnapshot &&
             resultWork &&

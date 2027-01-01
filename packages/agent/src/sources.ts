@@ -1,7 +1,9 @@
 /** Explicit host-I/O entry point; importing the Agent root does not discover files. */
 
-export type { ContextSource, ContextSources, SourceRequest } from './context';
+export type { ContextSource, ContextSources, InstructionResume, SourceRequest } from './context';
 export {
+  instructionSnapshotKeys,
+  instructionTarget,
   skillCatalogueModelContent,
   skillCatalogueSourceIds,
   skillKnowledgeModelContent,

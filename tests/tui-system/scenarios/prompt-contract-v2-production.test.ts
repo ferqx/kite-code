@@ -52,6 +52,7 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
         timeout: 15000,
       });
       await waitForText(() => tui.viewport(), 'Contract captured.', 15000);
+      expect(tui.transcript()).not.toContain(PROJECT_MARKER);
       const contracts = server
         .getWorkRequests()[0]!
         .messages.filter(
@@ -172,7 +173,7 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       expect(actual!.events.filter((event) => event.type === 'run.finished')).toEqual([
         expect.objectContaining({ type: 'run.finished', status: 'completed' }),
       ]);
-      expect(server.getWorkRequestCount()).toBe(6);
+      expect(server.getWorkRequestCount()).toBe(7);
       const request = server.getWorkRequests()[0];
       expect(request).toBeDefined();
       const messages = request!.messages.map((message) => ({
@@ -217,11 +218,13 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       expect(approved.messages.filter((message) => message.role === 'system')).toEqual(
         request!.messages.filter((message) => message.role === 'system'),
       );
-      const approvedRuntime = approved.messages.find(
-        (message) =>
-          message.role === 'user' &&
-          String(message.content).startsWith('<runtime-state source="runtime.kernel">'),
-      );
+      const approvedRuntime = [...approved.messages]
+        .reverse()
+        .find(
+          (message) =>
+            message.role === 'user' &&
+            String(message.content).startsWith('<runtime-state source="runtime.kernel">'),
+        );
       expect(String(approvedRuntime?.content)).toMatch(/plan_requirement: \{.*"status":"approved"/);
       expect(
         server

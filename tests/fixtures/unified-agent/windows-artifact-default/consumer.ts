@@ -263,7 +263,7 @@ try {
     ),
     [
       {
-        role: 'system',
+        role: 'user',
         content: `<project-instructions role="workspace-context">\nAGENTS.md\n${source}\n</project-instructions>`,
         sourceIds: ['project:w:AGENTS.md'],
       },

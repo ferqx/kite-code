@@ -12,10 +12,37 @@ import {
 
 export interface ProjectSourcesOptions {
   knowledgeScope?: KnowledgeReadScope;
+  /** Only read this host-selected directory, checking all ancestors first. */
+  directory?: string;
+  global?: boolean;
+  encodeInstructions?: boolean;
   workspaceRoot(workspaceId: string): Promise<string>;
   /** Host-trusted target selection. Raw caller input is not a filesystem capability. */
   targetPaths?(request: SourceRequest): readonly string[];
 }
+const maxInstructionBytes = 64 * 1024;
+
+async function readInstruction(handle: import('node:fs/promises').FileHandle, size: number) {
+  const buffer = Buffer.allocUnsafe(Math.min(size, maxInstructionBytes));
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  const bytes = buffer.subarray(0, offset);
+  if (bytes.includes(0)) throw unavailable();
+  const truncated = size > maxInstructionBytes;
+  // Streaming decode leaves an incomplete final UTF-8 scalar out of the snapshot.
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated });
+  const hash = createHash('sha256');
+  if (truncated) hash.update('instruction-prefix\0');
+  return {
+    digest: hash.update(bytes).digest('hex'),
+    content: truncated ? text + '\n[Truncated at 64 KiB. Read the file for the remainder.]' : text,
+  };
+}
+
 const names = ['CLAUDE.md', 'AGENTS.md'] as const;
 const unavailable = () => new AgentError('context_source_unavailable');
 const missing = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
@@ -59,7 +86,9 @@ export function createProjectSources(
             roots.set(request.workspaceId, root);
           }
           const targets = options.targetPaths?.(request) ?? [];
-          const directories = new Set<string>([root]);
+          const selected = options.directory ?? root;
+          if (!inside(root, selected)) throw unavailable();
+          const directories = new Set<string>([selected]);
           for (const target of targets) {
             if (!target || target.includes('\0')) throw unavailable();
             const absolute = resolve(root, target);
@@ -143,12 +172,7 @@ export function createProjectSources(
                       // A replacement inode cannot supply bytes for the original path.
                       if (!held.isFile() || held.dev !== before.dev || held.ino !== before.ino)
                         throw unavailable();
-                      const bytes = await handle.readFile();
-                      if (bytes.includes(0)) throw unavailable();
-                      snapshots.set(path, {
-                        digest: createHash('sha256').update(bytes).digest('hex'),
-                        content: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-                      });
+                      snapshots.set(path, await readInstruction(handle, held.size));
                     },
                   );
                 }
@@ -156,7 +180,20 @@ export function createProjectSources(
               const snapshot = snapshots.get(path);
               if (!snapshot) continue;
               const local = relative(root, path).split(sep).join('/');
-              const id = `project:${request.workspaceId}:${local}`;
+              if (options.encodeInstructions && !snapshot.content.trim()) continue;
+              const id = options.global
+                ? 'global:' + local
+                : `project:${request.workspaceId}:${local}`;
+              const encode = (value: string) =>
+                options.encodeInstructions
+                  ? value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+                  : value;
+              const role = options.global
+                ? 'global'
+                : !options.directory || directory === root
+                  ? 'workspace-context'
+                  : 'directory';
+              const pathLabel = options.global ? '~/.kite-code/' + local : local;
               const value: ContextSource = {
                 id,
                 kind: 'project_instruction',
@@ -164,7 +201,7 @@ export function createProjectSources(
                 placement: 'after_history',
                 scope: directory,
                 digest: snapshot.digest,
-                content: `<project-instructions role="workspace-context">\n${local}\n${snapshot.content}\n</project-instructions>`,
+                content: `<project-instructions role="${role}">\n${encode(pathLabel).replaceAll('\n', '&#10;').replaceAll('\r', '&#13;')}\n${encode(snapshot.content)}\n</project-instructions>`,
               };
               const previous = sources.get(id);
               if (previous && previous.digest !== value.digest)

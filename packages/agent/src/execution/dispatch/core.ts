@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { type InstructionDiscovery, instructionToolKind } from '../../context';
 import type {
   AuthorizationRequest,
   JobDefinition,
@@ -16,7 +17,7 @@ import {
   type RequirementRecordRead,
   type RequirementRef,
 } from '../../storage/types';
-import { AuthorizationRefreshRequired } from '../authorization-refresh';
+import { AuthorizationRefreshRequired, InstructionRefresh } from '../authorization-refresh';
 import { type AcceptedAuthorization, type AdmissionPhase, InteractionGate } from '../interactions';
 import { type ExecutionResources, Semaphore } from '../resources';
 import { shellReviewHost } from '../review-context-facts';
@@ -834,6 +835,44 @@ export class UnifiedExecution {
     const controlReads =
       decision.controlReads === undefined ? undefined : structuredClone(decision.controlReads);
     const requirements = await this.requirements(scope, 'dispatch', executionId);
+    let discovery: InstructionDiscovery | undefined;
+    const instructionKind = instructionToolKind(definitionId);
+    scope.signal.throwIfAborted();
+    if (
+      kind === 'tool' &&
+      'run' in scope &&
+      scope.bindings?.sources?.discoverInstructions &&
+      scope.decisionSources &&
+      instructionKind
+    ) {
+      discovery = await scope.bindings.sources.discoverInstructions(
+        {
+          sessionId: work.sessionId,
+          workspaceId: scope.workspaceId,
+          runId: scope.run.id,
+          definitionId,
+          input,
+          instructionEpoch: scope.bindings.executionRoot?.epoch,
+        },
+        scope.signal,
+      );
+      scope.signal.throwIfAborted();
+      if (
+        instructionKind !== 'read' &&
+        discovery?.sources.some(
+          (item) =>
+            !scope.decisionSources!.some(
+              (prior) =>
+                prior.id === item.id && prior.scope === item.scope && prior.digest === item.digest,
+            ),
+        )
+      ) {
+        await scope.checkFreshness?.();
+        scope.signal.throwIfAborted();
+        discovery.activate();
+        throw new InstructionRefresh();
+      }
+    }
     await scope.checkFreshness?.();
     scope.signal.throwIfAborted();
     const readSet =
@@ -882,6 +921,7 @@ export class UnifiedExecution {
       scope.signal.throwIfAborted();
       onStoreDispatch?.();
       await this.options.store.markDispatching(dispatchInput);
+      discovery?.activate();
     } catch (error) {
       if (error instanceof AgentError && error.code === 'cancelled_before_dispatch')
         onStoreCancellation?.();

@@ -24,7 +24,6 @@ import {
   agentContractSource,
   type ContextSource,
   type ContextSources,
-  createProjectSources,
   KnowledgeReadCleanupError,
   skillCatalogueModelContent,
   skillCatalogueSourceIds,
@@ -36,6 +35,7 @@ import {
   isManagedPluginSkillId,
   type SealedPluginSkill,
 } from './installed-user-skills';
+import { type InstructionStore, instructionSources } from './instruction-sources';
 import { loadedSkillDirectories } from './skill-directories';
 import { skillSearch } from './skill-search';
 import { createConfiguredSkillSource } from './skill-source';
@@ -111,10 +111,11 @@ async function skillContentAlreadyVisible(
 export async function createWorkspaceAssembly(options: {
   workspaceRoot: string;
   workspaceUnavailable?: boolean;
-  sessionProjectInstructions?: (
-    request: Parameters<ContextSources['capture']>[0],
-    capture: () => Promise<ContextSource[]>,
-  ) => Promise<ContextSource[]>;
+  sessionProjectInstructions?: InstructionStore;
+  globalInstructionDirectory?: string;
+  instructionRootIdentity?: string;
+  instructionEpoch?: string;
+  alternateInstructionRoot?: boolean;
   disabledSkills?: ReadonlySet<string>;
   skillAllowed?: (id: string) => boolean;
   skillRefusal?: (id: string) => Promise<ToolResult | undefined>;
@@ -182,28 +183,21 @@ export async function createWorkspaceAssembly(options: {
     )
       throw new AgentError('unsupported_tool_options');
   }
-  const projectSnapshots = new Map<string, Promise<ContextSource[]>>();
-  const sessionProjectInstructions = (
-    request: Parameters<ContextSources['capture']>[0],
-    capture: () => Promise<ContextSource[]>,
-  ) => {
-    const key = JSON.stringify([request.sessionId, request.workspaceId]);
-    let pending = projectSnapshots.get(key);
-    if (!pending) {
-      pending = (options.sessionProjectInstructions?.(request, capture) ?? capture()).catch(
-        (error) => {
-          projectSnapshots.delete(key);
-          throw error;
-        },
-      );
-      projectSnapshots.set(key, pending);
-    }
-    return pending;
-  };
+  const instructions = (workspaceRoot?: string) =>
+    instructionSources({
+      globalDirectory: options.globalInstructionDirectory,
+      rootIdentity: options.instructionRootIdentity,
+      epoch: options.instructionEpoch,
+      alternate: options.alternateInstructionRoot,
+      workspaceRoot,
+      store: options.sessionProjectInstructions,
+      tools: selectedToolIds,
+    });
   if (options.workspaceUnavailable) {
+    const unavailable = instructions();
     const sources: ContextSources = {
       freezeSessionSystem: true,
-      capture: (request) => sessionProjectInstructions(request, async () => []),
+      capture: (request) => unavailable.capture(request),
     };
     const facts = {
       tools: externalExtensions.flatMap((extension) =>
@@ -228,7 +222,7 @@ export async function createWorkspaceAssembly(options: {
       skillConfigurations: [],
       projectSkillBindings: [],
       snapshotFacts: { ...facts, digest: digest(JSON.stringify(facts)) },
-      async dispose() {},
+      dispose: unavailable.dispose,
     };
   }
   const root = await realpath(options.workspaceRoot);
@@ -240,13 +234,13 @@ export async function createWorkspaceAssembly(options: {
       ? createWorkspaceFiles({ root })
       : undefined;
   let skills: ReturnType<typeof createConfiguredSkillSource> | undefined;
-  let project: ReturnType<typeof createProjectSources> | undefined;
+  const project = instructions(root);
   let disposal: Promise<void> | undefined;
   const dispose = () => {
     disposal ??= Promise.allSettled([
       Promise.resolve().then(() => files?.close()),
       Promise.resolve().then(() => skills?.dispose()),
-      Promise.resolve().then(() => project?.dispose()),
+      Promise.resolve().then(() => project.dispose()),
     ]).then((results) => {
       const failures = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : [],
@@ -606,8 +600,6 @@ export async function createWorkspaceAssembly(options: {
         },
       },
     ];
-    const projectSource = createProjectSources({ workspaceRoot: async () => root });
-    project = projectSource;
     const contract = agentContractSource(
       root,
       options.workingEnvironment ?? { platform: process.platform },
@@ -620,17 +612,10 @@ export async function createWorkspaceAssembly(options: {
       const request = requests[0];
       if (!request) return result;
       result.push(
-        ...(await sessionProjectInstructions(request, async () =>
-          (
-            await projectSource.capture(request)
-          ).map(({ id, kind, scope, digest, content }) => ({
-            id,
-            kind,
-            scope,
-            digest,
-            content,
-            role: 'system' as const,
-          })),
+        ...(await project.capture(
+          request,
+          selection?.instructionIds,
+          selection?.instructionResume,
         )),
       );
       if (selection?.workspaceRead) return result;
@@ -759,6 +744,7 @@ export async function createWorkspaceAssembly(options: {
       return verified;
     };
     const sources: ContextSources = {
+      discoverInstructions: project.discover,
       verifyWorktreeActivity(directory, created) {
         const checkout = verifyWorktreeActivity(directory, created);
         return checkout?.checkoutIdentity

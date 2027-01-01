@@ -15,7 +15,7 @@ export function expectFirstCheckpointInput(
 ) {
   const content = `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`;
   expect(messages.filter((message) => message.content === content)).toEqual([
-    { role: 'system', content, sourceIds: ['project:w:AGENTS.md'] },
+    { role: 'user', content, sourceIds: ['project:w:AGENTS.md'] },
   ]);
   const users = messages.filter((message) => message.role === 'user');
   expect(users.filter((message) => message.content.startsWith('FIRST_ACTUAL_RUN'))).toHaveLength(1);

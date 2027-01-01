@@ -20,6 +20,7 @@ import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { record as extensionRecord, verifyNamespace } from './extension-operations';
 import { childEnvelope, saveBody } from './history-bodies';
 import { applyInputWork } from './input-operations';
+import { inheritInstructions } from './instruction-snapshots';
 import { sealAfterTurn } from './job-report-operations';
 import type { SqliteOperations } from './operations';
 import { commandText, intentText } from './request-bodies';
@@ -447,6 +448,7 @@ export function ensureAgent(
         randomUUID(),
       );
       inheritSessionExecutionRoot(db, parent, childSessionId);
+      inheritInstructions(db, input.sessionId, childSessionId);
     }
     const create: Json = {
       kind: 'session.create',

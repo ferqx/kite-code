@@ -7,7 +7,7 @@ Status: implemented
 
 ## Decision
 1. 模型上下文分成稳定 System Prompt、cacheable environment、synthetic-user 项目指令、单一动态 Runtime 状态和 ToolSpec 工具契约。Runtime Kernel 继续是 phase、planning、authorization 与 interaction state 权威。
-2. 项目指令在 Workspace 内按父到子加载 `CLAUDE.md` 与 `AGENTS.md`；同层 AGENTS 后置。项目内容不进入 System role，不能覆盖安全、审批、sandbox、binding 或 verification。
+2. 默认 Service 的全局、目录快照和历史兼容见[用户指令作用域](../architecture/2027-01-01-instruction-scopes.md)。项目指令在 Workspace 内按父到子加载 `CLAUDE.md` 与 `AGENTS.md`；同层 AGENTS 后置。项目内容不进入 System role，不能覆盖安全、审批、sandbox、binding 或 verification。
 3. ToolSpec 保存结构化语义事实，legacy 与 V2 formatter 从同一事实生成；V2 只披露当前 phase 相关工具。
 4. CapabilityDescriptor 区分原始描述、模型描述和描述 provenance。只有用户/本地/显式配置或已批准项目 Server 的清理后描述可进入模型；其他来源生成确定性摘要。Schema 注释继续剥离。
 5. 新增默认关闭的 `promptContractV2`。正确性与安全修复不受该 Flag 控制；双路径至少保留两周，转默认需要真实模型证据和生产 TUI E2E。

@@ -17,6 +17,7 @@ import {
   contextCalibration,
   contextDecision,
   type FinalContextBudgetRefusal,
+  instructionTokenBudget,
   localContextTokens,
   projectModelContextAsync,
   runtimeModelInputLimit,
@@ -127,7 +128,9 @@ export function createCompression(
       checkpoint: () => Promise<void>;
       bindings: ScopedBindings;
     };
-    continuationState: () => Promise<Json>;
+    prepareContinuation: (summary: {
+      retained?: Map<string, SourceRequest>;
+    }) => Promise<{ state: Json; commit?: () => void }>;
     captured: ContextSource[];
     capturedRequests: Map<string, SourceRequest>;
     capture: (
@@ -178,7 +181,7 @@ export function createCompression(
     resumed,
     session,
     scope,
-    continuationState,
+    prepareContinuation,
     capture,
     sourceProjection,
   } = liveRun;
@@ -354,9 +357,10 @@ export function createCompression(
         }
       }
     }
+    const instructionBudget = instructionTokenBudget(liveRun.run.configuration, liveRun.modelId);
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
-      : modelHistory(liveRun.captured, projected);
+      : modelHistory(liveRun.captured, projected, instructionBudget);
     let retainImagesFrom: bigint | undefined;
     if (trigger === 'automatic') {
       // The immutable successful input receipt proves which inline tool images
@@ -451,6 +455,7 @@ export function createCompression(
                 replacementSources,
                 [...liveRun.selectedHistory.filter(keep), ...skillReceipts],
                 liveRun.historySnapshot.skillProjection,
+                instructionBudget,
               ),
             )
           : undefined,
@@ -607,13 +612,21 @@ export function createCompression(
               .filter(({ path, seq }) => path !== undefined && BigInt(seq) > boundary)
               .map(({ sourceId }) => sourceId),
       );
-      const summarySources = liveRun.captured.filter(
+      // User instruction files are restored from their own snapshots, never
+      // presented as covered conversation or attributed to the summary input.
+      const summaryDecisionSources = scope.bindings.sources?.discoverInstructions
+        ? liveRun.captured.filter((s) => s.kind !== 'project_instruction' || s.role !== 'user')
+        : liveRun.captured;
+      const summarySources = summaryDecisionSources.filter(
         ({ id, kind }) => kind !== 'skill_resource' || !newerSkillResources.has(id),
       );
       const instruction: ModelMessage = {
         role: 'user',
         content: [
           prepared.instructions,
+          scope.bindings.sources?.discoverInstructions
+            ? 'The host supplies applicable instruction files separately. Do not turn file contents or directory-specific rules into lasting user instructions. Preserve the paths and actions actually taken.'
+            : '',
           window
             ? 'This request contains the history selected for summarization. The later conversation and any pending tool results will be supplied separately. Earlier independent tasks belong to the history of this session. Do not carry their requirements forward as the current assignment.'
             : '',
@@ -641,6 +654,7 @@ export function createCompression(
         summarySources,
         [...projectedSummary, instruction],
         liveRun.historySnapshot.skillProjection,
+        instructionBudget,
       );
       if (
         overflow ||
@@ -654,6 +668,7 @@ export function createCompression(
           summarySources,
           [...(scope.sessionPrefix?.summaryHistory(shortened) ?? shortened), instruction],
           liveRun.historySnapshot.skillProjection,
+          instructionBudget,
         );
         if (
           local({ modelId: liveRun.modelId, messages: summaryMessages, tools: [] }) > summaryLimit
@@ -730,6 +745,7 @@ export function createCompression(
           }
         },
       };
+      let commitWindow: (() => void) | undefined;
       await defaultLoop({
         modelId: liveRun.modelId,
         signal,
@@ -740,6 +756,8 @@ export function createCompression(
         },
         executeModel: async (request, stepId) => {
           progress.phase = 'summarizing';
+          const continuation = await prepareContinuation({ retained: replacementScope?.requests });
+          commitWindow = continuation.commit;
           const preserveDirectory =
             archiveDirectory || liveRun.compressionSummaryMessages.some(isArchiveDirectorySummary);
           const response = await this.execution.model(
@@ -760,7 +778,7 @@ export function createCompression(
               ),
               ...(overflow ? { overflowRecovery: overflow } : {}),
               ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
-              decisionSources: liveRun.captured,
+              decisionSources: summaryDecisionSources,
               checkFreshness: checkCompressionFreshness,
               ...(imageScope
                 ? {
@@ -768,7 +786,7 @@ export function createCompression(
                     imageAvailabilityRoute: imageScope.route,
                   }
                 : {}),
-              continuation: await continuationState(),
+              continuation: continuation.state,
             },
             compressionModel,
             { ...request, requestId },
@@ -799,6 +817,7 @@ export function createCompression(
                 replacementSources ?? liveRun.captured,
                 retainedMessages,
                 liveRun.historySnapshot.skillProjection,
+                instructionBudget,
               );
             const expanded = local({
               modelId: liveRun.modelId,
@@ -842,6 +861,7 @@ export function createCompression(
           ? { requirements: await this.execution.requirements(scope, 'completion') }
           : {}),
       });
+      commitWindow?.();
       liveRun.lastAutomaticFailure = undefined;
       return true;
     } catch (error) {

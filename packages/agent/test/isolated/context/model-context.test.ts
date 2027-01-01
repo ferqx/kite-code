@@ -7,11 +7,13 @@ import {
   skillCatalogueSourceIds,
   skillKnowledgeSourceId,
 } from '../../../src/context';
+import { estimateModelContext, instructionTokenBudget } from '../../../src/context-estimate';
 import {
   agentContractSource,
   assembleModelContext,
   modelHistory,
 } from '../../../src/model-context';
+import { SessionPrefix } from '../../../src/runtime/session-prefix';
 import { renderEnvironmentContext } from '../../../src/working-environment';
 
 const project: ContextSource = {
@@ -488,4 +490,141 @@ test('legacy source placement remains prefix and invalid, elevated or duplicate 
   expect(() => assembleModelContext([runtime, { ...runtime, id: 'other' }], history)).toThrow(
     'context_runtime_source_conflict',
   );
+});
+
+test('cold prefix replaces an older instruction template without swallowing a human message', () => {
+  const directory = (name: string) => ({
+    ...project,
+    id: 'project:workspace:' + name + '/AGENTS.md',
+    scope: name,
+    content: '<project-instructions role="directory">\n' + name + '\n</project-instructions>',
+  });
+  const human: ModelMessage = {
+    role: 'user',
+    sourceIds: ['agent:instruction-scopes:1'],
+    content: 'user content',
+  };
+  const first = assembleModelContext([directory('old')], [human]);
+  const prefix = new SessionPrefix();
+  const older = [{ ...first[0]!, content: 'A previous instruction policy.' }, ...first.slice(1)];
+  prefix.remember(older, [directory('old')]);
+  expect(modelHistory([directory('old')], older)).toEqual([human]);
+  const history: ModelMessage[] = [
+    human,
+    { role: 'assistant', content: 'done', sourceIds: ['a'] },
+    { role: 'user', content: 'continue', sourceIds: ['b'] },
+  ];
+  const next = assembleModelContext([directory('active')], history);
+  expect(prefix.append(next, history)).toEqual(next);
+  expect(modelHistory([directory('active')], next)).toEqual(history);
+});
+
+test('two genuine inputs resembling an instruction block survive a prefix refresh', () => {
+  const human: ModelMessage[] = [
+    { role: 'user', sourceIds: ['agent:instruction-scopes:1'], content: 'my first input' },
+    {
+      role: 'user',
+      sourceIds: ['project:workspace:AGENTS.md'],
+      content: '<project-instructions role="directory">my second input</project-instructions>',
+    },
+  ];
+  const prefix = new SessionPrefix();
+  prefix.remember(human, []);
+  const next = [...human, { role: 'user' as const, sourceIds: ['third'], content: 'continue' }];
+  expect(prefix.append(next, next)).toEqual(next);
+});
+
+test('instruction budget uses the frozen parent or child window, capped even for unknown models', () => {
+  const snapshot = {
+    configuration: { models: [{ id: 'm', modelCapabilities: { contextWindowTokens: 32007 } }] },
+  };
+  expect(instructionTokenBudget({ snapshot }, 'm')).toBe(3200);
+  expect(
+    instructionTokenBudget(
+      { snapshot: { roleId: 'general', roleVersion: '1', configuration: snapshot } },
+      'm',
+    ),
+  ).toBe(3200);
+  expect(instructionTokenBudget({ snapshot }, 'unknown')).toBe(16384);
+  snapshot.configuration.models[0]!.modelCapabilities.contextWindowTokens = 1000000;
+  expect(instructionTokenBudget({ snapshot }, 'm')).toBe(16384);
+});
+
+test('budgeted instructions retain deepest AGENTS first and strip only the exact current or legacy block', () => {
+  const file = (path: string, text: string) => ({
+    ...project,
+    id: path.startsWith('~') ? 'global:AGENTS.md' : 'project:workspace:' + path,
+    scope: path.slice(0, path.lastIndexOf('/') + 1),
+    content:
+      '<project-instructions role="directory">\n' +
+      path +
+      '\n' +
+      text +
+      '\n</project-instructions>',
+  });
+  const sources = [
+    file('~/AGENTS.md', 'GLOBAL_CONTENT'),
+    file('AGENTS.md', 'ROOT_CONTENT'),
+    file('src/AGENTS.md', 'ANCESTOR_CONTENT'),
+    file('src/lib/CLAUDE.md', 'CLAUDE_CONTENT' + '雪&amp;🌱'.repeat(5000)),
+    file('src/lib/AGENTS.md', 'LEAF_CONTENT'),
+  ];
+  const human: ModelMessage = {
+    role: 'user',
+    content: sources[4]!.content,
+    sourceIds: [sources[4]!.id],
+  };
+  const input = assembleModelContext(sources, [human], [], 1024);
+  const block = input.slice(0, -1);
+  expect(
+    estimateModelContext({ messages: block, tools: [] }).estimate.totalInputTokens,
+  ).toBeLessThanOrEqual(1024);
+  expect(block).toHaveLength(3);
+  expect(block[0]!.content).toContain('Omitted files: 3');
+  expect(block[0]!.content).toContain('src/AGENTS.md');
+  expect(block[1]!.content).toContain('CLAUDE_CONTENT');
+  expect(block[1]!.content).toEndWith(
+    '[Truncated by instruction budget.]\n</project-instructions>',
+  );
+  expect(Buffer.from(block[1]!.content).toString()).toBe(block[1]!.content);
+  expect(block[2]!.content).toContain('LEAF_CONTENT');
+  expect(JSON.stringify(block)).not.toContain('ROOT_CONTENT');
+  expect(modelHistory(sources, input, 1024)).toEqual([human]);
+  const old = assembleModelContext(sources, [human], [], Infinity);
+  expect(modelHistory(sources, old, 1024)).toEqual([human]);
+  const prefix = new SessionPrefix();
+  prefix.remember(input, sources);
+  const next = [human, { role: 'user' as const, content: 'next', sourceIds: ['next'] }];
+  const updated = assembleModelContext(sources, next, [], 2048);
+  expect(prefix.append(updated, next)).toEqual(updated);
+  for (const budget of [1, 60, 256, 4096, 16384]) {
+    const request = assembleModelContext(sources, [human], [], budget);
+    expect(
+      estimateModelContext({ messages: request.slice(0, -1), tools: [] }).estimate.totalInputTokens,
+    ).toBeLessThanOrEqual(budget);
+    expect(modelHistory(sources, request, budget)).toEqual([human]);
+  }
+});
+
+test('hundreds of activated directories share one budget without changing the stored sources', () => {
+  const sources = Array.from({ length: 300 }, (_, i) => {
+    const scope = 'package-' + i;
+    const path = scope + '/AGENTS.md';
+    return {
+      ...project,
+      scope,
+      id: 'project:workspace:' + path,
+      content: `<project-instructions role="directory">\n${path}\n${'雪'.repeat(300)}\n</project-instructions>`,
+    };
+  });
+  const original = structuredClone(sources);
+  const block = assembleModelContext(sources, []);
+  expect(block.length).toBeLessThan(sources.length);
+  expect(block.length).toBeGreaterThan(2);
+  expect(block[0]!.content).toContain('Omitted files:');
+  expect(
+    estimateModelContext({ messages: block, tools: [] }).estimate.totalInputTokens,
+  ).toBeLessThanOrEqual(16384);
+  expect(modelHistory(sources, block)).toEqual([]);
+  expect(sources).toEqual(original);
 });

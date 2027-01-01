@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { ContextOverflowRecovery } from '../compression-window';
-import { assertContextSource, type ContextSource, type SourceRequest } from '../context';
+import {
+  assertContextSource,
+  type ContextSource,
+  instructionTarget,
+  type SourceRequest,
+} from '../context';
 import { contextCalibration, localContextTokens } from '../context-estimate';
 import type { ScopedBindings } from '../execution';
 import type { Permissions } from '../extensions';
@@ -14,7 +19,7 @@ import {
   matchesModelRequestIdentity,
 } from '../model-request-identity';
 import { type GrantOffer, parseGrantOffer, sameCapability } from '../permission-grants';
-import { readSourceRequestJournal } from '../source-request-journal';
+import { readSourceRequestJournal, sourceRequestKey } from '../source-request-journal';
 import type { AcceptCommandInput, Store } from '../storage/port';
 import { exactToolCancellation } from '../storage/tool-cancellation';
 import {
@@ -374,7 +379,7 @@ export async function prepareRunCheckpoint(
   const last = models.at(-1);
   const result: RunExecutionCheckpoint = {
     plannedTools: new Map(),
-    sourceRequests: [],
+    sourceRequests: new Map(),
     initializationState: checkpoint.initializationState,
   };
   if (!last) return result;
@@ -433,7 +438,20 @@ export async function prepareRunCheckpoint(
     result.modelSource = source;
     result.modelRequest = request;
   }
-  const requests = new Map<string, SourceRequest>();
+  let publishedCompression = false;
+  if (source.compressionId) {
+    if (last.status === 'succeeded') {
+      const selected = await this.options.store.getModelContext({
+        ...scope,
+        messageLimit: 1,
+        sourceLimit: 1,
+      });
+      publishedCompression = selected.compression?.id === source.compressionId;
+    }
+    if (!publishedCompression)
+      result.interruptedCompression =
+        last.status === 'planned' ? { unsentSummaryExecutionId: last.id } : {};
+  }
   const streak: ToolFailureStreak = { signature: null, count: 0 };
   const continuation = source.continuation as Record<string, Json> | undefined;
   if (!continuation) throw new AgentError('run_continuation_invalid');
@@ -541,58 +559,58 @@ export async function prepareRunCheckpoint(
       }
       result.completionGuidance = { delivered, pending };
     }
-    const savedRequests =
-      continuation.version === 3
-        ? await readSourceRequestJournal(
-            continuation.sourceRequestJournal!,
-            {
-              storeId: state.run.originStoreId,
-              sessionId: state.run.sessionId,
-              subjectId,
-              workspaceId: state.session.workspaceId,
-              runId: state.run.id,
-            },
-            async (reference) =>
-              jsonBody(await this.readBody(reference, signal, state.run.originStoreId)),
-            signal,
-          )
-        : (continuation.sourceRequests as Json[]);
-    if (continuation.version === 3)
-      result.sourceRequestJournal =
-        continuation.sourceRequestJournal === null
-          ? null
-          : bodyReference(continuation.sourceRequestJournal)!;
-    for (const value of savedRequests) {
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        Array.isArray(value) ||
-        value.sessionId !== state.run.sessionId ||
-        value.workspaceId !== state.session.workspaceId ||
-        typeof value.definitionId !== 'string' ||
-        value.input === undefined
-      )
-        throw new AgentError('run_continuation_invalid');
-      const request = value as unknown as SourceRequest;
-      requests.set(`${request.definitionId}:${await semanticDigest(request.input)}`, request);
+    // The Store's selected summary, not the existence of a proposal, commits the new head.
+    const retained = publishedCompression ? continuation.retainedRequests : undefined;
+    const head = retained === undefined ? continuation.sourceRequestJournal : retained;
+    if (continuation.version === 3) {
+      result.sourceRequests = await readSourceRequestJournal(
+        head!,
+        {
+          storeId: state.run.originStoreId,
+          sessionId: state.run.sessionId,
+          subjectId,
+          workspaceId: state.session.workspaceId,
+          runId: state.run.id,
+        },
+        async (reference) =>
+          jsonBody(await this.readBody(reference, signal, state.run.originStoreId)),
+        signal,
+      );
+      result.sourceRequestJournal = head === null ? null : bodyReference(head)!;
+    } else {
+      const requests = new Map<string, SourceRequest>();
+      for (const value of (retained ?? continuation.sourceRequests) as Json[]) {
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          Array.isArray(value) ||
+          value.sessionId !== state.run.sessionId ||
+          value.workspaceId !== state.session.workspaceId ||
+          typeof value.definitionId !== 'string' ||
+          value.input === undefined
+        )
+          throw new AgentError('run_continuation_invalid');
+        const request = value as unknown as SourceRequest;
+        requests.set(await sourceRequestKey(request), request);
+      }
+      result.sourceRequests = requests;
     }
   }
-  result.sourceRequests = [...requests.values()];
   result.toolFailureStreak = streak;
-  let publishedCompression = false;
-  if (source.compressionId) {
-    if (last.status === 'succeeded') {
-      const selected = await this.options.store.getModelContext({
-        ...scope,
-        messageLimit: 1,
-        sourceLimit: 1,
-      });
-      publishedCompression = selected.compression?.id === source.compressionId;
-    }
-    if (!publishedCompression)
-      result.interruptedCompression =
-        last.status === 'planned' ? { unsentSummaryExecutionId: last.id } : {};
-  }
+  const window = continuation.instructionWindow as
+    | { epoch: string; files: { id: string; scope: string; digest: string }[] }
+    | undefined;
+  const original = (source.executionRoot ??
+    (source.capabilitySnapshot as Record<string, Json> | null)?.executionRoot) as
+    | { epoch: string }
+    | undefined;
+  const files =
+    window?.files ??
+    ((source.sources ?? []) as unknown as ContextSource[])
+      .filter((s) => s.kind === 'project_instruction' && s.role === 'user')
+      .map(({ id, scope, digest }) => ({ id, scope, digest }));
+  const targets: { path: string; directory: boolean }[] = [];
+  result.instructionResume = { epoch: window?.epoch ?? original?.epoch ?? '0', files, targets };
   const savedOverflow = source.overflowRecovery as unknown as ContextOverflowRecovery | undefined;
   if (savedOverflow !== undefined && (source.compressionId || last.status !== 'succeeded')) {
     if (
@@ -735,6 +753,14 @@ export async function prepareRunCheckpoint(
       throw new AgentError('resume_checkpoint_unavailable');
     if (canonicalJson(originalInput) !== canonicalJson(existing.input))
       throw new AgentError('resume_checkpoint_unavailable');
+    // Only the batch following the last sealed Model can have observations
+    // newer than that Model's instruction window.
+    const details = (existing.result as { details?: { instructionRefresh?: boolean } } | null)
+      ?.details;
+    if (existing.authorization?.dispatched || details?.instructionRefresh === true) {
+      const target = instructionTarget(call.name, existing.input);
+      if (target) targets.push({ path: target.path, directory: target.kind === 'directory' });
+    }
     if (
       existing.status === 'planned' ||
       (['dispatching', 'running'].includes(existing.status) &&
