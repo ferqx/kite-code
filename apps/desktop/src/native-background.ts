@@ -1,5 +1,6 @@
 import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import {
+  childModelExecution,
   type NativeBackgroundChild,
   nativeBackgroundPageBytes,
   nativeChildInlineWireLimit,
@@ -699,10 +700,8 @@ export async function readNativeBackgroundChild(
             return (
               !entry ||
               !/^[a-f0-9]{64}$/.test(entry.handle) ||
-              message?.role !== 'assistant' ||
-              !message.outputBody ||
-              message.outputBody.readAvailability === 'unsupported' ||
-              message.contentFormat === 'unsupported'
+              !message ||
+              !childModelExecution(message)
             );
           }))
       )

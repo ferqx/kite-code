@@ -53,6 +53,10 @@ test.skipIf(process.platform !== 'win32')(
       expect(await read('git status | head -1')).toBeUndefined();
       expect(await read('pwd && pwd')).toBeDefined();
       writeFileSync(join(root, 'package.json'), '{}');
+      for (const pattern of ['.env', '--follow', '-L', '--ignore-file=other', '[']) {
+        expect(await read("rg -e '" + pattern + "' package.json"), pattern).toBeDefined();
+      }
+      expect(await read('rg -f .env package.json')).toBeUndefined();
       const rg = 'rg -n -C 1 "release:windows-setup" package.json';
       for (const suffix of [' >/dev/null', ' > /dev/null', ' 1>/dev/null']) {
         const plan = await read(rg + suffix);
@@ -582,7 +586,15 @@ test('workspace search preserves user globs and the real option terminator', () 
   expect(windowsQuery(['rg', ...args], undefined, 'rg')?.command).toBe(
     "& 'rg' '--no-config' '-e' '--' '-g' '*.json' '--' 'folder'\nexit $LASTEXITCODE",
   );
-  expect(readOnlyRipgrepPaths(['--pre', 'helper'])).toBeUndefined();
+  for (const flag of ['--pre', '--follow', '-nL', '--ignore-file=outside']) {
+    expect(readOnlyRipgrepPaths([flag, 'helper'])).toBeUndefined();
+    expect(readOnlyRipgrepPaths(['-e', flag, 'src'])).toEqual(['src']);
+  }
+  expect(readOnlyRipgrepPaths(['-e.env', '-f', 'patterns', '--', 'src'])).toEqual([
+    'patterns',
+    'src',
+  ]);
+  expect(readOnlyRipgrepPaths(['-n', '[', 'src'])).toEqual(['src']);
 });
 
 test('read-only Windows output preserves the literal Bash subset and exact line endings', () => {

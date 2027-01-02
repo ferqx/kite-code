@@ -236,7 +236,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           'git log -1 --oneline',
           'git branch --show-current',
           powerShell
-            ? 'Get-Location; git status --short --branch; Get-ChildItem -Name; Get-Content -LiteralPath input.txt -TotalCount 1'
+            ? 'Get-Location; git status --short --branch; Get-ChildItem -Name; Get-Content -LiteralPath input.txt -TotalCount 1; rg.exe -n search-needle input.txt'
             : String.raw`pwd; git status --short --branch; printf '\nFiles:\n'; ls -la; sed -n '1,240p' input.txt; node -e "const p=require('./package.json'); console.log(JSON.stringify({name:p.name},null,2))"`,
         ];
         const scripts = [
@@ -1017,7 +1017,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               expect(text).toContain('## ');
               expect(text).toContain('search-needle changed');
               expect(text).toContain('package.json');
-              if (!powerShell) {
+              if (powerShell) expect(text).toContain('1:search-needle changed');
+              else {
                 expect(text).toContain('inspection-fixture');
                 expect(text).not.toContain('not-selected');
               }

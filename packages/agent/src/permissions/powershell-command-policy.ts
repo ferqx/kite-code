@@ -523,11 +523,14 @@ export interface PowerShellClassification extends PowerShellAssessment {
   readonly gitQuery?: readonly string[];
   readonly gitSteps?: readonly {
     command: string;
+    pinRipgrep: boolean;
     argv?: readonly string[];
     query?: readonly string[];
   }[];
   readonly officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
 }
+
+const ripgrepNames = ['rg', 'rg.exe'];
 
 export function createPowerShellCommandPolicy(
   shell: WindowsPowerShell,
@@ -597,7 +600,8 @@ export function createPowerShellCommandPolicy(
       }
       for (const redirect of syntax.redirects)
         if (redirect.value) collectHazards(hazards, ['redirect', redirect.value]);
-      let denial = syntax.valid ? null : 'shell_command_syntax_invalid';
+      // Syntax errors disable the read shortcut. The authorized interpreter reports them.
+      let denial: string | null = null;
       const paths: PathInput[] = [];
       let pinRipgrep = false;
       let usesRipgrep = false;
@@ -615,6 +619,7 @@ export function createPowerShellCommandPolicy(
             [
               'git',
               'git.exe',
+              ...ripgrepNames,
               'get-location',
               'get-childitem',
               'get-content',
@@ -650,7 +655,7 @@ export function createPowerShellCommandPolicy(
           denial = 'shell_powershell_delegation_unsupported';
         if (
           invocation.name.toLowerCase().replaceAll('/', '\\') === bundledRg ||
-          (bare && ['rg', 'rg.exe'].includes(name))
+          (bare && ripgrepNames.includes(name))
         ) {
           const args = nativeArguments(invocation);
           const operands = args && readOnlyRipgrepPaths(args);
@@ -820,6 +825,7 @@ export function createPowerShellCommandPolicy(
           ? {
               gitSteps: syntax.commands.map((c) => ({
                 command: c.statement,
+                pinRipgrep: ripgrepNames.includes(c.name!.toLowerCase()),
                 ...approvedGit.get(c),
               })),
             }

@@ -10,16 +10,16 @@ export const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 // Execution hooks (--pre/--hostname-bin) and external decompression (-z/--search-zip) stay excluded.
 const rgValueOptions = new Set(
   `regexp file pre-glob dfa-size-limit encoding engine max-count regex-size-limit threads
-  glob iglob ignore-file max-depth max-filesize type type-not type-add type-clear
+  glob iglob max-depth max-filesize type type-not type-add type-clear
   after-context before-context color colors context context-separator field-context-separator
-  field-match-separator hyperlink-format max-columns path-separator replace sort sortr generate context-separator`.split(
+  field-match-separator hyperlink-format max-columns path-separator replace sort sortr generate`.split(
     /\s+/,
   ),
 );
 const rgFlagOptions = new Set(
   `case-sensitive crlf fixed-strings ignore-case invert-match line-regexp mmap multiline
   multiline-dotall unicode null-data pcre2 smart-case stop-on-nonmatch text word-regexp
-  auto-hybrid-regex pcre2-unicode binary follow glob-case-insensitive hidden ignore-file-case-insensitive
+  auto-hybrid-regex pcre2-unicode binary no-follow glob-case-insensitive hidden ignore-file-case-insensitive
   ignore ignore-dot ignore-exclude ignore-files ignore-global ignore-parent ignore-vcs require-git
   one-file-system unrestricted block-buffered byte-offset column heading help include-zero
   line-buffered line-number max-columns-preview null only-matching passthru pretty quiet trim vimgrep
@@ -28,9 +28,9 @@ const rgFlagOptions = new Set(
   no-pre no-search-zip`.split(/\s+/),
 );
 const rgShortValueOptions = new Set('efEmjgdtTABCMr');
-const rgShortFlagOptions = new Set('sFivxUPSawLa.ubhnN0opqHIclV');
+const rgShortFlagOptions = new Set('sFivxUPSaw.ubhnN0opqHIclV');
 
-/** Read operands for the bundled binary, excluding options that launch external helpers. */
+/** Only file operands require path checks. Unsupported options leave the command to normal policy. */
 export function readOnlyRipgrepPaths(args: readonly string[]) {
   const operands: string[] = [];
   const files: string[] = [];
@@ -52,7 +52,7 @@ export function readOnlyRipgrepPaths(args: readonly string[]) {
       if (rgValueOptions.has(name)) {
         const value = separator < 0 ? args[++index] : arg.slice(separator + 1);
         if (value === undefined) return;
-        if (name === 'file' || name === 'ignore-file') files.push(value);
+        if (name === 'file') files.push(value);
         if (name === 'regexp' || name === 'file') patternOption = true;
       } else if (
         separator >= 0 ||

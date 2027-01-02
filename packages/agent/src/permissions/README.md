@@ -102,7 +102,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 [受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容和执行根对象，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
-原装 Git Shell 的只读 Git、rg 及字面输出处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。无重定向的 echo 和 printf 只接受下述已有字面量语法。将核实后的文本作为单一数据参数送往只读进程的 UTF-8 标准输出。任一段需要 Bash 时整条命令进入通用 Shell 授权。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
+原装 Git Shell 的只读 Git、rg 及字面输出处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。无重定向的 echo 和 printf 只接受下述已有字面量语法。将核实后的文本作为单一数据参数送往只读进程的 UTF-8 标准输出。任一段需要 Bash 时整条命令进入通用 Shell 授权。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。含 Git 的列表可混用 rg 和 rg.exe，只有搜索步骤绑定随包 rg，Git 步骤沿用固定参数与进程数限制。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
 
 [能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
 
@@ -321,6 +321,8 @@ Shell 与私有文件适配器的最终证明共用内部 [dispatch-scope](dispa
 绝对分析路径保自身语义：盘符及反斜杠 UNC 按 Windows 解析，POSIX 绝对路径按 POSIX 解析，相对 cwd 才使用宿主实际目录。POSIX 的 `//etc` 保原系统目录归一化和极危险拒绝，不因测试宿主或 UNC 猜测改变结果；已确认的 Windows UNC cwd 在后续命令中保持其语义。三端共享测试同时核盘符危险目标和 POSIX 双斜杠拒绝，支持 Shell 清单、审批模式及危险路径集合保持；这些纯解析结果不补齐 Windows 实际 Shell 后端资格。
 
 [原策略测试](../../test/isolated/permissions/policy.test.ts)、[独立解析与资产篡改测试](../../test/isolated/permissions/shell-command-policy.test.ts)、[独立范围测试](../../test/isolated/permissions/shell-scoped-permissions.test.ts)从原 Service owner 迁入，原用例及断言保持；策略测试另通过真实 Core 核同名扩展不能借只读权限、Workflow Job 不降格。实际 macOS [Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[网络审批](../../../../apps/service/test/isolated/web-permissions.test.ts)继续验证正式调用链。边界检查沿公开导出和 barrel 拒绝本模块反向依赖 Service、Service 直接解析依赖或重新实现原工厂。
+
+[只读查询](shell-search.ts)按参数位置识别搜索表达式、模式文件和目标路径。PowerShell 与 Bash 共用 rg 选项判定。无法证明只读时保留原命令进入常规授权，不把语法错误作为独立的拒绝原因。已识别的危险效果、解释器资产错误与只读角色上限仍然生效。
 
 Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-command-policy.ts)，配合 5.1 或 7 的语言语法。解析器只接收脚本文本，识别默认别名、字面命令与路径、输出重定向和已知网络操作。只有不带路径的名称和对应系统模块限定的 cmdlet 可按已知 PowerShell 命令分析。`rg` 识别不带路径的 `rg`／`rg.exe` 或固定的包内路径，`-f` 与 `--file` 的模式文件也参与范围检查。已识别的系统委托无法通过 Shell 准入。字面联网和工作区外写入必须有各自范围。请求批准模式对未确认的作用范围要求本次人工审批；Auto 沿风险审核，Full 不因静态分析不确定增加人工审批。Tool 与自身 Job 各自核验当前有效模式，Full 的两层检查均可正常放行。通用权限层的独立人工要求、父子上限、硬拒绝和系统限制保持。效果判定和命令摘要使用同一份分析和目录身份。批准绑定当前解释器、分析资产、命令、目录与请求范围，派发时独立复核，并与最终批准的身份及父子范围核对。模式取舍见 [Full 修复](../../../../.agents/notes/implemented/bug-fix/2026-11-18-powershell-full-uncertain-approval.md)，实际执行、审批与取消证据归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
 

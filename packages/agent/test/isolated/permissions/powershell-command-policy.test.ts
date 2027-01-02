@@ -192,6 +192,21 @@ test.skipIf(!installedPowerShell7)(
         details: { exitCode: 0, cleanupConfirmed: true, processTreeStopped: true },
       });
       expect(output.trim().split(/\r?\n/u)).toContain(powerShell.version);
+      const malformed = await job.start({ command: "Write-Output 'unterminated" }, {
+        sessionId: 'powershell-7',
+        executionId: 'syntax-error',
+        signal: AbortSignal.timeout(10000),
+      } as JobContext);
+      let diagnostic = '';
+      try {
+        for await (const event of job.observe(malformed)) {
+          if (event.type === 'output') diagnostic += event.content;
+          if (event.type === 'terminal') expect(event.result.outcome).toBe('failed');
+        }
+      } finally {
+        await job.dispose(malformed);
+      }
+      expect(diagnostic).toContain('unterminated');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -216,7 +231,24 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         { kind: 'tool', definitionId: 'shell.execute', definitionVersion: '1' },
         { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
       ] as const;
+      writeFileSync(join(workspace, 'input.txt'), 'marker');
       for (const powerShell of shells) {
+        const parser = createPowerShellCommandPolicy(powerShell, workspace, ripgrepAsset(), true);
+        const mixed = await parser.assess(
+          "git status; rg -n 'marker|other' input.txt; Get-Location",
+        );
+        expect(mixed.readOnly).toBeTrue();
+        expect(mixed.gitSteps?.map((step) => step.pinRipgrep)).toEqual([false, true, false]);
+        for (const command of [
+          'git status; rg -L marker input.txt',
+          'git status; rg marker ../outside',
+          'git status; rg marker input.txt > saved.txt',
+          'git status; rg marker input.txt | Select-Object -First 1',
+        ]) {
+          const result = await parser.assess(command);
+          expect(result.gitSteps, command).toBeUndefined();
+          expect(result.readOnly, command).toBeFalse();
+        }
         const configuration = await createShellConfiguration({
           workspaceRoot: workspace,
           toolIds: ['shell.execute'],
@@ -290,8 +322,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
               });
               expect(detached).toMatchObject({ allowed: false, reason: 'approval_required' });
             }
+            const malformed = await policy.authorize({
+              ...request,
+              input: { command: "Write-Output 'unterminated" },
+            });
+            expect(malformed.allowed).toBe(decision.allowed);
+            if (!malformed.allowed) expect(malformed.reason).toBe('approval_required');
             for (const [command, reason] of [
-              ["Write-Output 'unterminated", 'shell_command_syntax_invalid'],
               ["Start-Process -FilePath 'some.exe'", 'shell_powershell_delegation_unsupported'],
               [
                 `Remove-Item -Force '${join(powerShell.systemDirectory, '*')}'`,
@@ -329,6 +366,17 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     try {
       const shell = await discoverWindowsPowerShell();
       const policy = createPowerShellCommandPolicy(shell, workspace, ripgrepAsset());
+      const search = String.raw`rg -n "BrowserWindow|setPath\(\"userData\"|zoo:action" input.txt package.json`;
+      expect((await policy.assess(search)).readOnly).toBeFalse();
+      const quoted = search.replaceAll(String.raw`\"`, String.raw`\x22`);
+      expect(await policy.assess(quoted)).toMatchObject({
+        readOnly: true,
+        uncertain: false,
+        fileOperands: [
+          { path: 'input.txt', write: false },
+          { path: 'package.json', write: false },
+        ],
+      });
       const read = await policy.assess(
         "Get-ChildItem -Name; Get-Content -LiteralPath '中文文件.txt' | rg.exe --no-config '你好'",
       );
@@ -468,9 +516,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         "#Requires -Modules SomeModule\n& './script.ps1'",
       ])
         expect((await policy.assess(script)).entryScript, script).toBeUndefined();
-      expect((await policy.assess("Write-Output 'one' && Write-Output 'two'")).denial).toBe(
-        'shell_command_syntax_invalid',
-      );
+      expect(await policy.assess("Write-Output 'one' && Write-Output 'two'")).toMatchObject({
+        denial: null,
+        uncertain: true,
+        readOnly: false,
+      });
       expect((await policy.assess("Start-Process -FilePath 'some.exe'")).denial).toBe(
         'shell_powershell_delegation_unsupported',
       );

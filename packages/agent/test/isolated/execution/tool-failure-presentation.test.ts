@@ -63,6 +63,7 @@ test('model receives scoped recovery advice for Windows and approval failures', 
 test('verified denials identify the affected resource without exposing unrecognized reasons', () => {
   const result = { outcome: 'failed', content: 'permission_denied' };
   for (const [reason, phrase] of [
+    ['readonly_scope_unavailable', 'shell quoting'],
     ['shell_workdir_unavailable', 'workdir is unavailable'],
     ['shell_powershell_delegation_unsupported', 'process delegation'],
     ['shell_network_permission_required', 'network scope'],

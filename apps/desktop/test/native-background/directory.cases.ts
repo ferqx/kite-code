@@ -998,11 +998,14 @@ export function registerDirectoryTests() {
   test.each([
     false,
     true,
+    'inline' as const,
   ])('selected live child accepts a newer verified active Model prefix (deferred: %s)', async (deferred) => {
     const item = backgroundItem(1, true),
       f = fixture([item]);
     const content = 'old, now updated 中文🙂 prefix';
-    const output = { complete: false, content, reasoning: '', toolCalls: [] };
+    const inline = deferred === 'inline';
+    const reasoning = inline ? '公开的思考'.repeat(1000) : '';
+    const output = { complete: false, content, reasoning, toolCalls: [] };
     const snapshot: ModelOutputSnapshot = {
       storeId: 'store',
       sessionId: 'child',
@@ -1018,7 +1021,7 @@ export function registerDirectoryTests() {
       bodyHash: createHash('sha256').update(JSON.stringify(output)).digest('hex'),
       bodyBytes: String(Buffer.byteLength(JSON.stringify(output))),
       contentBytes: String(Buffer.byteLength(content)),
-      reasoningBytes: '0',
+      reasoningBytes: String(Buffer.byteLength(reasoning)),
       output,
     };
     f.port.getView = async () =>
@@ -1037,14 +1040,22 @@ export function registerDirectoryTests() {
         status: 'incomplete',
         role: 'assistant',
         content: 'old',
-        outputBody: {
-          kind: 'model_output',
-          executionId: 'child-model',
-          complete: false,
-          contentBytes: '3',
-          reasoningBytes: '0',
-          toolCallCount: 0,
-        },
+        ...(inline
+          ? {
+              firstOutput: 'reasoning' as const,
+              sourceIds: ['child-model'],
+              inlineReasoningBytes: '9',
+            }
+          : {
+              outputBody: {
+                kind: 'model_output',
+                executionId: 'child-model',
+                complete: false,
+                contentBytes: '3',
+                reasoningBytes: '0',
+                toolCallCount: 0,
+              },
+            }),
       },
     ];
     f.port.getSessionState = f.port.getView as AgentClient['getSessionState'];
@@ -1093,6 +1104,7 @@ export function registerDirectoryTests() {
         expect(body.messages[0]!.outputBody!.contentBytes).toBe(snapshot.contentBytes);
         expect(body.modelOutputs[0]!.snapshot.output.complete).toBe(false);
       }
+      if (inline) return;
       const fixed = await f.main.open('fixed-directory');
       f.main.close(fixed.readId);
       await expect(

@@ -329,9 +329,14 @@ export function NativeReasoning({
           // Replacing a Text node's entire value collapses the reader's selection.
           // Append only a verified suffix. Revisions may also replace the output.
           const text = element.firstChild as Text | null;
+          if (text?.data === bodyText) return;
+          const follow =
+            !settled &&
+            (!text || element.scrollHeight - element.clientHeight - element.scrollTop <= 2);
           if (text?.nodeType === element.TEXT_NODE && bodyText.startsWith(text.data)) {
-            if (bodyText.length > text.length) text.appendData(bodyText.slice(text.length));
+            text.appendData(bodyText.slice(text.length));
           } else element.textContent = bodyText;
+          if (follow) element.scrollTop = element.scrollHeight;
         }}
       />
     );

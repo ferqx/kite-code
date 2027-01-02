@@ -17,7 +17,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { childReplySource, nativeChildSteeringEnvelope } from './background-bridge';
+import {
+  childModelExecution,
+  childReplySource,
+  nativeChildSteeringEnvelope,
+} from './background-bridge';
 import {
   NativeAgentCreationHistory,
   nativeAgentCreationBatches,
@@ -469,7 +473,7 @@ export function NativeChildDetail({
     generation,
     expectedStoreId: storeId,
     sessionId: message.originMessage?.sessionId ?? sessionId,
-    executionId: message.outputBody!.executionId,
+    executionId: childModelExecution(message)!,
     childHandle: handle,
     signal,
     isCurrent: () => {
@@ -846,7 +850,7 @@ export function NativeChildDetail({
                       signal.throwIfAborted();
                       return snapshot.output.reasoning;
                     }
-                  : original?.outputBody && handle && runId && bridge && activity.readActive
+                  : original && handle && runId && bridge && activity.readActive
                     ? (signal) =>
                         readNativeReasoning({ ...modelRead(original, handle, signal), runId })
                     : undefined,

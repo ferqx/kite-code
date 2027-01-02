@@ -130,6 +130,8 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
 export const denialExplanations: Readonly<Record<string, string>> = {
   private_html_preview:
     'The private HTML preview was not read. Do not request wider access. Use the original document checks and report any unverified layout. A valid attachment can still be published unless visual verification was required before delivery.',
+  readonly_scope_unavailable:
+    'The command could not be verified as a read-only workspace operation. Check the shell quoting and file paths. For PowerShell rg patterns, use \\x22 for a literal double quote. You can read authorized project files individually.',
   shell_workdir_unavailable:
     'The requested workdir is unavailable. Check that it exists, is a directory, and is accessible. Omit workdir only if the session default directory is the intended location.',
   shell_network_permission_required:

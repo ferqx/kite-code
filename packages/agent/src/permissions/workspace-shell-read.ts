@@ -209,20 +209,7 @@ function readOnlyAwk(program: string) {
 
 function operands(name: string, args: string[]): string[] | undefined {
   if (name === 'pwd' || name === 'date') return [];
-  if (name === 'rg') {
-    if (
-      args.some(
-        (x) =>
-          x === '--follow' ||
-          sensitive.test(x) ||
-          /^-[^-]*L/.test(x) ||
-          x === '--ignore-file' ||
-          x.startsWith('--ignore-file='),
-      )
-    )
-      return;
-    return readOnlyRipgrepPaths(args);
-  }
+  if (name === 'rg') return readOnlyRipgrepPaths(args);
   if (name === 'find') return findOperands(args);
   if (name === 'awk') {
     const [program, ...files] = args;
@@ -613,6 +600,7 @@ export type WindowsReadStep = {
   operator: ';' | '&&';
   git: boolean;
   gitArgv?: readonly string[];
+  pinRipgrep?: 'command';
   usesRipgrep: boolean;
   selection?: JsonSelection;
 };
@@ -735,13 +723,14 @@ export function createReadPlanner(
         return {
           command: source,
           git,
-          usesRipgrep: false,
+          usesRipgrep: !!ps.usesRipgrep,
           steps: ps.gitSteps.map((step) => ({
             command: step.command,
             operator: ';' as const,
             git: !!step.query,
             gitArgv: step.query,
-            usesRipgrep: false,
+            usesRipgrep: step.pinRipgrep,
+            ...(step.pinRipgrep ? { pinRipgrep: 'command' as const } : {}),
           })),
         };
       }

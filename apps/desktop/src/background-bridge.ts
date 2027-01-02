@@ -258,6 +258,23 @@ export type NativeBackgroundResult =
   | NativeBackgroundChildOpen
   | NativeBackgroundChildChunk;
 
+export function childModelExecution(message: Message) {
+  if (message.role !== 'assistant' || message.contentFormat === 'unsupported') return;
+  if (message.outputBody)
+    return message.outputBody.readAvailability !== 'unsupported'
+      ? message.outputBody.executionId
+      : undefined;
+  if (
+    message.firstOutput === 'reasoning' &&
+    message.sourceIds?.length === 1 &&
+    !message.compression &&
+    !message.agentMessage &&
+    !message.agentResult
+  )
+    return message.sourceIds[0];
+  return undefined;
+}
+
 /** Only a public Model reply already visible in the verified child history may stream. */
 export function childReplySource(message: Message) {
   if (

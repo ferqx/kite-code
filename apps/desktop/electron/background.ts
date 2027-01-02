@@ -8,6 +8,7 @@ import {
   type Message,
 } from '@kite-ai/client';
 import {
+  childModelExecution,
   type NativeBackgroundChild,
   type NativeBackgroundChildChunk,
   type NativeBackgroundChildOpen,
@@ -1466,16 +1467,8 @@ export class NativeBackground {
       }
       if (deferredBodies && presentation) {
         presentation.modelHandles = messages.flatMap((message) => {
-          const body = message.outputBody;
           const runId = message.originMessage ? message.originMessage.runId : message.runId;
-          if (
-            !body ||
-            !runId ||
-            message.role !== 'assistant' ||
-            body.readAvailability === 'unsupported' ||
-            message.contentFormat === 'unsupported'
-          )
-            return [];
+          if (!runId || !childModelExecution(message)) return [];
           return [
             {
               messageId: message.id,
@@ -1943,13 +1936,14 @@ export class NativeBackground {
       const { message } = entry;
       const origin = message.originMessage;
       const runId = origin ? origin.runId : message.runId;
-      if (!message.outputBody || !runId) throw new ClientError('model_output_identity_mismatch');
+      const executionId = childModelExecution(message);
+      if (!executionId || !runId) throw new ClientError('model_output_identity_mismatch');
       return await reader.open(
         {
           readId,
           expectedStoreId: scope.storeId,
           sessionId: entry.childId,
-          executionId: message.outputBody.executionId,
+          executionId,
         },
         {
           sessionId: origin?.sessionId ?? entry.childId,
@@ -1957,6 +1951,9 @@ export class NativeBackground {
           rootSessionId: lease.item.rootSession.id,
           originStoreId: origin?.storeId,
           body: message.outputBody,
+          inlineMessage: message.outputBody
+            ? undefined
+            : { status: message.status, content: message.content },
           livePreview: !origin && !message.toolCalls?.length ? message.content : undefined,
         },
       );

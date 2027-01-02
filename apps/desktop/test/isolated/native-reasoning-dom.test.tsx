@@ -661,7 +661,12 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     await finish(literal);
     expect(host.textContent).toBe(literal);
     expect(host.querySelector('strong, a')).toBeNull();
-    const paragraph = host.querySelector('.reasoning-text');
+    const paragraph = host.querySelector<HTMLElement>('.reasoning-text')!;
+    Object.defineProperties(paragraph, {
+      clientHeight: { value: 100 },
+      scrollHeight: { get: () => (paragraph.textContent === literal ? 300 : 500) },
+    });
+    paragraph.scrollTop = 200;
     expect(host.textContent).toContain('VERIFIED_STREAM_PREFIX');
     revision = '2';
     await render();
@@ -677,6 +682,13 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     await act(async () => slow.resolve(verified));
     expect(host.textContent).toBe(verified);
     expect(reads).toBe(reading + 1);
+    expect(paragraph.scrollTop).toBe(500);
+    paragraph.scrollTop = 32;
+    await finish(verified + ' plus new text');
+    expect(paragraph.scrollTop).toBe(32);
+    expect(paragraph.textContent).toBe(verified + ' plus new text');
+    revision = '5b';
+    await render();
     await finish(verified);
     revision = '6';
     await render();

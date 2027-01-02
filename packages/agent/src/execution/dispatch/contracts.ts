@@ -29,6 +29,7 @@ import {
   type ToolCall,
 } from '../../storage/types';
 import type { TrustedToolBehavior } from '../../tool-behavior';
+import { denialExplanations } from '../../tool-failure-causes';
 import type { AuthorizationChangeWait } from '../authorization-refresh';
 import type { ImageWindowScope } from '../image-window';
 import type { NativeWebSearchBinding } from '../native-web-search';
@@ -85,6 +86,13 @@ export function authorizationDeniedContent(
     return (
       fact +
       '\nA mandatory Shell rule blocks this operation. Preview the affected resources using a read-only check. Do not retry or bypass the restriction. Continue independent authorized steps.'
+    );
+  if (reason === 'readonly_scope_unavailable')
+    return (
+      fact +
+      '\n' +
+      denialExplanations[reason] +
+      ' Do not repeat the rejected command or expand permissions.'
     );
   if (fileToolScopeUnavailable)
     return `${fact}\nThis Files entry supports external writes only under effective Full access. This is a limitation of this tool entry, not a user rejection of the business task and not approval for another tool. Do not repeat this unsupported invocation. Only if the original task still authorizes the effect, no prior refusal or unknown outcome prohibits it, and another permitted tool supports the target, may a separate request use that tool under its existing approval rules. Preserve the original delivery target and once-only limits; protected resources and inherited restrictions still apply.`;

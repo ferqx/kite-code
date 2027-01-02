@@ -47,13 +47,14 @@ export function windowsReadSequence<T extends ReadLaunch>(
   let cancelled = false;
   let context: JobContext;
   async function startPart(index: number) {
-    const { command, usesRipgrep, git, gitArgv, selection } = steps[index]!;
+    const { command, usesRipgrep, pinRipgrep, git, gitArgv, selection } = steps[index]!;
     if (selection && !unchanged(selection))
       throw new JobStartError(undefined, 'json_input_changed');
     bindings.set(context.executionId, {
       ...plan,
       command,
       usesRipgrep,
+      pinRipgrep,
       git: git && plan.git ? { ...plan.git, ...(gitArgv ? { argv: gitArgv } : {}) } : undefined,
       continuation: index > 0,
     });
