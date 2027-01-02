@@ -434,6 +434,7 @@ export interface SessionPageProps {
     | ReactNode
     | ((closeButton: ReactNode, request?: { path: string }) => ReactNode);
   browserStartTools?: boolean;
+  showBrowserChanges?: boolean;
   renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   closeBrowser?: ((id: string) => void) | ((id: string) => Promise<void>);
   restoreBrowser?: () => Promise<SessionBrowserRestorePage | null>;

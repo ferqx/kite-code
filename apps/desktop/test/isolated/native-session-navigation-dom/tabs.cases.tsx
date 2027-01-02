@@ -14,6 +14,39 @@ import {
 } from './fixture';
 
 export function registerTabsTests() {
+  test('new tab shows changes only for Git workspaces and keeps trajectory available', async () => {
+    const f = fixture();
+    const git = { executionRootUri: 'file:///workspace', count: 0, truncated: false };
+    let canReadTrajectory = false;
+    f.override(({ method }) => {
+      if (method !== 'attach' && method !== 'state' && method !== 'select') return;
+      const state = f.baseState();
+      return { ...state, selection: { ...state.selection!, canReadTrajectory } };
+    });
+    const cards = () =>
+      [...f.host.querySelectorAll('.native-browser-new-tab-tools button')].map(
+        (button) => button.textContent,
+      );
+    try {
+      await f.render();
+      await f.click('Original');
+      await f.click('浏览面板');
+      expect(f.host.querySelector('.native-browser-new-tab-tools')).toBeNull();
+      canReadTrajectory = true;
+      f.setWorkspaceGit({ ...git, repository: false });
+      await f.update('Directory checked');
+      expect(cards()).toEqual(['执行轨迹']);
+      f.setWorkspaceGit({ ...git, repository: true });
+      await f.update('Git initialized');
+      expect(cards()).toEqual(['变更', '执行轨迹']);
+      f.setWorkspaceGit({ ...git, repository: false });
+      await f.update('Git removed');
+      expect(cards()).toEqual(['执行轨迹']);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('a long saved history resumes the original message tree without a passive preview', async () => {
     const f = fixture(true);
     const view = f.host.ownerDocument.defaultView!;

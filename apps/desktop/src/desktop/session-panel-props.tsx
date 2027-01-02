@@ -124,6 +124,7 @@ export function sessionPanelProps(
           }
         : undefined,
     browserStartTools: true,
+    showBrowserChanges: !!summaryChanges.changes?.repository,
     renderBrowser: (props) => (
       <NativeBrowserPane
         {...props}

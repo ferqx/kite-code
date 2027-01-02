@@ -501,7 +501,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 主会话和子详情共用从上到下的自然排版。首次打开缺少起点的历史时，视口按真实排版量测已读片段。片段已可滚动时从实际末尾揭示，仍放得下时让较早记录继续补入；读到起点后按完整内容定位。已有阅读记录和显式消息定位沿原锚点恢复。窗口放大使内容放得下时，跟随视口采用滚动位置零。文件卡稍后出现时在原轮次校正位置。后台重读和权限确认由宿主独立处理。[会话视口](src/desktop/Conversation.tsx) · [会话读取 owner](../../apps/desktop/docs/conversation.md#大会话首次构建)
 
-[SessionPage](src/desktop/SessionPage.tsx) 在桌面端通过 `browserStartTools` 将变更和执行轨迹放在浏览面板新标签页。`openTool` 按工具种类复用会话内已有标签，摘要和文件链接也走同一入口。
+[SessionPage](src/desktop/SessionPage.tsx) 在桌面端通过 `browserStartTools` 将变更和执行轨迹放在浏览面板新标签页。宿主可用 `showBrowserChanges` 单独隐藏「变更」卡片，不影响已打开的标签页。`openTool` 按工具种类复用会话内已有标签，摘要和文件链接也走同一入口。
 
 [资料空间](src/desktop/OutputLibrary.tsx)在「全部资料」旁展示完整结果数量，按文件名、来源会话、文件大小和本地收集时间排版。文件名沿用交付卡片的扩展名保留方式。同一分钟内同名文件的时间显示到秒。点时间表头可切换新旧顺序，未记录时间的文件始终排在最后。排序不改变原文件目标或发起新查询。切换查询时由宿主提供上一次完整结果并标记 `stale`，列表保留绘制但暂停交互，空列表同样保留其原状态。`SessionPage` 将宿主的文本剪贴板写入方法通过 `ClipboardWriteContext` 提供给资料空间和插件页。插件示例由 `useTextCopy` 返回局部失败状态，重试成功后在原处显示成功标记。`SessionPage` 在资料空间和插件页省略会话标题栏，来源会话激活后仍由原资料页管理浏览和预览。[共享样式](src/desktop/style.css)为三页统一居中内容宽度、顶部留白和搜索行。滚动区两侧预留等宽的原生滚动条空间，三页通过 `utility-page-filters` 共用胶囊圆角、6px 按钮间距及 `--control-selected` 选中底色。资料空间与定时任务的 `utility-page-row` 使用同一层 4% 前景色提示悬停，不增加边框或阴影。指向可用的独立 `plain` 或 `ghost` 图标按钮时，图标使用正文色。行尾的「更多」按钮本身保持透明。筛选按钮沿用 `aria-pressed` 或页签的 `aria-selected` 状态，窄区保持单行并可横向滚动。主操作复用公共 Button 默认尺寸，筛选选项采用紧凑尺寸，搜索框用公共 Input，内容宽度不超过 680px 时独占一行。
 

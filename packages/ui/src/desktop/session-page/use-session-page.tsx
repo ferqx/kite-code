@@ -602,9 +602,10 @@ export function useSessionPage(
     />
   );
   const toolsInBrowser = props.browserStartTools && props.renderBrowser;
+  const showChanges = changesAvailable && (!toolsInBrowser || props.showBrowserChanges !== false);
   const toolButtons = (
     <>
-      {changesAvailable && (
+      {showChanges && (
         <Button
           ref={changesToggle}
           type="button"
@@ -1134,7 +1135,7 @@ export function useSessionPage(
                                       toolsInBrowser({
                                         ...page,
                                         newTabTools:
-                                          page.visible && (changesAvailable || trajectoryAvailable)
+                                          page.visible && (showChanges || trajectoryAvailable)
                                             ? toolButtons
                                             : undefined,
                                       })
