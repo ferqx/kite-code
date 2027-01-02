@@ -537,12 +537,19 @@ export function childDefinition(
   const canDiscover =
     configurationId === 'general' &&
     parent.command.sessionId === parent.owner.sessionId &&
-    capturedParent.tools.has('mcp.connect') &&
-    capturedParent.extensions.some(
-      (ext) =>
-        ext.id === 'builtin.mcp' &&
-        ext.tools?.some((t) => t.id === 'mcp.connect' && t.version === '1'),
-    );
+    capturedParent.extensions.some((ext) => {
+      const id =
+        ext.id === 'builtin.mcp.discovery'
+          ? 'mcp.tools.search'
+          : ext.id === 'builtin.mcp'
+            ? 'mcp.connect'
+            : undefined;
+      return (
+        !!id &&
+        capturedParent.tools.has(id) &&
+        ext.tools?.some((tool) => tool.id === id && tool.version === '1')
+      );
+    });
   const withinParent = (tool: ToolDefinition, extensionId?: string) => {
     const captured = capturedParent!.tools.get(tool.id);
     const permitted =

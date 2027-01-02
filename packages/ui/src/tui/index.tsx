@@ -42,7 +42,6 @@ import { TuiManagementRequestsPanel } from './management-requests-panel';
 import { TerminalMarkdown } from './markdown';
 import { TuiMcpPanel } from './mcp-panel';
 import { isMcpProviderQuestion } from './mcp-provider-question';
-import { isMcpSourceQuestion, sourceDecisions } from './mcp-source-question';
 import { TuiModelPanel } from './model-panel';
 import { TuiOnboarding } from './onboarding-panel';
 import { TuiPanelViewport } from './panel-viewport';
@@ -247,20 +246,10 @@ function TuiSessionView({
   const [cardOptions, setCardOptions] = useState<readonly Interaction[]>([]);
   const [selectedCard, setSelectedCard] = useState<string>();
   const cardDrafts = useRef(new Map<string, ComposerBuffer>());
-  const sourceChoiceRef = useRef(new Map<string, number>());
   const approvalChoiceRef = useRef(new Map<string, number>());
-  const [sourceChoices, renderSourceChoices] = useState(sourceChoiceRef.current);
   const [approvalChoices, renderApprovalChoices] = useState(approvalChoiceRef.current);
   // Native keys can arrive before React paints the next selection. Enter must
   // use the answer selected by those keys, never a stale approval default.
-  const setSourceChoices = useCallback(
-    (update: Map<string, number> | ((value: Map<string, number>) => Map<string, number>)) => {
-      sourceChoiceRef.current =
-        typeof update === 'function' ? update(sourceChoiceRef.current) : update;
-      renderSourceChoices(sourceChoiceRef.current);
-    },
-    [],
-  );
   const setApprovalChoices = useCallback(
     (update: Map<string, number> | ((value: Map<string, number>) => Map<string, number>)) => {
       approvalChoiceRef.current =
@@ -472,7 +461,6 @@ function TuiSessionView({
   if (card && !cardDrafts.current.has(approvalKey))
     cardDrafts.current.set(approvalKey, answerBuffer);
   const answer = answerBuffer.text;
-  const sourceQuestion = card && isMcpSourceQuestion(card);
   const providerQuestion =
     !!card &&
     !!state.sessionId &&
@@ -535,66 +523,8 @@ function TuiSessionView({
       : observedConnectionExecutions.length === 1)
       ? connectionOutcome.intent.request.commandId
       : undefined;
-  const sourceOutcome = state.mcpSourceOutcome;
-  const sourceFact = sourceOutcome?.fact;
-  const observedSourceExecutions =
-    state.snapshot?.view.executions.filter(
-      (execution) =>
-        execution.id === card?.executionId &&
-        execution.rootWorkCommandId === sourceOutcome?.intent.request.commandId &&
-        execution.parentExecutionId === null &&
-        execution.runId === null,
-    ) ?? [];
-  const sourceExecution =
-    sourceFact?.execution ??
-    (observedSourceExecutions.length === 1 ? observedSourceExecutions[0] : undefined);
-  const sourceCommand = sourceFact?.command ?? sourceOutcome?.command;
-  const sourceReceipt = sourceOutcome?.command?.receipt;
-  const sourceReceiptExecution =
-    sourceReceipt && typeof sourceReceipt === 'object' && !Array.isArray(sourceReceipt)
-      ? sourceReceipt.executionId
-      : undefined;
-  const originalSourceDecision =
-    testDiagnostics &&
-    card &&
-    sourceOutcome &&
-    sourceExecution &&
-    sourceCommand &&
-    ['approval', 'question'].includes(card.kind) &&
-    card.state === 'pending' &&
-    card.originStoreId === controller.port.storeId &&
-    card.sessionId === state.sessionId &&
-    card.presentationSessionId === state.sessionId &&
-    card.executionId === sourceExecution.id &&
-    card.definitionId === 'builtin.mcp.sources/mcp.source.approve' &&
-    card.definitionVersion === '1' &&
-    sourceOutcome.intent.sessionId === state.sessionId &&
-    sourceOutcome.intent.workspaceId === state.snapshot?.view.session.workspaceId &&
-    sourceOutcome.intent.request.expectedStoreId === controller.port.storeId &&
-    (!sourceFact ||
-      (sourceFact.storeId === controller.port.storeId &&
-        sourceFact.sessionId === state.sessionId)) &&
-    sourceExecution.originStoreId === controller.port.storeId &&
-    sourceExecution.sessionId === state.sessionId &&
-    sourceExecution.definitionId === card.definitionId &&
-    sourceExecution.definitionVersion === '1' &&
-    sourceExecution.kind === 'job' &&
-    sourceCommand.kind === 'extension.invoke' &&
-    sourceCommand.originStoreId === controller.port.storeId &&
-    sourceCommand.sessionId === state.sessionId &&
-    (sourceFact?.command
-      ? sourceFact.command.executionId === sourceExecution.id
-      : sourceReceiptExecution === sourceExecution.id ||
-        (sourceCommand.status === 'accepted' && sourceReceiptExecution === undefined)) &&
-    sourceCommand.id === sourceOutcome.intent.request.commandId &&
-    (sourceFact?.execution
-      ? sourceFact.execution.originCommandId === sourceCommand.id
-      : observedSourceExecutions.length === 1) &&
-    (!sourceFact || sourceFact.serverId === sourceOutcome.intent.request.input.serverId)
-      ? sourceCommand.id
-      : undefined;
   const form =
-    card?.kind === 'question' && !sourceQuestion
+    card?.kind === 'question'
       ? questionForm(card.request, card.definitionId === 'ask_user')
       : undefined;
   const questionSubmission = card?.kind === 'question' ? controller.answerPhase(card) : undefined;
@@ -605,16 +535,9 @@ function TuiSessionView({
     questionDrafts.current.set(approvalKey, question);
   }
   const questionActive = !!form && !!question && !blockingPanel && !chooser && !cardChooser;
-  const jsonQuestion = card?.kind === 'question' && !sourceQuestion && !form;
+  const jsonQuestion = card?.kind === 'question' && !form;
   const plainAnswerActive =
-    !!card &&
-    card.kind !== 'plan_review' &&
-    !sourceQuestion &&
-    !form &&
-    !blockingPanel &&
-    !chooser &&
-    !cardChooser;
-  const selectedSource = sourceChoices.get(approvalKey);
+    !!card && card.kind !== 'plan_review' && !form && !blockingPanel && !chooser && !cardChooser;
   const offeredApprovalOptions =
     card?.kind === 'approval' ? readApprovalOptions(card.request, card) : [];
   const approvalAnswers = [
@@ -659,12 +582,7 @@ function TuiSessionView({
       if (obsolete(key)) cardDrafts.current.delete(key);
     }
     setApprovalChoices((previous) => new Map([...previous].filter(([key]) => !obsolete(key))));
-    setSourceChoices((previous) => new Map([...previous].filter(([key]) => !obsolete(key))));
-  }, [state.snapshot, setApprovalChoices, setSourceChoices]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Leaving the presentation Session clears its explicit Source decision.
-  useEffect(() => {
-    setSourceChoices(new Map());
-  }, [state.sessionId, setSourceChoices]);
+  }, [state.snapshot, setApprovalChoices]);
   useEffect(() => {
     void controller.list();
   }, [controller]);
@@ -703,7 +621,7 @@ function TuiSessionView({
         controller.togglePlanning();
         return;
       }
-      if (nativeCancel && !readerOnly && !sourceQuestion) {
+      if (nativeCancel && !readerOnly) {
         cancelTask(isCtrlCBatch(input));
         return;
       }
@@ -722,16 +640,6 @@ function TuiSessionView({
       }
       if (state.panel === 'help') return;
       if (cancelKey) {
-        if (sourceQuestion) {
-          setSourceChoices((previous) => {
-            const next = new Map(previous);
-            next.delete(approvalKey);
-            return next;
-          });
-          setAnswer('');
-          controller.closePanel();
-          return;
-        }
         if (state.panel === 'rewind') {
           controller.closePanel();
           return;
@@ -924,31 +832,6 @@ function TuiSessionView({
           renderQuestion((n) => n + 1);
           return;
         }
-        if (sourceQuestion && key.escape) {
-          setSourceChoices((previous) => {
-            const next = new Map(previous);
-            next.delete(approvalKey);
-            return next;
-          });
-          setAnswer('');
-          return;
-        }
-        if (sourceQuestion && (key.upArrow || key.downArrow)) {
-          setSourceChoices((previous) => {
-            const next = new Map(previous),
-              selected = previous.get(approvalKey);
-            next.set(
-              approvalKey,
-              selected === undefined
-                ? key.downArrow
-                  ? 0
-                  : 2
-                : (selected + (key.downArrow ? 1 : 2)) % 3,
-            );
-            return next;
-          });
-          return;
-        }
         if (card.kind === 'approval' && (key.upArrow || key.downArrow)) {
           setApprovalChoices((previous) => {
             const next = new Map(previous),
@@ -973,7 +856,6 @@ function TuiSessionView({
         }
         if (key.return && (!jsonQuestion || (!key.shift && !key.meta))) {
           const currentAnswer = answerBuffer.text;
-          const source = sourceChoiceRef.current.get(approvalKey);
           const approval =
             approvalChoiceRef.current.get(approvalKey) ??
             (card.kind === 'approval'
@@ -989,9 +871,7 @@ function TuiSessionView({
           } else
             void controller.answer(
               card,
-              (sourceQuestion && source !== undefined
-                ? JSON.stringify({ decision: sourceDecisions[source] })
-                : currentAnswer) ||
+              currentAnswer ||
                 (card.kind === 'approval' && approval !== undefined
                   ? approvalAnswers[approval]!
                   : ''),
@@ -1258,39 +1138,8 @@ function TuiSessionView({
               error={state.error}
             />
           )}
-          {(sourceQuestion || jsonQuestion) && (
+          {jsonQuestion && (
             <TuiOverlayFrame title={t('Question')}>
-              {sourceQuestion && testDiagnostics && (
-                <Text>
-                  {t('Up/Down explicit source decision:')}{' '}
-                  {selectedSource === undefined
-                    ? t('none (Enter has no answer)')
-                    : t(sourceDecisions[selectedSource]!)}
-                </Text>
-              )}
-              {sourceQuestion && !testDiagnostics && (
-                <Box flexDirection="column">
-                  <Text>
-                    {selectedSource === undefined ? '❯ ' : '  '}
-                    {t('Decide later')}
-                  </Text>
-                  {sourceDecisions.map((decision, index) => (
-                    <Text key={decision}>
-                      {selectedSource === index ? '❯ ' : '  '}
-                      {t(
-                        decision === 'approved'
-                          ? 'Approve and connect'
-                          : decision === 'rejected'
-                            ? 'Reject'
-                            : 'Cancel',
-                      )}
-                    </Text>
-                  ))}
-                  {selectedSource === undefined && (
-                    <Text dimColor>{t('none (Enter has no answer)')}</Text>
-                  )}
-                </Box>
-              )}
               {jsonQuestion && (
                 <>
                   <Text>{t('Question: original-schema JSON.')}</Text>
@@ -1300,7 +1149,6 @@ function TuiSessionView({
                   </Text>
                 </>
               )}
-              {sourceQuestion && <Text>{terminalText(answer)}</Text>}
             </TuiOverlayFrame>
           )}
           {testDiagnostics &&
@@ -1316,11 +1164,6 @@ function TuiSessionView({
             <Text>
               {t(reconnectingCard ? 'Original forced reconnect:' : 'Original connection:')}{' '}
               {terminalText(originalConnection)}
-            </Text>
-          )}
-          {originalSourceDecision && (
-            <Text>
-              {t('Original source decision:')} {terminalText(originalSourceDecision)}
             </Text>
           )}
           {requiresInteractionAttachment(card) && !state.attachments.has(approvalKey) && (

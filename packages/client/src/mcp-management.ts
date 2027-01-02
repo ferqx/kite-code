@@ -159,59 +159,6 @@ export interface McpSourceSnapshot {
     | readonly string[];
 }
 
-export interface McpSourceDecisionProof {
-  decisionId: string;
-  storeId: string;
-  sessionId: string;
-  interactionId: string;
-  acceptedRevision: string;
-  subjectId: string;
-  requestDigest: string;
-  recordedAt: number;
-}
-export interface McpSourceResult {
-  storeId: string;
-  sessionId: string;
-  command: {
-    id: string;
-    originStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    kind: 'extension.invoke';
-    requestDigest: string;
-    status: Command['status'];
-    executionId: string | null;
-  } | null;
-  execution: {
-    id: string;
-    originStoreId: string;
-    sessionId: string;
-    originCommandId: string;
-    parentExecutionId: string | null;
-    kind: 'job';
-    definitionId: string;
-    definitionVersion: string;
-    inputDigest: string;
-    status: Execution['status'];
-  } | null;
-  serverId: string | null;
-  phase: 'pending' | 'saved' | 'failed' | 'cancelled' | 'outcome_unknown';
-  decision: 'approved' | 'rejected' | 'cancel' | null;
-  proof: McpSourceDecisionProof | null;
-  mutation: {
-    id: string;
-    originStoreId: string;
-    subjectId: string;
-    kind: 'config.user.write';
-    scope: 'user';
-    requestDigest: string;
-    state: 'pending' | 'applied' | 'failed' | 'outcome_unknown';
-    etag: string | null;
-  } | null;
-  recordKey: string | null;
-  reason: string | null;
-}
-
 export type McpSourceMutationInput =
   | {
       scope: 'user' | 'workspace';
@@ -971,20 +918,11 @@ export function decodeMcpReconnectionFact(result: QueryResponse): McpReconnectio
   return structuredClone(row) as unknown as McpReconnectionFact;
 }
 
-const sourceInvalid = () => Error('mcp_source_approval_fact_invalid');
+const sourceInvalid = () => Error('mcp_source_fact_invalid');
 const sourceCode = (value: unknown) =>
   typeof value === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(value);
 const sourceText = (value: unknown, maximum: number) =>
   typeof value === 'string' && value.length > 0 && value.length <= maximum;
-const sourceExecutionStatuses = [
-  'planned',
-  'dispatching',
-  'running',
-  'succeeded',
-  'failed',
-  'cancelled',
-  'outcome_unknown',
-];
 function sourceEnvelope(result: QueryResponse, contentType: string, maximum: number) {
   if (
     !Array.isArray(result) ||
@@ -1079,166 +1017,6 @@ export function decodeMcpSourcesPage(result: QueryResponse): McpSourcesPage {
   if (row.nextAfterId !== null && row.nextAfterId !== previous) throw sourceInvalid();
   return structuredClone(row) as unknown as McpSourcesPage;
 }
-/** The Service validates private original Question and mutation records; only this finite projection is exposed. */
-export function decodeMcpSourceResult(result: QueryResponse): McpSourceResult {
-  const row = sourceClosed(sourceEnvelope(result, 'builtin.mcp.source.result', 16 * 1024), [
-    'storeId',
-    'sessionId',
-    'command',
-    'execution',
-    'serverId',
-    'phase',
-    'decision',
-    'proof',
-    'mutation',
-    'recordKey',
-    'reason',
-  ]);
-  if (
-    !sourceId(row.storeId) ||
-    !sourceId(row.sessionId) ||
-    (row.serverId !== null && !sourceServerId(row.serverId)) ||
-    typeof row.phase !== 'string' ||
-    !['pending', 'saved', 'failed', 'cancelled', 'outcome_unknown'].includes(row.phase) ||
-    ![null, 'approved', 'rejected', 'cancel'].includes(row.decision as string | null) ||
-    (row.recordKey !== null && !sourceSha(row.recordKey)) ||
-    (row.reason !== null && !sourceCode(row.reason))
-  )
-    throw sourceInvalid();
-  if (row.command !== null) {
-    const command = sourceClosed(row.command, [
-      'id',
-      'originStoreId',
-      'sessionId',
-      'subjectId',
-      'kind',
-      'requestDigest',
-      'status',
-      'executionId',
-    ]);
-    if (
-      !sourceId(command.id) ||
-      !sourceId(command.originStoreId) ||
-      !sourceId(command.sessionId) ||
-      !sourceText(command.subjectId, 256) ||
-      command.kind !== 'extension.invoke' ||
-      !sourceSha(command.requestDigest) ||
-      typeof command.status !== 'string' ||
-      !['accepted', 'applied', 'rejected', 'needs_review'].includes(command.status) ||
-      (command.executionId !== null && !sourceId(command.executionId))
-    )
-      throw sourceInvalid();
-  }
-  if (row.execution !== null) {
-    const execution = sourceClosed(row.execution, [
-      'id',
-      'originStoreId',
-      'sessionId',
-      'originCommandId',
-      'parentExecutionId',
-      'kind',
-      'definitionId',
-      'definitionVersion',
-      'inputDigest',
-      'status',
-    ]);
-    if (
-      !sourceId(execution.id) ||
-      !sourceId(execution.originStoreId) ||
-      !sourceId(execution.sessionId) ||
-      !sourceId(execution.originCommandId) ||
-      execution.parentExecutionId !== null ||
-      execution.kind !== 'job' ||
-      execution.definitionId !== 'builtin.mcp.sources/mcp.source.approve' ||
-      execution.definitionVersion !== '1' ||
-      !sourceSha(execution.inputDigest) ||
-      typeof execution.status !== 'string' ||
-      !sourceExecutionStatuses.includes(execution.status)
-    )
-      throw sourceInvalid();
-  }
-  if (row.proof !== null) {
-    const proof = sourceClosed(row.proof, [
-      'decisionId',
-      'storeId',
-      'sessionId',
-      'interactionId',
-      'acceptedRevision',
-      'subjectId',
-      'requestDigest',
-      'recordedAt',
-    ]);
-    if (
-      !sourceId(proof.storeId) ||
-      !sourceId(proof.sessionId) ||
-      !sourceId(proof.interactionId) ||
-      typeof proof.acceptedRevision !== 'string' ||
-      !/^[1-9][0-9]{0,255}$/.test(proof.acceptedRevision) ||
-      proof.decisionId !== `${proof.interactionId}@${proof.acceptedRevision}` ||
-      !sourceText(proof.subjectId, 256) ||
-      !sourceSha(proof.requestDigest) ||
-      !Number.isSafeInteger(proof.recordedAt) ||
-      Number(proof.recordedAt) <= 0
-    )
-      throw sourceInvalid();
-  }
-  if (row.mutation !== null) {
-    const mutation = sourceClosed(row.mutation, [
-      'id',
-      'originStoreId',
-      'subjectId',
-      'kind',
-      'scope',
-      'requestDigest',
-      'state',
-      'etag',
-    ]);
-    if (
-      !sourceId(mutation.id) ||
-      !sourceId(mutation.originStoreId) ||
-      !sourceText(mutation.subjectId, 256) ||
-      mutation.kind !== 'config.user.write' ||
-      mutation.scope !== 'user' ||
-      !sourceSha(mutation.requestDigest) ||
-      typeof mutation.state !== 'string' ||
-      !['pending', 'applied', 'failed', 'outcome_unknown'].includes(mutation.state) ||
-      (mutation.etag !== null && !sourceSha(mutation.etag))
-    )
-      throw sourceInvalid();
-  }
-  if (row.phase !== 'outcome_unknown' && (!row.command || !row.serverId)) throw sourceInvalid();
-  if (
-    row.phase === 'saved' &&
-    ((row.decision !== 'approved' && row.decision !== 'rejected') ||
-      !row.proof ||
-      !row.mutation ||
-      !row.recordKey ||
-      !row.execution)
-  )
-    throw sourceInvalid();
-  if (
-    row.phase === 'pending' &&
-    (row.decision !== null || row.proof !== null || row.mutation !== null || row.recordKey !== null)
-  )
-    throw sourceInvalid();
-  if (
-    row.phase === 'failed' &&
-    (row.decision !== null || row.proof !== null || row.mutation !== null || row.recordKey !== null)
-  )
-    throw sourceInvalid();
-  if (
-    row.phase === 'cancelled' &&
-    (row.mutation !== null ||
-      row.recordKey !== null ||
-      (row.decision === 'cancel'
-        ? row.proof === null
-        : row.decision !== null || row.proof !== null))
-  )
-    throw sourceInvalid();
-  verifyOriginalScope(row);
-  return structuredClone(row) as unknown as McpSourceResult;
-}
-
 const mutationInvalid = () => Error('mcp_source_mutation_fact_invalid');
 const mutationCode = (v: unknown) => typeof v === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(v);
 const mutationStates = [
@@ -1701,7 +1479,7 @@ export type McpCommandRequest =
   | McpInvoke<'builtin.mcp', 'mcp.reconnect', McpReconnectionInput>
   | McpInvoke<
       'builtin.mcp.sources',
-      'mcp.source.approve' | McpAuthAction,
+      McpAuthAction,
       {
         serverId: string;
         expectedReadSet: McpSourceReadSet;
@@ -1867,13 +1645,9 @@ export function validateMcpCommandRequest(value: unknown): McpCommandRequest {
       if (!sourceServerId(i.serverId) || !positiveInteger(i.expiresAt)) throw invalid();
     } else if (
       typeof r.actionId === 'string' &&
-      [
-        'mcp.source.approve',
-        'mcp.auth.login',
-        'mcp.auth.refresh',
-        'mcp.auth.clear',
-        'mcp.auth.revoke',
-      ].includes(r.actionId)
+      ['mcp.auth.login', 'mcp.auth.refresh', 'mcp.auth.clear', 'mcp.auth.revoke'].includes(
+        r.actionId,
+      )
     ) {
       i = sourceClosed(r.input, ['serverId', 'expectedReadSet']);
       if (!sourceServerId(i.serverId)) throw invalid();

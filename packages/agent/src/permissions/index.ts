@@ -79,6 +79,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */
   readonly mcpRegistration?: string;
+  /** Stable source, account and scope for manual offers and host policy trust. */
+  readonly mcpGrantRegistration?: string;
   /** Trusted common read ceiling and local denial key. Neither is a grant. */
   readonly mcpReadScope?: string;
   readonly mcpEffectProof?: string;
@@ -96,6 +98,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly untrustedMcpTool?: UntrustedMcpTool;
   /** Trusted fixed worktree implementation, after canonical command and asset verification. */
   readonly worktreeAuthorization?: { readonly configurationIdentity: string };
+  /** Host attestation for this operation only. Never supplied by a tool or a reviewer. */
+  readonly policyTrust?: 'mcp_user_authorization';
   /** Trusted default-host review contract; absent preserves custom and historical policies. */
   readonly autoReview?: 'check' | 'none';
   /** Trusted classification requires an exact human decision for this call. */
@@ -228,10 +232,28 @@ function validMcpBorrow(proof: NonNullable<CapabilityDescription['mcpBorrowProof
   );
 }
 
+// Trust can satisfy an automatic review only. All other policy gates still apply.
+function trustedOperation(mode: PermissionMode, d: CapabilityDescription) {
+  if (mode !== 'auto' || d.requiresApproval || d.autoReview === 'check') return;
+  if (
+    d.policyTrust === 'mcp_user_authorization' &&
+    d.mcpRegistration &&
+    d.untrustedMcpTool &&
+    d.actionRisk?.domain === 'mcp' &&
+    !d.actionRisk.incomplete &&
+    !d.actionRisk.explicit &&
+    d.mcpEffectProof === d.actionRisk.effect
+  )
+    return d.policyTrust;
+  return undefined;
+}
+
 function validDescription(description: CapabilityDescription) {
   return (
     identity(description) &&
     text(description.revision) &&
+    (description.mcpGrantRegistration === undefined ||
+      (!!description.mcpRegistration && /^[a-f0-9]{64}$/.test(description.mcpGrantRegistration))) &&
     (description.mcpReadScope === undefined ||
       (!!description.mcpRegistration &&
         !!description.untrustedMcpTool &&
@@ -462,6 +484,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.safeRead,
           description.commandDigest ?? null,
           ...(description.shellWorktreeTarget ? [description.shellWorktreeTarget] : []),
+          ...(description.policyTrust
+            ? ['policy-trust', description.policyTrust, description.mcpGrantRegistration ?? null]
+            : []),
           ...(description.actionRisk ? ['action-risk', description.actionRisk.fingerprint] : []),
           ...(description.shellRisk
             ? ['shell-assessment', description.shellRisk.fingerprint, description.shellRisk.reasons]
@@ -674,31 +699,13 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ...description,
           executionScope: { filesystem: 'full_access', network: 'internet' },
         };
-      if (description?.mcpRegistration && policy.mode !== 'full') {
+      const trust = description && trustedOperation(policy.mode, description);
+      if (!trust && description?.mcpRegistration && policy.mode !== 'full') {
         const offer =
           policy.mode === 'auto'
             ? mcpQueryOffer(description, request.input)
             : mcpSessionOffer(description, request.input);
-        // A direct read must retain the host's denial key for this exact effect.
-        const risk = description.actionRisk;
-        if (
-          policy.mode === 'auto' &&
-          offer &&
-          risk?.domain === 'mcp' &&
-          risk.floor === 'low' &&
-          !risk.explicit &&
-          !risk.incomplete &&
-          description.mcpEffectProof === risk.effect &&
-          description.autoReview !== 'check' &&
-          !description.mcpReadScope
-        )
-          description = {
-            ...description,
-            actionRisk: undefined,
-            autoReview: 'none',
-            grantOffers: [],
-          };
-        else description = { ...description, grantOffers: offer ? [offer] : [] };
+        description = { ...description, grantOffers: offer ? [offer] : [] };
       }
       if (
         description?.searchProvider &&
@@ -901,7 +908,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                   ...(description.mcpBorrowProof
                     ? { mcpBorrowProof: { ...description.mcpBorrowProof } }
                     : {}),
-                  ...(description.actionRisk
+                  ...(description.actionRisk && !trust
                     ? {
                         actionRiskFingerprint: description.actionRisk.fingerprint,
                         actionDomain: description.actionRisk.domain,
@@ -1055,6 +1062,15 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           description.shellRisk
         )
           return deny('action_review_invalid');
+        if (trust) {
+          // actionRiskFingerprint requires a model receipt at dispatch. Bind the
+          // same operation to its policy decision without fabricating a receipt.
+          Object.assign(controlProof.snapshot.data, {
+            policyTrust: trust,
+            policyTrustFingerprint: description.actionRisk.fingerprint,
+          });
+          return { ...controlProof, allowed: true, revision: boundRevision };
+        }
         return {
           ...deny('approval_required'),
           actionRisk: description.actionRisk,

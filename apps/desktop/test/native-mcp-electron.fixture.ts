@@ -196,10 +196,6 @@ try {
     if (kind === 'enabled') {
       assert.notEqual(await enabledSwitch.isChecked(), label === '启用');
       await enabledSwitch.click();
-    } else if (kind === 'connect') {
-      await editor()
-        .getByRole('button', { name: /^(建立连接|重试连接)$/ })
-        .click();
     } else {
       await editor().getByRole('button', { name: '更多操作', exact: true }).click();
       await page.getByRole('menuitem', { name: label, exact: true }).click();
@@ -234,9 +230,7 @@ try {
   await add('window-http', 'http', `${control}/mcp`);
   await operation('window-http', '停用', 'enabled');
   await operation('window-http', '启用', 'enabled');
-  await operation('window-http', '建立连接', 'connect');
-  await refresh();
-  await manage('window-http');
+  await editor().getByText('已连接', { exact: true }).waitFor();
   await editor().getByText('owned_effect', { exact: true }).waitFor();
   assert.ok((await editor().innerText()).includes('UNICODE_FULL_TAIL'));
   await editor().getByRole('button', { name: 'owned_effect', exact: true }).click();
@@ -257,7 +251,12 @@ try {
   await manage('window-stdio');
   if (!(await editor().getByRole('switch', { name: '启用 window-stdio', exact: true }).isChecked()))
     await operation('window-stdio', '启用', 'enabled');
-  await operation('window-stdio', '建立连接', 'connect');
+  await editor().getByText('已连接', { exact: true }).waitFor();
+  await editor().getByText('owned_effect', { exact: true }).waitFor();
+  assert.equal(
+    submissions.some((row) => row.operation.kind === 'connect'),
+    false,
+  );
   await operation('window-stdio', '重新连接', 'reconnect');
   await operation('window-stdio', '断开连接', 'disconnect');
   await operation('window-stdio', '删除 MCP', 'remove', true);

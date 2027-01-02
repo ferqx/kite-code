@@ -75,15 +75,10 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
   });
   app.post('/v1/workspaces/:id/remove', async (context) => {
     const request = await readBusinessBody(context.req.raw, schemas.RemoveWorkspaceRequest, 4096);
-    return context.json(
-      schemas.WorkspaceRemoval.parse(
-        await runtime.removeWorkspace({
-          ...request,
-          workspaceId: context.req.param('id'),
-          subjectId,
-        }),
-      ),
-    );
+    const workspaceId = context.req.param('id');
+    const removed = await runtime.removeWorkspace({ ...request, workspaceId, subjectId });
+    await options.pluginAuthorization?.connections.deactivateWorkspace(workspaceId);
+    return context.json(schemas.WorkspaceRemoval.parse(removed));
   });
   app.get('/v1/workspaces/:id/removals/:commandId', async (context) => {
     const parsed = schemas.PermissionControlQuery.safeParse(

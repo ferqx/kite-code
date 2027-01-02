@@ -12,7 +12,6 @@ import { TuiMcpReconnectionPanel } from './mcp-reconnection-panel';
 import { sameReconnectionValue } from './mcp-reconnection-state';
 import { TuiMcpSourceMutationPanel } from './mcp-source-mutation-panel';
 import { TuiMcpSourcePanel } from './mcp-source-panel';
-import { reviewableMcpSource } from './mcp-source-question';
 import { TuiMcpToolsPanel } from './mcp-tools-panel';
 import { TuiText as Text, useInkI18n, useTuiPresentation } from './presentation';
 
@@ -45,6 +44,8 @@ export function TuiMcpPanel({
   const [directory, setDirectory] = useState<'resources' | 'prompts'>();
   const rows = facts?.items ?? [];
   const server = rows.find((row) => row.id === detail);
+  const serviceManaged =
+    controller.port.mcp?.serviceManaged && server?.source.kind !== 'programmatic';
   const serverName = (id: string) => facts?.labels?.[id] ?? id;
   const connectionState = (id: string) => {
     const auth = state.mcpAuthOutcome,
@@ -107,7 +108,6 @@ export function TuiMcpPanel({
     | {
         kind:
           | 'auth'
-          | 'sourceReview'
           | 'user'
           | 'workspace'
           | 'lookup'
@@ -145,14 +145,16 @@ export function TuiMcpPanel({
           .map((row) => ({ kind: 'saved' as const, id: row.intent.request.commandId })),
         { kind: 'back' },
         { kind: 'tools' },
-        ...(controller.port.mcp?.connection &&
+        ...(!serviceManaged &&
+        controller.port.mcp?.connection &&
         server.admitted &&
         server.selected &&
         server.available
           ? [{ kind: 'connection' as const }]
           : []),
         ...(state.mcpConnection ? [{ kind: 'connectionLookup' as const }] : []),
-        ...(controller.port.mcp?.connection &&
+        ...(!serviceManaged &&
+        controller.port.mcp?.connection &&
         server.admitted &&
         !server.selected &&
         server.reason === 'mcp_server_not_selected'
@@ -178,19 +180,7 @@ export function TuiMcpPanel({
   if (controller.port.mcp?.readDirectory) actions.push({ kind: 'resources' }, { kind: 'prompts' });
   if (controller.port.mcp?.sourceMutation) {
     if (server) actions.push({ kind: 'sourceMutations' });
-    else if (
-      testDiagnostics ||
-      !rows.some(
-        (row) =>
-          row.selected ||
-          row.available ||
-          (state.mcpSource?.facts &&
-            reviewableMcpSource(
-              state.mcpSource.facts.items.find((item) => item.id === row.id),
-              state.mcpSource.facts,
-            )),
-      )
-    )
+    else if (testDiagnostics || !rows.some((row) => row.selected || row.available))
       actions.unshift({ kind: 'sourceMutations' });
     else actions.splice(rows.length, 0, { kind: 'sourceMutations' });
   }
@@ -203,15 +193,6 @@ export function TuiMcpPanel({
     if (testDiagnostics) actions.unshift({ kind: 'sources' });
     else actions.push({ kind: 'sources' });
   }
-  if (
-    server &&
-    state.mcpSource?.facts &&
-    reviewableMcpSource(
-      state.mcpSource.facts.items.find((row) => row.id === server.id),
-      state.mcpSource.facts,
-    )
-  )
-    actions.push({ kind: 'sourceReview' });
   if (server && !testDiagnostics) {
     const required =
       state.mcpDirectoryAuth?.[server.id]?.loginAllowed &&
@@ -221,7 +202,6 @@ export function TuiMcpPanel({
         ? -1
         : ((
             {
-              sourceReview: server.admitted ? 9 : -2,
               connection: 0,
               retryConnection: 0,
               user: 1,
@@ -284,10 +264,6 @@ export function TuiMcpPanel({
         if (!action) return;
         if (action.kind === 'auth' && server) {
           void controller.openMcpAuth(server.id);
-          return;
-        }
-        if (action.kind === 'sourceReview' && server) {
-          void controller.requestMcpSourceApprovalFromDirectory(server.id);
           return;
         }
         if (action.kind === 'resources' || action.kind === 'prompts') {
@@ -404,8 +380,6 @@ export function TuiMcpPanel({
   const offset = Math.max(0, Math.min(index - 2, actions.length - 5));
   const label = (action: Choice) => {
     if (action.kind === 'auth') return inkLanguage === 'zh-CN' ? '认证' : 'Authenticate';
-    if (action.kind === 'sourceReview')
-      return inkLanguage === 'zh-CN' ? '审核服务器' : 'Review server';
     if (server && (action.kind === 'user' || action.kind === 'workspace'))
       return `${t(server.selected ? 'Disable' : 'Enable')} · ${t(action.kind === 'user' ? 'User settings' : 'Project settings')}`;
     if (action.kind === 'connectionSaved')
@@ -441,25 +415,18 @@ export function TuiMcpPanel({
     const row = action.kind === 'server' ? rows.find((value) => value.id === action.id) : undefined;
     return row
       ? `${terminalText(testDiagnostics ? row.id : serverName(row.id))} · ${
-          !row.admitted &&
-          state.mcpSource?.facts &&
-          reviewableMcpSource(
-            state.mcpSource.facts.items.find((item) => item.id === row.id),
-            state.mcpSource.facts,
-          )
+          state.mcpDirectoryAuth?.[row.id]?.loginAllowed &&
+          !state.mcpDirectoryAuth[row.id]!.credentialPresent
             ? inkLanguage === 'zh-CN'
-              ? '● 需要审批'
-              : '● Approval required'
-            : state.mcpDirectoryAuth?.[row.id]?.loginAllowed &&
-                !state.mcpDirectoryAuth[row.id]!.credentialPresent
-              ? (inkLanguage === 'zh-CN' ? '● 需要登录' : '● Login required')
-              : connectionState(row.id)
-                ? `● ${connectionState(row.id)}`
-                : facts?.liveServerIds?.includes(row.id)
-                  ? inkLanguage === 'zh-CN'
-                    ? '● 已连接'
-                    : '● Connected'
-                  : `${t(row.selected ? 'enabled' : 'disabled')} · ${t(row.available ? 'available' : 'unavailable')}`
+              ? '● 需要登录'
+              : '● Login required'
+            : connectionState(row.id)
+              ? `● ${connectionState(row.id)}`
+              : facts?.liveServerIds?.includes(row.id)
+                ? inkLanguage === 'zh-CN'
+                  ? '● 已连接'
+                  : '● Connected'
+                : `${t(row.selected ? 'enabled' : 'disabled')} · ${t(row.available ? 'available' : 'unavailable')}`
         }`
       : '';
   };
@@ -484,9 +451,13 @@ export function TuiMcpPanel({
       }
     >
       <Text>
-        {t(
-          'Selection applies to later work; active work and connections retain their configuration.',
-        )}
+        {server && serviceManaged
+          ? inkLanguage === 'zh-CN'
+            ? '服务由客户端管理。此处的选择仅影响后续任务。'
+            : 'The client manages this connection. Selection applies to later work.'
+          : t(
+              'Selection applies to later work; active work and connections retain their configuration.',
+            )}
       </Text>
       {testDiagnostics && (
         <Text>{t('Reading this list does not connect or authorize tools.')}</Text>

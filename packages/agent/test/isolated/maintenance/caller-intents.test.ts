@@ -504,7 +504,6 @@ test('fixed auth caller v1 uses v21 and restores original full bytes without ret
       downgraded.version = version;
       if (version < 12) delete downgraded.assets.mcpSourceMutationIntents;
       if (version < 11) delete downgraded.assets.mcpReconnectionIntents;
-      if (version < 10) delete downgraded.assets.mcpSourceApprovalIntents;
       if (version < 9) delete downgraded.assets.mcpConnectionIntents;
       if (version < 8) delete downgraded.assets.mcpSelectionIntents;
       if (version < 6) delete downgraded.assets.fileRecoveryIntents;

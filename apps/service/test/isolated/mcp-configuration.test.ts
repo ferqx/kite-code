@@ -728,7 +728,7 @@ test('Run selected MCP scope refuses another registered host server without tran
   }
 }, 15000);
 
-test('Auto checks connection consent and dispatches both eligible queries without review', async () => {
+test('Auto reviews hinted queries without inferring source trust from connection consent', async () => {
   const f = await fixture(
     false,
     true,
@@ -750,8 +750,12 @@ test('Auto checks connection consent and dispatches both eligible queries withou
       await f.approve(card);
     }
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
-    expect(f.calls).toBe(2);
-    expect(f.reviews).toHaveLength(0);
+    expect(f.calls).toBe(0);
+    expect(f.reviews).toHaveLength(2);
+    for (const review of f.reviews) {
+      expect(review).toMatchObject({ domain: 'mcp', operation: 'search_records' });
+      expect(review).not.toHaveProperty('observations.sourceAuthorized');
+    }
   } finally {
     await f.close();
   }

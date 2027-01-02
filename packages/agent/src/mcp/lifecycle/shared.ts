@@ -145,6 +145,18 @@ export interface McpLifecycleTransportPort {
   }>;
 }
 export interface McpLifecycleOptions {
+  /** Existing consumer selection only. A reference never opens a connection. */
+  profileRead?(
+    sessionId: string,
+    runId: string,
+    ref: string,
+  ):
+    | {
+        binding: Record<string, Json>;
+        scope: Scope;
+        assertFresh(): void;
+      }
+    | undefined;
   servers: readonly {
     id: string;
     transport: McpTransportConfiguration;

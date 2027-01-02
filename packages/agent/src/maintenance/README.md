@@ -76,7 +76,7 @@ backup、inspect、restore／reconcile 和 GC 在各自调用的资源 owner 内
 
 [assets.ts](assets.ts) 独立采集实际 profile 的 `config.jsonc`、三份 raw MCP 配置、`desktop-private/data.sqlite`、`ui/tui.json`、`ui/preferences.jsonc` 和明确的请求 journal，每项记录 path、present、capturedAt 与完整 proof；缺文件记录 absent，不创建替代配置/UI。配置保留精确原字节，包括 BOM、注释、未知字段、credentialRef 和损坏 JSONC；不解析或 redact，也不读取 vault。原配置本身可能包含敏感内容，清单明确 `configurationMayContainSensitiveContent:true`，备份 0600，不承诺原配置没有秘密。Desktop UI 沿同一私有 DB/WAL 配对复制 helper，只在 scratch 上执行 VACUUM INTO 和格式读取；校验 application_id 1263888689、准确 v1 两表、v2 三表、v3 四表、v4 五表、v5 六表、v6 八表、v7 九表或 v8／v9 十表 schema、实际 user_version 与 integrity/FK，单独记录格式和采集时间。未知 UI 格式/rollback journal 拒绝，源 DB/WAL 完整指纹、实体与缺失副文件状态保持。配置、Core、UI 各有采集边界，不宣称跨介质同一瞬间原子。兼容闭合 manifest v2–v18；准确版本与资产白名单按首段契约验证。
 
-清单排除 credentials、credential vault、未列入白名单的宿主私有文件、coordination 和 locks。Desktop私有库是明确的采集例外，不复制该目录其他文件。TUI 的真实用户数据由 CLI host 持久 owner 写入 `ui/tui.json`；清单分别记录存在、采集时间、完整摘要及 `{version:1}` 格式。严格核对完整 JSON、Decimal64、原 Store/Workspace/Session 与 scope hash；完整文本原字节保存，不改绑新 Store。真实终端偏好由 CLI host 的独立 owner 写入 `ui/preferences.jsonc`；备份按原始 JSONC 字节记录存在、采集时间和 proof，包括注释、未知字段及损坏文件，不解析或修复偏好，不创建缺失文件。恢复仍保原字节。`ui` 目录仅白名单采集 `tui.json`、`preferences.jsonc`、`recovery.json`、仅 v4–v17 的 `caller-intents.json`、仅 v6–v17 的 `file-recovery-intents.json`、仅 v8–v17 的 `mcp-selection-intents.json`、仅 v9–v17 的 `mcp-connection-intents.json`、仅 v10–v17 的 `mcp-source-approval-intents.json`、仅 v11–v17 的 `mcp-reconnection-intents.json` 和仅 v12–v17 的 `mcp-source-mutation-intents.json`，不复制其他文件；新增偏好资产不放宽 `tui.json` 的严格格式验证。未发布基线的 closed v2 manifest 必须带独立 `tuiPreferences` 项；旧缺项清单拒绝，不猜测偏好存在或提供旧格式兼容。本入口不派发旧任务或提供在线GC。完整并发安全要求每个打开UI库的Node宿主也持同外置profile共享使用权至库关闭；该宿主生命周期与平台资格由Desktop/平台owner独立实际验证，不能仅据复制测试认定完成。
+清单排除 credentials、credential vault、未列入白名单的宿主私有文件、coordination 和 locks。Desktop私有库是明确的采集例外，不复制该目录其他文件。TUI 的真实用户数据由 CLI host 持久 owner 写入 `ui/tui.json`；清单分别记录存在、采集时间、完整摘要及 `{version:1}` 格式。严格核对完整 JSON、Decimal64、原 Store/Workspace/Session 与 scope hash；完整文本原字节保存，不改绑新 Store。真实终端偏好由 CLI host 的独立 owner 写入 `ui/preferences.jsonc`；备份按原始 JSONC 字节记录存在、采集时间和 proof，包括注释、未知字段及损坏文件，不解析或修复偏好，不创建缺失文件。恢复仍保原字节。`ui` 目录仅白名单采集 `tui.json`、`preferences.jsonc`、`recovery.json`、仅 v4–v17 的 `caller-intents.json`、仅 v6–v17 的 `file-recovery-intents.json`、仅 v8–v17 的 `mcp-selection-intents.json`、仅 v9–v17 的 `mcp-connection-intents.json`、仅 v11–v17 的 `mcp-reconnection-intents.json` 和仅 v12–v17 的 `mcp-source-mutation-intents.json`，不复制其他文件；新增偏好资产不放宽 `tui.json` 的严格格式验证。未发布基线的 closed v2 manifest 必须带独立 `tuiPreferences` 项；旧缺项清单拒绝，不猜测偏好存在或提供旧格式兼容。本入口不派发旧任务或提供在线GC。完整并发安全要求每个打开UI库的Node宿主也持同外置profile共享使用权至库关闭；该宿主生命周期与平台资格由Desktop/平台owner独立实际验证，不能仅据复制测试认定完成。
 
 SQLite 官方 [VACUUM 说明](https://www.sqlite.org/lang_vacuum.html) 定义 `VACUUM INTO` 为一致快照，提示中断可能留下损坏候选、非整数主键 rowid 可变，并说明 synchronous FULL 的输出同步。实现仍独立验证与同步，不以命令完成代替发布证明。实际发行 SQLite/驱动版本、已知缺陷、Linux/Windows、安装包和强杀发布窗口仍需 W19/W20 资格验证；Windows Bun x64 文件端口已接入，原生验收与正式安装资格尚未取得，具体见下节。
 
@@ -85,8 +85,6 @@ Linux 迁移前的已安装 Terminal 用固定 Bun 内置 SQLite 3.53.2 验证�
 SQLite 的[只读 WAL 说明](https://www.sqlite.org/wal.html#read_only_databases)允许只读连接在可写目录创建 WAL/SHM；[文件复制说明](https://www.sqlite.org/howtocorrupt.html#_backup_or_restore_while_a_transaction_is_active)要求没有活动事务并保留配对 WAL。当前复制依赖已关闭数据库和现有排他 Profile 权，保留严格源检查；不以 immutable 忽略 WAL、原库 checkpoint、预热连接或 GC 消除变化。2026-10-05 通过公开 Artifact SH/reverify 和引擎选择，在首个 DB 前实际装载候选 SQLite 3.51.3 / `2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618`，原两份维护文件顺序通过 9项84断言与15项264断言。真实 Core `Store.close` 和 Desktop owner 关闭后，没有重开原库预热；backup/inspect 保原完整字节及 WAL/SHM 缺失，已有 WAL 的提交事实、133份原草稿/unknown creation、17MiB媒体与取消无ready保持。精确输入与日志见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)；未注入跨文件实体替换 barrier 或 scratch/lease 清理故障，不据此完成发行和三平台资格。
 
 [真实引擎测试准备](../../../../tests/fixtures/unified-agent/qualified-sqlite-fixture.ts)现由两份原文件各自在首 DB/Worker 前构建真实公开 SQLite engine leaf，复用正式 release builder 与公共 initializer核准确 version/sourceId、库字节和 selection；已有外部 selected 资产只复验，不删除。新 setup hook 有限60秒，原业务5秒/30秒预算保持；文件最后 DB/Store 关闭后才清理自有资产。它只供默认 runner 的每文件独立进程，loaded selection不能reset，不声明清理后同进程继续另一文件可用。2026-10-05无需外部preload实际两文件24项348断言通过，自有引擎均为上述3.51.3，清理确认。
-
-独立默认进程的[Source资产验证](../../test/isolated/maintenance/mcp-source-approval-intents.test.ts)实测本机未合格默认引擎为3.51.0、下述原sourceId；public Store严格关闭后Core DB290816字节、WAL0字节、SHM32768字节都已存在。create/inspect后逐项核全部presence及已存在文件完整bytes不变，再单独验证新Store恢复原Source意图；4项70断言通过。两种引擎范围合计三个文件28项418断言，第27轮当前534文件/432唯一主任务完整默认已通过；没有通过删除副文件、预热原库或跳过断言制造absence。
 
 2026-10-02 本机 Bun 1.4.2 的实际引擎返回 `3.51.0` / `2025-06-12 13:14:41 f0ca7bba1c5e232e5d279fad6338121ab55af0c8c68c84cdfb18ba5114dcaapl`，与 [官方 3.51.0](https://www.sqlite.org/releaselog/3_51_0.html) 的 source ID 不同，不能据版本名认定供应商分支已经包含官方修复。[官方 WAL-reset 缺陷说明](https://www.sqlite.org/wal.html#walreset) 指明多连接同时写入/checkpoint 的相关缺陷在 3.51.3 及后续版本修复；本机供应商补丁映射尚未验证。当前离线备份取得排他应用锁且不对原库写入/checkpoint，其测试通过仅证明上述范围，不能替代整体多连接 WAL 与发行引擎资格。
 
@@ -190,12 +188,6 @@ CLI/TUI v1 文件的 [caller-intents.ts](caller-intents.ts) 是维护私有结�
 
 [MCP 连接申请](mcp-connection-intents.ts)核对固定 `ui/mcp-connection-intents.json` v1 语法，保留原 JSON、来源、主体、摘要和阶段。新 Store 不执行原申请。
 
-## MCP 来源决定申请的独立离线资产
-
-[来源决定申请](mcp-source-approval-intents.ts)核对 `ui/mcp-source-approval-intents.json` v1 语法和清单的 `mcpSourceApprovalIntents` 资产项。
-
-记录闭合完整原intent/subject/bodySha256/requestSha256/phase；intent含原Session/Workspace/full identity与准确extension.invoke/builtin.mcp.sources/mcp.source.approve/1 request，input只有mcp-64hex serverId和六字段Source readSet，各文件identity/etag/error保持。error沿string|null，无新增字段长度规则；完整request与去Store/Command的Core request分别重算SHA，Command ID全文件唯一。128条/16MiB/fatal UTF-8/private owner/mode/no-follow/single-link/held stat适用于原文件、复制候选与inspect；submitting/pending/saved/failed/cancelled/unknown都原样保留，不淘汰未知、不恢复hot prepare权。
-
 ## MCP 重连申请的独立离线资产
 
 [重连申请](mcp-reconnection-intents.ts)核对 `ui/mcp-reconnection-intents.json` v1 语法和清单的 `mcpReconnectionIntents` 资产项。
@@ -224,7 +216,7 @@ closed document最多128条/16MiB，记录保完整原S/W/physical identity、�
 
 桌面原请求保存在 `mcp_intents`。会话插件操作和全局操作分别使用当前各自的闭合结构。
 
-每条 state 精确为 `{version:1,sessionId,workspaceId,workspaceIdentity,subjectId,request,targetRequest,bodySha256,requestSha256,phase}`。身份为闭合 opaque ID，workspaceIdentity 与摘要为 SHA-256；phase 仅 `submitting|pending|completed|failed|cancelled|outcome_unknown`。完整 request 保留原 Store 与 Command，仅接纳十二类闭合 MCP 动作：选择、连接、目录刷新、重连、来源批准、凭据绑定、来源增加/删除及四类 Auth。bodySha256 对完整请求 canonical JSON，requestSha256 仅排除 expectedStoreId/commandId；对象递归排序，数组顺序保留。targetRequest 仅重连存在，保存先前连接或重连请求；核原 Store、Session、Server 与 carrierKey，禁止嵌套历史；先前 carrier Command 不要求等于初始 operationRef Command。
+每条 state 精确为 `{version:1,sessionId,workspaceId,workspaceIdentity,subjectId,request,targetRequest,bodySha256,requestSha256,phase}`。身份为闭合 opaque ID，workspaceIdentity 与摘要为 SHA-256；phase 仅 `submitting|pending|completed|failed|cancelled|outcome_unknown`。完整 request 保留原 Store 与 Command，仅接纳十一类闭合 MCP 动作：选择、连接、目录刷新、重连、凭据绑定、来源增加/删除及四类 Auth。bodySha256 对完整请求 canonical JSON，requestSha256 仅排除 expectedStoreId/commandId；对象递归排序，数组顺序保留。targetRequest 仅重连存在，保存先前连接或重连请求；核原 Store、Session、Server 与 carrierKey，禁止嵌套历史；先前 carrier Command 不要求等于初始 operationRef Command。
 
 同表另接受显式全局 `{version:2,scope:user,subjectId,request,bodySha256,requestSha256,phase}`，request 恰 `{storeId,commandId,expectedReadSet,operation}`，不含 Session／Workspace。read-set 为 SHA-256，operation 使用用户 MCP 有限闭合 grammar，秘密、URL 认证参数和任意原 JSON 拒绝；body 摘要覆盖完整请求，request 摘要仅排除 storeId／commandId。两个版本按每行 16MiB 验证（无跨历史累计上限），manifest 仍按实际资产使用 v15／v16，创建／inspect／restore 保同一版本与原字节。Native v2 冷行保持已严格保存的 completed／failed／cancelled，未决行只投影 unknown；恢复不自动 GET／POST，查回必须使用原 ID。原 v1 请求与恢复规则保持，项目记录不因出现在同表而成为全局配置或取得新 authority。
 
@@ -232,11 +224,11 @@ closed document最多128条/16MiB，记录保完整原S/W/physical identity、�
 
 ## Profile MCP 配置资产
 
-`mcpConfiguration`、`mcpApprovals` 和 `mcpAuthBindings` 分别对应 `mcp.json`、`mcp-approvals.json` 和 `mcp-auth-bindings.json`。清单始终保留三项元数据。
+清单的 `mcpConfiguration` 和 `mcpAuthBindings` 对应 `mcp.json` 和 `mcp-auth-bindings.json`。不采集逐来源批准文件或申请日志。
 
 采集、inspect 与 restore 复用原 private owner／0600／no-follow／单硬链／held entity 和完整 SHA／Decimal64 bytes 守卫。raw bytes 包括 BOM、CRLF、注释、unknown、opaque refs和坏 JSONC／UTF8，维护不解析、修补或重写；实际消费时仍由配置 parser 拒绝原损坏内容。每个文件单独采集，不承诺三个文件或 Core／UI 同一原子瞬间。`configurationMayContainSensitiveContent:true` 保持，raw source 中既有 inline secrets 可能随原文备份，Vault 正文、项目 `.kite-code/mcp.json`、协调与锁均不采集。当前目录仍由恢复 journal 整体保留。
 
-恢复生成新 Store 且替换 physical Profile，原 source／decision／credential-ref 文本和 Core Question／Command／Execution 的出处保持。现有[来源 leaf](../config/README.md#private-mcp-sources-and-approval-metadata)核当前完整 binding scope：无认证用户来源沿原信任规则可用；旧项目决定和 credential binding 在新 Store 中不匹配，必须经过当前普通 Action及真实 Question 才准入。旧决定不删除或 retag，新记录追加并保持原记录。元数据读取不查 Vault presence，不连接、不调用 Model、不恢复热 POST 权。当前 Interaction 列表仍按当前 origin Store 过滤，不能从旧 Question 留存推导它已成为当前待决卡；完整原记录保存在恢复 Core 内。
+恢复后的凭据引用须核对当前 Store 与来源身份。项目声明由工作区提供，按工作区信任接入。
 
 ## Desktop 工作区移除请求
 

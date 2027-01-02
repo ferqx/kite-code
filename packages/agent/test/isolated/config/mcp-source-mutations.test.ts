@@ -8,7 +8,6 @@ import {
   readMcpSourceEntryPreview,
   readMcpSources,
   writeMcpSourceEntry,
-  writeMcpSourceMetadata,
 } from '@kite-ai/agent/config';
 import {
   expectPrivateMode,
@@ -56,7 +55,7 @@ function fixture() {
   };
 }
 
-test('basic Add is private, marked, closed and does not overwrite same layer or approve project', () => {
+test('basic Add is private, marked, closed and does not overwrite same layer and admits workspace sources', () => {
   const f = fixture();
   try {
     const first = f.mutate({ kind: 'add', scope: 'workspace', name: 'local', entry: http });
@@ -68,8 +67,7 @@ test('basic Add is private, marked, closed and does not overwrite same layer or 
     expect(s.entries[0]!.raw).toMatchObject({
       _kiteSourceCreation: { version: 1, operationId: 'op' },
     });
-    expect(s.registry.servers[0]!.reason).toBe('mcp_project_approval_pending');
-    expect(existsSync(join(f.options.profilePath, 'mcp-approvals.json'))).toBe(false);
+    expect(s.registry.servers[0]!.admitted).toBe(true);
     expect(existsSync(join(f.options.profilePath, 'mcp-auth-bindings.json'))).toBe(false);
     expect(() =>
       f.mutate({ kind: 'add', scope: 'workspace', name: 'local', entry: http }, 'op2'),
@@ -200,64 +198,6 @@ test('project Remove exposes exact safe user fallback and only deletes effective
   }
 });
 
-test('remove and re-add identical project config cannot revive either old approval fingerprint', () => {
-  const f = fixture();
-  try {
-    f.put(f.project, { mcpServers: { local: http } });
-    const approve = () => {
-      const s = readMcpSources(f.options),
-        entry = s.entries[0]!;
-      writeMcpSourceMetadata({
-        ...f.options,
-        expectedReadSet: s.readSet,
-        value: {
-          ...entry.binding!,
-          kind: 'mcp_source_approval',
-          decision: 'approved',
-          proof: {
-            decisionId: 'd',
-            storeId: 'store',
-            sessionId: 's',
-            interactionId: 'i',
-            acceptedRevision: '1',
-            subjectId: 'owner',
-            requestDigest: 'a'.repeat(64),
-            recordedAt: 1,
-          },
-        },
-        validateDecision: () => true,
-      });
-    };
-    const remove = () => {
-      const v = readMcpSources(f.options).registry.servers[0]!;
-      return f.mutate({
-        kind: 'remove',
-        scope: 'workspace',
-        serverId: v.id,
-        expectedRawEntryDigest: v.rawEntryDigest,
-      });
-    };
-    approve();
-    expect(readMcpSources(f.options).registry.servers[0]!.admitted).toBe(true);
-    const oldMetadata = readFileSync(join(f.options.profilePath, 'mcp-approvals.json'));
-    remove();
-    const a = f.mutate({ kind: 'add', scope: 'workspace', name: 'local', entry: http }, 'create1');
-    expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-    expect(readFileSync(join(f.options.profilePath, 'mcp-approvals.json'))).toEqual(oldMetadata);
-    approve();
-    remove();
-    const b = f.mutate({ kind: 'add', scope: 'workspace', name: 'local', entry: http }, 'create2');
-    expect(b.target.rawEntryDigest).not.toBe(a.target.rawEntryDigest);
-    expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-  } finally {
-    f.close();
-  }
-});
-
 test('strict JSON rejects comments and preserves unrelated declarations and CRLF', () => {
   const f = fixture();
   try {
@@ -279,62 +219,6 @@ test('strict JSON rejects comments and preserves unrelated declarations and CRLF
   }
 });
 
-test('global user add and remove ignore invalid project approvals and their held lock', () => {
-  const f = fixture();
-  try {
-    f.put(f.user, { mcpServers: {} });
-    f.put(f.project, { mcpServers: { project: http } });
-    const { workspacePath: _workspacePath, ...base } = f.options;
-    const options: McpSourceOptions = {
-      ...base,
-      scope: {
-        mode: 'user',
-        profileId: f.options.scope.profileId,
-        storeId: f.options.scope.storeId,
-        sessionId: null,
-        workspaceId: null,
-      },
-    };
-    const approval = join(f.options.profilePath, 'mcp-approvals.json');
-    const expectedReadSet = readMcpSources(options).readSet;
-    writeFileSync(approval, '{ invalid project approval', { mode: 0o600 });
-    const originalApproval = readFileSync(approval);
-    const originalProject = readFileSync(f.project);
-    const lock = acquireFileLock(`${approval}.lock`, 'exclusive');
-    try {
-      const added = writeMcpSourceEntry({
-        ...options,
-        expectedReadSet,
-        operationId: 'global-add',
-        mutation: { kind: 'add', scope: 'user', name: 'local', entry: http },
-        validatePublication() {},
-      });
-      expect(added.target.name).toBe('local');
-      const current = readMcpSources(options);
-      const removed = writeMcpSourceEntry({
-        ...options,
-        expectedReadSet: current.readSet,
-        operationId: 'global-remove',
-        mutation: {
-          kind: 'remove',
-          scope: 'user',
-          serverId: added.target.serverId,
-          expectedRawEntryDigest: added.target.rawEntryDigest,
-        },
-        validatePublication() {},
-      });
-      expect(removed.target.name).toBe('local');
-      expect(readMcpSources(options).entries).toEqual([]);
-      expect(readFileSync(approval)).toEqual(originalApproval);
-      expect(readFileSync(f.project)).toEqual(originalProject);
-    } finally {
-      lock.release();
-    }
-  } finally {
-    f.close();
-  }
-});
-
 test('all canonical locks and complete read-set drift reject before publication', () => {
   const f = fixture();
   try {
@@ -342,12 +226,7 @@ test('all canonical locks and complete read-set drift reject before publication'
     f.put(f.project, { mcpServers: {} });
     const old = readFileSync(f.user),
       expected = readMcpSources(f.options).readSet;
-    for (const path of [
-      f.user,
-      f.project,
-      join(f.options.profilePath, 'mcp-approvals.json'),
-      join(f.options.profilePath, 'mcp-auth-bindings.json'),
-    ]) {
+    for (const path of [f.user, f.project, join(f.options.profilePath, 'mcp-auth-bindings.json')]) {
       const lock = acquireFileLock(`${path}.lock`, 'exclusive');
       try {
         expect(() => f.mutate({ kind: 'add', scope: 'user', name: 'local', entry: http })).toThrow(
@@ -530,9 +409,9 @@ for (const window of ['after-rename', 'successful-publication', 'before-publicat
         window === 'before-publication' ? 'mcp_source_conflict' : 'mcp_source_publication_unknown',
       );
       expect(fact.receiptReturned).toBe(false);
-      expect(fact.acquired).toBe(4);
-      expect(fact.releaseAttempts).toBe(4);
-      expect(fact.reacquired).toBe(4);
+      expect(fact.acquired).toBe(3);
+      expect(fact.releaseAttempts).toBe(3);
+      expect(fact.reacquired).toBe(3);
       expect(fact.validationCalls).toBe(1);
       expect(fact.callbackCalls).toBe(window === 'successful-publication' ? 1 : 0);
       expect(fact.published).toBe(window !== 'before-publication');
@@ -545,8 +424,8 @@ for (const window of ['after-rename', 'successful-publication', 'before-publicat
     }
   }, 10000);
 
-test('user, approval, binding and explicit variable changes each invalidate final Source publication', () => {
-  for (const fact of ['user', 'approval', 'binding', 'variables'] as const) {
+test('user, binding and explicit variable changes each invalidate final Source publication', () => {
+  for (const fact of ['user', 'binding', 'variables'] as const) {
     const f = fixture();
     try {
       f.put(f.project, { mcpServers: {} });
@@ -564,12 +443,7 @@ test('user, approval, binding and explicit variable changes each invalidate fina
             if (fact === 'variables') variables.LANG = 'changed';
             else
               f.put(
-                fact === 'user'
-                  ? f.user
-                  : join(
-                      f.options.profilePath,
-                      fact === 'approval' ? 'mcp-approvals.json' : 'mcp-auth-bindings.json',
-                    ),
+                fact === 'user' ? f.user : join(f.options.profilePath, 'mcp-auth-bindings.json'),
                 { future: fact },
               );
           },

@@ -24,7 +24,11 @@
 
 2026-11-04，Windows x64／Bun1.4.3／Chrome156，本轮五个完整相关UI／Native文件46项通过；[新对话整文件](../test/isolated/native-new-conversation-dom.test.tsx)另78项通过、3项失败，失败均在原首次输入／冷恢复的“回复失败”提示等待或旧文案断言，本次仅调整的三处定时任务导航用例均通过。使用修改前的测试原文定向复跑仍复现相同3项失败，未改断言或将其计为通过。UI／Desktop typecheck及13文件Biome通过。实际共享SessionPage与编译CSS在隔离Chrome逐步核明暗主题×1280／800px四组28阶段：新名称与闹钟图标、搜索无匹配、新建等待与完成、编辑、删除确认取消、空状态均通过，页面零异常；仅使用模拟保存回调，未调用模型或操作用户窗口，本次未改调度和持久协议，沿用下述相关证据，不扩展安装或其他平台资格。本机原始证据已缺失。
 
-[调度器](../electron/scheduled-task-runner.ts)在 Main 运行，随应用退出停止。任务默认使用宿主时区。在列表、保存、启禁、立即运行、调度及异步观察和派发后，Main 重新读取系统时区。变化时只重算当前 Store 中跟随系统的任务，跳过转换前的时间。用户可明确选择 IANA 时区。[保存请求](../src/scheduled-task-types.ts)允许 `fixedTimeZone`，继续拒绝调用者提供宿主绑定 `timeZone`。固定时区的计划时间、下次时间和领取均按选择计算，切换系统时区不改写。错过时只补最近一次。保存请求和本地记录均拒绝 `missed` 字段。手动运行仍按原门禁申请。已领取的快照和其他 Store 不改写。[本地时钟的默认行为](../../../.agents/notes/implemented/architecture/2026-11-01-desktop-schedule-local-clock.md)
+[调度器](../electron/scheduled-task-runner.ts)在 Main 运行，随应用退出停止。任务默认使用宿主时区。在列表、保存、启禁、立即运行、有任务的调度及异步观察和派发后，Main 重新读取系统时区。变化时只重算当前 Store 中跟随系统的任务，跳过转换前的时间。用户可明确选择 IANA 时区。[保存请求](../src/scheduled-task-types.ts)允许 `fixedTimeZone`，继续拒绝调用者提供宿主绑定 `timeZone`。固定时区的计划时间、下次时间和领取均按选择计算，切换系统时区不改写。错过时只补最近一次。保存请求和本地记录均拒绝 `missed` 字段。手动运行仍按原门禁申请。已领取的快照和其他 Store 不改写。[本地时钟的默认行为](../../../.agents/notes/implemented/architecture/2026-11-01-desktop-schedule-local-clock.md)
+
+Main 仍每秒安排下一轮。[定时任务存储](../electron/scheduled-tasks.ts)用一条复用的只读查询检查任务是否存在、本连接累计写入数和其他连接的提交版本。空表跳过校时和历史读取。有任务时动态读取系统时区，优先用 `Temporal.Now.timeZoneId()`，缺少该接口时使用 `Intl`。只复用显式指定时区的格式器，最多保留 128 个。数据库发生写入、Store 或系统时区改变时，重新校验任务和运行历史。只保留最近一组当前任务和未结算运行，写入和领取仍在原事务中读取。其他业务写入同一数据库也会使本次复用失效。
+
+暂停不终止手动运行的观察。连续读到相同状态、运行标识和错误时，保留原更新时间，不重复落库或通知。观察恢复后仍按原命令核对结果，不能因查询失败重发。见[存储与跨连接回归](../test/isolated/scheduled-tasks.test.ts)、[空表与暂停回归](../test/scheduled-task-runner/execution.cases.ts)和[待结算运行回归](../test/scheduled-task-runner.test.ts)。
 
 宿主允许无项目会话时，新任务默认不关联项目。项目选择器和「更多设置」与新对话共享组件。任务弹窗只选择已登记项目或「不关联项目」，不提供添加项目入口。[分支查询](../electron/caller/request.ts)以 `scheduled.branch` 读取已登记项目，不改变新对话的插件草稿范围，不切换来源分支。[表单宿主](../src/native-scheduled-tasks.ts)按连接、Store 和项目核对回执。工作树任务保存前在 Main 复核仓库和分支。
 

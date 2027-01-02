@@ -11,8 +11,8 @@ export function managedPluginMcpServerId(pluginId: string, name: string): string
   return `mcp-${createHash('sha256').update(canonical).digest('hex')}`;
 }
 
-/** Managed source approval is bound to one installed activation. No URL or credentials. */
-export interface ManagedPluginMcpApprovalProof {
+/** Managed source identity includes one installed activation. No URL or credentials. */
+export interface ManagedPluginMcpActivation {
   pluginId: string;
   revision: string;
 }
@@ -89,11 +89,9 @@ export function isMcpRegistryCredentialSecrets(value: unknown): value is Record<
   }
   return JSON.stringify(fields).length <= 12_288;
 }
-export function isManagedPluginMcpApprovalProof(
-  value: unknown,
-): value is ManagedPluginMcpApprovalProof {
+export function isManagedPluginMcpActivation(value: unknown): value is ManagedPluginMcpActivation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const row = value as Partial<ManagedPluginMcpApprovalProof>;
+  const row = value as Partial<ManagedPluginMcpActivation>;
   return (
     Object.keys(row).length === 2 &&
     Object.hasOwn(row, 'pluginId') &&

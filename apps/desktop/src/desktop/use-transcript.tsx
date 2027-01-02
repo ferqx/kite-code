@@ -1,7 +1,7 @@
 import { ClientError, type Interaction, type Message } from '@kite-ai/client';
 import {
   InteractionCard,
-  isMcpSourceReview,
+  isMcpCredentialBinding,
   ModelInputs,
   PermissionPanel,
   PermissionSubmissionStatus,
@@ -851,14 +851,15 @@ export function useTranscript(
     const answerGeneration = state.generation;
     const answerView = viewIntent.current;
     const planReview = interaction.kind === 'plan_review';
-    const sourceReview = isMcpSourceReview(interaction);
+    const credentialBinding = isMcpCredentialBinding(interaction);
     const needsWorkspace =
       selection.workspaceUnavailable &&
       !canAnswerWithoutWorkspace(interaction, scopedActiveRun ? [scopedActiveRun] : []);
     const answerUnavailable =
       needsWorkspace ||
       (planReview && executionUnconfirmed) ||
-      ((planReview || sourceReview) && (selection.viewLoading || selection.permissionUnavailable));
+      ((planReview || credentialBinding) &&
+        (selection.viewLoading || selection.permissionUnavailable));
     const draftKey = questionDraftKey(interaction);
     const initialDraft = interactionDrafts.current.get(draftKey);
     const expansion = initialDraft?.planExpansion;
@@ -891,7 +892,7 @@ export function useTranscript(
         compactApproval={embedded}
         inlinePlanReview={planReview}
         planAnswerPaused={planReview && !!answerUnavailable}
-        sourceReviewAnswerPaused={sourceReview && !!answerUnavailable}
+        credentialBindingAnswerPaused={credentialBinding && !!answerUnavailable}
         planDocumentTarget={
           planReview && interaction.state === 'pending'
             ? (planDocuments.get(draftKey) ?? null)
@@ -997,13 +998,13 @@ export function useTranscript(
         initialPlanDraft={initialDraft?.kind === 'plan_review' ? initialDraft.draft : undefined}
         onPlanDraftChange={(draft) => saveDraft({ kind: 'plan_review', draft })}
         onAnswer={
-          answerUnavailable && !planReview && !sourceReview
+          answerUnavailable && !planReview && !credentialBinding
             ? undefined
             : async (_card, answer) => {
                 const backgroundQuestion = isNativeAskUserQuestion(interaction);
                 if (
                   answerUnavailable ||
-                  ((planReview || sourceReview || backgroundQuestion) &&
+                  ((planReview || credentialBinding || backgroundQuestion) &&
                     (generation.current !== answerGeneration ||
                       viewIntent.current !== answerView ||
                       selected.current !== selection.session.id))
@@ -1036,10 +1037,10 @@ export function useTranscript(
                     await bridge.request(request);
                   } finally {
                     // Observation failure cannot turn a saved answer into a retryable failure.
-                    if (planReview || sourceReview) await refresh().catch(() => {});
+                    if (planReview || credentialBinding) await refresh().catch(() => {});
                     else if (managed) void refresh().catch(() => {});
                   }
-                  if (!planReview && !sourceReview && !managed) await refresh();
+                  if (!planReview && !credentialBinding && !managed) await refresh();
                 };
                 if (backgroundQuestion)
                   await approvalPresentation.submit(interaction, answer, dispatch);

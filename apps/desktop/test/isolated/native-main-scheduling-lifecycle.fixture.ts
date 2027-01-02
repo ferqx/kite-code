@@ -657,7 +657,9 @@ export async function mainFixture(
       prefix +
       'export const createNativeRootWindow = (...args) => new f.electron.BrowserWindow(...args); export const onNativeRootReady = (window, receive) => { window.once("ready-to-show", receive); return () => window.off("ready-to-show", receive); }; export const nativeRootWindowMenu = () => [];',
     './private-data': exports(['openPrivateData']),
-    './profile-access': exports(['acquireDesktopProfileAccess']),
+    './profile-access':
+      exports(['acquireDesktopProfileAccess']) +
+      '\nexport function prepareDesktopProfile() { throw Error("unexpected_formal_profile_in_development"); }',
     './windows-access': exports(['loadWindowsAccess']),
     './windows-desktop-shell':
       exports(['openFromWindowsDesktop']) + '\nexport const windowsDesktopUrlLimit = 2081;',
@@ -856,6 +858,7 @@ export async function mainFixture(
                 loader: 'js',
                 contents: `
             export { browserWaitMaximumMs } from ${browserSource('page-api')};
+            export { matchesBrowserLocator } from ${browserSource('locator')};
             export { verificationPrompt } from ${browserSource('script-verification')};
             export function nativeBrowserUnavailableReason() { return undefined; }
             export class BrowserTransportError extends Error {}

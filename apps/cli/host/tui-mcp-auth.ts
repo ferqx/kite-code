@@ -5,7 +5,7 @@ import type {
   TuiMcpAuthFact,
   TuiMcpAuthPort,
   TuiMcpAuthStatus,
-  TuiMcpSourceApprovalPort,
+  TuiMcpSourcePort,
   TuiMcpSourceSnapshot,
 } from '@kite-ai/ui/tui';
 import { mcpAuthRequest } from '@kite-ai/ui/tui';
@@ -17,7 +17,7 @@ import {
   sourceId,
   sourceServerId,
   sourceSha,
-} from './mcp-source-approval-intents';
+} from './mcp-source-read-set';
 
 const invalid = () => Error('mcp_auth_fact_invalid');
 const closed = (value: unknown, keys: string[]) => {
@@ -199,7 +199,7 @@ export function createTuiMcpAuthPort(input: {
   client: Pick<AgentClient, 'serverInfo' | 'queryExtension'>;
   storeId: string;
   callers: TuiCallerPort;
-  sources: TuiMcpSourceApprovalPort;
+  sources: TuiMcpSourcePort;
 }): TuiMcpAuthPort {
   const terminal = new Set<string>(),
     prepared = new WeakSet<TuiCallerIntent>();

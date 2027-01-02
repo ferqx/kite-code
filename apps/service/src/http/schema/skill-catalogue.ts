@@ -10,7 +10,14 @@ export const SkillCatalogueQuerySchema = z.strictObject({
   limit: positive.optional(),
   byteLimit: positive.max(1048576).optional(),
 });
-export const PluginReadinessQuerySchema = z.strictObject({ storeId: id });
+export const PluginReadinessQuerySchema = z.strictObject({
+  storeId: id,
+  warmOnly: z.literal('true').optional(),
+  refreshServerId: z
+    .string()
+    .regex(/^mcp-[a-f0-9]{64}$/)
+    .optional(),
+});
 export const PluginReadinessSchema = z.strictObject({
   storeId: id,
   workspaceId: id,

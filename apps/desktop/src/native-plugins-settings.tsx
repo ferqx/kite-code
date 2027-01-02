@@ -397,7 +397,7 @@ export function NativePluginDirectory({
       addFrom={addFrom?.choice === 'mcp' ? addFrom : undefined}
       onDirectory={setConnections}
       query={tab === 'mcp' ? query : ''}
-      showWorkspaceReview={tab === 'mcp' && !page.settingsOpen}
+      showWorkspaceSources={tab === 'mcp' && !page.settingsOpen}
       listFocus={searchField}
       marketplaces={customPlugins}
       marketSession={marketSession}
@@ -1845,7 +1845,7 @@ function Marketplaces({
                   )}
                   <p>{settingsCopy('updatesAllWorkspaces')}</p>
                   {inspection.mcp.some(({ available }) => available) && (
-                    <p>{settingsCopy('reconnectMCPAfterUpdating')}</p>
+                    <p>{settingsCopy('mcpAutomaticUse')}</p>
                   )}
                   {!!inspection.mcpChanges?.length && (
                     <ul aria-label={settingsCopy('mcpChanges')}>

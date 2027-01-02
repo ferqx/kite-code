@@ -203,15 +203,17 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
   );
   app.post('/v1/workspaces/:id/trust', async (context) => {
     const input = await readBusinessBody(context.req.raw, schemas.SetWorkspaceTrustRequest, 4096);
-    return context.json(
-      schemas.PermissionMutation.parse(
-        await permissionManagement().setTrust({
-          ...input,
-          subjectId,
-          workspaceId: permissionScopeId(context.req.param('id')),
-        }),
-      ),
-    );
+    const workspaceId = permissionScopeId(context.req.param('id'));
+    const result = await permissionManagement().setTrust({ ...input, subjectId, workspaceId });
+    if (result.state === 'applied') {
+      const owner = options.pluginAuthorization?.connections;
+      if (!input.trusted) await owner?.deactivateWorkspace(workspaceId);
+      else
+        void owner
+          ?.activateWorkspace(workspaceId, 'workspace-trust', subjectId, input.expectedStoreId)
+          .catch(() => {});
+    }
+    return context.json(schemas.PermissionMutation.parse(result));
   });
   app.get('/v1/permissions/mutations/:id', async (context) => {
     const result = await permissionManagement().getMutation({

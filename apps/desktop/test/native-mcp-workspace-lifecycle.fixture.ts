@@ -105,7 +105,6 @@ const normalAllowed = new Set([
   'mcp.source.connection',
   'mcp.tools.search',
   'builtin.mcp.sources/mcp.source.add',
-  'builtin.mcp.sources/mcp.source.approve',
   'builtin.mcp.sources/mcp.auth.login',
   'skills.load',
   'files.write',
@@ -210,16 +209,7 @@ async function watch(f: () => boolean | Promise<boolean>, timeout = 115000) {
       const used = attempts.get(id) ?? 0;
       if (used >= 3) continue;
       let acted = false;
-      if (item.kind === 'question' && request.kind === 'mcp_source_approval') {
-        assert.equal(phase, 'A');
-        assert.equal(def, 'builtin.mcp.sources/mcp.source.approve');
-        const card = page.getByRole('region', { name: 'MCP Source Review' }).last();
-        const approve = card.getByRole('button', { name: 'approved', exact: true });
-        if (await approve.isVisible()) {
-          await approve.click();
-          acted = true;
-        }
-      } else if (item.kind === 'question' && request.kind === 'mcp_credential_binding') {
+      if (item.kind === 'question' && request.kind === 'mcp_credential_binding') {
         throw Error('unexpected_source_credential_binding');
       } else if (item.kind === 'question' && def.startsWith('mcp.mcp-')) {
         if (phase !== 'A') throw Error('unexpected_interactive_reauthentication_after_cold_start');
@@ -337,12 +327,11 @@ try {
   await send(
     '请用 load_skill 加载已安装的 cold-check 技能。从正文读取模板的 SKILL 前缀，在回复里原样给出。不要调用 shell 或运行技能脚本。',
   );
-  let prev = await completed();
+  const prev = await completed();
   assert.equal(readFileSync(installed, 'utf8'), skill);
   await page.getByText(new RegExp(skillPrefix)).last().waitFor();
   await screenshot('A-skill-loaded');
   stage('A_skill_loaded');
-  const beforeRegistration = await counts();
   assert(!existsSync(config));
   await submitMcpSettings({
     kind: 'add',
@@ -353,21 +342,11 @@ try {
   assert.equal(JSON.parse(readFileSync(config, 'utf8')).mcpServers[alias].url, serverId);
   const added = (await mcpFacts()).sources.find((source) => source.name === alias);
   assert(added && added.source.kind === 'workspace');
-  await submitMcpSettings({ kind: 'approve', serverId: added.id });
   await verifySettings(true);
-  assert.deepEqual(
-    await counts(),
-    beforeRegistration,
-    'Registration and Settings read must not contact the service',
-  );
-  stage('A_mcp_registered_without_connection');
-  await send(
-    '请查找并连接当前工作区刚注册的 ' +
-      alias +
-      '（我自己的只读本机测试服务）。不需要再次确认来源。如果需要查询目录可查询一次。此轮只建立连接，不调用工具。',
-  );
-  prev = await completed(prev);
-  assert.equal((await counts()).initialize, 1, 'workspace connection actually initialized');
+  await watch(async () => (await counts()).list === 1);
+  assert.equal((await counts()).initialize, 1, 'workspace registration starts discovery once');
+  assert(!ops.all(sid).some((x) => x.adapter_id === 'mcp.connect'));
+  stage('A_workspace_source_automatically_connected');
   await send(
     '请在已连接的 ' +
       alias +
@@ -448,9 +427,9 @@ try {
     await screenshot('B-missing-mention');
     stage('B_at_mention_not_available');
     await send(
-      '请使用 cold-check 已安装技能规定的格式。请查找、重新连接当前工作区 ' +
+      '请使用 cold-check 已安装技能规定的格式。请查找当前工作区的 ' +
         alias +
-        '（如尚未有连接），搜索并实际调用 owned_browser_tool 一次，value 为 cold-b。不重新登录；认证若仍需要，请停止并报告。根据实际返回把产物写入当前工作区 cold-b.txt。使用文件工具，不用 Shell。',
+        '，搜索并实际调用 owned_browser_tool 一次，value 为 cold-b。不重新登录；认证若仍需要，请停止并报告。根据实际返回把产物写入当前工作区 cold-b.txt。使用文件工具，不用 Shell。',
     );
   }
   const runB = await completed();

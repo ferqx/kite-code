@@ -18,7 +18,7 @@ import { Semaphore } from '../execution/resources';
 import type { Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
-import { McpAdapterError } from './errors';
+import { McpAdapterError, McpHttpPreWireError } from './errors';
 import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
 import { boundedMcpRead, deliverMcpToolResult } from './result-delivery';
 import { mcpUnconfirmedContent } from './result-feedback';
@@ -67,6 +67,11 @@ export type McpReadRequest =
   | { method: 'resources/read'; uri: string }
   | { method: 'prompts/get'; name: string; arguments: Record<string, string> };
 export interface McpAdapterOptions {
+  /** A Service-owned scope observes remote changes and revalidates on use. */
+  shared?: boolean;
+  businessTransport?: ReturnType<
+    typeof import('./management-transport').authorizeMcpBusinessTransport
+  >;
   /** Trusted scoped recovery for an actual HTTP authentication rejection; never an automatic retry. */
   onAuthFailure?: (
     code: 'mcp_oauth_login_required' | 'mcp_oauth_reauth_required',
@@ -99,11 +104,13 @@ export interface McpAdapterOptions {
 }
 export { McpAdapterError, McpHttpPreWireError, registryLocalStartupFailure } from './errors';
 export {
+  authorizeMcpBusinessTransport,
   isUserMcpTransportBinding,
   type McpHostTransportBinding,
   type McpHostTransportPort,
   type McpSessionTransportBinding,
   type McpUserTransportBinding,
+  type McpWorkspaceTransportBinding,
   mcpTransportEvidenceBinding,
   userMcpMessageAllowed,
   validMcpTransportOwner,
@@ -134,6 +141,11 @@ export class McpCredentialUnavailableBeforeRequest extends McpAdapterError {
   constructor() {
     super('mcp_http_credential_unavailable');
   }
+}
+function refusedBeforeWire(error: unknown) {
+  return (
+    error instanceof McpCredentialUnavailableBeforeRequest || error instanceof McpHttpPreWireError
+  );
 }
 function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -166,6 +178,10 @@ function managedStdioChannel(transport: Transport) {
   return channel;
 }
 
+function catalogueExpiry(ttlMs: unknown) {
+  return Date.now() + (typeof ttlMs === 'number' && ttlMs > 0 ? ttlMs : 0);
+}
+
 function supportsToolDiscovery(client: Client) {
   return !!client.getServerCapabilities()?.tools;
 }
@@ -173,6 +189,7 @@ function supportsToolDiscovery(client: Client) {
 /** Explicit optional adapter. Import/factory does not spawn or connect. */
 export function createMcpAdapter(options: McpAdapterOptions) {
   const serverId = options.id;
+  const businessTransport = options.businessTransport;
   const admitToolCall = options.admitToolCall;
   const assertSourceFresh = options.assertFresh;
   const assertToolResultFresh = options.assertToolResultFresh;
@@ -242,6 +259,8 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     connectionGeneration: number;
     catalogueGeneration: number;
     digest: string;
+    expiresAt: number;
+    definitions?: { id: string; version: string }[];
   };
   function definitionVersion(descriptor: Tool) {
     return digest({ identity, descriptor });
@@ -390,6 +409,17 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       const client = new Client(info, {
         capabilities: {},
         listMaxPages: pages,
+        listChanged: options.shared
+          ? {
+              tools: {
+                autoRefresh: false,
+                debounceMs: 0,
+                onChanged() {
+                  if (current === client && !dead) invalidateCatalogue();
+                },
+              },
+            }
+          : undefined,
         versionNegotiation: mcpVersionNegotiation(),
       });
       current = client;
@@ -539,7 +569,15 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         maximum,
         timeout,
         check,
-        request: (work) => dispatchRequest(work, undefined, undefined, check),
+        request: (work) =>
+          dispatchRequest(
+            businessTransport
+              ? () => businessTransport.read('skill', connectionEnded.signal, work)
+              : work,
+            undefined,
+            undefined,
+            check,
+          ),
       });
     },
     async readPluginCatalogue(
@@ -570,17 +608,23 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         captured.catalogueGeneration,
         captured.digest,
       ]);
+      const read = () =>
+        discovery.read(client, captured.tools, snapshot, query, {
+          signal,
+          timeout,
+          assertCurrent: check,
+        });
       return dispatchRequest(
-        () =>
-          discovery.read(client, captured.tools, snapshot, query, {
-            signal,
-            timeout,
-            assertCurrent: check,
-          }),
+        businessTransport && query.operation !== 'tools'
+          ? () => businessTransport.read('skill', signal, read)
+          : read,
         signal,
         undefined,
         check,
       );
+    },
+    isConnected() {
+      return !!current && !closed && !dead;
     },
     isReadyIdle() {
       return (
@@ -594,14 +638,19 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       );
     },
     getCatalogue() {
-      return freeze({
+      if (cache && !cache.definitions)
+        cache.definitions = freeze(
+          getToolsMetadata().tools.map(({ definitionId: id, definitionVersion: version }) => ({
+            id,
+            version,
+          })),
+        );
+      return Object.freeze({
         serverId,
         configDigest: identity,
         generation: catalogueGeneration,
         available: !!cache && !closed && !dead,
-        definitions: getToolsMetadata().tools.map(
-          ({ definitionId: id, definitionVersion: version }) => ({ id, version }),
-        ),
+        definitions: cache?.definitions ?? freeze([]),
       });
     },
     scope(scopeId: string) {
@@ -641,6 +690,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
               ...(descriptor.outputSchema ? { output: descriptor.outputSchema } : {}),
             })),
             timeout,
+            options.shared,
           );
           schemaBindings.set(captured, binding);
           schemaSessions.add(binding);
@@ -777,20 +827,41 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 try {
                   // Dynamic bindings must agree across the parent/child contract.
                   boundedMcpRead(context);
+                  // A cache hit may expire while awaiting a wire slot or dispatch approval.
+                  // A fresh read (including zero TTL) is valid for its requesting operation.
+                  const reused = options.shared && !refreshing && Date.now() < captured.expiresAt;
+                  if (options.shared && !reused) {
+                    assertFresh();
+                    await currentTools(context.signal);
+                    assertFresh();
+                  }
                   const result = await request(async () => {
                     assertFresh();
                     if (admitToolCall) await admitToolCall(binding, { signal: context.signal });
+                    if (context.verifyDispatch) await context.verifyDispatch(argumentsSnapshot);
                     // No await between this final local check and the actual RPC.
                     assertFresh();
-                    attempted = true;
-                    return captured.client.request(
-                      {
-                        method: 'tools/call',
-                        params: { name: descriptor.name, arguments: argumentsSnapshot },
-                      },
-                      CallToolResultSchema,
-                      { timeout, signal: context.signal },
-                    );
+                    if (reused && Date.now() >= captured.expiresAt)
+                      throw new McpAdapterError('mcp_catalogue_stale');
+                    const send = () => {
+                      attempted = true;
+                      return captured.client
+                        .request(
+                          {
+                            method: 'tools/call',
+                            params: { name: descriptor.name, arguments: argumentsSnapshot },
+                          },
+                          CallToolResultSchema,
+                          { timeout, signal: context.signal },
+                        )
+                        .catch((error) => {
+                          if (refusedBeforeWire(error)) attempted = false;
+                          throw error;
+                        });
+                    };
+                    return businessTransport
+                      ? businessTransport(context, descriptor.name, argumentsSnapshot, send)
+                      : send();
                   }, context.signal);
                   if (context.signal.aborted)
                     return {
@@ -892,29 +963,43 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         }
         return boundTools;
       }
-      return {
-        getCachedTools,
-        async snapshotTools(): Promise<readonly ToolDefinition[]> {
-          check();
-          const client = await connection();
-          check();
-          const connectionGeneration = generation;
-          const revision = catalogueGeneration;
-          // Direct typed request avoids mutable SDK catalogue/output-validator caches.
-          const tools = await catalogue(async (cursor) => {
-            if (!supportsToolDiscovery(client)) return { values: [] };
-            const result = await request(() =>
-              client.request(
-                { method: 'tools/list', params: cursor ? { cursor } : {} },
-                ListToolsResultSchema,
-                { timeout },
-              ),
-            );
-            return {
-              values: result.tools,
-              ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
-            };
-          });
+      let refreshing: Promise<readonly ToolDefinition[]> | undefined;
+      async function currentTools(
+        signal?: AbortSignal,
+        force = false,
+      ): Promise<readonly ToolDefinition[]> {
+        check();
+        if (!current || dead) throw new McpAdapterError('mcp_catalogue_stale');
+        if (signal?.aborted) throw new McpAdapterError('mcp_cancelled_before_call');
+        if (!refreshing) {
+          if (!force && cache && Date.now() < cache.expiresAt) return getCachedTools();
+          const prior = cache;
+          refreshing = loadTools(current)
+            .catch((error) => {
+              // Failure must not authorize calls through the expired definitions.
+              if (prior && cache === prior) invalidateCatalogue();
+              throw error;
+            })
+            .finally(() => {
+              refreshing = undefined;
+            });
+        }
+        if (!signal) return refreshing;
+        // Cancellation retires this waiter; the shared discovery still serves its peers.
+        const cancelled = Promise.withResolvers<never>();
+        const abort = () => cancelled.reject(new McpAdapterError('mcp_cancelled_before_call'));
+        signal.addEventListener('abort', abort, { once: true });
+        try {
+          return await Promise.race([refreshing, cancelled.promise]);
+        } finally {
+          signal.removeEventListener('abort', abort);
+        }
+      }
+      async function loadTools(client: Client): Promise<readonly ToolDefinition[]> {
+        let expiresAt = Infinity;
+        const connectionGeneration = generation;
+        const revision = catalogueGeneration;
+        const fresh = () => {
           check();
           if (
             dead ||
@@ -923,58 +1008,77 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             catalogueGeneration !== revision
           )
             throw new McpAdapterError('mcp_catalogue_stale');
-          const catalogueDigest = digest(tools);
-          if (!cache || cache.digest !== catalogueDigest || cache.client !== client) {
-            const candidate: Cache = {
-              tools: freeze(structuredClone(tools)),
-              client,
-              connectionGeneration,
-              catalogueGeneration: catalogueGeneration + 1,
-              digest: catalogueDigest,
-            };
-            await publishCatalogue(
-              candidate,
-              async () => {
-                const definitions = bindTools(candidate);
-                await schemas(candidate).prepare(); // Complete original schemas before publishing.
-                check();
-                if (
-                  dead ||
-                  current !== client ||
-                  generation !== connectionGeneration ||
-                  catalogueGeneration !== revision
-                )
-                  throw new McpAdapterError('mcp_catalogue_stale');
-                return definitions;
-              },
-              (definitions) => {
-                check();
-                if (
-                  dead ||
-                  current !== client ||
-                  generation !== connectionGeneration ||
-                  catalogueGeneration !== revision
-                )
-                  throw new McpAdapterError('mcp_catalogue_stale');
-                catalogueGeneration++;
-                discovery.clear();
-                cache = candidate;
-                boundCache = candidate;
-                boundTools = definitions;
-              },
+        };
+        // Direct typed request avoids mutable SDK catalogue/output-validator caches.
+        const tools = await catalogue(async (cursor) => {
+          if (!supportsToolDiscovery(client)) return { values: [] };
+          const result = await request(() => {
+            fresh();
+            return client.request(
+              { method: 'tools/list', params: cursor ? { cursor } : {} },
+              ListToolsResultSchema,
+              { timeout },
             );
-          }
-          const prepared = cache!;
-          await schemas(prepared).prepare();
+          });
+          // A multi-page catalogue is fresh only while every page is fresh.
+          expiresAt = Math.min(expiresAt, catalogueExpiry(result.ttlMs));
+          return {
+            values: result.tools,
+            ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
+          };
+        });
+        fresh();
+        const catalogueDigest = digest(tools);
+        let prepared = cache;
+        if (!prepared || prepared.digest !== catalogueDigest || prepared.client !== client) {
+          const candidate: Cache = {
+            tools: freeze(structuredClone(tools)),
+            client,
+            connectionGeneration,
+            catalogueGeneration: catalogueGeneration + 1,
+            digest: catalogueDigest,
+            expiresAt,
+          };
+          prepared = await publishCatalogue(
+            candidate,
+            async () => {
+              const definitions = bindTools(candidate);
+              await schemas(candidate).prepare(); // Complete original schemas before publishing.
+              fresh();
+              return definitions;
+            },
+            (definitions) => {
+              fresh();
+              catalogueGeneration++;
+              discovery.clear();
+              cache = candidate;
+              boundCache = candidate;
+              boundTools = definitions;
+              return candidate;
+            },
+          );
+        }
+        prepared.expiresAt = expiresAt;
+        // Shared scopes retain the published compiler. Rejoining it here
+        // would make metadata reads depend on another caller's cancellation.
+        if (!options.shared) await schemas(prepared).prepare();
+        check();
+        if (cache !== prepared || dead || current !== client || generation !== connectionGeneration)
+          throw new McpAdapterError('mcp_catalogue_stale');
+        return getCachedTools();
+      }
+      return {
+        getCachedTools,
+        currentTools,
+        // Searches use the published step. Only the first stale search needs
+        // to start background work; later searches must not enqueue waiters.
+        refreshToolsInBackground() {
+          if (refreshing || (cache && Date.now() < cache.expiresAt)) return;
+          void currentTools().catch(() => {});
+        },
+        async snapshotTools(): Promise<readonly ToolDefinition[]> {
           check();
-          if (
-            cache !== prepared ||
-            dead ||
-            current !== client ||
-            generation !== connectionGeneration
-          )
-            throw new McpAdapterError('mcp_catalogue_stale');
-          return getCachedTools();
+          return loadTools(await connection());
         },
         /** One explicit refresh on the captured live client; never lazy-connects. */
         captureRefresh(expectedGeneration: number) {
@@ -999,6 +1103,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             async execute(options: { signal: AbortSignal }): Promise<ToolResult> {
               let attempted = false;
               let receivedPage = false;
+              let expiresAt = Infinity;
               try {
                 const tools = await catalogue(async (cursor) => {
                   if (!supportsToolDiscovery(captured!.client)) return { values: [] };
@@ -1012,6 +1117,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     );
                   }, options.signal);
                   receivedPage = true;
+                  expiresAt = Math.min(expiresAt, catalogueExpiry(page.ttlMs));
                   return { values: page.tools, nextCursor: page.nextCursor };
                 });
                 fresh(options.signal);
@@ -1036,6 +1142,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     connectionGeneration: captured!.connectionGeneration,
                     catalogueGeneration: catalogueGeneration + 1,
                     digest: catalogueDigest,
+                    expiresAt,
                   };
                   return await publishCatalogue(
                     candidate,
@@ -1056,12 +1163,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     },
                   );
                 }
+                captured!.expiresAt = expiresAt;
                 return refreshed();
               } catch (error) {
                 if (isWorkerCleanupFailure(error)) throw error;
-                const unconfirmed =
-                  attempted &&
-                  (receivedPage || !(error instanceof McpCredentialUnavailableBeforeRequest));
+                const unconfirmed = attempted && (receivedPage || !refusedBeforeWire(error));
                 return {
                   outcome: unconfirmed
                     ? 'outcome_unknown'
@@ -1154,7 +1260,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           return {
             async execute(
               value: McpReadRequest,
-              options: { signal: AbortSignal },
+              options: { signal: AbortSignal; consumer?: ToolContext; originalInput?: Json },
             ): Promise<ToolResult> {
               let attempted = false;
               try {
@@ -1191,10 +1297,25 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   throw new McpAdapterError('mcp_read_unsupported');
                 const rpc = async <T>(work: () => Promise<T>) =>
                   request(async () => {
+                    if (options.consumer?.verifyDispatch && options.originalInput !== undefined)
+                      await options.consumer.verifyDispatch(options.originalInput);
                     // No await between this exact captured-client check and the RPC.
                     assertFresh(options.signal);
+                    if (
+                      businessTransport &&
+                      (!options.consumer?.dispatchAuthorization || !options.consumer.runId)
+                    )
+                      throw new McpAdapterError('mcp_admission_rejected');
+                    const priorPages = attempted;
                     attempted = true;
-                    return work();
+                    try {
+                      return await (businessTransport
+                        ? businessTransport.read(input.method, options.signal, work)
+                        : work());
+                    } catch (error) {
+                      if (refusedBeforeWire(error)) attempted = priorPages;
+                      throw error;
+                    }
                   }, options.signal);
                 const client = captured!.client;
                 const rpcOptions = { timeout, signal: options.signal };
@@ -1347,6 +1468,7 @@ export { createMcpResourceModelSource, mcpResourceModelToolIds } from './resourc
 export {
   createMcpStdioTransportPort,
   createUserMcpStdioTransportPort,
+  createWorkspaceMcpStdioTransportPort,
   McpStdioPortError,
   type McpStdioPortOptions,
   mcpRegistryLocalLauncherAsset,

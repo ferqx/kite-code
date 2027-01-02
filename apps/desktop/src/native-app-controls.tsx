@@ -121,11 +121,9 @@ export function NativeAppControls({
       ? configured || receipt?.error === 'mcp_oauth_reauth_required'
         ? uiText('reauthorizeInExternalBrowser')
         : uiText('authorizeInExternalBrowser')
-      : next === 'approve'
-        ? uiText('confirmSource')
-        : configured || (failed && observed.operation === 'connect')
-          ? uiText('reconnect', [name])
-          : uiText('connect', [name]);
+      : configured || (failed && observed.operation === 'connect')
+        ? uiText('reconnect', [name])
+        : uiText('connect', [name]);
   if (!facts && reading) return <Spinner aria-label={uiText('readConnectionStatus')} />;
   return (
     <div className="kite-app-controls" aria-busy={reading || !!busy || cancelling}>

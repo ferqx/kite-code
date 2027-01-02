@@ -17,6 +17,8 @@ export interface McpSearchSource {
   readonly serverId: string;
   readonly label: string;
   readonly tools: readonly ToolDefinition[];
+  /** A managed source refreshes only on a matching search, never on an unrelated model step. */
+  refresh?(): void;
   /** Checks the exact captured local publication; never connects or issues a remote RPC. */
   assertFresh(): Promise<void>;
 }
@@ -27,6 +29,7 @@ export function createMcpToolsSearchTool(
   sources: readonly McpSearchSource[],
   runId?: string,
   selectedServerIds?: readonly string[],
+  managedServerIds?: ReadonlySet<string>,
 ): ToolDefinition {
   return {
     id: mcpToolsSearchId,
@@ -36,7 +39,7 @@ export function createMcpToolsSearchTool(
       if (result.outcome !== 'succeeded') return;
       const details = result.details as Record<string, Json>;
       if (!Array.isArray(details.items)) return;
-      return presentMcpSearch(details);
+      return presentMcpSearch(details, managedServerIds);
     },
     description: selectedServerIds
       ? 'Search MCP tools by name or purpose. Start with query alone. Kite opens a single selected source on demand after authorization. When multiple sources exist, use only an exact server_id returned by search_mcp with type source or unconnected_server_ids. Pass the returned name and arguments to call_mcp.'
@@ -113,7 +116,16 @@ function searchNextStep(status: Json | undefined, items: Json[]) {
   return 'No matching tool. For a known service, use search_tools with type="tool" and its exact server_name, omitting query and name to list its tools. Otherwise try a shorter query or an exact tool name.';
 }
 
-export function presentMcpSearch(details: Record<string, Json>) {
+export function presentMcpSearch(
+  details: Record<string, Json>,
+  managedServerIds?: ReadonlySet<string>,
+) {
+  const pending = details.unconnected_server_ids;
+  const managed =
+    details.status === 'unconnected' &&
+    Array.isArray(pending) &&
+    pending.length > 0 &&
+    pending.every((id) => typeof id === 'string' && managedServerIds?.has(id));
   const items = details.items as Json[];
   const unified = details.source === 'selected_tools';
   return JSON.stringify({
@@ -141,7 +153,9 @@ export function presentMcpSearch(details: Record<string, Json>) {
       ? undefined
       : details.no_longer_loaded
         ? 'This lookup is complete. Do not run a function just because it was found. For a requested operation in no_longer_loaded, call search_tools with its reload_arguments first. Use its exact name, never a substitute. If the user only wanted discovery, report the results.'
-        : searchNextStep(details.status, items),
+        : managed
+          ? 'The selected services are not ready. Check their connection status in the client before trying again.'
+          : searchNextStep(details.status, items),
   });
 }
 
@@ -167,9 +181,14 @@ export async function searchMcpCatalogue(
     signal.throwIfAborted();
     try {
       await source.assertFresh();
+      signal.throwIfAborted();
+      source.refresh?.();
     } catch {
       signal.throwIfAborted();
-      unavailableSources.push({ serverId: source.serverId, code: 'mcp_catalogue_unavailable' });
+      unavailableSources.push({
+        serverId: source.serverId,
+        code: 'mcp_catalogue_unavailable',
+      });
       continue;
     }
     for (const tool of source.tools) {

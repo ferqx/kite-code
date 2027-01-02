@@ -101,6 +101,7 @@ test('actual SDK PKCE/code exchange and refresh use one owned vault; cold provid
     const firstState = await f.provider.getTokenState();
     expect(firstState).toEqual({
       present: true,
+      grantId: firstState.tokenRevision,
       expiresAt: 31000,
       tokenRevision: expect.stringMatching(
         /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
@@ -131,6 +132,7 @@ test('actual SDK PKCE/code exchange and refresh use one owned vault; cold provid
     await cold.invalidateCredentials('tokens');
     expect(await cold.getTokenState()).toEqual({
       present: false,
+      grantId: null,
       expiresAt: null,
       tokenRevision: null,
     });
@@ -501,11 +503,64 @@ test('factory, state and verifier are local; failed owned removal returns finite
   }
 });
 
+test('only a same-scope refresh preserves the original grant through cold loads', async () => {
+  const f = fixture();
+  const cold = createMcpOAuthProvider(f.options);
+  const discoveryState = {
+    authorizationServerUrl: metadata.issuer,
+    authorizationServerMetadata: metadata,
+  };
+  const tokens = {
+    access_token: 'fixture',
+    refresh_token: 'refresh',
+    token_type: 'Bearer',
+    scope: 'read write',
+  };
+  try {
+    await f.provider.saveTokens(tokens);
+    const first = await cold.getTokenState();
+    expect(first.grantId).toBe(first.tokenRevision);
+    await cold.saveTokens(
+      { ...tokens, scope: 'write read' },
+      { discoveryState, refreshOf: first.tokenRevision! },
+    );
+    const rotated = await f.provider.getTokenState();
+    expect(rotated.tokenRevision).not.toBe(first.tokenRevision);
+    expect(rotated.grantId).toBe(first.grantId);
+    await f.provider.saveTokens(
+      { ...tokens, scope: undefined },
+      { discoveryState, refreshOf: rotated.tokenRevision! },
+    );
+    const same = await cold.getTokenState();
+    expect(same.grantId).toBe(first.grantId);
+    expect((await cold.tokens())?.scope).toBe('write read');
+    await cold.saveTokens(
+      { ...tokens, scope: 'write read extra' },
+      { discoveryState, refreshOf: same.tokenRevision! },
+    );
+    const expanded = await cold.getTokenState();
+    expect(expanded.grantId).not.toBe(first.grantId);
+    await f.provider.saveTokens(tokens, { discoveryState });
+    const replaced = await cold.getTokenState();
+    expect(replaced.grantId).not.toBe(expanded.grantId);
+    await expect(
+      cold.saveTokens(tokens, { discoveryState, refreshOf: expanded.tokenRevision! }),
+    ).rejects.toThrow('mcp_oauth_scope_changed');
+    expect(await cold.getTokenState()).toEqual(replaced);
+    await cold.invalidateCredentials('tokens');
+    expect((await f.provider.getTokenState()).grantId).toBeNull();
+  } finally {
+    f.provider.cancel();
+    cold.cancel();
+  }
+});
+
 test('token revisions change on every save and original-revision access reads cannot cross clear and login', async () => {
   const f = fixture();
   try {
     expect(await f.provider.getTokenState()).toEqual({
       present: false,
+      grantId: null,
       expiresAt: null,
       tokenRevision: null,
     });

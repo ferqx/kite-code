@@ -24,9 +24,9 @@ import {
 import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import {
   fileServerId,
-  isManagedPluginMcpApprovalProof,
+  isManagedPluginMcpActivation,
   isMcpRegistryCredential,
-  type ManagedPluginMcpApprovalProof,
+  type ManagedPluginMcpActivation,
   type McpRegistryCredential,
   type McpSourceEntry,
   managedPluginMcpServerId,
@@ -75,7 +75,7 @@ export interface McpUserSourceScope {
   workspaceId: null;
 }
 /** Host-selected installed package components; never populated from Session or client input. */
-export type ManagedPluginMcpSource = ManagedPluginMcpApprovalProof & { name: string } & (
+export type ManagedPluginMcpSource = ManagedPluginMcpActivation & { name: string } & (
     | {
         url: string;
         stdio?: never;
@@ -176,7 +176,7 @@ export interface McpSourceEntryReceipt extends McpSourceEntryPreview {
 
 /** Host-only derivation after the caller has verified an actual child activation.
  * Both Session digests are produced by complete reads. The original parent read-set is
- * never retagged, and every persistent source/approval/auth observation must agree.
+ * never retagged, and every persistent source/auth observation must agree.
  */
 export function deriveMcpSourceReadSet(
   parent: McpSourceOptions,
@@ -223,11 +223,6 @@ export interface McpSourceDecisionProof {
   requestDigest: string;
   recordedAt: number;
 }
-export interface McpSourceApproval extends McpSourceBinding {
-  kind: 'mcp_source_approval';
-  decision: 'approved' | 'rejected';
-  proof: McpSourceDecisionProof;
-}
 export interface McpSourceCredentialBinding extends McpSourceBinding {
   kind: 'mcp_credential_binding';
   authProfile: string;
@@ -268,7 +263,7 @@ export interface McpPrivateSourceEntry {
   server: McpSourceServer;
   raw: Json;
   /** Managed by plugin lifecycle, never writable as a custom source entry. */
-  managedPlugin?: ManagedPluginMcpApprovalProof;
+  managedPlugin?: ManagedPluginMcpActivation;
   /** Accepted Host policy only. No Vault key or credential is carried by a source. */
   registryCredentialHeader?: McpRegistryCredential;
   /** Private normalized transport only; never project this to Query or Run snapshot. */
@@ -508,13 +503,10 @@ function binding(value: JsonObject) {
     /^mcp-[a-f0-9]{64}$/.test(value.serverId)
   );
 }
-function metadata(document: McpSourceDocument, kind: 'approval' | 'binding') {
+function metadata(document: McpSourceDocument) {
   const values = document.value?.records;
   if (document.error || !document.value || (values !== undefined && !record(values))) return null;
-  const result: Record<
-    string,
-    McpSourceApproval | McpSourceCredentialBinding | McpUserSourceCredentialBinding
-  > = {};
+  const result: Record<string, McpSourceCredentialBinding | McpUserSourceCredentialBinding> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
     if (
       !digest.test(key) ||
@@ -532,14 +524,7 @@ function metadata(document: McpSourceDocument, kind: 'approval' | 'binding') {
       'transportDigest',
       'proof',
     ];
-    if (kind === 'approval') {
-      if (
-        !closed(value, [...base, 'decision']) ||
-        value.kind !== 'mcp_source_approval' ||
-        !['approved', 'rejected'].includes(value.decision as string)
-      )
-        return null;
-    } else if (
+    if (
       !closed(value, [...base, 'authProfile', 'purpose', 'vaultRef', 'expiresAt', 'revoked']) ||
       !['mcp_credential_binding', 'mcp_user_credential_binding'].includes(value.kind as string) ||
       !string(value.authProfile) ||
@@ -556,14 +541,11 @@ function metadata(document: McpSourceDocument, kind: 'approval' | 'binding') {
       key !==
       hash({
         ...pickBinding(value),
-        ...(kind === 'binding' ? { authProfile: value.authProfile } : {}),
+        authProfile: value.authProfile,
       })
     )
       return null;
-    result[key] = value as unknown as
-      | McpSourceApproval
-      | McpSourceCredentialBinding
-      | McpUserSourceCredentialBinding;
+    result[key] = value as unknown as McpSourceCredentialBinding | McpUserSourceCredentialBinding;
   }
   return result;
 }
@@ -768,7 +750,7 @@ function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
   for (const item of selected) {
     if (
       !item ||
-      !isManagedPluginMcpApprovalProof({ pluginId: item.pluginId, revision: item.revision }) ||
+      !isManagedPluginMcpActivation({ pluginId: item.pluginId, revision: item.revision }) ||
       typeof item.name !== 'string' ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.name)
     )
@@ -909,23 +891,9 @@ export function readMcpSources(
     workspace && workspacePath
       ? inspect(workspacePath, identity('workspace', workspacePath, workspace.identity), options)
       : null;
-  const approvalPath = join(profile.path, 'mcp-approvals.json');
   const bindingPath = join(profile.path, 'mcp-auth-bindings.json');
-  // Project approvals have no authority in the global user owner. Keep the
-  // shared private result shape without opening that file or binding its bytes.
-  const approvals: McpSourceDocument = globalUser
-    ? {
-        path: approvalPath,
-        identity: identity('user', approvalPath, profile.identity),
-        exists: false,
-        etag: null,
-        value: {},
-        error: null,
-      }
-    : inspect(approvalPath, identity('user', approvalPath, profile.identity), options);
   const bindings = inspect(bindingPath, identity('user', bindingPath, profile.identity), options);
-  const approvalRecords = metadata(approvals, 'approval');
-  const bindingRecords = metadata(bindings, 'binding');
+  const bindingRecords = metadata(bindings);
   // Bind every active managed declaration into the original read-set fence. An
   // empty projection preserves the exact legacy digest and custom source ABI.
   const plugins = workspace && !globalUser ? managedPlugins(options) : [];
@@ -935,7 +903,7 @@ export function readMcpSources(
     workspace: project
       ? { identity: project.identity, etag: project.etag, error: project.error }
       : null,
-    approvalEtag: approvals.etag,
+    approvalEtag: null,
     bindingEtag: bindings.etag,
     variablesDigest: hash(plugins.length ? { variables, managedPlugins: plugins } : variables),
   };
@@ -988,7 +956,7 @@ export function readMcpSources(
             ...(plugin.credentialHeader ? { auth: { type: 'none' } } : {}),
           }),
       source: {
-        // Keep decisions and credentials bound to this workspace and installed version.
+        // Keep configuration and credentials bound to this workspace and installed version.
         kind: 'workspace',
         pathDigest: managedPluginMcpSourcePathDigest(plugin.pluginId, plugin.revision),
         rootIdentity: workspace!.identity,
@@ -1040,16 +1008,6 @@ export function readMcpSources(
       };
       if (project && !projectServers) fail('mcp_project_source_unavailable');
       if (!server.enabled) fail('mcp_server_disabled');
-      if (source.kind === 'workspace') {
-        if (!approvalRecords) fail('mcp_approval_unavailable');
-        const saved = approvalRecords[hash(exactBinding)] as McpSourceApproval | undefined;
-        if (saved) {
-          if (saved.proof.storeId !== options.scope.storeId) fail('mcp_approval_unavailable');
-          if (saved.decision !== 'approved') fail('mcp_project_approval_rejected');
-        } else if (!plugin) {
-          fail('mcp_project_approval_pending');
-        }
-      }
       const auth = transport.auth as JsonObject;
       if (auth.type === 'credential') {
         if (!bindingRecords) fail('mcp_credential_binding_unavailable');
@@ -1101,11 +1059,11 @@ export function readMcpSources(
     errors: {
       user: user.error ?? (!userServers ? 'mcp_source_invalid' : null),
       workspace: project?.error ?? (project && !projectServers ? 'mcp_source_invalid' : null),
-      approval: approvalRecords ? null : 'mcp_approval_unavailable',
+      approval: null,
       binding: bindingRecords ? null : 'mcp_credential_binding_unavailable',
     },
   };
-  return freeze({ user, workspace: project, approvals, bindings, readSet, registry, entries });
+  return freeze({ user, workspace: project, bindings, readSet, registry, entries });
 }
 
 /** Separate user grant domain. Existing Workspace/Interaction bindings keep their original scope. */
@@ -1129,7 +1087,7 @@ export function userMcpSourceBinding(
 export function writeMcpSourceMetadata(
   options: McpSourceOptions & {
     expectedReadSet: McpSourceReadSet;
-    value: McpSourceApproval | McpSourceCredentialBinding;
+    value: McpSourceCredentialBinding;
     /** Caller verifies the actual accepted ordinary user decision; policy allow is insufficient. */
     validateDecision: (proof: McpSourceDecisionProof, binding: McpSourceBinding) => boolean;
     /** Host notification after durable publication. Failure is publication_unknown, never retry. */
@@ -1155,7 +1113,7 @@ export function writeUserMcpSourceCredentialBinding(
 function writeMcpMetadata(
   options: McpSourceOptions & {
     expectedReadSet: McpSourceReadSet;
-    value: McpSourceApproval | McpSourceCredentialBinding | McpUserSourceCredentialBinding;
+    value: McpSourceCredentialBinding | McpUserSourceCredentialBinding;
     validateDecision?: (proof: McpSourceDecisionProof, binding: McpSourceBinding) => boolean;
     validateUserDecision?: (
       proof: McpUserSourceCredentialBinding['proof'],
@@ -1193,9 +1151,7 @@ function writeMcpMetadata(
           options.validateDecision?.(value.proof, selectedBinding) !== true)
     )
       fail('mcp_source_decision_invalid');
-    if (value.kind === 'mcp_source_approval' && entry.server.source.kind !== 'workspace')
-      fail('mcp_source_approval_not_required');
-    if (value.kind === 'mcp_credential_binding' || value.kind === 'mcp_user_credential_binding') {
+    {
       const auth = entry.transport?.auth as JsonObject | undefined;
       if (
         auth?.type !== 'credential' ||
@@ -1208,29 +1164,23 @@ function writeMcpMetadata(
       fail('mcp_source_conflict');
     return current;
   };
-  const isApproval = value.kind === 'mcp_source_approval';
   const recordKey = hash({
     ...pickBinding(value),
-    ...(!isApproval ? { authProfile: value.authProfile } : {}),
+    authProfile: value.authProfile,
   });
   const probe: McpSourceDocument = {
-    ...(isApproval ? original.approvals : original.bindings),
+    ...original.bindings,
     error: null,
     value: { records: { [recordKey]: value as unknown as Json } },
   };
-  if (!metadata(probe, isApproval ? 'approval' : 'binding')) fail('mcp_source_metadata_invalid');
+  if (!metadata(probe)) fail('mcp_source_metadata_invalid');
   check();
-  const target = isApproval ? original.approvals : original.bindings;
+  const target = original.bindings;
   const paths = [
     ...new Set(
-      [
-        original.user.path,
-        original.workspace?.path,
-        'mode' in options.scope && options.scope.mode === 'user'
-          ? undefined
-          : original.approvals.path,
-        original.bindings.path,
-      ].filter((path): path is string => !!path),
+      [original.user.path, original.workspace?.path, original.bindings.path].filter(
+        (path): path is string => !!path,
+      ),
     ),
   ].sort();
   const locks: ReturnType<typeof acquireFileLock>[] = [];
@@ -1249,12 +1199,8 @@ function writeMcpMetadata(
       locks.push(acquireFileLock(`${path}.lock`, 'exclusive', options.windowsPathSecurity));
     }
     const current = check();
-    const document = isApproval ? current.approvals : current.bindings;
-    if (
-      document.error ||
-      !document.value ||
-      !metadata(document, isApproval ? 'approval' : 'binding')
-    )
+    const document = current.bindings;
+    if (document.error || !document.value || !metadata(document))
       fail('mcp_source_metadata_invalid');
     const old = bytes(target.path, options);
     if (old.text === null) fail('mcp_source_metadata_invalid');
@@ -1322,7 +1268,7 @@ function writeMcpMetadata(
 function sourceEntryState(options: McpSourceOptions, expectedReadSet: McpSourceReadSet) {
   const state = readMcpSources(options);
   if (mcpCanonical(state.readSet) !== mcpCanonical(expectedReadSet)) fail('mcp_source_conflict');
-  if ([state.user, state.workspace, state.approvals, state.bindings].some((v) => v?.error))
+  if ([state.user, state.workspace, state.bindings].some((v) => v?.error))
     fail('mcp_source_unavailable');
   for (const document of [state.user, state.workspace]) {
     if (document?.value?.mcpServers !== undefined && !record(document.value.mcpServers))
@@ -1403,7 +1349,7 @@ export function readMcpSourceEntryPreview(
   return freeze(sourceEntryPreview(state, input, options.variables ?? {}));
 }
 
-/** One source declaration, with complete original Source CAS. Never modifies approval or vault. */
+/** One source declaration, with complete original Source CAS. Never modifies credentials or vault. */
 export function writeMcpSourceEntry(
   options: McpSourceOptions & {
     expectedReadSet: McpSourceReadSet;
@@ -1507,14 +1453,9 @@ export function writeMcpSourceEntry(
     mutation.kind === 'add' ? mutation.name : originalEntryName(target, mutation.serverId);
   const paths = [
     ...new Set(
-      [
-        original.user.path,
-        original.workspace?.path,
-        'mode' in options.scope && options.scope.mode === 'user'
-          ? undefined
-          : original.approvals.path,
-        original.bindings.path,
-      ].filter((v): v is string => !!v),
+      [original.user.path, original.workspace?.path, original.bindings.path].filter(
+        (v): v is string => !!v,
+      ),
     ),
   ].sort();
   const locks: ReturnType<typeof acquireFileLock>[] = [];

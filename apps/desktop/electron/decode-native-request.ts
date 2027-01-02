@@ -726,11 +726,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     )
   )
     throw Error('invalid_native_request');
-  if (
-    method === 'settings.workspaceMcp.review' &&
-    (typeof input.reviewId !== 'string' || !/^[0-9a-f-]{36}$/.test(input.reviewId))
-  )
-    throw Error('invalid_native_request');
   if (method.startsWith('settings.mcp.')) {
     if (method === 'settings.mcp.submit') parseNativeMcpOperation(input.operation);
     if (method === 'settings.mcp.removePreview')

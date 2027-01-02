@@ -64,12 +64,6 @@ export default {
   'checkConfiguration': '設定を確認してください',
   'enable0': '{0} を有効化',
   'workspaceMcpSources': 'ワークスペース MCP',
-  'workspaceMcpReviewSource': 'ソースを確認',
-  'workspaceMcpReviewSourceNamed': '{0} のソースを確認',
-  'workspaceMcpReviewRequestFailed':
-    '{0} のソース確認リクエストの結果が不明です。MCP を再読み込みしてください。',
-  'workspaceMcpReviewInOtherChat':
-    '別のチャットに未対応のソース確認があります。元のチャットで対応した後、MCP を再読み込みしてください。',
   'approvalSourcePersonal': '個人設定',
   'approvalSourceWorkspace': 'ワークスペース設定',
   'approvalSourceBuiltIn': '組み込み接続',
@@ -91,13 +85,13 @@ export default {
   'cleanUpConnection': '接続を削除',
   'enableService': 'サービスを有効化',
   'finishSigningInInYourBrowser': '外部ブラウザーでログインしてください。',
-  'enableThisServiceToConnect': '有効にすると接続できます。',
+  'mcpAutomaticUse':
+    '有効にすると自動接続します。自動承認モードでは、この提供元の通常の読み書きを AI 審査なしで承認します。必要な手動確認は引き続き行われます。',
   'checkAndCorrectConnectionSettingsThen': '接続設定を修正して更新してください。',
   'credentialExpiry': '認証情報の有効期限',
   'expires': '有効期限',
   'cancel': 'キャンセル',
   'save': '保存',
-  'connectToSeeAvailableTools': '接続するとツールを確認できます。',
   'cancelAdding': '追加をキャンセル',
   'adding': '追加中…',
   'add': '追加',
@@ -106,8 +100,7 @@ export default {
   'appConnectionUnavailable': 'アプリに接続できません。',
   'enableThisAppToConnect': 'アプリを有効にして接続してください。',
   'cannotReadAccountReopenPlugin': 'アカウントを取得できません。プラグインを開き直してください。',
-  'openAChatToConnectA': 'ローカル STDIO 接続にはチャットを開いてください。',
-  'openAChatToConnectAn': '外部接続にはチャットを開いてください。',
+  'openChatForMcpStatus': 'プロジェクトのチャットを開くとサービスの状態を確認できます。',
   'configurePluginMCP': 'プラグイン MCP を設定',
   'selectMCPService': 'MCP サービスを選択',
   'mcpStatusUnavailable': 'MCP 状態を取得できません。',
@@ -400,7 +393,7 @@ export default {
   'tokenRejectedCheckTokenAndPermissions': 'トークン拒否。トークンと権限を確認してください。',
   'cancellationUnknownCloseAndCheckOriginal':
     'キャンセルされたか確認できません。画面を閉じて元の操作を確認してください。',
-  'signedInWithoutConnectingCloseAnd': 'ログイン済み、未接続。閉じて状態を確認してください。',
+  'signInFinishedCheckConnection': 'ログインしました。閉じて接続状態を確認してください。',
   'authorizationChangedRetry': '認証状態変更済み。再試行してください。',
   'mcpSigninChangedCheckSettings': 'ログイン状態変更済み。設定を確認してください。',
   'resultUnknownCheckOriginalAction': '結果を確認できません。元の操作を確認してください。',
@@ -408,5 +401,4 @@ export default {
     'ログイン結果を確認できません。画面を閉じて元の操作を確認してください。',
   'authorizationUnknownRefreshConnectionStatus':
     '認可の結果を確認できません。接続状態を更新してください。',
-  'signedInMCPUnavailableInThis': 'ログイン済み。接続不可。設定を確認してください。',
 };

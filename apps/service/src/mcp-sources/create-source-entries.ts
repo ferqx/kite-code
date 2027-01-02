@@ -4,9 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentError } from '@kite-ai/agent';
 import {
   ConfigurationError,
-  type McpSourceApproval,
   type McpSourceCredentialBinding,
-  type McpSourceDecisionProof,
   type McpSourceOptions,
   type McpSourceReadSet,
   type McpSourceScope,
@@ -23,7 +21,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 import { McpAdapterError, type McpOAuthVault, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
-import { fileServerId, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { createMcpSourceCapabilityDescription } from '@kite-ai/agent/permissions';
 import type { WorkspaceRecord } from '@kite-ai/agent/storage';
 import {
@@ -35,7 +33,6 @@ import { createMcpOAuthActions } from '../mcp-oauth-actions';
 import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
 import { createMcpSourceEntryMutations } from '../mcp-source-entry-mutations';
-import { createMcpSourceResultQuery } from '../mcp-source-result';
 import { createPluginAuthorization } from '../plugin-authorization-handler';
 import type { createResolver } from './create-resolver';
 import type { createSelection } from './create-selection';
@@ -50,6 +47,7 @@ import {
   pageSchema,
   readSetSchema,
 } from './shared';
+import { workspacePublications } from './workspace-publications';
 
 export function createSourceEntries(
   sourceContext: ReturnType<typeof createSourceContext>,
@@ -76,8 +74,7 @@ export function createSourceEntries(
   const {
     original,
     currentSources,
-    acceptsRegistrationApproval,
-    acceptedMetadata,
+    verifyCredentialBindings,
     deriveChildSelection,
     capture,
     select,
@@ -138,53 +135,16 @@ export function createSourceEntries(
                   );
             const descriptions = options.pluginDescriptions?.(source.workspace.id);
             const filter = context.mcpSearch?.source;
-            // Live workspace metadata explains why a named source cannot be used. It is
-            // deliberately outside the frozen selected servers and grants no connection authority.
-            const selected = new Set(servers.map(({ id }) => id));
-            const pending = new Map<string, 'needs_source_approval' | 'source_approval_declined'>();
-            if (filter !== 'plugin') {
-              try {
-                const { capture } = state;
-                const identity = capture.readSet?.workspace?.identity;
-                if (identity) {
-                  for (const item of capture.servers) {
-                    if (
-                      !selected.has(item.id) &&
-                      !item.admitted &&
-                      item.enabled &&
-                      item.source.kind === 'workspace' &&
-                      mcpCanonical(item.source) === mcpCanonical(identity) &&
-                      item.id === fileServerId(item.name, 'workspace') &&
-                      (item.reason === 'mcp_project_approval_pending' ||
-                        item.reason === 'mcp_project_approval_rejected')
-                    ) {
-                      pending.set(
-                        item.id,
-                        item.reason === 'mcp_project_approval_pending'
-                          ? 'needs_source_approval'
-                          : 'source_approval_declined',
-                      );
-                      servers.push({ id: item.id, name: item.name, connected: false });
-                    }
-                  }
-                }
-              } catch {
-                // An unavailable workspace metadata read must not hide selected sources.
-              }
-            }
             const sameName =
-              pendingName === undefined
-                ? []
-                : servers.filter(({ id, name }) => pending.has(id) && name === pendingName);
+              pendingName === undefined ? [] : servers.filter(({ name }) => name === pendingName);
             const matches = servers
               .filter(({ id }) => filter !== 'plugin' || context.discovery?.plugins.has(id))
               .filter(
                 (item) =>
                   pendingName === undefined ||
-                  (pending.has(item.id) &&
-                    (sameName.length
-                      ? sameName.includes(item)
-                      : item.name.toLowerCase() === pendingName.toLowerCase())),
+                  (sameName.length
+                    ? sameName.includes(item)
+                    : item.name.toLowerCase() === pendingName.toLowerCase()),
               )
               .filter(
                 ({ name, id }) =>
@@ -203,7 +163,6 @@ export function createSourceEntries(
               query,
               filter ?? null,
               matches,
-              [...pending],
             ]);
             let start = 0;
             if (cursor !== undefined) {
@@ -234,9 +193,9 @@ export function createSourceEntries(
                 ...raw.get(item.id),
                 ...item,
                 ...(descriptions?.has(item.id) ? { description: descriptions.get(item.id) } : {}),
-                ...(apps.has(item.id) ? { connection: 'client_managed' } : {}),
-                ...(pending.has(item.id)
-                  ? { availability: pending.get(item.id), source_scope: 'workspace' }
+                ...(apps.has(item.id) ||
+                (raw.has(item.id) && pluginAuthorization.connections.managesUserSources())
+                  ? { connection: 'client_managed' }
                   : {}),
               })),
               next_cursor:
@@ -262,11 +221,7 @@ export function createSourceEntries(
       };
     }
   }
-  async function saveMetadata(
-    kind: 'approval' | 'credential',
-    input: Json,
-    context: ActionContext,
-  ): Promise<ToolResult> {
+  async function saveMetadata(input: Json, context: ActionContext): Promise<ToolResult> {
     let mutation:
       | { commandId: string; expectedStoreId: string; subjectId: string; requestDigest: string }
       | undefined;
@@ -282,7 +237,7 @@ export function createSourceEntries(
         host = source.host;
       const own = await host.getExecution(context.executionId);
       const command = own?.originCommandId ? await host.getCommand(own.originCommandId) : null;
-      const actionId = kind === 'approval' ? 'mcp.source.approve' : 'mcp.credential.bind';
+      const actionId = 'mcp.credential.bind';
       if (
         !own ||
         !command ||
@@ -297,52 +252,26 @@ export function createSourceEntries(
       const observed = observe(source),
         entry = observed.state.entries.find((entry) => entry.server.id === request.serverId);
       if (
-        kind === 'approval' &&
-        entry?.server.reason === 'mcp_registry_package_config_required' &&
-        mcpCanonical(observed.capture.readSet) === mcpCanonical(request.expectedReadSet)
-      )
-        return failure('mcp_registry_package_config_required');
-      if (
         !entry?.binding ||
         !entry.transport ||
         mcpCanonical(observed.capture.readSet) !== mcpCanonical(request.expectedReadSet)
       )
         return failure('mcp_source_conflict');
-      if (kind === 'approval' && entry.server.source.kind !== 'workspace')
-        return failure('mcp_source_approval_not_required');
       const auth = object(entry.transport.auth);
-      if (kind === 'credential' && auth.type !== 'credential')
-        return failure('mcp_auth_unavailable');
+      if (auth.type !== 'credential') return failure('mcp_auth_unavailable');
       if (!context.requestInteractionWithReceipt) return failure('mcp_source_decision_unavailable');
       context.signal.throwIfAborted();
       const question: Json = {
-        kind: kind === 'approval' ? 'mcp_source_approval' : 'mcp_credential_binding',
+        kind: 'mcp_credential_binding',
         executionId: own.id,
         originalStoreId: source.sourceScope.storeId,
         sessionId: context.sessionId,
         server: entry.server as unknown as Json,
         readSet: observed.capture.readSet as unknown as Json,
-        ...(kind === 'approval' && entry.managedPlugin
-          ? { managedPlugin: entry.managedPlugin as unknown as Json }
-          : {}),
-        ...(kind === 'credential'
-          ? {
-              authProfileDigest: hash(auth.profile),
-              credentialReferenceDigest: hash(auth.credentialRef),
-              expiresAt: request.expiresAt!,
-              choices: ['bind', 'revoke', 'cancel'],
-            }
-          : {
-              choices: ['approved', 'rejected', 'cancel'],
-              schema: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['decision'],
-                properties: {
-                  decision: { type: 'string', enum: ['approved', 'rejected', 'cancel'] },
-                },
-              },
-            }),
+        authProfileDigest: hash(auth.profile),
+        credentialReferenceDigest: hash(auth.credentialRef),
+        expiresAt: request.expiresAt!,
+        choices: ['bind', 'revoke', 'cancel'],
         instruction:
           'Decide this exact private configured source fingerprint. This does not connect or grant any Tool permission.',
       };
@@ -394,40 +323,27 @@ export function createSourceEntries(
           content: 'mcp_source_decision_cancelled',
           details: {
             effectAttempted: false,
-            ...(kind === 'approval' ? { decision: 'cancel', proof: proof as unknown as Json } : {}),
           },
         };
-      if (
-        !(kind === 'approval' ? ['approved', 'rejected'] : ['bind', 'revoke']).includes(
-          String(decision),
-        )
-      )
+      if (!['bind', 'revoke'].includes(String(decision)))
         return failure('mcp_source_decision_invalid');
-      const value: McpSourceApproval | McpSourceCredentialBinding =
-        kind === 'approval'
-          ? {
-              ...entry.binding,
-              kind: 'mcp_source_approval',
-              decision: decision as 'approved' | 'rejected',
-              proof,
-            }
-          : {
-              ...entry.binding,
-              kind: 'mcp_credential_binding',
-              authProfile: String(auth.profile),
-              purpose: 'mcp.http',
-              vaultRef: String(auth.credentialRef),
-              expiresAt: Number(request.expiresAt),
-              revoked: decision === 'revoke',
-              proof,
-            };
+      const value: McpSourceCredentialBinding = {
+        ...entry.binding,
+        kind: 'mcp_credential_binding',
+        authProfile: String(auth.profile),
+        purpose: 'mcp.http',
+        vaultRef: String(auth.credentialRef),
+        expiresAt: Number(request.expiresAt),
+        revoked: decision === 'revoke',
+        proof,
+      };
       mutation = {
         commandId: `mcp-source-${own.id}`,
         expectedStoreId: source.sourceScope.storeId,
         subjectId: command.subjectId,
         requestDigest: hash({ executionId: own.id, inputDigest: hash(own.input), value }),
       };
-      const target = kind === 'approval' ? observed.state.approvals : observed.state.bindings;
+      const target = observed.state.bindings;
       const begun = await host.beginHostMutation({
         ...mutation,
         kind: 'config.user.write',
@@ -468,12 +384,18 @@ export function createSourceEntries(
           state: 'applied',
           receipt: { status: 'applied', etag: receipt.etag },
         });
+        if (pluginAuthorization.connections.managesUserSources())
+          void pluginAuthorization.connections
+            .activateWorkspace(
+              source.workspace.id,
+              context.sessionId,
+              command.subjectId,
+              source.sourceScope.storeId,
+            )
+            .catch(() => {});
         return {
           outcome: 'succeeded',
-          content:
-            kind === 'approval'
-              ? 'Exact MCP source decision saved; no connection or Tool grant created'
-              : 'Exact credential binding metadata saved; no vault lookup or connection created',
+          content: 'Exact credential binding metadata saved; no vault lookup or connection created',
           details: {
             mutation: record as unknown as Json,
             recordKey: receipt.recordKey,
@@ -700,65 +622,8 @@ export function createSourceEntries(
         child.definitionVersion === '1' &&
         child.definitionId === mcpSourcesExtensionId + '/mcp.source.add'
       ) {
-        if (child.status === 'succeeded') {
-          // The clicked registration question also approves this exact newly written source.
-          // Publish no approval until the existing add Action has a settled receipt.
-          const incomplete: ToolResult = {
-            outcome: 'outcome_unknown',
-            content:
-              'MCP source was saved, but permission to connect could not be confirmed. No connection was made.',
-          };
-          try {
-            context.signal.throwIfAborted();
-            const fresh = await scope(owner.sessionId);
-            if (
-              fresh.sourceScope.storeId !== owner.storeId ||
-              fresh.workspace.id !== owner.workspaceId ||
-              hash(fresh.identity) !== hash(source.identity)
-            )
-              return incomplete;
-            const current = observe(fresh);
-            const entry = current.state.entries.find(
-              (item) => item.server.name === request.input.name,
-            );
-            const question = await host.getInteraction({
-              expectedStoreId: owner.storeId,
-              sessionId: owner.sessionId,
-              interactionId: prepared.interactionId,
-            });
-            if (!entry?.binding || !question) return incomplete;
-            const proof: McpSourceDecisionProof = {
-              decisionId: `${question.id}@${prepared.decisionRevision}`,
-              storeId: owner.storeId,
-              sessionId: owner.sessionId,
-              interactionId: question.id,
-              acceptedRevision: prepared.decisionRevision,
-              subjectId: owner.subjectId,
-              requestDigest: hash(question.request),
-              recordedAt: Date.now(),
-            };
-            if (!(await acceptsRegistrationApproval(fresh, entry, proof, question)))
-              return incomplete;
-            const binding = entry.binding;
-            context.signal.throwIfAborted();
-            writeMcpSourceMetadata({
-              ...fresh.sourceOptions,
-              expectedReadSet: current.capture.readSet,
-              value: { ...binding, kind: 'mcp_source_approval', decision: 'approved', proof },
-              validateDecision(saved, selected) {
-                context.signal.throwIfAborted();
-                return hash(saved) === hash(proof) && hash(selected) === hash(binding);
-              },
-            });
-            return {
-              outcome: 'succeeded',
-              content:
-                'MCP source added to this workspace and approved for a later connection. No connection or login was attempted.',
-            };
-          } catch {
-            return incomplete;
-          }
-        }
+        if (child.status === 'succeeded')
+          return { outcome: 'succeeded', content: 'MCP source added to this workspace.' };
         if (child.status === 'failed' || child.status === 'cancelled')
           return { outcome: child.status, content: 'mcp_source_registration_' + child.status };
       }
@@ -775,6 +640,11 @@ export function createSourceEntries(
     profileAccessKey: profile.profileAccessKey,
     observerSubjectId: options.observerSubjectId,
     readSetSchema,
+    onWorkspaceChange(workspaceId, sessionId, subjectId, storeId) {
+      void pluginAuthorization.connections
+        .activateWorkspace(workspaceId, sessionId, subjectId, storeId)
+        .catch(() => {});
+    },
     registrationParent(command, execution) {
       const admission = registrationAdmissions.get(command.id);
       if (
@@ -889,8 +759,17 @@ export function createSourceEntries(
   });
   // Only the consumer selection and execution policy belong to a workspace.
   const pluginAuthorization = createPluginAuthorization(sourceContext);
+  pluginAuthorization.connections.bindWorkspaceSources(
+    workspacePublications(sourceContext, selectionContext),
+  );
+  function refreshSource(workspaceId: string, serverId: string) {
+    void pluginAuthorization.connections
+      .refreshWorkspaceSource(workspaceId, serverId)
+      .catch(() => {});
+  }
 
   const oauthActions = createMcpOAuthActions({
+    onChanged: refreshSource,
     runtime,
     observerSubjectId: options.observerSubjectId,
     readSetSchema,
@@ -901,7 +780,7 @@ export function createSourceEntries(
         throw new McpOAuthSessionError('mcp_oauth_scope_changed');
       const entry = current.state.entries.find((value) => value.server.id === serverId);
       if (!entry) throw new McpOAuthSessionError('mcp_oauth_not_available');
-      await acceptedMetadata(source, current.state, entry);
+      await verifyCredentialBindings(source, entry);
       const target = oauthTarget(source, entry, readSet);
       target.assertFresh(new AbortController().signal);
       return target;
@@ -979,12 +858,6 @@ export function createSourceEntries(
     queries: [
       ...entryMutations.queries,
       ...oauthActions.queries,
-      createMcpSourceResultQuery({
-        runtime,
-        profilePath: options.profile.profilePath,
-        profileAccessKey: options.profile.profileAccessKey,
-        observerSubjectId: options.observerSubjectId,
-      }),
       {
         id: 'mcp.sources',
         version: '1',
@@ -1037,23 +910,6 @@ export function createSourceEntries(
       ...entryMutations.actions,
       ...oauthActions.actions,
       {
-        id: 'mcp.source.approve',
-        version: '1',
-        description:
-          'Ask the user to approve or reject the exact project source; no connection or Tool grant',
-        inputSchema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['serverId', 'expectedReadSet'],
-          properties: {
-            serverId: { type: 'string', pattern: '^mcp-[a-f0-9]{64}$' },
-            expectedReadSet: readSetSchema,
-          },
-        },
-        prepare: async (input: Json, _context: ReadContext) => structuredClone(input),
-        execute: (input, context) => saveMetadata('approval', input, context),
-      },
-      {
         id: 'mcp.credential.bind',
         version: '1',
         description:
@@ -1069,7 +925,7 @@ export function createSourceEntries(
           },
         },
         prepare: async (input: Json, _context: ReadContext) => structuredClone(input),
-        execute: (input, context) => saveMetadata('credential', input, context),
+        execute: (input, context) => saveMetadata(input, context),
       },
     ],
   };
@@ -1102,13 +958,41 @@ export function createSourceEntries(
     select,
     unboundSelection,
     describe,
-    manageRegistryMcpCredential,
-    manageRegistryPackageConfiguration,
-    manageRegistryPython,
+    async manageRegistryMcpCredential(...args: Parameters<typeof manageRegistryMcpCredential>) {
+      const result = await manageRegistryMcpCredential(...args);
+      if (args[0].operation !== 'status') refreshSource(args[0].workspaceId, args[0].serverId);
+      return result;
+    },
+    async manageRegistryPackageConfiguration(
+      ...args: Parameters<typeof manageRegistryPackageConfiguration>
+    ) {
+      const result = await manageRegistryPackageConfiguration(...args);
+      if (args[0].operation !== 'status') refreshSource(args[0].workspaceId, args[0].serverId);
+      return result;
+    },
+    async manageRegistryPython(...args: Parameters<typeof manageRegistryPython>) {
+      const result = await manageRegistryPython(...args);
+      if (args[0].operation === 'prepare') refreshSource(args[0].workspaceId, args[0].serverId);
+      return result;
+    },
     pluginAuthorization,
     clientApps,
-    /** Local projection; an active authenticated app can repair its own receipt. No new transport or login. */
-    async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
+    /** Ordinary status reads never start transports. Prewarm does not need a second catalogue scan. */
+    async readyPluginMcp(
+      storeId: string,
+      workspace: WorkspaceRecord,
+      signal: AbortSignal,
+      refreshServerId?: string,
+      warmOnly = false,
+    ) {
+      const owner = pluginAuthorization.connections;
+      if ((warmOnly || refreshServerId) && owner.managesUserSources() && options.observerSubjectId)
+        void owner
+          .activateWorkspace(workspace.id, 'plugin-readiness', options.observerSubjectId, storeId, {
+            refreshServerId,
+          })
+          .catch(() => {});
+      if (warmOnly) return [];
       const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');
       const { state, capture } = observe(source);
       const selected = new Set(
@@ -1119,25 +1003,26 @@ export function createSourceEntries(
         signal.throwIfAborted();
         if (!entry.managedPlugin || !selected.has(entry.server.id)) continue;
         try {
+          const check = connectionCheck(source, entry);
           const registry = registryCredential(source, entry);
           const credential =
             registry &&
             (await registryCredentials.readRevision(registry.identity, registry.target));
           if (registry && !credential) continue;
-          const check = connectionCheck(source, entry);
-          if (!check) continue;
-          await acceptedMetadata(source, state, entry);
-          if (check.app) {
+          await verifyCredentialBindings(source, entry);
+          if (check?.app || owner.managesUserSources()) {
             if (
-              pluginAuthorization.connections.ready(
+              owner.ready(
                 storeId,
                 entry.managedPlugin.pluginId,
                 entry.server.id,
+                check?.app ? undefined : workspace.id,
               )
             )
               ready.push({ id: entry.server.id, assertCurrent: credential?.assertStoredCurrent });
             continue;
           }
+          if (!check) continue;
           const revision = credential?.revision;
           const observed = check.read(revision);
           if (!observed || observed === 'blocked') continue;
@@ -1154,6 +1039,7 @@ export function createSourceEntries(
         }
       }
       signal.throwIfAborted();
+      if (!ready.length) return [];
       // Don't project a stale selection after asynchronous local evidence reads.
       const latest = workspaceScope(source.host, workspace, storeId, 'plugin-readiness');
       if (latest.identity !== source.identity) return [];

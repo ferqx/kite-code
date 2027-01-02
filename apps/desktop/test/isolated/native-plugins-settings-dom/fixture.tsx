@@ -396,6 +396,5 @@ export const mcpFacts = {
   canConnect: false,
   loginAllowed: false,
   credentialPresent: false,
-  reason: 'mcp_project_approval_pending',
   submissions: [],
 } as const;

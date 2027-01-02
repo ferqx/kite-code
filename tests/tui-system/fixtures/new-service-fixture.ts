@@ -113,7 +113,7 @@ export async function runSpecialFixture(mode: SpecialFixture) {
     delete entry.tools;
     if (entry.env?.MCP_AUTH_TOKEN !== 'valid' || entry.env?.MCP_EXPECTED_TOKEN !== 'valid')
       throw Error('fixture_project_credentials_unmapped');
-    // Raw secret environment declarations are retired; source approval never starts this auth program.
+    // Raw secret environment declarations are retired; reading the directory never starts this auth program.
     delete entry.env.MCP_AUTH_TOKEN;
     delete entry.env.MCP_EXPECTED_TOKEN;
     writeFileSync(path, JSON.stringify(document, null, 2), { mode: 0o600 });

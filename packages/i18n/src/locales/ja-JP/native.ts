@@ -256,7 +256,6 @@ export default {
   'previousConnectionStoppedNewConnection': '前の接続を停止、新しい接続は',
   'online': 'オンライン',
   'offline': 'オフライン',
-  'originalSourceDecisionSaved': '元のソースの判断を保存しました：',
   'originalSourceAdditionSaved': '元のソース追加を保存しました',
   'originalSourceRemovalSaved': '元のソース削除を保存しました',
   'credentialCleanup': '・認証情報の削除：',

@@ -1,8 +1,5 @@
 import { AgentError } from '@kite-ai/agent';
 import {
-  type McpSourceApproval,
-  type McpSourceCredentialBinding,
-  type McpSourceDecisionProof,
   type McpSourceScope,
   mcpCanonical,
   type readMcpSources,
@@ -29,7 +26,6 @@ import {
   type McpSelectedSourceSnapshot,
   type McpSourceCapture,
   type McpSourceSelectionInput,
-  mcpSourceRegistrationToolId,
   mcpSourcesDirectoryToolId,
   mcpSourcesExtensionId,
   object,
@@ -83,114 +79,19 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       : undefined;
   }
 
-  async function acceptsRegistrationApproval(
+  async function verifyCredentialBindings(
     source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
-    proof: McpSourceDecisionProof,
-    actual: Awaited<ReturnType<Host['getInteraction']>>,
+    subjectId?: string,
   ) {
-    const { host } = source;
-    const question = object(actual?.request);
-    const owner = object(question.owner);
-    const raw = object(entry.raw);
-    const marker = object(raw._kiteSourceCreation);
-    if (
-      !actual ||
-      actual.kind !== 'question' ||
-      actual.state !== 'answered' ||
-      actual.originStoreId !== source.sourceScope.storeId ||
-      proof.storeId !== actual.originStoreId ||
-      actual.sessionId !== proof.sessionId ||
-      actual.subjectId !== proof.subjectId ||
-      actual.acceptedDecisionRevision !== proof.acceptedRevision ||
-      proof.decisionId !== `${actual.id}@${proof.acceptedRevision}` ||
-      proof.requestDigest !== hash(actual.request) ||
-      actual.definitionId !== mcpSourceRegistrationToolId ||
-      actual.definitionVersion !== '1' ||
-      actual.answer?.kind !== 'question' ||
-      object(actual.answer.answers).decision !== 'approved' ||
-      question.kind !== 'mcp_source_registration' ||
-      question.scope !== 'workspace' ||
-      question.allowConnection !== true ||
-      owner.storeId !== actual.originStoreId ||
-      owner.sessionId !== actual.sessionId ||
-      owner.subjectId !== actual.subjectId ||
-      owner.executionId !== actual.executionId ||
-      owner.runId !== actual.runId ||
-      owner.workspaceId !== source.workspace.id ||
-      entry.server.source.kind !== 'workspace' ||
-      question.name !== entry.server.name ||
-      typeof question.url !== 'string' ||
-      typeof marker.operationId !== 'string' ||
-      hash(raw) !==
-        hash({
-          type: 'http',
-          url: question.url,
-          _kiteSourceCreation: { version: 1, operationId: marker.operationId },
-        })
-    )
-      return false;
-    const commandId = 'mcp-register-' + hash([owner, actual.id, proof.acceptedRevision]);
-    const [command, child] = await Promise.all([
-      host.getCommand(commandId),
-      host.getExecution(marker.operationId),
-    ]);
-    const request = object(command?.request);
-    const input = object(request.input);
-    const receipt = object(object(object(child?.result).details).receipt);
-    return (
-      !!command &&
-      command.originStoreId === actual.originStoreId &&
-      command.sessionId === actual.sessionId &&
-      command.subjectId === actual.subjectId &&
-      command.status === 'applied' &&
-      object(command.receipt).executionId === marker.operationId &&
-      request.kind === 'extension.invoke' &&
-      request.extensionId === mcpSourcesExtensionId &&
-      request.actionId === 'mcp.source.add' &&
-      request.definitionVersion === '1' &&
-      input.scope === 'workspace' &&
-      input.name === question.name &&
-      hash(input.entry) === hash({ type: 'http', url: question.url }) &&
-      input.expectedReadSet !== undefined &&
-      hash(input.expectedReadSet) === question.readSetDigest &&
-      !!child &&
-      child.parentExecutionId === actual.executionId &&
-      child.originCommandId === command.id &&
-      child.originStoreId === actual.originStoreId &&
-      child.sessionId === actual.sessionId &&
-      child.definitionId === mcpSourcesExtensionId + '/mcp.source.add' &&
-      child.definitionVersion === '1' &&
-      child.status === 'succeeded' &&
-      receipt.operationId === marker.operationId &&
-      receipt.kind === 'add' &&
-      object(receipt.target).rawEntryDigest === entry.server.rawEntryDigest &&
-      hash(object(receipt.target).source) === hash(entry.server.source)
-    );
-  }
-  async function acceptedMetadata(
-    source: ReturnType<typeof workspaceScope>,
-    state: ReturnType<typeof readMcpSources>,
-    entry: ReturnType<typeof readMcpSources>['entries'][number],
-  ) {
-    const verify = async (
-      saved: McpSourceApproval | McpSourceCredentialBinding,
-      kind: 'approval' | 'credential',
-    ) => {
+    const saved = entry.credentialBinding;
+    if (saved) {
       const proof = saved.proof;
       const actual = await source.host.getInteraction({
         expectedStoreId: source.sourceScope.storeId,
         sessionId: proof.sessionId,
         interactionId: proof.interactionId,
       });
-      if (kind === 'approval' && actual?.definitionId === mcpSourceRegistrationToolId) {
-        if (
-          (saved as McpSourceApproval).decision !== 'approved' ||
-          !(await acceptsRegistrationApproval(source, entry, proof, actual))
-        )
-          throw new McpAdapterError('mcp_source_decision_invalid');
-        return;
-      }
       const request = object(actual?.request),
         server = object(request.server),
         answer = object(actual?.answer);
@@ -203,8 +104,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         actual.acceptedDecisionRevision !== proof.acceptedRevision ||
         actual.subjectId !== proof.subjectId ||
         actual.definitionVersion !== '1' ||
-        actual.definitionId !==
-          `${mcpSourcesExtensionId}/${kind === 'approval' ? 'mcp.source.approve' : 'mcp.credential.bind'}` ||
+        actual.definitionId !== `${mcpSourcesExtensionId}/mcp.credential.bind` ||
         proof.decisionId !== `${actual.id}@${proof.acceptedRevision}` ||
         hash(actual.request) !== proof.requestDigest ||
         request.executionId !== actual.executionId ||
@@ -214,33 +114,19 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
         server.rawEntryDigest !== entry.server.rawEntryDigest ||
         server.transportDigest !== entry.server.transportDigest ||
         hash(server.source) !== saved.sourceDigest ||
-        mcpCanonical(request.managedPlugin ?? null) !==
-          mcpCanonical(kind === 'approval' ? (entry.managedPlugin ?? null) : null) ||
         answer.kind !== 'question' ||
-        object(answer.answers).decision !==
-          (kind === 'approval'
-            ? (saved as McpSourceApproval).decision
-            : (saved as McpSourceCredentialBinding).revoked
-              ? 'revoke'
-              : 'bind')
+        object(answer.answers).decision !== (saved.revoked ? 'revoke' : 'bind')
       )
+        throw new McpAdapterError('mcp_source_decision_invalid');
+      if (subjectId && proof.subjectId !== subjectId)
         throw new McpAdapterError('mcp_source_decision_invalid');
       if (
-        kind === 'credential' &&
-        (request.authProfileDigest !== hash((saved as McpSourceCredentialBinding).authProfile) ||
-          request.credentialReferenceDigest !==
-            hash((saved as McpSourceCredentialBinding).vaultRef) ||
-          request.expiresAt !== (saved as McpSourceCredentialBinding).expiresAt)
+        request.authProfileDigest !== hash(saved.authProfile) ||
+        request.credentialReferenceDigest !== hash(saved.vaultRef) ||
+        request.expiresAt !== saved.expiresAt
       )
         throw new McpAdapterError('mcp_source_decision_invalid');
-    };
-    if (entry.server.source.kind === 'workspace') {
-      const approvals = object(state.approvals.value?.records);
-      const saved = approvals[hash(entry.binding)] as unknown as McpSourceApproval | undefined;
-      if (saved) await verify(saved, 'approval');
-      else if (!entry.managedPlugin) throw new McpAdapterError('mcp_source_decision_invalid');
     }
-    if (entry.credentialBinding) await verify(entry.credentialBinding, 'credential');
     if (entry.userCredentialBinding) {
       const saved = entry.userCredentialBinding,
         proof = saved.proof;
@@ -394,9 +280,8 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       observed.capture.servers.map(async (server) => {
         if (!server.admitted) return server;
         try {
-          await acceptedMetadata(
+          await verifyCredentialBindings(
             source,
-            observed.state,
             observed.state.entries.find((entry) => entry.server.id === server.id)!,
           );
           return server;
@@ -1198,8 +1083,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     verifyReplacementParent,
     assertSnapshot,
     currentSources,
-    acceptedMetadata,
-    acceptsRegistrationApproval,
+    verifyCredentialBindings,
     deriveChildSelection,
     capture,
     unboundSelection,

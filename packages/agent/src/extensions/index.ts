@@ -57,6 +57,8 @@ export interface ToolResult {
   modelImages?: ArtifactRef[];
 }
 export interface ToolContext extends ActionContext {
+  /** Recheck this execution's authority immediately before a queued remote call. */
+  verifyDispatch?(input: Json): Promise<void>;
   /** Opaque identity shared only by calls issued in one model response. */
   readonly decisionBatch?: object;
   /** Trusted step snapshot for the source directory only. */

@@ -26,3 +26,10 @@ config.user.write 的 user scope 可携封闭 providerSettings，与 modelSettin
 receipt grammar 由持久原 marker 决定，分开核 credentialState:unchanged|stored|outcome_unknown 与 configurationState:not_attempted|published|outcome_unknown。opaqueRef 当且仅当 stored；applied 必须 published/已知凭据/etag，failed 两介质必须已知且无etag，unknown 至少一个介质未知。普通 config/credential receipt 不接受该复合格式。Core 只记录结果，不核 vault I/O、不回滚、不自动重发；实际配置合法性与两个介质发布属于 Service owner。[真实 Worker 测试](../../../test/isolated/storage/host-mutations.test.ts)核原 marker、身份冲突、秘密/authority拒绝和对应终态。
 
 Provider marker可选kind为upsert/remove、可选name为有限非控制字符名称；省略kind兼容原保存。remove须准确connectionId、credential=none、空modelNames且不接受removeModelNames，秘密仍不进入safe_request。写入前的闭合集与维护codec一致；实际Worker正反例核命名／Responses身份、同ID变更冲突、坏删除请求和非法removeModelNames零journal行。删除连接及删除模型都沿同一原命令身份、read-set和未知结果查询，不用新命令重放。
+
+
+## 用户 MCP 启动依据
+
+用户明确添加、启用、连接或重连成功后，[Service 设置入口](../../../../../apps/service/src/user-mcp-management.ts)在原配置操作回执中记录 `sourceDecision`，只含 serverId 和实际来源、原始声明及有效传输的组合摘要。Store 核对原操作类型、服务身份与字段，Service 核对当前目标、启用、凭据和业务消费者。该证据不签发工具权限，也不重做原配置操作。
+
+[readUserMcpDecisions](host-mutation-operations.ts) 在原 Store、主体及 user 范围内按接受顺序选择每个服务的最新决定。手动断开、禁用或移除已登记且清理尚未确认时，旧启动资格也不能复活。仅有旧连接回执、未经确认的配置文件或 Agent 声明时，等待用户明确启用或连接。验证见[回执闭合和停止意图](../../../test/isolated/storage/host-mutations.test.ts)与[冷启动及凭据轮换](../../../../../apps/service/test/isolated/user-mcp-management.test.ts)。

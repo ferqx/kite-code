@@ -4,7 +4,7 @@ import type { ToolContext } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';
 import { createMcpSchemaValidation } from '../../../src/mcp/schema-validation';
 
-async function fixture(output = false) {
+async function fixture(output = false, shared = false) {
   const [client, peer] = InMemoryTransport.createLinkedPair();
   let calls = 0;
   const schema = (pattern: boolean) => ({
@@ -46,6 +46,7 @@ async function fixture(output = false) {
   await peer.start();
   const adapter = createMcpAdapter({
     id: 'bounded',
+    shared,
     transport: { type: 'http', url: 'http://unused.invalid/mcp' },
     createTransport: async () => client,
   });
@@ -165,6 +166,22 @@ test('postwire cancellation during output validation stays unknown with one orig
     expect(result.outcome).toBe('outcome_unknown');
     expect(result.details).toMatchObject({ code: 'mcp_call_unconfirmed' });
     expect(result.content).toContain('may still be running or have effects');
+    expect(f.calls()).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a shared Service scope cancels only the affected validator and lets its peer dispatch once', async () => {
+  const f = await fixture(false, true);
+  try {
+    const abort = new AbortController();
+    const first = f.tool.execute({ text: `${'a'.repeat(26)}!` }, context(abort.signal));
+    const second = f.tool.execute({ text: 'aaa' }, context());
+    const timer = setTimeout(() => abort.abort(), 20);
+    const results = await Promise.all([first, second]);
+    clearTimeout(timer);
+    expect(results.map((result) => result.outcome)).toEqual(['cancelled', 'succeeded']);
     expect(f.calls()).toBe(1);
   } finally {
     await f.close();

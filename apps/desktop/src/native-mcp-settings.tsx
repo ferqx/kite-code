@@ -135,7 +135,7 @@ export function NativeMcpSettings({
   addFrom,
   settingsOpen = false,
   switchesOnly = false,
-  showWorkspaceReview = false,
+  showWorkspaceSources = false,
   onDirectory,
   query = '',
   listFocus,
@@ -155,7 +155,7 @@ export function NativeMcpSettings({
   addFrom?: { readonly trigger: HTMLElement };
   settingsOpen?: boolean;
   switchesOnly?: boolean;
-  showWorkspaceReview?: boolean;
+  showWorkspaceSources?: boolean;
   onDirectory?(state: { empty: boolean; writable: boolean }): void;
   query?: string;
   listFocus?: RefObject<HTMLElement | null>;
@@ -368,7 +368,6 @@ export function NativeMcpSettings({
   useRefreshAfterSettings(settingsOpen, () => void read());
   function closePanel(restore = true) {
     resetTools();
-    continueLogin.current = undefined;
     setPanel(undefined);
     setReview(undefined);
     setError('');
@@ -519,46 +518,6 @@ export function NativeMcpSettings({
       if (editorControl.current === control) editorControl.current = null;
     };
   }, [editorControl, panel]);
-  // Only a login explicitly started in this live editor may resume a connection.
-  // Never infer consent from a restored receipt or a tool call.
-  const continueLogin = useRef<
-    { commandId: string; panel: typeof panel; address: string | null; serverId: string } | undefined
-  >(undefined);
-  const [resumeLogin, setResumeLogin] = useState<typeof continueLogin.current>();
-  function observeLogin(result: NativeUserMcpSubmission) {
-    const original = continueLogin.current;
-    if (!original || original.commandId !== result.commandId || result.phase === 'pending') return;
-    continueLogin.current = undefined;
-    if (
-      result.phase === 'completed' &&
-      result.storeId === storeId &&
-      result.association === 'current' &&
-      result.operation.kind === 'login' &&
-      result.operation.serverId === original.serverId
-    )
-      setResumeLogin(original);
-  }
-  const resumeConnection = useEffectEvent(() => {
-    if (source) void submit({ kind: 'connect', serverId: source.id });
-  });
-  useEffect(() => {
-    if (!resumeLogin || reading || busy) return;
-    setResumeLogin(undefined);
-    if (
-      resumeLogin.panel !== panel ||
-      !writable ||
-      !source?.enabled ||
-      !source.configured ||
-      source.id !== resumeLogin.serverId ||
-      source.address !== resumeLogin.address ||
-      source.authentication.policy !== 'auto' ||
-      source.authentication.status !== 'present' ||
-      source.diagnostics.length ||
-      !['disconnected', 'failed'].includes(source.connection.state)
-    )
-      return;
-    resumeConnection();
-  }, [resumeLogin, reading, busy, panel, writable, source]);
   async function submit(operation: NativeUserMcpOperation) {
     if (!facts || flight.current) return;
     const cleanup = canCleanup(operation);
@@ -579,20 +538,6 @@ export function NativeMcpSettings({
     setBusy(false);
     if (result?.kind !== 'settings.userMcp.submission') return;
     if (operation.kind === 'enabled' && !observedPanel) listSwitches.current.add(result.commandId);
-    if (
-      operation.kind === 'login' &&
-      source?.authentication.policy === 'auto' &&
-      source.id === operation.serverId &&
-      observedPanel === activePanel.current
-    ) {
-      continueLogin.current = {
-        commandId: result.commandId,
-        panel: observedPanel,
-        address: source.address,
-        serverId: source.id,
-      };
-      observeLogin(result);
-    }
     remember(result);
     setReview(undefined);
     if (result.phase === 'completed' && operation.kind === 'bind') setEditingExpiry(false);
@@ -601,8 +546,6 @@ export function NativeMcpSettings({
   }
   async function recover(row: NativeUserMcpSubmission, cancel = false) {
     if (busy || row.association !== 'current' || flight.current) return;
-    if (cancel && continueLogin.current?.commandId === row.commandId)
-      continueLogin.current = undefined;
     const original = identity;
     const observedPanel = activePanel.current;
     flight.current = true;
@@ -618,7 +561,6 @@ export function NativeMcpSettings({
     setBusy(false);
     setPendingObservation((value) => value + 1);
     if (result?.kind === 'settings.userMcp.submission') {
-      observeLogin(result);
       remember(result);
       settlePanel(result, observedPanel);
       if (!pending(result)) await read();
@@ -924,11 +866,26 @@ export function NativeMcpSettings({
   const hasMatches = !!matchingSources?.length || matchingPlugins.length > 0;
 
   const readFailed = !!readError || !!facts?.errors.length;
+  // Login and enablement settle before background discovery. Only observe a live
+  // connection attempt. A read retires Main's tool lease, so leave other editors alone.
+  const connecting = panel
+    ? source?.connection.state === 'connecting'
+    : matchingSources?.some((row) => row.connection.state === 'connecting');
+  const observeConnection =
+    connecting && writable && !readFailed && !review && !editingExpiry && !error;
+  const readConnections = useEffectEvent(() => void read());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new observation resets the timer even when React batches the reading state.
+  useEffect(() => {
+    if (!observeConnection) return;
+    const timer = setTimeout(readConnections, 750);
+    return () => clearTimeout(timer);
+  }, [observeConnection, facts?.observationId]);
   const [hasProjectSources, setHasProjectSources] = useState(false);
   const empty = !!facts && !hasMatches && !hasProjectSources && !readFailed && !error;
   useLayoutEffect(() => {
     onDirectory?.({ empty, writable });
   }, [onDirectory, empty, writable]);
+  const enabledScope = <p className="provider-field-help">{settingsCopy('mcpAutomaticUse')}</p>;
   const serviceMark = (
     <span className="mcp-settings-service-icon">
       <SettingsNavigationIcon name="mcp" />
@@ -954,13 +911,12 @@ export function NativeMcpSettings({
       aria-label={settingsCopy('mcpSettings')}
       aria-busy={reading || undefined}
     >
-      {showWorkspaceReview && marketSession && onReturnToSession && (
+      {showWorkspaceSources && marketSession && (
         <NativeWorkspaceMcpSources
           key={JSON.stringify(marketSession)}
           bridge={bridge}
           scope={marketSession}
           query={query}
-          onReturnToSession={onReturnToSession}
           onDirectory={setHasProjectSources}
         />
       )}
@@ -993,6 +949,15 @@ export function NativeMcpSettings({
             className="catalogue-section"
             aria-label={switchesOnly ? settingsCopy('customMCP') : settingsCopy('mcpServices')}
           >
+            {!panel &&
+              (matchingSources?.some((row) => !row.enabled && row.configured) ||
+                matchingPlugins.some(
+                  ({ plugin, entry }) =>
+                    plugin.enabled &&
+                    entry.available &&
+                    plugin.disabledComponents?.mcp?.includes(entry.name),
+                )) &&
+              enabledScope}
             {(switchesOnly || !!matchingSources?.length) && (
               <>
                 {!switchesOnly && (
@@ -1254,6 +1219,7 @@ export function NativeMcpSettings({
                         fieldError={fieldError}
                         fieldId={fieldId}
                       />
+                      {enabledScope}
                     </form>
                   )}
                   {source && cleanupOnly && (
@@ -1351,11 +1317,7 @@ export function NativeMcpSettings({
                             {settingsCopy('finishSigningInInYourBrowser')}
                           </p>
                         )}
-                        {!source.enabled && (
-                          <p className="provider-field-help">
-                            {settingsCopy('enableThisServiceToConnect')}
-                          </p>
-                        )}
+                        {(!source.enabled || canConnect) && enabledScope}
                         {!!source.diagnostics.length && (
                           <p className="provider-field-help">
                             {settingsCopy('checkAndCorrectConnectionSettingsThen')}
@@ -1402,19 +1364,15 @@ export function NativeMcpSettings({
                           </div>
                         </section>
                       )}
-                      {source.connection.state === 'ready' ? (
+                      {source.connection.state === 'ready' && (
                         <McpToolCatalogue
                           key={`${facts?.observationId}/${source.id}/${source.connection.generation}`}
                           page={tools}
                           loading={toolsLoading}
                           failed={toolsFailed || (!observationValid && !reading)}
-                          onRetry={() => void (observationValid ? loadTools() : read())}
+                          onRetry={() => void read()}
                           onMore={(after) => void loadTools(after)}
                         />
-                      ) : (
-                        <p className="catalogue-empty-note">
-                          {settingsCopy('connectToSeeAvailableTools')}
-                        </p>
                       )}
                     </>
                   )}

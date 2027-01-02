@@ -22,7 +22,6 @@ import { catalogueText } from './native-plugin-display';
 import {
   AppConnectionFailure,
   appConnectionError,
-  mcpLoginRequired,
   pluginMcpLoginPrompt,
   waitForMcp,
 } from './native-storefront-mcp';
@@ -100,9 +99,7 @@ export function NativePluginMcpSettings({
       <p className="plugin-settings-detail-note">
         {appName
           ? settingsCopy('cannotReadAccountReopenPlugin')
-          : active.transport === 'stdio'
-            ? settingsCopy('openAChatToConnectA')
-            : settingsCopy('openAChatToConnectAn')}
+          : settingsCopy('openChatForMcpStatus')}
       </p>
     );
   return (
@@ -174,13 +171,7 @@ type PackageEnvironmentChange =
 type PackageField = PackageConfiguration['fields'][number];
 const unresolved = (receipt: NativePluginMcpSubmission) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(receipt.phase);
-const requiresSourceApproval = (reason?: string | null) =>
-  reason === 'mcp_project_approval_pending' || reason === 'mcp_project_approval_rejected';
-
 const actionLabels: Record<Operation, string> = {
-  get approve() {
-    return displayText('settings', 'connectMCP');
-  },
   get connect() {
     return displayText('settings', 'connectMCP');
   },
@@ -329,6 +320,11 @@ function SourceControls({
   const form = pluginApp(plugin.marketplaceEntryId)?.connectionForm;
   const credentialInputs = useRef(new Map<string, HTMLInputElement>());
   const [refresh, setRefresh] = useState(0);
+  const explicitRefresh = useRef<typeof actions | undefined>(undefined);
+  function refreshStatus() {
+    explicitRefresh.current = actions;
+    setRefresh((value) => value + 1);
+  }
   const loginControls = useRef<HTMLDivElement>(null);
   const [loginPrompt, setLoginPrompt] = useState<McpLoginPrompt>();
   const active = useRef(false);
@@ -337,8 +333,6 @@ function SourceControls({
   const [cancelling, setCancelling] = useState(false);
   const cancelFlight = useRef(false);
   const requestedConnection = useRef<string | undefined>(undefined);
-  const newestReturn = useRef(onReturnToSession);
-  newestReturn.current = onReturnToSession;
   const newestConnectionChange = useRef(onConnectionChange);
   newestConnectionChange.current = onConnectionChange;
   const ready = facts?.ready;
@@ -373,8 +367,10 @@ function SourceControls({
   useEffect(() => {
     let current = true;
     setReading(true);
+    const retry = explicitRefresh.current === actions;
+    explicitRefresh.current = undefined;
     void actions
-      .read(refresh === 0 && !!takeSignIn)
+      .read(refresh === 0 && !!takeSignIn, retry)
       .then((result) => {
         if (!current) return;
         if (result.python !== undefined && !isNativePluginPythonPreparation(result.python))
@@ -470,11 +466,9 @@ function SourceControls({
     !pythonOutcomeUnknown &&
     (!python || python.status === 'ready') &&
     (!registryCredential || facts?.credentialPresent === true);
-  const canApprove =
-    facts && readyToConnect && !facts.admitted && requiresSourceApproval(facts.reason);
   const notSelected = facts?.reason === 'mcp_server_not_selected';
   const canConnect = facts?.admitted === true && !notSelected && facts.canConnect && readyToConnect;
-  const connectionOperation = canApprove ? 'approve' : canConnect ? 'connect' : undefined;
+  const showStatus = !appName && facts?.admitted && !notSelected && readyToConnect;
   const canLogin =
     facts?.admitted === true &&
     !notSelected &&
@@ -486,10 +480,10 @@ function SourceControls({
   // once after the grant settles, without resubmitting a connection.
   const retriedReadiness = useRef(false);
   useEffect(() => {
-    if (account !== 'authorized' || ready === true) retriedReadiness.current = false;
+    if (!canConnect || ready === true) retriedReadiness.current = false;
     if (
       !actions.hasSession ||
-      account !== 'authorized' ||
+      (appName ? account !== 'authorized' : canLogin) ||
       ready === true ||
       !writable ||
       !canConnect ||
@@ -502,7 +496,7 @@ function SourceControls({
       setRefresh((value) => value + 1);
     }, 750);
     return () => clearTimeout(timer);
-  }, [account, ready, actions.hasSession, writable, canConnect, error]);
+  }, [appName, account, ready, actions.hasSession, writable, canConnect, canLogin, error]);
   const takeInitialLogin = useEffectEvent(() => {
     const origin = takeSignIn?.();
     if (
@@ -725,8 +719,7 @@ function SourceControls({
     } else if (
       (!writable &&
         !(action === 'login' && loginDuringConnect && facts.canWrite && !busy && !cancelling)) ||
-      (action === 'approve' && !canApprove) ||
-      (action === 'connect' && !canConnect) ||
+      (action === 'connect' && (!appName || !canConnect)) ||
       (action === 'login' && !canLogin) ||
       ((action === 'clear' || action === 'revoke') && (!appName || !facts.canClearAuthorization))
     )
@@ -799,8 +792,6 @@ function SourceControls({
         );
         if (!settled || !current()) return;
         returned = settled;
-        if (!appName && returned.phase === 'failed' && mcpLoginRequired(returned.error))
-          await promptForLogin(returned.error === 'mcp_oauth_reauth_required');
       }
       setRecent(returned);
       if (ready && returned.phase === 'completed' && returned.operation === 'connect') {
@@ -811,7 +802,6 @@ function SourceControls({
         setRefresh((value) => value + 1);
         return;
       }
-      if (action === 'approve' && returned.phase !== 'outcome_unknown') newestReturn.current();
     } catch (cause) {
       if (!current()) return;
       const code = (cause as Error)?.message;
@@ -934,7 +924,7 @@ function SourceControls({
         pending={pending}
         receipt={receipt}
         recent={recent}
-        next={canLogin ? 'login' : canApprove ? 'approve' : undefined}
+        next={canLogin ? 'login' : undefined}
         loginDuringConnect={loginDuringConnect}
         cancelling={cancelling}
         onAction={(operation, trigger) => void attempt(operation, trigger)}
@@ -992,7 +982,7 @@ function SourceControls({
             variant="outline"
             onClick={() => {
               setError('');
-              setRefresh((value) => value + 1);
+              refreshStatus();
             }}
           >
             {settingsCopy('refreshMCPStatus')}
@@ -1010,10 +1000,7 @@ function SourceControls({
             <p>{settingsCopy('localLaunchSettingsUnavailableCheckCommand')}</p>
           ) : notSelected ? (
             <p>{settingsCopy('serviceNotSelectedInCurrentSettings')}</p>
-          ) : !python &&
-            packageConfigured &&
-            !requiresSourceApproval(facts.reason) &&
-            (!facts.admitted || (!canConnect && !canLogin && !registryCredential)) ? (
+          ) : !python && packageConfigured && !facts.admitted ? (
             <p>{settingsCopy('mcpUnavailableInThisChatCheck')}</p>
           ) : null}
           {!!packageConfiguration?.fields.length && (
@@ -1143,7 +1130,20 @@ function SourceControls({
             <p>{settingsCopy('chatConnectionRequestCompleted')}</p>
           )}
           <div className="plugin-settings-mcp-actions">
-            {connectionOperation && button(connectionOperation)}
+            {showStatus && ready !== undefined && (
+              <span role="status">{settingsCopy(ready ? 'connected' : 'disconnected')}</span>
+            )}
+            {showStatus && !ready && !canLogin && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!writable}
+                onClick={refreshStatus}
+              >
+                {settingsCopy('refreshMCPStatus')}
+              </Button>
+            )}
             {canLogin && button('login')}
           </div>
         </>

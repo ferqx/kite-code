@@ -287,7 +287,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     workspaceId: facts.workspaceId,
     serverId: sourceId,
     name: 'remote',
-    actionId: 'mcp.source.approve',
+    actionId: 'mcp.auth.login',
     commandId: 'original',
     bodySha256: '0'.repeat(64),
     requestSha256: '1'.repeat(64),
@@ -298,7 +298,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
   let active = false;
   let reads = 0;
   let submissions = 0;
-  let disconnectBeforeDispatch = false;
+  const disconnectBeforeDispatch = false;
   const operations = {
     async read() {
       reads++;
@@ -320,7 +320,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
             transport: local ? ('stdio' as const) : ('http' as const),
             enabled: true,
             admitted: false,
-            reason: 'mcp_project_approval_pending',
+            reason: 'mcp_registry_package_config_required',
             configDigest: null,
           },
         ],
@@ -331,7 +331,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     },
     async submit(observationId: number, operation: unknown, check?: () => void) {
       expect(observationId).toBe(7);
-      expect(operation).toEqual({ kind: 'approve', serverId: sourceId });
+      expect(operation).toEqual({ kind: 'login', serverId: sourceId });
       if (disconnectBeforeDispatch) enabled = false;
       check?.();
       submissions++;
@@ -390,6 +390,10 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     }),
   );
   const read = { ...request, method: 'settings.plugins.mcp.read' as const };
+  expect(decodeNativeRequest({ ...read, refresh: true })).toEqual({ ...read, refresh: true });
+  expect(() => decodeNativeRequest({ ...read, refresh: 'another-server' })).toThrow(
+    'invalid_native_request',
+  );
   await expect(owner.invokeMcp(read, operations)).rejects.toThrow('plugin_mcp_session_unavailable');
   active = true;
   await expect(owner.invokeMcp({ ...read, serverId: 'custom' }, operations)).rejects.toThrow(
@@ -400,7 +404,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
   if (data.kind !== 'settings.plugins.mcp') throw Error('expected_mcp_facts');
   expect(data.admitted).toBe(false);
   expect(data.canConnect).toBe(false);
-  expect(data.reason).toBe('mcp_project_approval_pending');
+  expect(data.reason).toBe('mcp_registry_package_config_required');
   expect(data.launch).toBe(local ? '["npx","fixture"]' : undefined);
   expect(data.submissions).toEqual([]);
   expect(isNativeSettingsReply({ ok: true, value: data })).toBe(true);
@@ -408,20 +412,12 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     ...request,
     method: 'settings.plugins.mcp.submit' as const,
     observationId: data.observationId,
-    operation: 'approve' as const,
+    operation: 'login' as const,
   };
   expect(() => decodeNativeRequest({ ...submit, operation: 'remove' })).toThrow(
     'invalid_native_request',
   );
   expect(decodeNativeRequest(submit)).toEqual(submit);
-  await expect(owner.invokeMcp({ ...submit, operation: 'login' }, operations)).rejects.toThrow(
-    'plugin_mcp_observation_changed',
-  );
-  const pending = await owner.invokeMcp(submit, operations);
-  expect(pending).toEqual({
-    kind: 'settings.plugins.mcp.submission',
-    submission: { commandId: 'original', phase: 'pending', operation: 'approve' },
-  });
   const lookup = {
     ...request,
     method: 'settings.plugins.mcp.lookup' as const,
@@ -430,7 +426,9 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
   await expect(owner.invokeMcp({ ...lookup, commandId: 'other' }, operations)).rejects.toThrow(
     'plugin_mcp_submission_unavailable',
   );
-  expect(await owner.invokeMcp(lookup, operations)).toEqual(pending);
+  await expect(owner.invokeMcp(lookup, operations)).rejects.toThrow(
+    'plugin_mcp_submission_unavailable',
+  );
   const cancel = { ...lookup, method: 'settings.plugins.mcp.cancel' as const };
   let cancelled = 0;
   const cancellable = {
@@ -460,11 +458,7 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     });
   }
   expect(cancelled).toBe(local ? 0 : 1);
-  disconnectBeforeDispatch = true;
-  await expect(owner.invokeMcp(submit, operations)).rejects.toThrow(
-    'plugin_mcp_source_unavailable',
-  );
-  expect(submissions).toBe(1);
+  expect(submissions).toBe(0);
 });
 
 for (const remainsUnknown of [false, true]) {
@@ -499,7 +493,7 @@ for (const remainsUnknown of [false, true]) {
           transport: 'http',
           enabled: true,
           admitted: false,
-          reason: 'mcp_project_approval_pending',
+          reason: 'mcp_registry_package_config_required',
           configDigest: null,
         },
       ],
@@ -514,7 +508,7 @@ for (const remainsUnknown of [false, true]) {
       workspaceId: 'workspace',
       serverId: serverA,
       name: sourceName,
-      actionId: 'mcp.source.approve',
+      actionId: 'mcp.auth.login',
       commandId: 'original-a',
       bodySha256: '0'.repeat(64),
       requestSha256: '1'.repeat(64),
@@ -600,29 +594,7 @@ for (const remainsUnknown of [false, true]) {
     if (fresh.kind !== 'settings.plugins.mcp') throw Error('expected_mcp_facts');
     expect(events).toEqual([['lookup', 'original-a'], 'read-b']);
     expect(fresh.submissions).toEqual([]);
-    const submitted = owner.invokeMcp(
-      {
-        ...request,
-        method: 'settings.plugins.mcp.submit',
-        observationId: fresh.observationId,
-        operation: 'approve',
-      },
-      operations,
-    );
-    if (remainsUnknown) {
-      await expect(submitted).rejects.toThrow('mcp_operation_pending');
-      expect(events).toEqual([['lookup', 'original-a'], 'read-b']);
-    } else {
-      expect(await submitted).toEqual({
-        kind: 'settings.plugins.mcp.submission',
-        submission: { commandId: 'new-b', phase: 'pending', operation: 'approve' },
-      });
-      expect(events).toEqual([
-        ['lookup', 'original-a'],
-        'read-b',
-        ['submit', { kind: 'approve', serverId: serverB }],
-      ]);
-    }
+    expect(row.phase).toBe(remainsUnknown ? 'outcome_unknown' : 'completed');
   });
 }
 

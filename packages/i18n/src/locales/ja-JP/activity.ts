@@ -364,7 +364,6 @@ export default {
   'completeAuthorizationForInYourDefaultBrowser':
     '既定のブラウザーで {0} の認証を完了してください。',
   'reauthorizeInExternalBrowser': '外部ブラウザーで再認証',
-  'confirmSource': 'ソースを確認',
   'reconnect': '{0} に再接続',
   'readConnectionStatus': '接続状態を取得',
   'editAppConnection': '接続を編集',

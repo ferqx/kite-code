@@ -203,3 +203,78 @@ test.skipIf(process.platform !== 'win32')(
   },
   90000,
 );
+
+test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
+  'an unexpectedly ended ready STDIO server gets one delayed restart and cannot spin',
+  async () => {
+    const f = await fixture();
+    try {
+      const script = join(f.root, 'short-lived.mjs'),
+        ledger = join(f.root, 'starts');
+      writeFileSync(ledger, '');
+      writeFileSync(
+        script,
+        `import readline from 'node:readline';
+import {appendFileSync} from 'node:fs';
+appendFileSync(process.argv[2], 's');
+readline.createInterface({input:process.stdin}).on('line',line=>{
+ const {id,method}=JSON.parse(line);
+ if(id===undefined)return;
+ const result={resultType:'complete',ttlMs:60000,cacheScope:'private'};
+ if(method==='server/discover'){
+   result.supportedVersions=['2026-07-28'];
+   result.capabilities={tools:{}};
+ }else if(method==='tools/list'){
+   result.tools=[];
+   setTimeout(()=>process.exit(0),500);
+ }else throw Error('unexpected RPC '+method);
+ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');
+});`,
+      );
+      const added = await f.mutate({
+        kind: 'add',
+        name: 'temporary',
+        entry: { type: 'stdio', command: process.execPath, args: [script, ledger], cwd: f.root },
+      });
+      expect(added.state).toBe('applied');
+      const deadline = Date.now() + 15000;
+      while (readFileSync(ledger, 'utf8').length < 2) {
+        if (Date.now() > deadline) throw Error('recovery_deadline');
+        await Bun.sleep(30);
+      }
+      await Bun.sleep(2500);
+      expect(readFileSync(ledger, 'utf8')).toBe('ss');
+      expect((await f.manager.read(f.identity)).sources[0]!.connection.state).toBe('disconnected');
+    } finally {
+      await f.close();
+    }
+  },
+  25000,
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'Service close immediately after add settles a queued or starting STDIO owner',
+  async () => {
+    const f = await fixture();
+    try {
+      const added = await f.mutate({
+        kind: 'add',
+        name: 'starting',
+        entry: {
+          type: 'stdio',
+          command: process.execPath,
+          args: ['-e', 'setInterval(()=>{},1000)'],
+          cwd: f.root,
+        },
+      });
+      expect(added.state).toBe('applied');
+      await f.manager.close();
+      expect((await f.manager.lookup({ ...f.identity, commandId: added.commandId })).state).toBe(
+        'applied',
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);

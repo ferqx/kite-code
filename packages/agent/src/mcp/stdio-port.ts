@@ -11,11 +11,11 @@ import { runtimeEnvironment } from '../platform/runtime';
 import { createMcpAdapter, type McpLifecycleTransportPort } from './index';
 import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
 import {
-  isUserMcpTransportBinding,
   type McpHostTransportBinding,
   type McpHostTransportPort,
   type McpSessionTransportBinding,
   type McpUserTransportBinding,
+  type McpWorkspaceTransportBinding,
   mcpTransportEvidenceBinding,
   userMcpMessageAllowed,
   validMcpTransportOwner,
@@ -93,9 +93,14 @@ export function createUserMcpStdioTransportPort(
 ): McpHostTransportPort<McpUserTransportBinding> {
   return createHostMcpStdioTransportPort(options, 'user');
 }
+export function createWorkspaceMcpStdioTransportPort(
+  options: McpStdioPortOptions<McpWorkspaceTransportBinding>,
+): McpHostTransportPort<McpWorkspaceTransportBinding> {
+  return createHostMcpStdioTransportPort(options, 'workspace');
+}
 function createHostMcpStdioTransportPort<B extends Binding>(
   options: McpStdioPortOptions<B>,
-  owner: 'session' | 'user',
+  owner: 'session' | 'user' | 'workspace',
 ): McpHostTransportPort<B> {
   const guardianPath = options.guardianPath,
     bun = options.bunExecutable,
@@ -185,7 +190,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
         binding.configDigest !== server.configDigest ||
         createMcpAdapter({ id: binding.serverId, transport: binding.configuration }).getCatalogue()
           .configDigest !== server.configDigest ||
-        isUserMcpTransportBinding(binding) !== (owner === 'user') ||
+        ('owner' in binding ? binding.owner : 'session') !== owner ||
         !validMcpTransportOwner(binding)
       )
         throw new McpStdioPortError('mcp_stdio_binding_invalid');
@@ -277,6 +282,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
         rpcBuffer = Buffer.alloc(0),
         sequence = 0,
         groupStopped = false,
+        startupCancelled = false,
         closing = false,
         started = false,
         exited = false,
@@ -334,6 +340,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
         },
       };
       function malformed() {
+        startupCancelled = false;
         transport.onerror?.(new McpStdioPortError('mcp_stdio_protocol_invalid'));
         rejectReady(new McpStdioPortError('mcp_stdio_protocol_invalid'));
         void stop();
@@ -377,6 +384,19 @@ function createHostMcpStdioTransportPort<B extends Binding>(
             if (frame.nonce !== nonce || frame.sequence !== sequence + 1)
               throw new Error('control_identity');
             sequence++;
+            if (startupCancelled) throw Error('unexpected_frame_after_cancellation');
+            if (frame.type === 'start_cancelled') {
+              if (
+                !closing ||
+                sequence !== 1 ||
+                !broker.pid ||
+                frame.brokerPid !== broker.pid ||
+                Object.keys(frame).length !== 4
+              )
+                throw Error('invalid_start_cancellation');
+              startupCancelled = true;
+              continue;
+            }
             if (
               frame.type === 'ready' &&
               Number.isSafeInteger(frame.processGroupId) &&
@@ -491,6 +511,15 @@ function createHostMcpStdioTransportPort<B extends Binding>(
           processEvidence.broker.exit = brokerExit;
           processEvidence.broker.kernelState = mcpStdioKernelState(processEvidence.broker);
         }
+        if (
+          startupCancelled &&
+          sequence === 1 &&
+          !controlBuffer.length &&
+          broker.stdout?.readableEnded &&
+          brokerExit?.code === 0 &&
+          brokerExit.signal === null
+        )
+          groupStopped = true;
         exited = true;
         closing = true;
         signal.removeEventListener('abort', aborted);

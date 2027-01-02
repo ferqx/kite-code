@@ -87,7 +87,7 @@ Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史
 
 内置 [computer-use](../../packages/agent/src/skills/README.md) 由 Agent 将平台说明和通用步骤合成一份知识文档。原生程序由 [Service 构建](../../apps/service/scripts/build-desktop-assets.ts)分发，Agent 提供技能说明和独立的 [computer.execute](../../packages/agent/src/tools/computer.ts)。Windows x64 桌面端的[技能](../../packages/agent/assets/skills/computer-use/windows.md)依赖 `computer.execute`。Service 为每次调用创建独立的 [QuickJS WASM 环境](../../apps/service/src/windows-computer-executor.ts)，[原生适配器](../../packages/agent/src/tools/windows-computer.ts)直接启动校验过的程序，不提交 Shell Job。Windows 浏览器脚本也使用[独立 WASM 环境](../../apps/service/src/windows-browser-executor.ts)，通过配对通道访问获准的 Electron 页面。macOS 计算机脚本与浏览器脚本共享进程隔离实现，使用各自的宿主 API 和独立进程。非 Windows 宿主在校验程序后允许桌面技能依赖 `shell.execute`，各平台都须与本轮工具和调用者能力相交。macOS 桌面操作通过电脑工具的内部 Job [按应用授权](authorization.md#内置桌面应用操作)，普通 Shell 不增加系统服务访问权限，技能开关不能隔离系统桌面。目录读取不会启动原生程序或请求辅助功能授权。
 
-Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.md#http-oauth-与原认证结果)读取用户配置，不获取当前 Session／Workspace、扫描项目或创建隐藏实体。Skills 目录读取 metadata，本地技能导入与用户安装项卸载由桌面 Main 在固定用户目录内处理；MCP 使用现有 HostMutation 的闭合 user marker 与明确 user transport owner 管理认证和设置连接，协议白名单不执行工具。原 Session Action、来源批准与实际 Tool／Job 权限保持，DB7 以显式记录版本保原 ID 的只读恢复，冷启动不重 POST。当前产品范围归[桌面手册](../handbook/clients/desktop/README.md)，长期理由归[用户级设置决定](../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。
+Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.md#http-oauth-与原认证结果)读取用户配置，不获取当前 Session／Workspace、扫描项目或创建隐藏实体。Skills 目录读取 metadata，本地技能导入与用户安装项卸载由桌面 Main 在固定用户目录内处理；MCP 使用现有 HostMutation 的闭合 user marker 与明确 user transport owner 管理认证和设置连接，协议白名单不执行工具。原 Session Action、凭据绑定与实际 Tool／Job 权限保持，DB7 以显式记录版本保原 ID 的只读恢复，冷启动不重 POST。当前产品范围归[桌面手册](../handbook/clients/desktop/README.md)，长期理由归[用户级设置决定](../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。
 
 批量工具准入可由宿主提供已知资源身份。同批独立 MCP 连接只等待各自的先行操作，不能跨越未知依赖，授权仍由最终派发核实。轻量会话状态为有原父执行的运行中 Job 提供派发位，不附加命令正文或完整授权。手动压缩不会重启已派发的后台 Job。原始 Shell 回执离开可见窗口后，按选中的压缩边界和已交付记录恢复游标及退出信息。
 
@@ -357,7 +357,7 @@ Native 网页条件等待沿原浏览器 Tool、Action 和页面 Job 保持执�
 
 Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。固定地址观察批次经原 Tool Host 依序派发，具备导航能力，使用原导航约束且只恢复已封存的工具目录。准确任务页的网址和导航代次用于核对快照及截图，并作为下一项导航的内部输入，由 Main 在实际派发前核对。相同租约内经配对确认未派发的页面变化可以结束批次，原子操作回执仍照常记录。任务终态沿 `browser.session` Job 释放控制。macOS Desktop 的导航和观察代码批次另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两种批次共用准确页面准入、租约和原操作回执，代码允许派发的方法由宿主校验。
 
-MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。HTTP 凭据在首个目录请求发送前被拒绝时，可按传输提供的未发送证明结算为明确失败。已经派发的请求和独立 Tool 调用仍遵循原有结果边界。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、项目批准与认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
+MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。HTTP 凭据在首个目录请求发送前被拒绝时，可按传输提供的未发送证明结算为明确失败。已经派发的请求和独立 Tool 调用仍遵循原有结果边界。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
 
 公开 HTTP DTO 的来源为[Service schema](../../apps/service/src/http/schema/index.ts)，生成到 Client 目录与 OpenAPI；领域/SQL记录通过明确投影连接，不能直接成为 renderer 契约。桌面轮次文件卡和会话摘要使用默认输出列表，省略可选的路径分组键和原 Artifact SHA-256。预览仍沿原 Store、Session 和准确交付记录定位。正式客户端切换完成前，HTTP/Client 的交付只覆盖证据记录的切片。新的连接必须核对启动前选择的目标与必需接口，Store 写身份仍在各自事务内核对。
 
@@ -609,7 +609,7 @@ TUI 模型设置同样通过专门公共 API，固定 user scope 和原读取集
 
 [内置协作](../../packages/agent/src/extensions/task/README.md)的六个工具和对应的角色派工免除本次协作审批，真实目标、执行者权限和子操作的独立审批继续生效。文件批次按可核实的路径与创建依赖准入，获批的独立项可先执行。前项实际完成的创建证明可供同一步读审核核对，保留签发模型时的原始历史和用户限制。
 
-[单项取消](../../packages/agent/src/permissions/README.md)在热态与恢复后均核验原命令、原执行和未派发证据。独立文件与已核实的观察调用按原依赖继续。桌面通过[原审批身份和私有提交记录](../../apps/desktop/docs/session-controls.md)区分发送前失败、已发未确认和停止终态。MCP 来源审查在允许提交前先查回同库的未决管理操作。已确认的普通父子消息在原子轮正常结束后才到达时，按[原邮箱与稳定后继](../../packages/agent/src/extensions/task/README.md#后台工作消息和引导)交接一次。
+[单项取消](../../packages/agent/src/permissions/README.md)在热态与恢复后均核验原命令、原执行和未派发证据。独立文件与已核实的观察调用按原依赖继续。桌面通过[原审批身份和私有提交记录](../../apps/desktop/docs/session-controls.md)区分发送前失败、已发未确认和停止终态。已确认的普通父子消息在原子轮正常结束后才到达时，按[原邮箱与稳定后继](../../packages/agent/src/extensions/task/README.md#后台工作消息和引导)交接一次。
 
 [知识目录](../../packages/agent/src/skills/README.md)以当前任务的首次绑定为准。审核技术失败保留未执行和无决定的事实。生图请求前验证本地处理能力，最终回复文件暂存失败只按原授权和相同版本补交。原操作及其快照、[交付结果](../../packages/agent/src/business/output-collection.README.md)分别记录。
 
@@ -848,11 +848,11 @@ Shell 启动由宿主按前后台用途等待，默认续读由 Execution Runtim
 
 桌面会话的 `@` 菜单只提供可用引用。带 MCP 的插件须在当前工作区至少有一个已启用且就绪的服务，内置应用还须已授权。授权和连接由插件详情负责，设置窗口不接收连接路由或草稿插入请求。实际发送仍按就绪组件与当前注册核验引用。见[桌面插件](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
 
-更新确认页的 MCP 变化由 Main 根据原登记和准备后的候选计算。Renderer 只得到组件名、前后可用传输类型和凭据声明变化标记。实际端点路径、启动参数和凭据材料沿各自可信边界使用。确认更新后仍须经新版本的来源确认及连接审批。[确认页实现](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)
+更新确认页的 MCP 变化由 Main 根据原登记和准备后的候选计算。Renderer 只得到组件名、前后可用传输类型和凭据声明变化标记。实际端点路径、启动参数和凭据材料沿各自可信边界使用。确认更新后按新版本的实际配置核实连接权限。[确认页实现](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)
 
 配对 Service 在 SQLite 写事务前分段验证 Marketplace 更新和回退的完整候选，摘要和路径核验覆盖 Skill 配套资源。提交时重新检查当前与候选身份、候选文件树的原属性及已封存清单摘要。检查失败或提交前确认取消时保留原版本，后续连接和执行仍需独立许可。验证与实际边界见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
 
-Registry 固定 HTTPS 端点的受支持标头可使用专属系统凭据。配对 Desktop 的[私有 Service 路由](../../apps/service/src/registry-mcp-credentials.ts)核对 Store、工作区、会话和当前启用来源。来源记录只保留经验证的标头名称。凭据组按 Profile、Store、插件与服务器、安装实例、完整端点和准确标头集合一次保存，Renderer 读回存在状态。保存、轮换及清除均独立于 MCP 命令、来源确认和工具许可。已准入的连接 Job 冻结当前材料版本，授权 HTTP 发送前复核来源、材料及完整标头集合，拒绝重定向和新的旧版本派发。已发出的请求仍按原连接语义处理。
+Registry 固定 HTTPS 端点的受支持标头可使用专属系统凭据。配对 Desktop 的[私有 Service 路由](../../apps/service/src/registry-mcp-credentials.ts)核对 Store、工作区、会话和当前启用来源。来源记录只保留经验证的标头名称。凭据组按 Profile、Store、插件与服务器、安装实例、完整端点和准确标头集合一次保存，Renderer 读回存在状态。保存、轮换及清除均独立于 MCP 命令和工具许可。已准入的连接 Job 冻结当前材料版本，授权 HTTP 发送前复核来源、材料及完整标头集合，拒绝重定向和新的旧版本派发。已发出的请求仍按原连接语义处理。
 
 本地 Registry 环境变量的材料按准确安装内容保存在独立 Vault 槽。来源层仅持有名称和材料版本，材料变更使旧来源观察失效。已经准入的 STDIO Job 最后核对来源和材料，将应用环境经 guardian 私有帧交给该制品的固定启动器。固定启动器为依赖安装另建环境，完成入口校验后才给最终应用传入整组值。Service 在原 guardian 确认结束后回收自己拥有的安装目录。协议、工具定义及持久过程证据沿原边界。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
@@ -866,7 +866,7 @@ Registry 固定 HTTPS 端点的受支持标头可使用专属系统凭据。配�
 
 本机 Git 不可用或拉取失败时，桌面宿主可使用 GitHub 归档取得仓库内容。指定提交在两条路径中均须核对，取得文件后仍执行同一包校验和发布流程。包内容和 Renderer 无法提供 Git 配置或凭据。见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
 
-包内 STDIO 使用既有本地 MCP 生命周期。导入和来源确认只保存配置与决定，已准入的连接 Job 复核安装快照后才交给 guardian。启动时提供原包根及独立的数据目录，继续沿准确工作区来源和独立工具权限处理派发。
+包内 STDIO 使用既有本地 MCP 生命周期。导入时保存配置，已准入的连接 Job 复核安装快照后才交给 guardian。启动时提供原包根及独立的数据目录，继续沿准确工作区来源和独立工具权限处理派发。
 
 Registry 的本地应用参数由配对 Service 核对固定分发、准确安装实例与当前工作区后整组保存。缺必填项时只投影待配置的来源。已保存值影响工作区读集和运行摘要，原审批不能授权修改后的启动。宿主以有界结构化参数组装固定版本的应用 argv，不借参数修改下载器或环境。具体配置、回退和验证归 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
 

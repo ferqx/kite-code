@@ -4,7 +4,7 @@ import type {
   TuiCallerIntent,
   TuiCallerPort,
   TuiMcpAuthFact,
-  TuiMcpSourceApprovalPort,
+  TuiMcpSourcePort,
   TuiMcpSourceSnapshot,
 } from '@kite-ai/ui/tui';
 import { callerDigest, callerRequestDigest, parseCallerIntent } from '../../host/caller-intents';
@@ -166,17 +166,10 @@ function fixture() {
       throw Error('unexpected_clear');
     },
   };
-  const sources: TuiMcpSourceApprovalPort = {
+  const sources: TuiMcpSourcePort = {
     read: async () => {
       counters.source++;
       return current;
-    },
-    list: async () => [],
-    submit: async () => {
-      throw Error('unexpected_submit');
-    },
-    lookup: async () => {
-      throw Error('unexpected_lookup');
     },
   };
   const client: Pick<AgentClient, 'serverInfo' | 'queryExtension'> = {

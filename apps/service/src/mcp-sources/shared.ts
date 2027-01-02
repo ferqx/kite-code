@@ -314,6 +314,10 @@ export const readSetSchema = {
 
 export type SourceEntry = ReturnType<typeof readMcpSources>['entries'][number];
 
+export function sourceCredentialDigest(entry: SourceEntry) {
+  return hash([entry.credentialBinding ?? entry.userCredentialBinding ?? null]);
+}
+
 export type Derivation = (serverId: string, signal: AbortSignal) => void;
 
 export type Replacement = { expectedConfigDigest: string; expectedReadSet: McpSourceReadSet };

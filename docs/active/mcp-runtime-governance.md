@@ -8,7 +8,7 @@
 
 Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。[连接适配器](../../packages/agent/src/mcp/README.md)统一使用 `server/discover`，只允许 `2026-07-28`。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。[内置账号工具预览](mcp-authentication.md)使用单独的短时 HTTP 传输，只允许服务发现、取消通知和工具列表读取，不登记活动连接或工具执行。工具派发、取消和未知结果继续按原执行记录判定。
 
-目录、连接与配置分别见[连接查询](mcp-control-plane.md)、[来源和发布](mcp-config-management.md)。实际派发前重核服务身份、工具定义与版本、有效目录代次、参数、来源批准和当前授权。远端声明、工具名称和历史描述均不授予权限。
+目录、连接与配置分别见[连接查询](mcp-control-plane.md)、[来源和发布](mcp-config-management.md)。实际派发前重核服务身份、工具定义与版本、有效目录代次、参数、工作区信任和当前授权。远端声明、工具名称和历史描述均不授予权限。
 
 ## HTTP 与凭据
 

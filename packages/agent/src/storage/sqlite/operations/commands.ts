@@ -739,6 +739,41 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
     case 'listPermissionGrants':
     case 'clearPermissionGrants':
       return callPermissionGrant(this, method, args);
+    case 'verifyDispatchedTool':
+      // A Tool may have waited for a shared transport after Core dispatched it.
+      // Recheck mutable authority from the original receipt without reissuing it.
+      return this.tx(() => {
+        this.identity(input.expectedStoreId);
+        const check = args[0] as Parameters<Store['verifyDispatchedTool']>[0];
+        const execution = this.row('SELECT * FROM execution WHERE id=?', check.executionId);
+        if (
+          execution?.state !== 'dispatching' ||
+          execution.kind !== 'tool' ||
+          execution.cancel_requested ||
+          execution.run_id !== check.runId ||
+          execution.session_id !== check.sessionId ||
+          execution.adapter_id !== check.definitionId ||
+          execution.definition_version !== check.definitionVersion
+        )
+          throw new AgentError('execution_not_dispatchable');
+        this.active(check.owner, String(execution.origin_command_id), check.runId);
+        this.ancestors(check.owner, check.executionId);
+        assertCurrentExecutionPurpose(this, execution);
+        const authorization = parse(
+          execution.dispatch_authorization_json,
+        ) as unknown as Input['authorization'];
+        if (!authorization?.allowed || authorization.inputDigest !== check.inputDigest)
+          throw new AgentError('permission_denied');
+        const dispatch = { ...input, authorization };
+        // An independent host may still depend on the original connection grant.
+        // Clearing it while queued must affect only its actual borrowers.
+        verifyMcpBorrow(this, dispatch);
+        verifyPermissionGrantDispatch(this, dispatch);
+        verifyInteractionDispatch(this, execution, dispatch);
+        verifyHostControlDispatch(this, execution, dispatch);
+        verifyShellReview(this, execution, dispatch);
+        return null;
+      });
     case 'markDispatching':
       return this.tx(() => {
         this.identity(input.expectedStoreId);

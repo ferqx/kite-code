@@ -294,13 +294,9 @@ export function validateMcpCommandRequest(value: unknown): Record<string, unknow
       if (!sourceServerId(i.serverId) || !positiveInteger(i.expiresAt)) throw invalid();
     } else if (
       typeof r.actionId === 'string' &&
-      [
-        'mcp.source.approve',
-        'mcp.auth.login',
-        'mcp.auth.refresh',
-        'mcp.auth.clear',
-        'mcp.auth.revoke',
-      ].includes(r.actionId)
+      ['mcp.auth.login', 'mcp.auth.refresh', 'mcp.auth.clear', 'mcp.auth.revoke'].includes(
+        r.actionId,
+      )
     ) {
       i = sourceClosed(r.input, ['serverId', 'expectedReadSet']);
       if (!sourceServerId(i.serverId)) throw invalid();

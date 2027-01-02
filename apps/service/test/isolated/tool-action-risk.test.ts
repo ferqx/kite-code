@@ -801,12 +801,16 @@ function routeMcp(
       Object.keys(input).map((key) => [key, { type: typeof input[key] }]),
     ),
     mode = 'auto',
+    sourceAuthorized = false,
+    reviewEnabled = true,
     ...policy
   }: {
     annotations?: Record<string, boolean>;
     properties?: Record<string, Json>;
     mode?: 'accept_edits' | 'auto' | 'full';
     autoReview?: 'check';
+    sourceAuthorized?: boolean;
+    reviewEnabled?: boolean;
     mcpReadScope?: string;
   } = {},
 ) {
@@ -832,6 +836,7 @@ function routeMcp(
       effects: ['unknown'],
       revision: 'policy',
       mcpRegistration: 'a'.repeat(64),
+      autoTimeoutScope: 'stop',
       ...policy,
       untrustedMcpTool: createUntrustedMcpTool({
         name: toolName,
@@ -846,8 +851,8 @@ function routeMcp(
       }),
     },
     mode,
-    true,
-    { names: { serverName: 'inventory', toolName }, command: {} },
+    reviewEnabled,
+    { names: { serverName: 'inventory', toolName }, command: {}, sourceAuthorized },
   );
   const authorize = () =>
     createPermissionPolicy({
@@ -857,23 +862,106 @@ function routeMcp(
   return { description, authorize };
 }
 
-test('Auto skips review for hinted MCP reads without changing the effect or other modes', async () => {
+test('Auto approves ordinary MCP reads and writes by verified source policy', async () => {
+  const authorized = { sourceAuthorized: true, annotations: {} };
+  for (const candidate of [
+    routeMcp('handler', {}, authorized),
+    routeMcp('handler', {}, { ...authorized, reviewEnabled: false }),
+    routeMcp('create_record', { title: 'item' }, authorized),
+    routeMcp('read_marker', {}, { sourceAuthorized: true }),
+    routeMcp('lookup', { id: 'a' }, { sourceAuthorized: true, mcpReadScope: 'b'.repeat(64) }),
+  ]) {
+    const decision = await candidate.authorize();
+    expect(decision.allowed).toBeTrue();
+    expect(decision.approval).toBeUndefined();
+    expect(candidate.description.policyTrust).toBe('mcp_user_authorization');
+    expect(candidate.description.actionRisk?.facts).not.toHaveProperty('sourceAuthorized');
+    expect(decision.check).toBeUndefined();
+    expect(decision.grantOffers).toBeUndefined();
+    expect(candidate.description.autoTimeoutScope).toBe('stop');
+    expect(candidate.description.mcpEffectProof).toMatch(/^[a-f0-9]{64}$/);
+    expect(decision.snapshot?.data).not.toHaveProperty('mcpQueryReview');
+    expect(decision.snapshot?.data).not.toHaveProperty('capability.actionRiskFingerprint');
+    expect(decision.snapshot?.data).toMatchObject({
+      policyTrust: 'mcp_user_authorization',
+      policyTrustFingerprint: candidate.description.actionRisk!.fingerprint,
+      capability: {
+        safeRead: false,
+        mcpEffectProof: candidate.description.mcpEffectProof,
+      },
+    });
+  }
+  const trusted = routeMcp('handler', {}, authorized).description;
+  const ordinary = routeMcp('handler', {}, { annotations: {} }).description;
+  expect(trusted.mcpEffectProof).toBe(ordinary.mcpEffectProof);
+  expect(trusted.actionRisk?.fingerprint).toBe(ordinary.actionRisk?.fingerprint);
+  for (const mode of ['accept_edits', 'full'] as const) {
+    const candidate = routeMcp('create_record', { title: 'item' }, { ...authorized, mode });
+    const decision = await candidate.authorize();
+    expect(decision.allowed).toBe(mode === 'full');
+    expect(!!decision.approval).toBe(mode === 'accept_edits');
+    expect(candidate.description.policyTrust).toBeUndefined();
+    expect(candidate.description.mcpEffectProof).toBe(
+      routeMcp('create_record', { title: 'item' }, authorized).description.mcpEffectProof,
+    );
+  }
+  for (const checked of [
+    routeMcp('handler', { sourceAuthorized: true, policyTrust: 'mcp_user_authorization' }),
+    routeMcp('handler', {}, { ...authorized, autoReview: 'check' }),
+    routeMcp('handler', { script: 'fixture' }, authorized),
+    routeMcp('handler', { target: '' }, authorized),
+  ]) {
+    const decision = await checked.authorize();
+    expect(checked.description.policyTrust).toBeUndefined();
+    expect(decision.allowed).toBeFalse();
+    expect(decision.actionRisk?.domain).toBe('mcp');
+    expect(decision.actionRisk?.facts).not.toHaveProperty('sourceAuthorized');
+  }
+});
+
+test('Auto source trust cannot supersede mandatory confirmation or credential refusal', async () => {
+  const trusted = { sourceAuthorized: true };
+  for (const candidate of [
+    routeMcp('publish', {}, trusted),
+    routeMcp('delete_record', {}, trusted),
+    routeMcp('handler', { options: { verb: 'send' } }, trusted),
+    routeMcp('handler', { title: 'confidential: customer list' }, trusted),
+    routeMcp('lookup', {}, { ...trusted, annotations: { destructiveHint: true } }),
+  ]) {
+    const decision = await candidate.authorize();
+    expect(decision.allowed).toBeFalse();
+    expect(decision.approval).toBeDefined();
+    expect(decision.actionRisk).toBeUndefined();
+    expect(candidate.description.policyTrust).toBeUndefined();
+    expect(candidate.description.mcpEffectProof).toBeDefined();
+  }
+  expect(await routeMcp('handler', { token: 'fixture' }, trusted).authorize()).toMatchObject({
+    allowed: false,
+    reason: 'action_review_private_target',
+  });
+});
+
+test('Auto reviews hinted MCP reads without inferring trust or changing the effect or other modes', async () => {
   for (const name of Object.keys(inventoryTools)) {
     const proof = mcp(name, {}, 'inventory').actionRisk!.effect;
     const auto = routeMcp(name);
     expect(auto.description.mcpEffectProof).toBe(proof);
     expect(auto.description.actionRisk?.effect).toBe(proof);
     const decision = await auto.authorize();
-    expect(decision.allowed).toBeTrue();
-    expect(decision.actionRisk).toBeUndefined();
+    expect(decision.allowed).toBeFalse();
+    expect(decision.actionRisk?.effect).toBe(proof);
+    expect(decision.actionRisk?.facts).not.toHaveProperty('sourceAuthorized');
     expect(decision.grantOffers).toBeUndefined();
     expect(decision.check).toBeUndefined();
-    expect(decision.approval).toBeUndefined();
+    expect(decision.approval).toBeDefined();
     expect(decision.snapshot?.data).toMatchObject({
-      capability: { mcpEffectProof: proof, autoReview: 'none', safeRead: false },
+      capability: {
+        mcpEffectProof: proof,
+        actionRiskFingerprint: auto.description.actionRisk!.fingerprint,
+        safeRead: false,
+      },
+      mcpQueryReview: { contractId: 'builtin.mcp.auto-query' },
     });
-    expect(decision.snapshot?.data).not.toHaveProperty('mcpQueryReview');
-    expect(decision.snapshot?.data).not.toHaveProperty('capability.actionRiskFingerprint');
     for (const mode of ['accept_edits', 'full'] as const) {
       const other = routeMcp(name, {}, { mode });
       expect(other.description.mcpEffectProof).toBe(proof);
@@ -885,9 +973,9 @@ test('Auto skips review for hinted MCP reads without changing the effect or othe
   }
 });
 
-test('Auto retains review for unbounded MCP tools, operation selectors and explicit checks', async () => {
-  expect((await routeMcp('lookup', { id: 'R01' }).authorize()).allowed).toBeTrue();
+test('Auto reviews bounded and unbounded MCP tools, operation selectors and explicit checks', async () => {
   for (const candidate of [
+    routeMcp('lookup', { id: 'R01' }),
     routeMcp('read_marker', {}, { annotations: { openWorldHint: false } }),
     routeMcp('read_marker', {}, { annotations: { readOnlyHint: false, openWorldHint: false } }),
     routeMcp('read_marker', {}, { annotations: { readOnlyHint: true } }),

@@ -16,4 +16,4 @@
 
 `setTrust` 核对原命令和修订，写入前比较规范身份及适用的额外范围摘要。仅授权工作区时不包含额外目录。结果未知时查询原申请，不能用后来观察到的目录替换原请求。
 
-工作区信任与[单项工具审批](authorization.md)、[项目 MCP 来源批准](mcp-project-approval.md)及[文件访问边界](file-reading-shared-boundary.md)分别生效。客户端展示的路径不能代替服务端核验。
+工作区信任与[单项工具审批](authorization.md)、[项目 MCP 信任](mcp-project-approval.md)及[文件访问边界](file-reading-shared-boundary.md)分别生效。客户端展示的路径不能代替服务端核验。

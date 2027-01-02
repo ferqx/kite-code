@@ -294,7 +294,7 @@ test('shared TUI caller tests run whole on every OS after the current build', ()
     ...[
       'apps/cli/test/isolated/tui-mcp-tools-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-source-mutation-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
+      'apps/cli/test/isolated/tui-mcp-sources-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-reconnection-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-auth-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-pty.test.ts',
@@ -346,7 +346,7 @@ test('shared TUI caller tests run whole on every OS after the current build', ()
           'run: echo combined caller',
         ),
     ...[
-      'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
+      'apps/cli/test/isolated/tui-mcp-sources-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-reconnection-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-auth-pty.test.ts',
       'apps/cli/test/isolated/tui-mcp-pty.test.ts',

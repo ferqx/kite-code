@@ -19,6 +19,8 @@ Status: implemented
 
 ## Consequences
 
+受管来源的启动与自动使用范围由[Service 连接生命周期决定](2027-01-02-service-mcp-lifetime.md)更新。既有安装身份和工作区明确拒绝仍有效。
+
 已安装插件可以进入工作区的隐式来源选择。显式选择继续限制候选。更新、回退和停用后的处理使用当前安装及配置读集。来源读取只产生准入事实，连接由原操作发起。实现沿用原来源记录和工具协议。
 
 见[产品手册](../../../../docs/handbook/clients/desktop/README.md#插件)与[Service 负责文档](../../../../apps/service/README.md#agent-plugins-受管来源)。

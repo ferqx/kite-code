@@ -138,11 +138,6 @@ test('built offline maintenance argv create/inspect/restore is independent of Se
         '// exact raw source\r\n{"mcpServers":{},"unknown":"原文🔐"}\r\n',
       ],
       [
-        'mcpApprovals',
-        'mcp-approvals.json',
-        '// original source decisions\n{"version":1,"records":{}}\n',
-      ],
-      [
         'mcpAuthBindings',
         'mcp-auth-bindings.json',
         '// opaque refs are raw configuration\n{"version":1,"records":{}}\n',

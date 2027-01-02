@@ -174,22 +174,13 @@ export default {
   'implementPlan': '계획 실행',
   'feedbackOptional': '의견(선택)',
   'submitReview': '검토 제출',
-  'waitForChatSyncAndRetryWhen': '채팅 동기화 후 다시 시도하세요.',
-  'waitForTheCurrentSessionAndSource': '채팅과 출처 검토가 가능해지면 다시 시도하세요.',
+  'waitForSessionAndBinding': '채팅과 출처 검토가 가능해지면 다시 시도하세요.',
   'approvalUnconfirmedCheckOriginalSubmission': '승인 미확인. 원래 제출을 확인하세요.',
-  'sourceReviewUnavailableCheckOriginalSubmission': '출처 검토 불가. 원래 제출을 확인하세요.',
-  'cannotVerifyThisMCPSourceRequest': 'MCP 출처 요청 확인 불가.',
-  'exactMCPSourceReviewUnavailableCannotAnswer':
+  'credentialBindingUnavailableCheckOriginalSubmission': '출처 검토 불가. 원래 제출을 확인하세요.',
+  'exactMCPCredentialBindingUnavailableCannotAnswer':
     'MCP 출처 검토 불가. 원래 요청에 답변할 수 없습니다.',
-  'mcpSourceReview': 'MCP 출처 검토',
-  'allowMCP': 'MCP ‘',
-  'asASourceForThisWorkspace': '’을 이 작업 공간의 출처로 허용할까요?',
-  'whenConnectedKiteStartsThePluginS':
-    '연결 시 Kite가 현재 사용자 권한으로 플러그인의 로컬 프로세스를 시작합니다. 도구 호출은 별도 승인이 필요합니다.',
-  'allowingThisSourceDoesNotConnectOr':
-    '출처 허용만으로는 연결되거나 도구 호출이 승인되지 않습니다.',
+  'mcpCredentialBinding': 'MCP 자격 증명 연결',
   'reviewThisSourceFingerprintThisDoesNot':
     '이 출처 지문을 검토하세요. 연결 또는 도구 승인을 하지 않습니다.',
-  'allowSource': '출처 허용',
   'cancel': '취소',
 };

@@ -50,7 +50,7 @@ test('default selection covers current public safety and formal lifecycle files 
   expect(UNIFIED_EXCLUSIVE_TEST_FILES).toEqual([
     'apps/cli/test/isolated/cli-caller-host.test.ts',
     'apps/cli/test/isolated/tui-export-host.test.ts',
-    'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
+    'apps/cli/test/isolated/tui-mcp-sources-pty.test.ts',
     'apps/desktop/test/isolated/conversation-interactions-browser.test.ts',
     'apps/desktop/test/isolated/native-background-bundle.test.ts',
     'apps/desktop/test/isolated/native-browser.test.ts',

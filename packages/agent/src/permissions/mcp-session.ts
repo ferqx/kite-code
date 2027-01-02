@@ -206,7 +206,12 @@ export function mcpSessionOffer(
   description: CapabilityDescription,
   input: Json,
 ): GrantCandidate | undefined {
-  const candidate = mcpQueryOffer(description, input);
+  const candidate = mcpQueryOffer(
+    description.mcpGrantRegistration && description.mcpRegistration
+      ? { ...description, mcpRegistration: description.mcpGrantRegistration }
+      : description,
+    input,
+  );
   if (!candidate) return;
   const offer = {
     ...candidate,

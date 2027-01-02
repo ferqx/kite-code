@@ -63,6 +63,8 @@ export interface ServiceOptions {
     storeId: string,
     workspace: NonNullable<Awaited<ReturnType<AgentRuntime['getWorkspace']>>>,
     signal: AbortSignal,
+    refreshServerId?: string,
+    warmOnly?: boolean,
   ): Promise<readonly string[]>;
   sessionLogs?: SessionLogsSource;
   trajectory?: TrajectorySource;

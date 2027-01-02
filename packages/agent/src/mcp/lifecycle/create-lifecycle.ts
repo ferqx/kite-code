@@ -42,6 +42,55 @@ export function createLifecycle(
   } = registryState;
   const { extension } = mcpExtension;
 
+  function reviewedCatalogue(
+    storeId: string,
+    request: AuthorizationRequest,
+    serverId: string,
+    binding: Record<string, Json>,
+  ) {
+    if (binding.profileConnectionId) {
+      if (!request.runId || typeof binding.connectionKey !== 'string') return;
+      const read = registryState.options.profileRead?.(
+        request.sessionId,
+        request.runId,
+        binding.connectionKey,
+      );
+      if (
+        !read ||
+        read.binding.originalStoreId !== storeId ||
+        read.binding.serverId !== serverId ||
+        read.binding.profileConnectionId !== binding.profileConnectionId ||
+        binding.configDigest !== read.binding.configDigest ||
+        binding.generation !== read.binding.generation ||
+        typeof binding.configDigest !== 'string' ||
+        typeof binding.generation !== 'number'
+      )
+        return;
+      read.assertFresh();
+      return { configDigest: binding.configDigest, generation: binding.generation };
+    }
+    const entry = live.get(scopeKey(storeId, request.sessionId, serverId));
+    const catalogue = entry?.adapter?.getCatalogue();
+    if (
+      !entry?.scope ||
+      !entry.ref ||
+      !catalogue?.available ||
+      entry.serverId !== serverId ||
+      entry.sessionId !== request.sessionId ||
+      entry.storeId !== storeId ||
+      entry.server.configDigest !== catalogue.configDigest ||
+      binding.connectionExecutionId !== entry.executionId ||
+      binding.connectionKey !== entry.key ||
+      binding.configDigest !== catalogue.configDigest ||
+      binding.generation !== catalogue.generation
+    )
+      return;
+    wireFresh(entry);
+    entry.source?.assertFresh({ signal: request.signal });
+    if (registryState.credentialFailure(entry)) return;
+    return catalogue;
+  }
+
   return {
     extension,
     reserveManagedPublication,
@@ -235,33 +284,19 @@ export function createLifecycle(
               /\/(?:\.\.?|token|password|secret|key|signature)(?:\/|$)/i.test(uri)
             )
               return;
-            const entry = live.get(scopeKey(storeId, request.sessionId, serverId));
-            const catalogue = entry?.adapter?.getCatalogue();
             if (
-              !entry?.scope ||
-              !entry.ref ||
-              !catalogue?.available ||
-              entry.serverId !== serverId ||
-              entry.sessionId !== request.sessionId ||
-              entry.storeId !== storeId ||
-              entry.server.configDigest !== catalogue.configDigest ||
               binding.originalStoreId !== storeId ||
               binding.sessionId !== request.sessionId ||
               binding.runId !== listRun ||
               binding.executionId !== catalogueExecutionId ||
               binding.definitionId !== 'mcp.resources.list' ||
               binding.definitionVersion !== '1' ||
-              binding.connectionExecutionId !== entry.executionId ||
-              binding.connectionKey !== entry.key ||
-              binding.configDigest !== catalogue.configDigest ||
-              binding.generation !== catalogue.generation ||
               !item.descriptor ||
               item.descriptorDigest !== digest(item.descriptor)
             )
               return;
-            wireFresh(entry);
-            entry.source?.assertFresh({ signal: request.signal });
-            if (registryState.credentialFailure(entry)) return;
+            const catalogue = reviewedCatalogue(storeId, request, serverId, binding);
+            if (!catalogue) return;
             result = {
               serverId,
               uri,
@@ -283,7 +318,17 @@ export function createLifecycle(
       request: AuthorizationRequest,
       storeId: string,
       host: Pick<Store, 'getExecution' | 'getRun'>,
-    ) {
+    ): Promise<
+      | {
+          serverId: string;
+          configDigest: string;
+          generation: number;
+          connectionRef?: string;
+          promptRef?: string;
+          name?: string;
+        }
+      | undefined
+    > {
       const list = ['mcp.resources.list', 'mcp.prompts.list'].includes(request.definitionId);
       const prompt = request.definitionId === 'mcp.prompts.get';
       if (request.kind !== 'tool' || request.definitionVersion !== '1' || (!list && !prompt))
@@ -294,6 +339,25 @@ export function createLifecycle(
       const proof: { binding?: Record<string, Json>; name?: string } = {};
       let priorRun: string | null = null;
       try {
+        if (list && request.runId) {
+          const pooled = registryState.options.profileRead?.(
+            request.sessionId,
+            request.runId,
+            reference,
+          );
+          if (pooled && typeof pooled.binding.serverId === 'string') {
+            const serverId = pooled.binding.serverId;
+            const current = reviewedCatalogue(storeId, request, serverId, pooled.binding);
+            return (
+              current && {
+                serverId,
+                configDigest: current.configDigest,
+                generation: current.generation,
+                connectionRef: reference,
+              }
+            );
+          }
+        }
         const hint = await mcpModelInputHint(request, {
           async readExecution(id) {
             const prior = await host.getExecution(id);
@@ -350,25 +414,8 @@ export function createLifecycle(
           (prompt && !proof.name)
         )
           return;
-        const entry = live.get(scopeKey(storeId, request.sessionId, serverId));
-        const catalogue = entry?.adapter?.getCatalogue();
-        if (
-          !entry?.scope ||
-          !entry.ref ||
-          !catalogue?.available ||
-          entry.serverId !== serverId ||
-          entry.sessionId !== request.sessionId ||
-          entry.storeId !== storeId ||
-          entry.server.configDigest !== catalogue.configDigest ||
-          binding.connectionExecutionId !== entry.executionId ||
-          binding.connectionKey !== entry.key ||
-          binding.configDigest !== catalogue.configDigest ||
-          binding.generation !== catalogue.generation
-        )
-          return;
-        wireFresh(entry);
-        entry.source?.assertFresh({ signal: request.signal });
-        if (registryState.credentialFailure(entry)) return;
+        const catalogue = reviewedCatalogue(storeId, request, serverId, binding);
+        if (!catalogue) return;
         return {
           serverId,
           configDigest: catalogue.configDigest,
@@ -392,7 +439,9 @@ export function createLifecycle(
       existingBorrowed?: ReadonlySet<string>;
       run?: { id: string };
       /** Trusted selected Run assembly narrows the local live catalogue. */
+      managedServerIds?: ReadonlySet<string>;
       profileApps?: readonly {
+        sourceAuthorized?: true;
         serverId: string;
         label: string;
         identity: string;
@@ -425,7 +474,12 @@ export function createLifecycle(
       input.signal?.throwIfAborted();
       const included = new Set<string>();
       for (const entry of live.values()) {
-        if (entry.storeId !== input.command.originStoreId || included.has(entry.serverId)) continue;
+        if (
+          input.managedServerIds?.has(entry.serverId) ||
+          entry.storeId !== input.command.originStoreId ||
+          included.has(entry.serverId)
+        )
+          continue;
         // Preserve managed publication ownership. Ordinary transports require
         // a live grant for this root work and a matching child on every lookup.
         let approvedSpawn: string | undefined;
@@ -561,17 +615,21 @@ export function createLifecycle(
         )
           continue;
         const catalogue = app.adapter.getCatalogue();
-        if (
-          !catalogue.available ||
-          input.selectedSources?.get(app.serverId)?.configDigest !== catalogue.configDigest
-        )
+        if (input.selectedSources?.get(app.serverId)?.configDigest !== catalogue.configDigest)
           continue;
         try {
           app.assertFresh();
         } catch {
           continue;
         }
-        project(app, { profileConnectionId: app.identity }, input.delegation?.parentExecutionId);
+        project(
+          app,
+          {
+            profileConnectionId: app.identity,
+            ...(app.sourceAuthorized && { sourceAuthorized: true }),
+          },
+          input.delegation?.parentExecutionId,
+        );
       }
       function project(
         entry: Omit<NonNullable<typeof input.profileApps>[number], 'identity'> & {
@@ -580,111 +638,129 @@ export function createLifecycle(
         origin: Record<string, Json>,
         approvedSpawn?: string,
       ) {
-        let cached: readonly ToolDefinition[];
+        const catalogue = entry.adapter.getCatalogue();
+        const extensionId = 'builtin.mcp.remote.' + entry.serverId;
+        function projection(snapshot: typeof catalogue) {
+          const cached = entry.scope.getCachedTools();
+          const published = entry.adapter.getToolsMetadata().tools;
+          const descriptors = input.admitReadTool
+            ? published.filter((item) =>
+                input.admitReadTool!(
+                  entry.serverId,
+                  entry.label,
+                  item.definitionId,
+                  item.definitionVersion,
+                  item.descriptor as Json,
+                ),
+              )
+            : published;
+          const allowed = new Map(
+            descriptors.map((item) => [item.definitionId, item.definitionVersion]),
+          );
+          const parent = input.session.parentSessionId;
+          const tools = cached
+            .filter((tool) => allowed.get(tool.id) === tool.version)
+            .map((tool): ToolDefinition => {
+              if (!origin.mcpBorrowProof && !approvedSpawn) return tool;
+              const copy: ToolDefinition = {
+                ...tool,
+                async execute(args, context) {
+                  if (context.sessionId !== input.session.id)
+                    throw new McpAdapterError('mcp_source_scope_invalid');
+                  await entry.assertFresh();
+                  context.signal.throwIfAborted();
+                  return tool.execute(args, context);
+                },
+              };
+              if (
+                approvedSpawn &&
+                parent &&
+                (origin.mcpBorrowProof
+                  ? origin.connectionSessionId === parent
+                  : input.delegation?.parentSessionId === parent)
+              )
+                registerDelegatedDefinition(copy, {
+                  original: tool,
+                  spawnId: approvedSpawn,
+                  storeId: input.command.originStoreId,
+                  parent,
+                  serverId: entry.serverId,
+                  configDigest: snapshot.configDigest,
+                });
+              inheritToolBehaviorDefinition(tool, copy);
+              return copy;
+            })
+            .filter((tool) => !input.admitTool || input.admitTool(tool, extensionId));
+          const byId = new Map(tools.map((tool) => [tool.id, tool]));
+          for (const metadata of descriptors) {
+            const tool = byId.get(metadata.definitionId);
+            if (
+              !tool ||
+              tool.version !== metadata.definitionVersion ||
+              toolReviewMetadata.has(tool)
+            )
+              continue;
+            toolReviewMetadata.set(tool, {
+              name: metadata.descriptor.name,
+              ...(metadata.descriptor.annotations && {
+                annotations: metadata.descriptor.annotations,
+              }),
+              ...(metadata.descriptor.description === undefined
+                ? {}
+                : { description: metadata.descriptor.description }),
+              inputSchema: structuredClone(metadata.descriptor.inputSchema) as Json,
+            });
+          }
+          const titles = new Map<string, string>();
+          for (const { definitionId, descriptor } of descriptors) {
+            const title = mcpToolTitle(descriptor);
+            if (title && byId.has(definitionId)) titles.set(definitionId, title);
+          }
+          const search: McpSearchSource = {
+            titles,
+            names: new Map(
+              descriptors
+                .filter((item) => byId.has(item.definitionId))
+                .map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
+            ),
+            serverId: entry.serverId,
+            label: entry.label,
+            tools,
+            async assertFresh() {
+              await entry.assertFresh();
+              const current = entry.adapter?.getCatalogue();
+              if (
+                !current ||
+                current.configDigest !== snapshot.configDigest ||
+                current.generation !== snapshot.generation
+              )
+                throw new McpAdapterError('mcp_search_catalogue_changed');
+              if (registryState.closed) throw new McpAdapterError('mcp_search_source_changed');
+            },
+          };
+          return { search, tools, byId };
+        }
+        let projected: ReturnType<typeof projection>;
         try {
-          cached = entry.scope.getCachedTools();
+          projected = projection(catalogue);
         } catch (error) {
           input.signal?.throwIfAborted();
           if (error instanceof McpAdapterError) return;
           throw error;
         }
         included.add(entry.serverId);
-        const catalogue = entry.adapter.getCatalogue();
-        const published = entry.adapter.getToolsMetadata().tools;
-        const descriptors = input.admitReadTool
-          ? published.filter((item) =>
-              input.admitReadTool!(
-                entry.serverId,
-                entry.label,
-                item.definitionId,
-                item.definitionVersion,
-                item.descriptor as Json,
-              ),
-            )
-          : published;
-        const allowed = new Map(
-          descriptors.map((item) => [item.definitionId, item.definitionVersion]),
-        );
-        const parent = input.session.parentSessionId;
-        const extensionId = 'builtin.mcp.remote.' + entry.serverId;
-        const tools = cached
-          .filter((tool) => allowed.get(tool.id) === tool.version)
-          .map((tool): ToolDefinition => {
-            if (!origin.mcpBorrowProof && !approvedSpawn) return tool;
-            const copy: ToolDefinition = {
-              ...tool,
-              async execute(args, context) {
-                if (context.sessionId !== input.session.id)
-                  throw new McpAdapterError('mcp_source_scope_invalid');
-                await entry.assertFresh();
-                context.signal.throwIfAborted();
-                return tool.execute(args, context);
-              },
-            };
-            if (
-              approvedSpawn &&
-              parent &&
-              (origin.mcpBorrowProof
-                ? origin.connectionSessionId === parent
-                : input.delegation?.parentSessionId === parent)
-            )
-              registerDelegatedDefinition(copy, {
-                original: tool,
-                spawnId: approvedSpawn,
-                storeId: input.command.originStoreId,
-                parent,
-                serverId: entry.serverId,
-                configDigest: catalogue.configDigest,
-              });
-            inheritToolBehaviorDefinition(tool, copy);
-            return copy;
-          })
-          .filter((tool) => !input.admitTool || input.admitTool(tool, extensionId));
-        if (input.admitReadTool && !tools.length) return;
-        const byId = new Map(tools.map((tool) => [tool.id, tool]));
-        for (const metadata of descriptors) {
-          const tool = byId.get(metadata.definitionId);
-          if (!tool || tool.version !== metadata.definitionVersion || toolReviewMetadata.has(tool))
-            continue;
-          toolReviewMetadata.set(tool, {
-            name: metadata.descriptor.name,
-            ...(metadata.descriptor.annotations && {
-              annotations: metadata.descriptor.annotations,
-            }),
-            ...(metadata.descriptor.description === undefined
-              ? {}
-              : { description: metadata.descriptor.description }),
-            inputSchema: structuredClone(metadata.descriptor.inputSchema) as Json,
-          });
+        const { search, tools, byId } = projected;
+        if (origin.profileConnectionId) {
+          // Search uses this step's snapshot. A later step can see a refreshed
+          // catalogue. Dispatch still checks the exact definition and generation.
+          search.refresh = () => {
+            entry.scope.refreshToolsInBackground();
+            if (!catalogue.available) throw new McpAdapterError('mcp_catalogue_stale');
+          };
         }
-        const titles = new Map<string, string>();
-        for (const { definitionId, descriptor } of descriptors) {
-          const title = mcpToolTitle(descriptor);
-          if (title && byId.has(definitionId)) titles.set(definitionId, title);
-        }
-        const search: McpSearchSource = {
-          titles,
-          names: new Map(
-            descriptors
-              .filter((item) => byId.has(item.definitionId))
-              .map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
-          ),
-          serverId: entry.serverId,
-          label: entry.label,
-          tools,
-          async assertFresh() {
-            await entry.assertFresh();
-            const current = entry.adapter?.getCatalogue();
-            if (
-              !current ||
-              current.configDigest !== catalogue.configDigest ||
-              current.generation !== catalogue.generation
-            )
-              throw new McpAdapterError('mcp_search_catalogue_changed');
-            if (registryState.closed) throw new McpAdapterError('mcp_search_source_changed');
-          },
-        };
+        if (input.admitReadTool && !tools.length && !search.refresh) return;
         searchSources.push(search);
+        if (!catalogue.available || (input.admitReadTool && !tools.length)) return;
         const reader =
           !input.admitReadTool &&
           !origin.mcpBorrowProof &&
@@ -755,6 +831,7 @@ export function createLifecycle(
                 : input.stableDiscovery
                   ? input.selectedServerIds
                   : undefined,
+              input.managedServerIds,
             ),
           ],
         });

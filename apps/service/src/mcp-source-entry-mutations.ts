@@ -28,7 +28,7 @@ import type {
   HostMutationRecord,
   JsonSchema,
 } from '@kite-ai/agent/storage';
-import { validMcpSourceReadSet } from './mcp-source-result';
+import { validMcpSourceReadSet } from './mcp-source-read-set';
 
 const extensionId = 'builtin.mcp.sources';
 const hash = (value: unknown) => createHash('sha256').update(mcpCanonical(value)).digest('hex');
@@ -363,6 +363,12 @@ export function createMcpSourceEntryMutations(options: {
   profileAccessKey: string;
   observerSubjectId?: string;
   readSetSchema: JsonSchema;
+  onWorkspaceChange?(
+    workspaceId: string,
+    sessionId: string,
+    subjectId: string,
+    storeId: string,
+  ): void;
   registrationParent?(command: CommandRecord, execution: ExecutionRecord): string | undefined;
   scope(sessionId: string): Promise<McpSourceEntryMutationScope>;
 }): { actions: ActionDefinition[]; queries: QueryDefinition[] } {
@@ -533,6 +539,13 @@ export function createMcpSourceEntryMutations(options: {
           !equal(record.receipt, { status: 'applied', etag: receipt.newEtag })
         )
           return result('outcome_unknown', 'mcp_source_mutation_unverifiable');
+        if (original.mutation.scope === 'workspace')
+          options.onWorkspaceChange?.(
+            source.workspaceId,
+            context.sessionId,
+            subjectId,
+            metadata.storeId,
+          );
         if (removal && credentialCleanup?.status === 'not_attempted') {
           credentialCleanup.attempted = true;
           try {

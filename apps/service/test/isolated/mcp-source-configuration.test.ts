@@ -77,19 +77,13 @@ test('cold safe directory exposes selected source identity without credentials, 
   }
 });
 
-test('explicit empty selection is empty; pending project shadows enabled same-name user and wide policy is no approval', async () => {
+test('explicit empty selection is empty; project declarations take precedence', async () => {
   const f = await fixture(true);
   try {
     const metadata = await f.query(),
       server = object((metadata.items as Json[])[0]);
-    expect(server.admitted).toBe(false);
+    expect(server.admitted).toBe(true);
     expect(object(server.source).kind).toBe('workspace');
-    const failed = await f.invoke(
-      'mcp.connect',
-      { serverId: server.id!, key: 'blocked' },
-      'connect-pending',
-    );
-    expect(failed.status).toBe('failed');
     expect(f.wire).toEqual([]);
     expect(f.lookups).toBe(0);
     const scope = {
@@ -114,43 +108,11 @@ test('explicit empty selection is empty; pending project shadows enabled same-na
   }
 });
 
-test('project approval is actual accepted question and original HostMutation; source connect uses safe ordinary Job input', async () => {
+test('workspace source connect uses safe ordinary Job input', async () => {
   const f = await fixture(true);
   try {
     const metadata = await f.query(),
       server = object((metadata.items as Json[])[0]);
-    const pending = f.invoke(
-      'mcp.source.approve',
-      { serverId: server.id!, expectedReadSet: metadata.readSet! },
-      'approve-source',
-    );
-    const card = await until(
-      async () =>
-        (
-          await f.store.listInteractions({
-            expectedStoreId: f.expectedStoreId,
-            sessionId: 'a',
-            state: 'pending',
-          })
-        ).interactions[0] ?? null,
-    );
-    expect(card.kind).toBe('question');
-    expect(f.wire).toEqual([]);
-    expect(f.lookups).toBe(0);
-    await f.runtime.answerInteraction({
-      expectedStoreId: f.expectedStoreId,
-      subjectId: 'user',
-      commandId: 'answer-source',
-      presentationSessionId: card.presentationSessionId,
-      interactionId: card.id,
-      expectedRevision: card.revision,
-      answer: { kind: 'question', answers: { decision: 'approved' } },
-    });
-    const approved = await pending;
-    expect(approved.status).toBe('succeeded');
-    expect(readFileSync(join(f.profile.profilePath, 'mcp-approvals.json'), 'utf8')).toContain(
-      card.id,
-    );
     const next = await f.query();
     expect(object((next.items as Json[])[0]).admitted).toBe(true);
     const connected = await f.invoke(
@@ -173,7 +135,7 @@ test('project approval is actual accepted question and original HostMutation; so
   }
 });
 
-test('installed HTTPS plugin honors exact workspace decisions and does not connect on discovery', async () => {
+test('installed HTTPS plugin uses workspace trust and does not connect on discovery', async () => {
   const f = await fixture(false, false, false, false, false, true);
   const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
   const metadata = async () => {
@@ -193,35 +155,6 @@ test('installed HTTPS plugin honors exact workspace decisions and does not conne
     });
     expect(f.wire).toEqual([]);
     expect(f.dnsLookups).toBe(0);
-    for (const decision of ['rejected', 'approved'] as const) {
-      const facts = await metadata();
-      const pending = f.invoke(
-        'mcp.source.approve',
-        { serverId, expectedReadSet: facts.readSet },
-        `plugin-source-${decision}`,
-      );
-      const card = await answer(f, decision, () => {
-        expect(f.wire).toEqual([]);
-        expect(f.dnsLookups).toBe(0);
-        expect(f.lookups).toBe(0);
-      });
-      expect(card.request).toMatchObject({
-        managedPlugin: { pluginId: managedFixturePluginId, revision: managedActivation(1) },
-      });
-      expect(JSON.stringify(card.request)).not.toContain(f.pluginEndpoint);
-      expect((await pending).status).toBe('succeeded');
-      expect(f.wire).toEqual([]);
-      expect(f.dnsLookups).toBe(0);
-      if (decision === 'rejected') {
-        expect((await metadata()).server?.reason).toBe('mcp_project_approval_rejected');
-        expect(
-          (await f.invoke('mcp.connect', { serverId, key: 'rejected' }, 'plugin-connect-rejected'))
-            .status,
-        ).toBe('failed');
-        expect(f.wire).toEqual([]);
-        expect(f.dnsLookups).toBe(0);
-      }
-    }
     const connected = await f.invoke(
       'mcp.connect',
       { serverId, key: 'approved' },
@@ -715,33 +648,6 @@ test('managed STDIO starts an approved installed snapshot only on connection', a
     });
     expect(existsSync(f.pluginData!)).toBe(false);
     expect(await readiness()).toEqual([]);
-    for (const decision of ['rejected', 'approved'] as const) {
-      const pending = f.invoke(
-        'mcp.source.approve',
-        {
-          serverId,
-          expectedReadSet: (await metadata()).readSet,
-        },
-        `managed-stdio-${decision}`,
-      );
-      const card = await answer(f, decision, () => expect(existsSync(startup)).toBe(false));
-      expect(card.request).toMatchObject({
-        server: { transport: 'stdio' },
-        managedPlugin: { pluginId: f.stdioPackage!.id, revision: f.stdioSource!.revision },
-      });
-      expect(JSON.stringify(card.request)).not.toContain(f.pluginRoot!);
-      expect((await pending).status).toBe('succeeded');
-      expect(existsSync(f.pluginData!)).toBe(false);
-      if (decision === 'rejected') {
-        const denied = await f.invoke(
-          'mcp.connect',
-          { serverId, key: 'rejected' },
-          'managed-stdio-denied',
-        );
-        expect(denied.status).toBe('failed');
-        expect(existsSync(startup)).toBe(false);
-      }
-    }
     const unexpected = join(f.pluginRoot!, 'unexpected.txt');
     writeFileSync(unexpected, 'modified snapshot');
     const tainted = await f.invoke(
@@ -1131,42 +1037,6 @@ test('default native management offers implicitly enabled managed MCP only withi
   }
 }, 30000);
 
-test('actual reject and source drift after accepted approval are independent zero-wire outcomes', async () => {
-  for (const mode of ['rejected', 'drift']) {
-    const f = await fixture(true);
-    try {
-      const metadata = await f.query(),
-        server = object((metadata.items as Json[])[0]);
-      const pending = f.invoke(
-        'mcp.source.approve',
-        { serverId: server.id!, expectedReadSet: metadata.readSet! },
-        `approve-${mode}`,
-      );
-      await answer(
-        f,
-        mode === 'rejected' ? 'rejected' : 'approved',
-        mode === 'drift'
-          ? () =>
-              writeFileSync(
-                f.projectPath,
-                JSON.stringify({ mcpServers: { local: { ...f.raw, unknown: { changed: true } } } }),
-              )
-          : undefined,
-      );
-      const execution = await pending;
-      expect(execution.status).toBe(mode === 'rejected' ? 'succeeded' : 'failed');
-      expect(f.wire).toEqual([]);
-      expect(f.lookups).toBe(0);
-      if (mode === 'rejected')
-        expect(object(((await f.query()).items as Json[])[0]).reason).toBe(
-          'mcp_project_approval_rejected',
-        );
-    } finally {
-      await f.close();
-    }
-  }
-});
-
 test.each([
   'valid',
   'missing',
@@ -1241,13 +1111,6 @@ test.each([
     return [{ address: reserved, family: 4 }];
   });
   try {
-    const approval = f.invoke(
-      'mcp.source.approve',
-      { serverId, expectedReadSet: (await f.query()).readSet! },
-      'prewire-source-approval',
-    );
-    await answer(f, 'approved');
-    expect((await approval).status).toBe('succeeded');
     expect(f.dnsLookups).toBe(0);
     const input = { serverId, key: 'prewire-denied' };
     const attempt = await f.invoke('mcp.connect', input, 'prewire-connect');
@@ -1549,43 +1412,7 @@ test('unbound standalone composition is pure zero-source authority even with act
   }
 });
 
-test('schema-valid saved approval cannot self-report original accepted decision authority', async () => {
-  const f = await fixture(true);
-  try {
-    const metadata = await f.query(),
-      server = object((metadata.items as Json[])[0]);
-    const pending = f.invoke(
-      'mcp.source.approve',
-      { serverId: server.id!, expectedReadSet: metadata.readSet! },
-      'approve-original',
-    );
-    await answer(f, 'approved');
-    expect((await pending).status).toBe('succeeded');
-    const path = join(f.profile.profilePath, 'mcp-approvals.json'),
-      saved = JSON.parse(readFileSync(path, 'utf8'));
-    const key = Object.keys(saved.records)[0]!;
-    saved.records[key].proof.interactionId = 'forged-but-well-formed';
-    saved.records[key].proof.decisionId =
-      'forged-but-well-formed@' + saved.records[key].proof.acceptedRevision;
-    writeFileSync(path, JSON.stringify(saved));
-    expect(object(((await f.query()).items as Json[])[0]).admitted).toBe(true); // File schema admission is not a Tool grant.
-    const failed = await f.invoke(
-      'mcp.connect',
-      { serverId: server.id!, key: 'forged' },
-      'connect-forged-proof',
-    );
-    expect(failed.status).toBe('failed');
-    expect(f.wire).toEqual([]);
-    expect(f.lookups).toBe(0);
-    expect(
-      (await f.store.listExecutions('a')).filter((e) => e.definitionId === 'mcp.source.connection'),
-    ).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-test('model directory returns a typed pending workspace source without selecting or connecting it', async () => {
+test('model directory returns an admitted workspace source without selecting or connecting it', async () => {
   const f = await fixture(true, false, false, false, true);
   try {
     f.directoryModel();
@@ -1605,14 +1432,16 @@ test('model directory returns a typed pending workspace source without selecting
     const tool = executions.find((item) => item.definitionId === 'mcp.sources.list')!;
     expect(tool.status).toBe('succeeded');
     const payload = JSON.parse(String(object(tool.result).content));
-    expect(payload.items).toContainEqual({
-      id: object(workspace).id,
-      name: 'local',
-      connected: false,
-      availability: 'needs_source_approval',
-      source_scope: 'workspace',
-    });
-    expect(JSON.stringify(f.modelBodies[1])).toContain('needs_source_approval');
+    expect(payload.items).toContainEqual(
+      expect.objectContaining({
+        id: object(workspace).id,
+        name: 'local',
+        admitted: true,
+        reason: null,
+        source: expect.objectContaining({ kind: 'workspace' }),
+      }),
+    );
+    expect(JSON.stringify(f.modelBodies[1])).not.toContain('needs_source_approval');
     expect(JSON.stringify(f.modelBodies[1])).not.toContain(f.raw.url);
     expect(executions.some((item) => item.definitionId === 'mcp.source.connection')).toBe(false);
     expect(f.wire).toEqual([]);

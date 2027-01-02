@@ -95,7 +95,7 @@ GC 默认宽限7天，可显式设为1–365天。先普通退出使用该Profil
 
 `coverage.desktopUi.supportedUserVersions` 为 `[15]`。备份、检查与恢复只接受 v21 清单及当前数据库格式。旧库或旧清单明确拒绝，原文件保留。实际备份清单记录各项资产的存在状态和摘要。
 
-用户主文件和全局 MCP 文件不随 Profile 备份或还原。Profile 中遗留的 `mcp.json` 只作为私有历史文件保留。它和 `mcp-approvals.json`、`mcp-auth-bindings.json` 也按完整原字节备份；存在或缺失如实记录，损坏内容不会被修复。恢复后无认证用户来源继续按原规则可用；项目批准和凭据绑定需重新回答当前问题，旧决定保留原出处。项目文件仍由原工作区提供，凭据正文不在备份内，目标 Vault缺少原凭据时仍不可用。查看来源不会自动连接或读取凭据。
+用户主文件和全局 MCP 文件不随 Profile 备份或还原。Profile 中遗留的 `mcp.json` 只作为私有历史文件保留。它和 `mcp-auth-bindings.json` 也按完整原字节备份；存在或缺失如实记录，损坏内容不会被修复。恢复后无认证用户来源继续按原规则可用；项目来源沿用工作区信任，凭据引用需要在新 Store 中重新绑定。项目文件仍由原工作区提供，凭据正文不在备份内，目标 Vault缺少原凭据时仍不可用。查看来源不会自动连接或读取凭据。
 
 当前范围包括SQLite与被引用不可变媒体，并分别采集实际profile的config.jsonc原字节、Desktop私有UI一致副本、真实TUI未提交文本文件和旧终端偏好文件 `ui/preferences.jsonc` 原字节；每项记录存在/缺失、采集时间与摘要，不能当作跨介质同一瞬间原子。原配置可能含敏感内容，备份按私有0600保存，不解析vault或自动脱敏。恢复发布备份中存在的这些文件，保留原草稿/创建身份，不重放旧意图。credentials/vault及未采集宿主私有文件仍排除，旧当前字节保存在保留目录。TUI草稿保留原Store/Workspace/Session且不自动发送或改绑，JSON保留 `coverage.profileComplete:false`；本命令尚不满足整个W19或三平台发行资格。实现与实际临时制品验证见 [CLI owner](../../../apps/cli/README.md#开发-cli-离线维护)。
 

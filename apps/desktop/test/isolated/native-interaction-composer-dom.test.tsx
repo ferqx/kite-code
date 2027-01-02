@@ -160,9 +160,7 @@ test('questions retain the prompt while tool approvals, plan reviews and MCP dec
     await render(reviewing, plan);
     expect(host.querySelector('[aria-label="parent input"]')).toBeNull();
     for (const other of [
-      { ...card, request: { kind: 'mcp_source_approval' } },
       { ...card, request: { kind: 'mcp_credential_binding' } },
-      { ...question, definitionId: 'builtin.mcp.sources/mcp.source.approve' },
       { ...question, definitionId: 'builtin.mcp.sources/mcp.credential.bind' },
     ]) {
       const exclusive = { ...selection, interactions: [other] };

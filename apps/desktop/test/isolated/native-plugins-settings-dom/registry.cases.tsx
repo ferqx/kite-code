@@ -602,7 +602,7 @@ export function registerRegistryTests() {
           : undefined,
     ));
 
-  test('a confirmed connection failure offers exact recovery without retrying the connection or changing data silently', async () => {
+  test('a historical connection failure keeps explicit rollback without creating a Session connection', async () => {
     const targetRevision = 'd'.repeat(40);
     const current = {
       ...remotePlugin,
@@ -623,19 +623,24 @@ export function registerRegistryTests() {
         await press(button('应用'));
         await press(button('管理 modern-web-guidance'));
         expect(button('恢复上一版本')).toBeUndefined();
-        expect(await pluginActions(doc)).toContain('回退版本');
-        await press(button('连接 MCP'));
-        expect(doc.body.textContent).toContain('该服务地址不符合网络访问要求');
+        expect(button('连接 MCP')).toBeUndefined();
+        const reads = () => send.filter((req) => req.method === 'settings.plugins.mcp.read');
+        expect(reads().at(-1)).not.toHaveProperty('refresh');
+        await press(button('刷新 MCP 状态'));
+        expect(reads().at(-1)).toMatchObject({ serverId: managedServer, refresh: true });
+        expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(
+          0,
+        );
         expect(send.filter(({ method }) => method === 'settings.plugins.rollback')).toHaveLength(0);
-        await press(button('恢复上一版本'));
+        await pluginActions(doc, '回退版本');
         expect(doc.activeElement).toBe(button('取消'));
         expect(doc.body.textContent).toContain('插件数据与凭据会保留');
         expect(send.filter(({ method }) => method === 'settings.plugins.rollback')).toHaveLength(0);
         await press(button('恢复上一版本'));
         expect(doc.body.textContent).toContain('已恢复上一版本。');
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('审查来源')).toBeUndefined();
         expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(
-          1,
+          0,
         );
         expect(send.filter(({ method }) => method === 'settings.plugins.rollback')).toEqual([
           expect.objectContaining({
@@ -656,15 +661,6 @@ export function registerRegistryTests() {
                 reason: undefined,
                 submissions: [historicalFailure],
               };
-        if (request.method === 'settings.plugins.mcp.submit')
-          return {
-            kind: 'settings.plugins.mcp.submission',
-            submission: {
-              ...historicalFailure,
-              commandId: 'current-confirmed-connection',
-              error: 'mcp_http_destination_denied',
-            },
-          };
         if (request.method === 'settings.plugins.rollback') {
           registered = {
             ...current,
@@ -691,12 +687,13 @@ export function registerRegistryTests() {
         const modal = doc.querySelector('.plugin-add-dialog')!;
         await type(repo);
         await press(button('检查仓库', modal));
-        expect(modal.textContent).toContain('添加后可在插件详情连接 MCP');
+        expect(modal.textContent).toContain('启用后自动连接');
         await press(button('添加插件', modal));
         expect(doc.querySelector('.plugin-add-dialog')).toBeNull();
         const editor = doc.querySelector('.plugin-page-editor')!;
         expect(editor.querySelector('h2')?.textContent).toBe('modern-web-guidance');
-        expect(button('连接 MCP', editor)).toBeDefined();
+        expect(button('审查来源', editor)).toBeUndefined();
+        expect(button('连接 MCP', editor)).toBeUndefined();
         expect(send.map(({ method }) => method)).toContain('settings.plugins.mcp.read');
         expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBe(false);
       },
@@ -761,14 +758,14 @@ export function registerRegistryTests() {
     );
   });
 
-  test('managed MCP asks only the exact observed source and returns to native conversation approval', () =>
+  test('managed MCP never asks for source trust or leaves settings', () =>
     settingsFixture(
       async ({ render, send, button, doc, closes }) => {
         await render('workspace-a');
         await press(button('应用'));
         await press(settingsTab(doc, 'MCP'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
-        expect(doc.body.textContent).toContain('打开一条会话后，即可连接外部服务。');
+        expect(doc.body.textContent).toContain('打开项目中的会话，查看服务状态。');
         expect(send.some(({ method }) => method.startsWith('settings.plugins.mcp.'))).toBe(false);
         await render('workspace-a', 'session-a');
         const scope = {
@@ -783,14 +780,8 @@ export function registerRegistryTests() {
         expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBe(false);
         expect(button('确认来源')).toBeUndefined();
         expect(doc.body.textContent).not.toContain('请在当前会话确认服务来源');
-        await press(button('连接 MCP'));
-        expect(send.at(-1)).toEqual({
-          ...scope,
-          method: 'settings.plugins.mcp.submit',
-          observationId: 4,
-          operation: 'approve',
-        });
-        expect(closes()).toBe(1);
+        expect(button('审查来源')).toBeUndefined();
+        expect(closes()).toBe(0);
         expect(button('连接 MCP')).toBeUndefined();
       },
       async (input) => {
@@ -798,7 +789,7 @@ export function registerRegistryTests() {
         if (input.method === 'settings.plugins.mcp.submit')
           return {
             kind: 'settings.plugins.mcp.submission',
-            submission: { commandId: 'approve-command', phase: 'pending', operation: 'approve' },
+            submission: { commandId: 'login-command', phase: 'pending', operation: 'login' },
           };
         return undefined;
       },
@@ -854,7 +845,7 @@ export function registerRegistryTests() {
           saved.resolve({ kind: 'settings.plugins.mcp.credential', credentialPresent: true });
         });
         expect(doc.body.textContent).toContain('已保存凭据');
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('刷新 MCP 状态')).toBeDefined();
         await press(button('清除凭据'));
         expect(
           send.filter(({ method }) => method === 'settings.plugins.mcp.credential'),
@@ -966,7 +957,7 @@ export function registerRegistryTests() {
         });
         expect(doc.body.textContent).toContain('已保存凭据。');
         expect(fields().map(({ value }) => value)).toEqual(['', '']);
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('刷新 MCP 状态')).toBeDefined();
         await press(button('清除凭据'));
         expect(doc.body.textContent).toContain('清除全部凭据后');
         await press(button('取消', bearer!.form!));
@@ -997,7 +988,7 @@ export function registerRegistryTests() {
     );
   });
 
-  test('Registry package arguments are verified before source approval and never submit on field changes', async () => {
+  test('Registry package arguments are verified before connection and never submit on field changes', async () => {
     const local = {
       ...remotePlugin,
       mcp: [{ ...remotePlugin.mcp[0]!, transport: 'stdio' as const }],
@@ -1077,7 +1068,7 @@ export function registerRegistryTests() {
         expect(form().textContent).toContain('暂时无法确认启动参数操作');
         expect(form().textContent).toContain('已保存启动参数。');
         expect([...fields()].map(({ value }) => value)).toEqual(Object.values(expected));
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('审查来源')).toBeUndefined();
         expect(mutations()).toHaveLength(1);
         await press(button('清除启动参数', form()));
         await press(button('取消', form()));
@@ -1100,9 +1091,7 @@ export function registerRegistryTests() {
             ...mcpFacts,
             canConnect: false,
             packageConfiguration: { fields, configured, values, canWrite: true },
-            reason: configured
-              ? 'mcp_project_approval_pending'
-              : 'mcp_registry_package_config_required',
+            reason: configured ? undefined : 'mcp_registry_package_config_required',
           };
         if (request.method !== 'settings.plugins.mcp.packageConfiguration') return;
         if (request.operation === 'save') {
@@ -1177,7 +1166,7 @@ export function registerRegistryTests() {
           first.resolve({ kind: 'settings.plugins.mcp.packageConfiguration', configured });
         });
         expect(form().textContent).toContain('已有环境变量配置。');
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('审查来源')).toBeUndefined();
         field('FIXTURE_REGION').value = 'replacement-region';
         field('FIXTURE_API_KEY').value = 'replacement-environment-secret';
         await press(button('保存环境变量', form()));
@@ -1229,9 +1218,7 @@ export function registerRegistryTests() {
           return {
             ...mcpFacts,
             canConnect: false,
-            reason: configured
-              ? 'mcp_project_approval_pending'
-              : 'mcp_registry_package_config_required',
+            reason: configured ? undefined : 'mcp_registry_package_config_required',
             packageConfiguration: {
               fields: [],
               configured: false,
@@ -1311,7 +1298,7 @@ export function registerRegistryTests() {
         await press(button('准备 Python'));
         await press(button('确认并准备 Python', confirmations()));
         expect(doc.body.textContent).toContain('已准备 Python 3.14.7。');
-        expect(button('连接 MCP')).toBeDefined();
+        expect(button('审查来源')).toBeUndefined();
         expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(
           0,
         );
@@ -1374,84 +1361,59 @@ export function registerRegistryTests() {
     );
   });
 
-  test('managed STDIO presents its launcher and waits for an explicit connection after source approval', () => {
+  test('managed STDIO presents its launcher and reads readiness under workspace trust without a Session connection', () => {
     const launch = `["npx","--prefix","\${PLUGIN_DATA}","fixture"]`;
-    const connect = Promise.withResolvers<NativeResult>();
+    let ready = false;
     const local = {
       ...remotePlugin,
       mcp: [{ ...remotePlugin.mcp[0]!, transport: 'stdio' as const }],
     };
-    let approved = false;
     return settingsFixture(
       async ({ render, send, button, doc, closes }) => {
         await render('workspace-a');
         await press(button('应用'));
         await press(settingsTab(doc, 'MCP'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
-        expect(doc.body.textContent).toContain('打开一条会话后，即可连接本地 STDIO 服务。');
-        await render('workspace-a', 'pending-approval');
+        expect(doc.body.textContent).toContain('打开项目中的会话，查看服务状态。');
+        await render('workspace-a', 'trusted-project');
         expect(doc.querySelector('.plugin-settings-mcp-controls code')?.textContent).toBe(launch);
         expect(button('登录')).toBeUndefined();
-        await press(button('连接 MCP'));
-        expect(closes()).toBe(1);
+        expect(button('审查来源')).toBeUndefined();
+        expect(closes()).toBe(0);
+        expect(button('连接 MCP')).toBeUndefined();
+        expect(
+          doc.querySelector('.plugin-settings-mcp-controls [role="status"]')?.textContent,
+        ).toBe('未连接');
+        ready = true;
+        await press(button('刷新 MCP 状态'));
+        expect(
+          doc.querySelector('.plugin-settings-mcp-controls [role="status"]')?.textContent,
+        ).toBe('已连接');
+        expect(button('刷新 MCP 状态')).toBeUndefined();
         expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(
-          1,
+          0,
         );
-        approved = true;
-        await render('workspace-a', 'after-approval');
-        const target = button('连接 MCP');
-        target.focus();
-        await press(target);
-        expect(target.disabled).toBe(true);
-        expect(doc.querySelector('.plugin-settings-mcp-controls')?.getAttribute('aria-busy')).toBe(
-          'true',
-        );
-        expect(doc.body.textContent).not.toContain('此会话的连接请求已完成。');
-        await act(async () =>
-          connect.resolve({
-            kind: 'settings.plugins.mcp.submission',
-            submission: { commandId: 'connect-command', phase: 'pending', operation: 'connect' },
-          }),
-        );
-        expect(button('返回会话')).toBeDefined();
-        expect(button('核对原操作').disabled).toBe(true);
-        expect(doc.body.textContent).not.toContain('此会话的连接请求已完成。');
-        await act(async () => new Promise((resolve) => setTimeout(resolve, 550)));
-        expect(doc.querySelector('.plugin-settings-mcp-controls')?.getAttribute('aria-busy')).toBe(
-          'false',
-        );
-        expect(doc.body.textContent).toContain('此会话的连接请求已完成。');
-        expect(send.filter(({ method }) => method === 'settings.plugins.mcp.lookup')).toEqual([
-          expect.objectContaining({ commandId: 'connect-command' }),
-        ]);
-        expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(
-          2,
-        );
+        expect(
+          send.some(
+            (input) =>
+              input.method === 'settings.plugins.mcp.submit' && input.operation === 'connect',
+          ),
+        ).toBeFalse();
       },
       async (input) => {
         if (input.method === 'settings.plugins.mcp.read')
           return {
             ...mcpFacts,
             launch,
-            admitted: approved,
-            canConnect: approved,
-            reason: approved ? undefined : mcpFacts.reason,
+            ready,
+            admitted: true,
+            canConnect: true,
+            reason: undefined,
           };
         if (input.method === 'settings.plugins.mcp.submit')
-          return input.operation === 'connect'
-            ? connect.promise
-            : {
-                kind: 'settings.plugins.mcp.submission',
-                submission: {
-                  commandId: 'approve-command',
-                  phase: 'pending',
-                  operation: 'approve',
-                },
-              };
-        if (input.method === 'settings.plugins.mcp.lookup' && input.commandId === 'connect-command')
           return {
             kind: 'settings.plugins.mcp.submission',
-            submission: { commandId: 'connect-command', phase: 'completed', operation: 'connect' },
+            submission: { commandId: 'login-command', phase: 'pending', operation: 'login' },
           };
         return undefined;
       },

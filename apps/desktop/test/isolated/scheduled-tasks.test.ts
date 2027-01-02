@@ -31,6 +31,82 @@ function fixture() {
   return { db, data: createScheduledTaskData(() => db as unknown as DatabaseSync) };
 }
 
+test('idle cycles skip empty clocks and reuse only unchanged, validated task and pending rows', () => {
+  const { db, data } = fixture();
+  const now = at('2026-10-15T03:00Z');
+  let zone = 'UTC',
+    clockReads = 0;
+  const tick = (store = 'store') =>
+    data.scheduledTaskCycle(
+      () => {
+        clockReads++;
+        return zone;
+      },
+      now,
+      store,
+    );
+  try {
+    expect(tick().tasks).toEqual([]);
+    expect(clockReads).toBe(0);
+    data.saveScheduledTask({ ...input, enabled: false }, now);
+    const first = tick();
+    expect(tick().tasks).toBe(first.tasks);
+    expect(clockReads).toBe(2);
+    expect(Object.isFrozen(first.tasks[0]!.schedule)).toBeTrue();
+    const run = data.claimScheduledTask('task', now, { manual: true, storeId: 'store' })!;
+    const active = tick();
+    expect(active.pending.get('task')?.id).toBe(run.id);
+    expect(Object.isFrozen(active.pending.get('task')!.task.schedule)).toBeTrue();
+    expect(tick('other').tasks).toEqual([]);
+    expect(tick('other').pending.size).toBe(0);
+    zone = 'Asia/Shanghai';
+    expect(tick().tasks[0]!.schedule.timeZone).toBe(zone);
+    expect(tick().pending.get('task')!.task.schedule.timeZone).toBe('UTC');
+    data.updateScheduledTaskRun(run.id, { status: 'completed', settlementVersion: 1 }, now);
+    expect(tick().pending.size).toBe(0);
+    db.exec("UPDATE scheduled_task_runs SET state = json_remove(state,'$.settlementVersion')");
+    expect(() => tick()).toThrow('scheduled_task_invalid');
+    expect(() => tick()).toThrow('scheduled_task_invalid');
+    db.exec("UPDATE scheduled_task_runs SET state = json_set(state,'$.settlementVersion',1)");
+    expect(tick().pending.size).toBe(0);
+    data.deleteScheduledTask('task');
+    const before = clockReads;
+    expect(tick().tasks).toEqual([]);
+    expect(clockReads).toBe(before);
+  } finally {
+    db.close();
+  }
+});
+
+test('cycle sees edits and settlement committed on a second database connection', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'scheduled-cycle-'));
+  const db = new Database(join(root, 'private.sqlite'));
+  const other = new Database(join(root, 'private.sqlite'));
+  try {
+    for (const schema of scheduledTaskSchemas) db.exec(schema);
+    const reader = createScheduledTaskData(() => db as unknown as DatabaseSync);
+    const writer = createScheduledTaskData(() => other as unknown as DatabaseSync);
+    const tick = () => reader.scheduledTaskCycle(() => 'UTC', 100, 'store');
+    writer.saveScheduledTask(input, 0);
+    expect(tick().tasks[0]!.name).toBe('Review');
+    writer.saveScheduledTask({ ...input, name: 'Edited' }, 1);
+    expect(tick().tasks[0]!.name).toBe('Edited');
+    const run = writer.claimScheduledTask('task', 2, { manual: true })!;
+    expect(tick().pending.get('task')?.status).toBe('queued');
+    writer.updateScheduledTaskRun(run.id, { status: 'completed', settlementVersion: 1 }, 3);
+    expect(tick().pending.size).toBe(0);
+    writer.deleteScheduledTask('task');
+    expect(tick().tasks).toEqual([]);
+  } finally {
+    other.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('host clock rebinding changes only current task metadata and preserves unknown snapshots and restored bindings', () => {
   const { db, data } = fixture();
   try {

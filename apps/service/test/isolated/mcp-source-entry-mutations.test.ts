@@ -272,7 +272,7 @@ async function fixture(options: { mode?: 'full' | 'auto' | 'deny'; observer?: st
     });
     return interaction;
   }
-  async function noExecutionSideEffects(allowSourceQuestion = false, credentialPreflight = false) {
+  async function noExecutionSideEffects(credentialPreflight = false) {
     expect(vaultCalls).toEqual(credentialPreflight ? ['status', 'resolve'] : []);
     const db = new Database(profile.databasePath, { readonly: true });
     try {
@@ -287,12 +287,11 @@ async function fixture(options: { mode?: 'full' | 'auto' | 'deny'; observer?: st
     } finally {
       db.close();
     }
-    if (!allowSourceQuestion)
-      expect(
-        (
-          await store.listInteractions({ expectedStoreId: storeId, sessionId: 's' })
-        ).interactions.some((interaction) => interaction.kind === 'question'),
-      ).toBe(false);
+    expect(
+      (
+        await store.listInteractions({ expectedStoreId: storeId, sessionId: 's' })
+      ).interactions.some((interaction) => interaction.kind === 'question'),
+    ).toBe(false);
   }
   return {
     root,
@@ -352,7 +351,7 @@ test('default ordinary Add and Remove have independent Ask and exact shadow prev
         (value) => obj(value).name === 'shared' && obj(obj(value).source).kind === 'workspace',
       ),
     );
-    expect(item.reason).toBe('mcp_project_approval_pending');
+    expect(item.admitted).toBe(true);
     const preview = await f.query('mcp.source.entry.preview', {
       scope: 'workspace',
       serverId: item.id!,
@@ -377,7 +376,7 @@ test('default ordinary Add and Remove have independent Ask and exact shadow prev
       ((await f.directory()).items as Json[]).find((value) => obj(value).name === 'shared'),
     );
     expect(obj(remaining.source).kind).toBe('user');
-    await f.noExecutionSideEffects(false, true);
+    await f.noExecutionSideEffects(true);
   } finally {
     await f.close();
   }
@@ -454,7 +453,7 @@ for (const mode of ['deny', 'ask', 'cancel'] as const)
     }
   }, 10000);
 
-for (const drift of ['user', 'workspace', 'approval', 'binding', 'variables', 'root'] as const)
+for (const drift of ['user', 'workspace', 'binding', 'variables', 'root'] as const)
   test(`Ask preserves complete ${drift} freshness before source publication`, async () => {
     const f = await fixture({ mode: 'auto' });
     try {
@@ -462,8 +461,6 @@ for (const drift of ['user', 'workspace', 'approval', 'binding', 'variables', 'r
       await f.card();
       if (drift === 'user') writeFileSync(f.user, `${f.originalUser}// independent edit\r\n`);
       if (drift === 'workspace') writeFileSync(f.project, '{"mcpServers":{},"independent":true}\n');
-      if (drift === 'approval')
-        writeFileSync(join(f.profile.profilePath, 'mcp-approvals.json'), '{}', { mode: 0o600 });
       if (drift === 'binding')
         writeFileSync(join(f.profile.profilePath, 'mcp-auth-bindings.json'), '{}', { mode: 0o600 });
       if (drift === 'variables') f.setVariables({ KEPT: 'changed' });
@@ -530,7 +527,7 @@ for (const window of ['before-commit', 'after-commit'] as const)
     }
   }, 10000);
 
-test('project re-add cannot reuse a real old source approval and has no extra Question', async () => {
+test('project re-add uses workspace trust and has no extra Question', async () => {
   const f = await fixture();
   try {
     await f.add();
@@ -538,21 +535,6 @@ test('project re-add cannot reuse a real old source approval and has no extra Qu
     expect(first.status).toBe('succeeded');
     const initial = await f.directory();
     const source = obj((initial.items as Json[]).find((value) => obj(value).name === 'shared'));
-    await f.invoke('review', 'mcp.source.approve', {
-      serverId: source.id!,
-      expectedReadSet: initial.readSet!,
-    });
-    const question = await f.card();
-    expect(question.kind).toBe('question');
-    expect(obj(question.request).kind).toBe('mcp_source_approval');
-    await f.client.answerInteraction('s', question.id, {
-      commandId: 'source-answer',
-      expectedStoreId: f.storeId,
-      expectedRevision: question.revision,
-      answer: { kind: 'question', answers: { decision: 'approved' } },
-    });
-    expect((await f.terminal('review')).status).toBe('succeeded');
-    const oldApproval = readFileSync(join(f.profile.profilePath, 'mcp-approvals.json'));
     const approved = await f.directory();
     const approvedSource = obj(
       (approved.items as Json[]).find((value) => obj(value).name === 'shared'),
@@ -582,15 +564,13 @@ test('project re-add cannot reuse a real old source approval and has no extra Qu
     const current = obj(
       ((await f.directory()).items as Json[]).find((value) => obj(value).name === 'shared'),
     );
-    expect(current.admitted).toBe(false);
-    expect(current.reason).toBe('mcp_project_approval_pending');
+    expect(current.admitted).toBe(true);
     expect(obj(obj((await f.history('readd')).receipt).target).rawEntryDigest).not.toBe(oldDigest);
-    expect(readFileSync(join(f.profile.profilePath, 'mcp-approvals.json'))).toEqual(oldApproval);
     const questions = (
       await f.store.listInteractions({ expectedStoreId: f.storeId, sessionId: 's' })
     ).interactions.filter((interaction) => interaction.kind === 'question');
-    expect(questions.map((interaction) => interaction.id)).toEqual([question.id]);
-    await f.noExecutionSideEffects(true, true);
+    expect(questions).toHaveLength(0);
+    await f.noExecutionSideEffects(true);
   } finally {
     await f.close();
   }

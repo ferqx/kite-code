@@ -100,7 +100,6 @@ windows(
         'mcp-selection-intents.json',
         'mcp-connection-intents.json',
         'mcp-reconnection-intents.json',
-        'mcp-source-approval-intents.json',
         'mcp-source-mutation-intents.json',
       ];
       const bytes = Buffer.from('\ufeff原记录\r\n全字段 Unicode 👩🏽‍💻\n');

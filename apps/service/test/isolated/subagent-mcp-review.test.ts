@@ -23,7 +23,7 @@ const expected = {
   clear: [2, 0, 2],
   deny: [0, 1, 0],
   unproven: [2, 0, 2],
-  'declared-read-only': [0, 0, 2],
+  'declared-read-only': [2, 0, 2],
   reject: [1, 0, 0],
   reviewer: [2, 0, 2],
   registration: [1, 0, 1],
@@ -430,16 +430,11 @@ async function exercise(kind: Kind) {
     );
     if (kind === 'same' || kind === 'outside-read-binding' || kind === 'declared-read-only') {
       expect(new Set(reads.map((row) => row.sessionId)).size).toBe(2);
-      if (kind !== 'declared-read-only') {
-        expect(actors).toEqual(['root_agent', 'child_agent']);
-        for (const read of reads) {
-          expect(read.authorization?.check?.decision).toBe('approve_once');
-          expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
-        }
-      } else {
-        expect(reviews).toEqual([]);
-        expect(cards).toEqual(['mcp.connect']);
-        for (const read of reads) expect(read.authorization).toEqual({ dispatched: true });
+      if (kind === 'declared-read-only') expect(cards).toEqual(['mcp.connect']);
+      expect(actors).toEqual(['root_agent', 'child_agent']);
+      for (const read of reads) {
+        expect(read.authorization?.check?.decision).toBe('approve_once');
+        expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
       }
       expect(reads.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
       expect(

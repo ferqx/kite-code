@@ -162,11 +162,6 @@ test('public v21 create/inspect/restore preserves whole original A intent bytes,
       format: null,
       proof: null,
     });
-    expect(backup.manifest.assets.mcpSourceApprovalIntents).toMatchObject({
-      present: false,
-      format: null,
-      proof: null,
-    });
     expect(backup.manifest.assets.mcpSelectionIntents).toMatchObject({
       present: false,
       format: null,

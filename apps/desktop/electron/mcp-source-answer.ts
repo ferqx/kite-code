@@ -1,8 +1,4 @@
 import {
-  managedPluginMcpServerId,
-  managedPluginMcpSourcePathDigest,
-} from '@kite-ai/agent/mcp-entry';
-import {
   type AnswerInteractionRequest,
   ClientError,
   canonicalModelBody,
@@ -29,9 +25,7 @@ export function verifyNativeMcpSourceAnswer(
   answer: AnswerInteractionRequest['answer'],
   storeId: string,
 ): void {
-  const q = object(card.request),
-    credential = q.kind === 'mcp_credential_binding',
-    declaresManaged = Object.hasOwn(q, 'managedPlugin');
+  const q = object(card.request);
   const answers = object(object(answer).answers);
   if (
     q.kind === nativeMcpRegistrationKind ||
@@ -49,32 +43,24 @@ export function verifyNativeMcpSourceAnswer(
     return;
   }
   if (
-    q.kind !== 'mcp_source_approval' &&
     q.kind !== 'mcp_credential_binding' &&
-    !(
-      card.kind === 'question' &&
-      [
-        'builtin.mcp.sources/mcp.source.approve',
-        'builtin.mcp.sources/mcp.credential.bind',
-      ].includes(card.definitionId)
-    )
+    (card.kind !== 'question' || card.definitionId !== 'builtin.mcp.sources/mcp.credential.bind')
   )
     return;
   const fail = (): never => {
     throw new ClientError('mcp_source_question_invalid');
   };
-  const decisions = credential ? ['bind', 'revoke', 'cancel'] : ['approved', 'rejected', 'cancel'];
+  const decisions = ['bind', 'revoke', 'cancel'];
   if (
     card.kind !== 'question' ||
     card.state !== 'pending' ||
     card.definitionVersion !== '1' ||
-    card.definitionId !==
-      `builtin.mcp.sources/${credential ? 'mcp.credential.bind' : 'mcp.source.approve'}` ||
+    card.definitionId !== `builtin.mcp.sources/mcp.credential.bind` ||
     card.originStoreId !== storeId ||
     q.originalStoreId !== storeId ||
     q.executionId !== card.executionId ||
     q.sessionId !== card.sessionId ||
-    q.kind !== (credential ? 'mcp_credential_binding' : 'mcp_source_approval') ||
+    q.kind !== 'mcp_credential_binding' ||
     !closed(q, [
       'kind',
       'executionId',
@@ -84,10 +70,9 @@ export function verifyNativeMcpSourceAnswer(
       'readSet',
       'choices',
       'instruction',
-      ...(credential
-        ? ['authProfileDigest', 'credentialReferenceDigest', 'expiresAt']
-        : ['schema']),
-      ...(declaresManaged && !credential ? ['managedPlugin'] : []),
+      'authProfileDigest',
+      'credentialReferenceDigest',
+      'expiresAt',
     ]) ||
     typeof q.instruction !== 'string' ||
     canonicalModelBody(q.choices) !== canonicalModelBody(decisions) ||
@@ -122,60 +107,26 @@ export function verifyNativeMcpSourceAnswer(
     typeof server.enabled !== 'boolean' ||
     typeof server.admitted !== 'boolean' ||
     (server.reason !== null && typeof server.reason !== 'string') ||
-    !['user', 'workspace'].includes(source.kind as string) ||
-    (!credential && source.kind !== 'workspace')
+    !['user', 'workspace'].includes(source.kind as string)
   )
     fail();
-  if (declaresManaged) {
-    const marker = object(q.managedPlugin);
-    const originalWorkspace = object(read.identity);
-    if (
-      credential ||
-      !closed(marker, ['pluginId', 'revision']) ||
-      typeof marker.pluginId !== 'string' ||
-      !/^plugin-[a-f0-9]{64}$/.test(marker.pluginId) ||
-      typeof marker.revision !== 'string' ||
-      !/^[a-f0-9]{40}:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
-        marker.revision,
-      ) ||
-      !closed(source, ['kind', 'pathDigest', 'rootIdentity']) ||
-      source.kind !== 'workspace' ||
-      originalWorkspace.kind !== 'workspace' ||
-      !hash(source.rootIdentity) ||
-      source.rootIdentity !== originalWorkspace.rootIdentity ||
-      typeof server.name !== 'string' ||
-      server.id !== managedPluginMcpServerId(marker.pluginId, server.name) ||
-      source.pathDigest !== managedPluginMcpSourcePathDigest(marker.pluginId, marker.revision)
-    )
-      fail();
-  } else if (canonicalModelBody(source) !== canonicalModelBody(read.identity)) fail();
+  if (canonicalModelBody(source) !== canonicalModelBody(read.identity)) fail();
   try {
     validateMcpCommandRequest({
       expectedStoreId: storeId,
-      commandId: 'source-review',
+      commandId: 'credential-binding',
       kind: 'extension.invoke',
       extensionId: 'builtin.mcp.sources',
-      actionId: credential ? 'mcp.credential.bind' : 'mcp.source.approve',
+      actionId: 'mcp.credential.bind',
       definitionVersion: '1',
       input: {
         serverId: server.id,
         expectedReadSet: q.readSet,
-        ...(credential ? { expiresAt: q.expiresAt } : {}),
+        expiresAt: q.expiresAt,
       },
     });
   } catch {
     fail();
   }
-  if (credential) {
-    if (!hash(q.authProfileDigest) || !hash(q.credentialReferenceDigest)) fail();
-  } else if (
-    canonicalModelBody(q.schema) !==
-    canonicalModelBody({
-      type: 'object',
-      additionalProperties: false,
-      required: ['decision'],
-      properties: { decision: { type: 'string', enum: decisions } },
-    })
-  )
-    fail();
+  if (!hash(q.authProfileDigest) || !hash(q.credentialReferenceDigest)) fail();
 }

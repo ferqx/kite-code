@@ -333,7 +333,6 @@ export default {
   'completingAuthorizationFor': '正在完成 {0} 授权…',
   'completeAuthorizationForInYourDefaultBrowser': '请在系统默认浏览器中完成 {0} 授权。',
   'reauthorizeInExternalBrowser': '在外部浏览器重新授权',
-  'confirmSource': '确认来源',
   'reconnect': '重新连接 {0}',
   'readConnectionStatus': '读取连接状态',
   'editAppConnection': '编辑连接',

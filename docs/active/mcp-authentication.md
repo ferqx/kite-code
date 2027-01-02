@@ -7,7 +7,11 @@
 
 ## 一个 Vault 与准确 owned 域
 
-Native 全局设置是独立的用户请求路径：[user-mcp-management](../../apps/service/src/user-mcp-management.ts)以真实 Store／认证 subject／HostMutation 管理认证与设置连接，零 Session／Workspace。其[用户凭据域](../../apps/service/src/user-mcp-credentials.ts)从 Profile、Store、准确用户来源 identity／raw／transport／server／auth-profile 派生，不含当前 Workspace；后续真实任务只在匹配的 user source 下复用它。手工引用的用户批准有独立 closed kind 和 HostMutation proof；consumer 再核准确原操作与绑定摘要。旧 Workspace binding 和项目来源不能自动转成此全局域，用户设置 ready 也不能授予 Tool 权限。以下 Session Action 合同仍适用于实际 Run、TUI 和历史请求。
+Native 全局设置是独立的用户请求路径：[user-mcp-management](../../apps/service/src/user-mcp-management.ts)以真实 Store／认证 subject／HostMutation 管理认证与设置连接，零 Session／Workspace。其[用户凭据域](../../apps/service/src/user-mcp-credentials.ts)从 Profile、Store、准确用户来源 identity／raw／transport／server／auth-profile 派生，不含当前 Workspace；后续真实任务只在匹配的 user source 下复用它。手工引用的用户批准有独立 closed kind 和 HostMutation proof；consumer 再核准确原操作与绑定摘要。旧 Workspace binding 和项目来源不能自动转成此全局域，用户设置 ready 也不能授予 Tool 权限。以下 Session Action 合同适用于仍使用该入口的实际 Run、TUI 和历史请求。
+
+受管用户来源在确认来源决定后使用共享连接。显式登录、刷新或清理先收束旧传输。OAuth 令牌隐式续期时核对当前 tokenRevision，不能带着旧私有目录使用新令牌发送原请求。旧目录立即失效，再由同一来源资格建立新授权上下文并发现目录。保留用户的来源选择，不重放原业务。手动断开后，凭据刷新本身不能恢复该来源。参见[用户设置回归](../../apps/service/test/isolated/user-mcp-management.test.ts)。
+
+每次保存令牌都会改变私有目录绑定的 `tokenRevision`。同一签发方、同一原凭据且 scope 集合未变的刷新保留 `grantId`，仅用于标识会话许可所属的授权。刷新未返回 scope 时沿用原值。重新登录、清理后重授、授权范围改变都产生新的授权身份。旧 v1 凭据以首次读取的原令牌版本为初始身份，读取本身不改写记录。首次同范围刷新会在 Vault 的 v1 记录内保存可选 `grantId`。早期只接受固定字段的客户端无法读取带此字段的记录，降级时可能需重新授权。参见[续期测试](../../packages/agent/test/isolated/mcp/oauth-provider.test.ts)。
 
 Run 中的 Login 仍是同一个普通 Action：Agent 的 nested Action 端口在 Store 事务核父 Tool、Actor、root work 与活动 Run，并记录父取消边；Service 只装配 HTTP／OAuth port。保存准入不表示认证完成，冷记录缺原热 binding 时仅可观察，不能按当前默认配置重新派发。[真实 nested 验证](../../packages/agent/test/isolated/extensions/nested-actions.test.ts)与[原完整认证终端场景](../../tests/tui-system/scenarios/mcp-authentication.test.ts)覆盖该调用者路径。
 
@@ -23,11 +27,11 @@ Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-
 
 ## 配置与自动资格
 
-用户级自定义 MCP 可保存 `bearerTokenEnv` 和 `headersFromEnv` 的明确变量名；归一化后的私人 auth 为 `environment`，只表示外部变量引用，不查询 Vault、不报告已登录，也不取得 OAuth 自动资格。用户 Source 的原完整摘要／HostMutation 与连接准入通过后，私有 HTTP port 才逐请求读取这些名字并复核 freshness，协议保留头与重复头拒绝；实际值不进配置、SQL、journal、registry或普通结果。敏感 literal 键仍拒绝，缺失值局部失败且零对应 RPC，401不转为浏览器授权。普通来源批准不能授予项目条目读取宿主环境；项目中的这些字段明确拒绝，既有 owned OAuth 与手工 Bearer 绑定不变。STDIO 的显式变量传递与最小系统环境归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
+用户级自定义 MCP 可保存 `bearerTokenEnv` 和 `headersFromEnv` 的明确变量名；归一化后的私人 auth 为 `environment`，只表示外部变量引用，不查询 Vault、不报告已登录，也不取得 OAuth 自动资格。用户 Source 的原完整摘要／HostMutation 与连接准入通过后，私有 HTTP port 才逐请求读取这些名字并复核 freshness，协议保留头与重复头拒绝；实际值不进配置、SQL、journal、registry或普通结果。敏感 literal 键仍拒绝，缺失值局部失败且零对应 RPC，401不转为浏览器授权。工作区信任不能授予项目条目读取宿主环境；项目中的这些字段明确拒绝，既有 owned OAuth 与手工 Bearer 绑定不变。STDIO 的显式变量传递与最小系统环境归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
 受管 Marketplace Registry 支持固定 HTTPS 端点的 Bearer、受支持的 API Key 及有限的多标头凭据组。配对 Desktop 通过私有 Service 端口管理独立的 `mcp.registry` Vault 记录。多项凭据完整保存、轮换和清除，归属绑定完整标头集合及准确端点。授权连接在发送前复核来源、端点和材料版本。401 提示检查已保存凭据。具体范围、验证与平台限制见 [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)。
 
-受管插件以已核验的安装记录提供当前配置内的默认来源许可。明确的工作区拒绝及项目配置来源的批准仍按准确来源绑定。实际连接使用所属工作区的权限，并在解析凭据前核对当前安装、端点和配置。见[安装来源许可的取舍](../../.agents/notes/implemented/architecture/2026-12-03-installed-mcp-source-permission.md)。
+受管插件以已核验的安装记录提供当前配置内的默认来源许可。项目配置继承工作区信任。实际连接使用所属工作区的权限，并在解析凭据前核对当前安装、端点和配置。见[安装来源许可的取舍](../../.agents/notes/implemented/architecture/2026-12-03-installed-mcp-source-permission.md)。
 
 本地 Registry 环境变量使用同一命名空间下按安装实例和准确版本内容隔离的凭据组。候选组写入独立槽并完整读回后，当前来源才切换材料版本。旧批准不能用于新的派发。应用环境在来源及连接获准后解析，依赖下载工具使用独立环境。设置读回名称和存在状态。已运行的第三方进程仍须沿所属连接的生命周期停止。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
@@ -39,7 +43,7 @@ HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只
 
 ## 普通认证 Action 与历史
 
-`builtin.mcp.sources` 注册 `mcp.auth.login/refresh/clear/revoke@1`，输入恰 `{serverId,expectedReadSet}`。每次核真实 Command、subject、Store、Session、原 runless Execution、完整 input digest、当前 Source 和 Workspace；普通执行许可与来源批准分别检查。四动作与后台恢复/刷新共享实际 Service 的 WorkspaceSerialLocks，lease 保持到原 owned 操作结算。
+`builtin.mcp.sources` 注册 `mcp.auth.login/refresh/clear/revoke@1`，输入恰 `{serverId,expectedReadSet}`。每次核真实 Command、subject、Store、Session、原 runless Execution、完整 input digest、当前 Source 和 Workspace；普通执行许可与工作区信任分别检查。四动作与后台恢复/刷新共享实际 Service 的 WorkspaceSerialLocks，lease 保持到原 owned 操作结算。
 
 桌面内置账号、用户设置和来源认证共用[授权会话](../../apps/service/src/mcp-oauth-session.ts)。协议步骤和 401 质询解析使用官方 `@modelcontextprotocol/client` v2，凭据格式由 `@modelcontextprotocol/core` v2 校验。只消费 Bearer 质询的元数据和权限范围。传输协商、工具定义和本机凭据记录版本保持不变。
 

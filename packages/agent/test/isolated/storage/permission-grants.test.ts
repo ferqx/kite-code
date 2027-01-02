@@ -148,18 +148,40 @@ async function checkGrants(interleaved: boolean) {
       const revoked = await authorized(1);
       await save(2);
       expect((await store.markDispatching(held)).status).toBe('dispatching');
-      await store.finishExecution({
+      const queued = {
         ...owned,
         executionId: held.executionId,
-        status: 'succeeded',
-        result: { outcome: 'succeeded', content: 'ok' },
-      });
+        sessionId: 's',
+        runId: run.id,
+        definitionId: 'fixture.command',
+        definitionVersion: '1',
+        inputDigest: held.authorization.inputDigest,
+      };
+      await store.verifyDispatchedTool(queued);
+      expect(
+        await store
+          .verifyDispatchedTool({ ...queued, inputDigest: revoked.authorization.inputDigest })
+          .catch((error) => error),
+      ).toMatchObject({ code: 'permission_denied' });
       const directory = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
       const current = await store.listPermissionGrants(directory);
       await store.clearPermissionGrants({
         ...directory,
         commandId: 'clear',
         ifRevision: current.revision,
+      });
+      expect(await store.verifyDispatchedTool(queued).catch((error) => error)).toMatchObject({
+        code: 'permission_grant_changed',
+      });
+      await store.finishExecution({
+        ...owned,
+        executionId: held.executionId,
+        status: 'failed',
+        result: {
+          outcome: 'failed',
+          content: 'permission_grant_changed',
+          details: { adapterAttempted: false },
+        },
       });
       const failure = await store.markDispatching(revoked).catch((e) => e);
       expect(failure.code).toBe('permission_grant_changed');

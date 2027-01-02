@@ -314,6 +314,7 @@ export function createConfiguration(
     pluginCatalogue:
       mcp.pluginCatalogue &&
       ((input, signal) =>
+        mcpSources.pluginAuthorization.connections.managesUserSources() ||
         processBindings.plugins.pluginAccountBinding(input.pluginId, input.serverId)
           ? mcpSources.pluginAuthorization.connections.catalogue(input, signal)
           : mcp.pluginCatalogue!(input, signal)),
@@ -331,14 +332,17 @@ export function createConfiguration(
       ),
     userMcpManagement: (runtime) =>
       runtime
-        ? createUserMcpManagement({
-            profile: options.profile,
-            runtime: () => runtime,
-            credentialVault: credentialStores.mcp,
-            ...(options.observerSubjectId ? { subjectId: options.observerSubjectId } : {}),
-            userConfigurationPath: userConfiguration.path,
-            ...processBindings.mcpNetworkOptions,
-          })
+        ? mcpSources.pluginAuthorization.connections.bindUserSources(
+            createUserMcpManagement({
+              manager: mcpSources.pluginAuthorization.connections.manager,
+              profile: options.profile,
+              runtime: () => runtime,
+              credentialVault: credentialStores.mcp,
+              ...(options.observerSubjectId ? { subjectId: options.observerSubjectId } : {}),
+              userConfigurationPath: userConfiguration.path,
+              ...processBindings.mcpNetworkOptions,
+            }),
+          )
         : undefined,
     configurationManagement,
     webSearchTest: () => searchTest,

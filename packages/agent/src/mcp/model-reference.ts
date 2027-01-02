@@ -178,6 +178,7 @@ export async function mcpModelInput(
   return {
     serverId: binding.serverId!,
     connectionKey: binding.connectionKey!,
+    ...(binding.profileConnectionId && { profileConnectionId: binding.profileConnectionId }),
     configDigest: binding.configDigest!,
     generation: binding.generation!,
     catalogueExecutionId: target.executionId,

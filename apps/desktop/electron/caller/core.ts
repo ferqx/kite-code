@@ -183,6 +183,12 @@ export class NativeCaller {
   readonly userMcp: NativeUserMcpSettings;
   readonly skills: NativeSkillCatalogueReads;
   readonly agentPlugins?: NativeAgentPlugins;
+  mcpWarmup?: {
+    storeId: string;
+    workspaceId: string;
+    historyEpoch: number;
+    abort: AbortController;
+  };
   pluginDraftSelection = 0;
   pluginDraftWorkspaceId?: string;
   pluginDraftWorkspaceCheck?: Promise<void>;

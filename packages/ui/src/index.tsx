@@ -215,7 +215,7 @@ export {
   type InteractionSubmission,
 } from './interactions';
 export { SafeMessageMarkdown } from './markdown';
-export { isMcpSourceReview } from './mcp-source-review';
+export { isMcpCredentialBinding } from './mcp-credential-binding';
 export {
   type ModelInputDirectory,
   type ModelInputIdentity,

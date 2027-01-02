@@ -26,7 +26,7 @@ import { initializeLivePermissionFixture } from '../fixtures/live-permission-fix
 const repo = resolve(import.meta.dir, '../../../..');
 const obj = (value: unknown) => value as Record<string, Json>;
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-test('actual cold Service needs a new explicit MCP connection and independent approvals; old facts never reconnect or acquire new authority', async () => {
+test('cold Service preserves legacy facts, restores only confirmed MCP targets and rejects changed identities', async () => {
   const root = realpathSync(temporaryDirectory('kite-mcp-cold-reconnect-'));
   const evidence = temporaryDirectory('kite-mcp-cold-reconnect-evidence-');
   const workspace = join(root, 'workspace');
@@ -486,11 +486,6 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         wire: wire.length,
         resolutions: readLog('resolution.jsonl').length,
       }).toEqual(before);
-      // Reformatting an unchanged declaration cannot invalidate this target.
-      if (key === 'replacement') {
-        const declaration = JSON.parse(readFileSync(sourcePath, 'utf8'));
-        writeFileSync(sourcePath, JSON.stringify(declaration, null, 2), { mode: 0o600 });
-      }
       await approve(client, 's', job.id);
       const completed = await terminal(client, action);
       expect(completed.status).toBe('succeeded');
@@ -625,25 +620,76 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       expect(wire.length).toBe(before);
       record({ oldKey, oldRefresh, wireBefore: before, wireAfter: wire.length });
     });
-    await stage('cold-new-explicit', async () => {
-      const replacement = await connect(cold.client, 'replacement');
-      expect(obj(obj(replacement.record).operationRef).executionId).not.toBe(
-        obj(obj(original.row.record).operationRef).executionId,
+    await stage('cold-source-decision', async () => {
+      const settings = await cold.client.getUserMcpSettings({ storeId });
+      expect(settings.sources[0]).toMatchObject({
+        id: serverId,
+        connection: { state: 'disconnected' },
+      });
+      expect(wire.filter((row) => row.phase === 'cold')).toEqual([]);
+      await cold.client.updateUserMcpSettings({
+        storeId,
+        commandId: 'cold-confirm',
+        expectedReadSet: settings.readSet!,
+        operation: { kind: 'connect', serverId },
+      });
+      const decision = await until('cold-confirm', async () => {
+        const result = await cold.client.getUserMcpOperation('cold-confirm', { storeId });
+        return result.state === 'pending' ? undefined : result;
+      });
+      expect(decision).toMatchObject({
+        state: 'applied',
+        receipt: { connection: { state: 'ready' } },
+      });
+      expect(wire.filter((row) => row.phase === 'cold').map((row) => row.method)).toEqual([
+        'server/discover',
+        'tools/list',
+      ]);
+      expect(effects).toHaveLength(1);
+      record({ decision });
+      await cold.close();
+      expect(await cold.exited).toBe(0);
+      // Same semantic target survives formatting changes and a new process.
+      const declaration = JSON.parse(readFileSync(sourcePath, 'utf8'));
+      writeFileSync(sourcePath, JSON.stringify(declaration, null, 2), { mode: 0o600 });
+    });
+    const recovered = await stage('restore-source', launch);
+    expect(recovered.bootstrap.storeId).toBe(storeId);
+    expect(recovered.bootstrap.subjectId).toBe(subjectId);
+    await stage('cold-auto-restore', async () => {
+      const replacement = await until('automatic-connection', async () => {
+        const view = await recovered.client.getUserMcpSettings({ storeId });
+        return view.sources[0]?.connection.state === 'ready' ? view.sources[0] : undefined;
+      });
+      expect(replacement.id).toBe(serverId);
+      expect(wire.filter((row) => row.phase === 'cold').map((row) => row.method)).toEqual([
+        'server/discover',
+        'tools/list',
+        'server/discover',
+        'tools/list',
+      ]);
+      expect(effects).toHaveLength(1);
+      expect((await recovered.client.getUserMcpOperation('cold-confirm', { storeId })).state).toBe(
+        'applied',
       );
-      const tool = await effect(cold.client, 'cold-effect');
+      const tool = await effect(recovered.client, 'cold-effect');
+      const view = await recovered.client.getView('s');
+      expect(
+        view.executions.filter(
+          (row) =>
+            row.runId === tool.runId &&
+            ['mcp.connect', 'mcp.source.connection'].includes(row.definitionId),
+        ),
+      ).toEqual([]);
       expect(tool.definitionVersion).not.toBe(original.tool.definitionVersion);
       expect(effects).toHaveLength(2);
-      const old = (await query(cold.client)).find((row) => row.key === original.row.key)!;
+      const old = (await query(recovered.client)).find((row) => row.key === original.row.key)!;
       expect(old).toMatchObject({ live: false, currentCatalogue: null });
       expect(sha(JSON.stringify(old.record))).toBe(original.recordSha);
     });
     await stage('source-drift', async () => {
-      const action = await invoke(cold.client, 'd', 'drift-new-connection', 'mcp.connect', {
-        serverId,
-        key: 'drift',
-      });
-      await approve(cold.client, 'd', action);
-      const job = await pendingJob(cold.client, 'd', action);
+      const snapshot = await recovered.client.getUserMcpSettings({ storeId });
+      expect(snapshot.sources[0]!.connection.state).toBe('ready');
       const before = {
         sockets: socketAttempts.length,
         wire: wire.length,
@@ -654,9 +700,25 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       changed.mcpServers.owned.url += '/changed-target';
       assertOpen();
       writeFileSync(sourcePath, JSON.stringify(changed), { mode: 0o600 });
-      await approve(cold.client, 'd', job.id);
-      expect((await terminal(cold.client, job.id)).status).toBe('failed');
-      expect((await terminal(cold.client, action)).status).toBe('failed');
+      const stale = await recovered.client.getUserMcpSettings({ storeId });
+      expect(stale.sources[0]!.diagnostics).toContain('mcp_source_conflict');
+      expect(stale.sources[0]!.connection.state).toBe('failed');
+      await recovered.client.updateUserMcpSettings({
+        storeId,
+        commandId: 'drift-new-connection',
+        expectedReadSet: snapshot.readSet!,
+        operation: { kind: 'reconnect', serverId },
+      });
+      const rejected = await until('drift-rejected', async () => {
+        const result = await recovered.client.getUserMcpOperation('drift-new-connection', {
+          storeId,
+        });
+        return result.state === 'pending' ? undefined : result;
+      });
+      expect(rejected).toMatchObject({
+        state: 'failed',
+        receipt: { code: 'configuration_read_set_conflict' },
+      });
       expect({
         sockets: socketAttempts.length,
         wire: wire.length,
@@ -665,8 +727,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       }).toEqual(before);
       record({
         phase,
-        driftJob: await cold.client.getExecution(job.id),
-        driftAction: await cold.client.getExecution(action),
+        rejected,
         before,
         after: {
           sockets: socketAttempts.length,
@@ -678,9 +739,19 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
     });
     expect(readLog('credential.jsonl')).toHaveLength(0);
     assertOpen();
-    await cold.close();
-    expect(await cold.exited).toBe(0);
-    expect(() => process.kill(cold.pid, 0)).toThrow();
+    await recovered.close();
+    expect(await recovered.exited).toBe(0);
+    expect(() => process.kill(recovered.pid, 0)).toThrow();
+    const beforeDriftLaunch = wire.length;
+    const changed = await stage('changed-target-launch', launch);
+    expect(
+      (await changed.client.getUserMcpSettings({ storeId })).sources[0]!.connection.state,
+    ).toBe('disconnected');
+    expect(await changed.client.getExecution(original.tool.id)).toEqual(original.tool);
+    await changed.close();
+    expect(await changed.exited).toBe(0);
+    expect(wire.length).toBe(beforeDriftLaunch);
+    expect(effects).toHaveLength(2);
     assertOpen();
     const inspection = Bun.spawn(
       [

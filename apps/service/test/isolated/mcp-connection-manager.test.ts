@@ -3,10 +3,10 @@ import { X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { validateMcpSourceEntry } from '@kite-ai/agent/mcp-entry';
 import { appConnectionConfig, pluginApps } from '@kite-ai/plugins/releases';
-import { McpConnectionManager } from '../../src/mcp-connection-manager';
+import { McpConnectionSlots, startMcp } from '../../src/mcp-connection-manager';
 
 test('a pending discovery cannot publish after disconnect and duplicate stops share cleanup', async () => {
-  const manager = new McpConnectionManager<{ controller: AbortController }>();
+  const manager = new McpConnectionSlots<{ controller: AbortController }>();
   const slot = { controller: new AbortController() };
   manager.publish('id', slot);
   let count = 0;
@@ -27,7 +27,7 @@ test('a pending discovery cannot publish after disconnect and duplicate stops sh
   expect(manager.has('id')).toBe(false);
 });
 test('unknown stop retains the owner and prevents replacement', async () => {
-  const manager = new McpConnectionManager<{ controller: AbortController }>();
+  const manager = new McpConnectionSlots<{ controller: AbortController }>();
   const slot = { controller: new AbortController() };
   manager.publish('s', slot);
   await expect(
@@ -59,4 +59,27 @@ test('legacy certificate fields are rejected', () => {
   expect(() =>
     validateMcpSourceEntry({ ...entry, auth: { type: 'none' }, bearerTokenEnv: 'TOKEN' }),
   ).toThrow();
+});
+
+test('stalled handshakes cannot delay another source and cancellation before launch skips I/O', async () => {
+  const blocked = Promise.withResolvers<void>();
+  const cancelled = new AbortController();
+  const starts: number[] = [];
+  const jobs = Array.from({ length: 30 }, (_, id) =>
+    startMcp(id === 7 ? cancelled.signal : new AbortController().signal, async () => {
+      starts.push(id);
+      if (id !== 29) await blocked.promise;
+    }),
+  );
+  cancelled.abort();
+  const settled = Promise.allSettled(jobs);
+  try {
+    await Promise.resolve();
+    expect(starts).toHaveLength(29);
+    expect(starts).not.toContain(7);
+    expect(starts).toContain(29);
+  } finally {
+    blocked.resolve();
+  }
+  expect((await settled).filter((x) => x.status === 'rejected')).toHaveLength(1);
 });

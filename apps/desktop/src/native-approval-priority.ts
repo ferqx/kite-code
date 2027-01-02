@@ -1,12 +1,12 @@
 import type { Execution, Interaction, Run } from '@kite-ai/client';
 
-/** MCP source decisions retain their own form and scope. */
+/** MCP credential bindings retain their own form and scope. */
 export function isOrdinaryNativeApproval(interaction: Interaction): boolean {
   if (interaction.kind !== 'approval') return false;
   const request = interaction.request;
   const kind =
     request && typeof request === 'object' && !Array.isArray(request) ? request.kind : undefined;
-  return kind !== 'mcp_source_approval' && kind !== 'mcp_credential_binding';
+  return kind !== 'mcp_credential_binding';
 }
 
 export function hasPendingToolApproval(cards: readonly Interaction[] | undefined): boolean {

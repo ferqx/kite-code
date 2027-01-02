@@ -13,9 +13,14 @@ import {
 } from '../src/scheduled-task-types';
 
 export type NativeScheduledTaskData = {
+  scheduledTaskCycle(
+    localTimeZone: () => string,
+    now: number,
+    storeId: string,
+  ): { tasks: readonly ScheduledTask[]; pending: ReadonlyMap<string, ScheduledTaskRun> };
   scheduledTasks(): ScheduledTask[];
   detachScheduledModels(storeId: string, modelIds: readonly string[]): void;
-  syncScheduledTaskTimeZone(timeZone: string, now: number, storeId: string): void;
+  syncScheduledTaskTimeZone(timeZone: string, now: number, storeId: string): ScheduledTask[];
   saveScheduledTask(input: ScheduledTaskInput, now?: number): ScheduledTask;
   deleteScheduledTask(id: string): void;
   scheduledTaskRuns(taskId?: string): ScheduledTaskRun[];
@@ -174,7 +179,7 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
   )
     fail();
   try {
-    new Intl.DateTimeFormat('en', { timeZone: s.timeZone }).format(0);
+    formatter(s.timeZone);
   } catch {
     fail();
   }
@@ -199,8 +204,12 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
     },
   };
 }
+// Only explicit zones are reusable. The runner still reads the current OS zone each cycle.
+const formats = new Map<string, Intl.DateTimeFormat>();
 function formatter(zone: string) {
-  return new Intl.DateTimeFormat('en-GB', {
+  const cached = formats.get(zone);
+  if (cached) return cached;
+  const format = new Intl.DateTimeFormat('en-GB', {
     timeZone: zone,
     year: 'numeric',
     month: '2-digit',
@@ -210,6 +219,10 @@ function formatter(zone: string) {
     second: '2-digit',
     hourCycle: 'h23',
   });
+  format.format(0);
+  if (formats.size >= 128) formats.delete(formats.keys().next().value!);
+  formats.set(zone, format);
+  return format;
 }
 function wall(format: Intl.DateTimeFormat, at: number): number {
   const p = Object.fromEntries(format.formatToParts(at).map((v) => [v.type, v.value]));
@@ -266,6 +279,15 @@ export const scheduledTaskSchemas = [
   'CREATE TABLE scheduled_task_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,occurrence_at INTEGER NOT NULL,state TEXT NOT NULL)',
 ];
 export function createScheduledTaskData(database: () => DatabaseSync): NativeScheduledTaskData {
+  // PrivateData can start without a usable database. Prepare only on first read.
+  const statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  const query = (sql: string) => {
+    const existing = statements.get(sql);
+    if (existing) return existing;
+    const statement = database().prepare(sql);
+    statements.set(sql, statement);
+    return statement;
+  };
   const transaction = <T>(action: () => T): T => {
     const db = database();
     db.exec('BEGIN IMMEDIATE');
@@ -374,17 +396,15 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
     return r;
   };
   const rows = <T>(
-    table: string,
+    table: 'scheduled_tasks' | 'scheduled_task_runs',
     parse: (v: unknown) => T,
     target?: { column: 'id' | 'task_id'; id: string },
   ): T[] => {
     const result: T[] = [];
     let bytes = 0;
-    for (const row of database()
-      .prepare(
-        `SELECT *,hex(CAST(state AS BLOB)) AS raw FROM ${table}${target ? ` WHERE ${target.column}=?` : ''} ORDER BY id`,
-      )
-      .iterate(...(target ? [target.id] : []))) {
+    for (const row of query(
+      `SELECT *,hex(CAST(state AS BLOB)) AS raw FROM ${table}${target ? ` WHERE ${target.column}=?` : ''} ORDER BY id`,
+    ).iterate(...(target ? [target.id] : []))) {
       if (typeof row.state !== 'string' || typeof row.raw !== 'string') fail();
       const raw = Buffer.from(String(row.raw), 'hex'),
         text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
@@ -433,7 +453,51 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       )
       .run(t.id, JSON.stringify(t));
   };
+  // Keep at most one validated view. Never cache a claim, or retain completed history.
+  let cycle:
+    | {
+        revision: string;
+        storeId: string;
+        zone: string;
+        tasks: readonly ScheduledTask[];
+        pending: ReadonlyMap<string, ScheduledTaskRun>;
+      }
+    | undefined;
+  const freezeTask = (task: ScheduledTask) => {
+    Object.freeze(task.schedule);
+    return Object.freeze(task);
+  };
   const port: NativeScheduledTaskData = {
+    scheduledTaskCycle(localTimeZone, now, storeId) {
+      // Capture both local and other-connection writes BEFORE reading the rows. A write
+      // during the refresh (including clock rebinding) then forces a fresh read next tick.
+      const row = query(
+        'SELECT EXISTS(SELECT 1 FROM scheduled_tasks) AS present, total_changes() AS writes, data_version FROM pragma_data_version',
+      ).get()!;
+      if (!row.present) {
+        cycle = undefined;
+        return { tasks: [], pending: new Map() };
+      }
+      const revision = `${row.writes}:${row.data_version}`;
+      const zone = localTimeZone();
+      if (cycle?.revision !== revision || cycle.storeId !== storeId || cycle.zone !== zone) {
+        const current = port.syncScheduledTaskTimeZone(zone, now, storeId);
+        const pending = new Map<string, ScheduledTaskRun>();
+        for (const run of port.scheduledTaskRuns()) {
+          if (run.task.storeId !== storeId || terminal(run.status)) continue;
+          freezeTask(run.task);
+          pending.set(run.taskId, Object.freeze(run));
+        }
+        cycle = {
+          revision,
+          storeId,
+          zone,
+          tasks: Object.freeze(current.filter((task) => task.storeId === storeId).map(freezeTask)),
+          pending,
+        };
+      }
+      return { tasks: cycle.tasks, pending: new Map(cycle.pending) };
+    },
     scheduledTasks: tasks,
     detachScheduledModels(storeId, modelIds) {
       const removed = new Set(modelIds);
@@ -457,18 +521,20 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       )
         fail();
       try {
-        formatter(timeZone).format(0);
+        formatter(timeZone);
       } catch {
         fail();
       }
-      transaction(() => {
+      const needsRebind = (task: ScheduledTask) =>
+        task.storeId === storeId &&
+        !task.schedule.fixedTimeZone &&
+        task.schedule.timeZone !== timeZone;
+      const current = tasks();
+      if (!current.some(needsRebind)) return current;
+      return transaction(() => {
+        // Re-read under the write lock only when the clock actually needs rebinding.
         for (const task of tasks()) {
-          if (
-            task.storeId !== storeId ||
-            task.schedule.fixedTimeZone ||
-            task.schedule.timeZone === timeZone
-          )
-            continue;
+          if (!needsRebind(task)) continue;
           const schedule = { ...task.schedule, timeZone };
           // A changed clock binding starts at the next local occurrence, never a retroactive run.
           // Original run snapshots and restored Store bindings remain untouched.
@@ -479,6 +545,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             updatedAt: now,
           });
         }
+        return tasks();
       });
     },
     scheduledTaskRuns(taskId) {

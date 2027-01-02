@@ -6,7 +6,7 @@ import {
   sourceId,
   sourceServerId,
   sourceSha,
-} from './mcp-source-approval-intents';
+} from './mcp-source-read-set';
 export type McpSourceMutationRecord = {
   intent: TuiMcpSourceMutationIntent;
   subjectId: string;

@@ -1,5 +1,9 @@
 import type { Interaction, Message } from '@kite-ai/client';
-import { isMcpSourceReview, type PlanReviewDraft, type QuestionAnswerDraft } from '@kite-ai/ui';
+import {
+  isMcpCredentialBinding,
+  type PlanReviewDraft,
+  type QuestionAnswerDraft,
+} from '@kite-ai/ui';
 import type { SessionPageProps } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
@@ -101,7 +105,7 @@ export const idleDraftQueue = Promise.resolve();
 export function nativeRootInteractionBlocksComposer(selection: NativeState['selection']): boolean {
   return !!selection?.interactions.some(
     (card) =>
-      isMcpSourceReview(card) &&
+      isMcpCredentialBinding(card) &&
       card.state === 'pending' &&
       card.originStoreId === selection.storeId &&
       card.sessionId === selection.session.id &&

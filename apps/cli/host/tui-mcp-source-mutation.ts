@@ -10,19 +10,19 @@ import type {
 } from '@kite-ai/ui/tui';
 import { mcpCanonical, mcpSha } from './mcp-selection-intents';
 import {
+  createMcpSourceMutationRecord,
+  mcpSourceMutationRecordIdentity,
+  parseMcpSourceMutationIntent,
+} from './mcp-source-mutation-intents';
+import type { McpSourceMutationJournal } from './mcp-source-mutation-journal';
+import {
   parseMcpSourceIdentity,
   parseMcpSourceReadSet,
   sourceClosed,
   sourceId,
   sourceServerId,
   sourceSha,
-} from './mcp-source-approval-intents';
-import {
-  createMcpSourceMutationRecord,
-  mcpSourceMutationRecordIdentity,
-  parseMcpSourceMutationIntent,
-} from './mcp-source-mutation-intents';
-import type { McpSourceMutationJournal } from './mcp-source-mutation-journal';
+} from './mcp-source-read-set';
 
 const invalid = () => Error('mcp_source_mutation_fact_invalid');
 const code = (v: unknown) => typeof v === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(v);

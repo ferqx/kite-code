@@ -7,7 +7,6 @@ import {
   decodeMcpConnectionFact,
   decodeMcpReconnectionFact,
   decodeMcpSourceMutationResult,
-  decodeMcpSourceResult,
   type Execution,
   type Json,
   type McpConnectionExecution,
@@ -464,36 +463,6 @@ export async function lookupNativeMcpResult(
         summary:
           fact.phase === 'ready'
             ? `${nativeText('previousConnectionStoppedNewConnection')}${fact.live ? nativeText('online') : nativeText('offline')}`
-            : undefined,
-      };
-    }
-    if (action === 'mcp.source.approve') {
-      const fact = decodeMcpSourceResult(
-        await query('builtin.mcp.sources', 'mcp.source.result', { commandId: c.id }),
-      );
-      projectedCommand(fact.command, c, e);
-      if (fact.execution) projectedExecution(fact.execution, e, row);
-      if (
-        fact.storeId !== row.request.expectedStoreId ||
-        fact.sessionId !== row.sessionId ||
-        fact.serverId !== row.request.input.serverId ||
-        (fact.proof &&
-          (fact.proof.storeId !== row.request.expectedStoreId ||
-            fact.proof.sessionId !== row.sessionId ||
-            fact.proof.subjectId !== row.subjectId)) ||
-        (fact.mutation &&
-          (fact.mutation.id !== `mcp-source-${e.id}` ||
-            fact.mutation.originStoreId !== row.request.expectedStoreId ||
-            fact.mutation.subjectId !== row.subjectId))
-      )
-        fail();
-      return {
-        ...withExecution,
-        phase: fact.phase === 'saved' ? 'completed' : fact.phase,
-        fact,
-        summary:
-          fact.phase === 'saved'
-            ? `${nativeText('originalSourceDecisionSaved')}${fact.decision}`
             : undefined,
       };
     }

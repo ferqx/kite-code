@@ -11,7 +11,7 @@ import {
   type TuiMcpReconnectionOutcome,
   type TuiMcpReconnectionPort,
   type TuiMcpReconnectionTarget,
-  type TuiMcpSourceApprovalPort,
+  type TuiMcpSourcePort,
 } from '@kite-ai/ui/tui';
 import { createMcpConnectionRecord, mcpConnectionRecordIdentity } from './mcp-connection-intents';
 import type { McpConnectionJournal } from './mcp-connection-journal';
@@ -218,7 +218,7 @@ export function createTuiMcpReconnectionPort(
   client: ReconnectionClient,
   storeId: string,
   journals: { connection: McpConnectionJournal; reconnection: McpReconnectionJournal },
-  source?: Pick<TuiMcpSourceApprovalPort, 'read'>,
+  source?: Pick<TuiMcpSourcePort, 'read'>,
 ): TuiMcpReconnectionPort {
   const subject = () => client.serverInfo?.subjectId;
   const admission = (expectedStoreId: string, sessionId: string, signal?: AbortSignal) => {

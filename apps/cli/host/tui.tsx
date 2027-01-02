@@ -47,7 +47,6 @@ import {
 import { openMcpConnectionJournal } from './mcp-connection-journal';
 import { openMcpReconnectionJournal } from './mcp-reconnection-journal';
 import { openMcpSelectionJournal } from './mcp-selection-journal';
-import { openMcpSourceApprovalJournal } from './mcp-source-approval-journal';
 import { openMcpSourceMutationJournal } from './mcp-source-mutation-journal';
 import { openRecoveryJournal } from './recovery-journal';
 import { connectSharedService } from './shared-service';
@@ -270,7 +269,6 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
   let mcpConnectionOwner: ReturnType<typeof openMcpConnectionJournal> | undefined;
   let mcpReconnectionOwner: ReturnType<typeof openMcpReconnectionJournal> | undefined;
   let mcpSourceMutationOwner: ReturnType<typeof openMcpSourceMutationJournal> | undefined;
-  let mcpSourceApprovalOwner: ReturnType<typeof openMcpSourceApprovalJournal> | undefined;
   let callerOwner: ReturnType<typeof openCallerJournal> | undefined;
   let recoveryOwner: ReturnType<typeof openRecoveryJournal> | undefined;
   let draftOwner: ReturnType<typeof createTuiDraftPort> | undefined;
@@ -402,10 +400,6 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
       access: profileAccess,
       acquireWriteLock: () => acquireProfileDataLock(profileAccess, 'tui_private'),
     });
-    mcpSourceApprovalOwner = openMcpSourceApprovalJournal({
-      access: profileAccess,
-      acquireWriteLock: () => acquireProfileDataLock(profileAccess, 'tui_private'),
-    });
     mcpSourceMutationOwner = openMcpSourceMutationJournal({
       access: profileAccess,
       acquireWriteLock: () => acquireProfileDataLock(profileAccess, 'tui_private'),
@@ -462,7 +456,6 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
         storeId,
         mcpOwner,
         mcpConnectionOwner,
-        mcpSourceApprovalOwner,
         mcpReconnectionOwner,
         mcpSourceMutationOwner,
       ),
@@ -913,7 +906,6 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
       mcpConnectionOwner?.close();
       mcpReconnectionOwner?.close();
       mcpSourceMutationOwner?.close();
-      mcpSourceApprovalOwner?.close();
       callerOwner?.close();
       fileRecoveryOwner?.close();
       recoveryOwner?.close();

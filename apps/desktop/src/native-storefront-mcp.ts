@@ -145,7 +145,7 @@ async function waitForDialogLogin(
     }
     if (!current() || receipt?.phase === 'cancelled') return;
     if (receipt?.phase === 'completed')
-      throw new LoginNeedsReview(displayText('settings', 'signedInWithoutConnectingCloseAnd'));
+      throw new LoginNeedsReview(displayText('settings', 'signInFinishedCheckConnection'));
     if (receipt?.phase === 'failed') throw new AppConnectionFailure(mcpOperationFailure(receipt));
     throw new LoginNeedsReview(unknown);
   } finally {
@@ -175,20 +175,15 @@ export async function pluginMcpLoginPrompt(
   const item = plugin.mcp.find((server) => server.serverId === actions.serverId);
   if (!current() || !item?.available || item.transport !== 'streamable-http') return;
   const read = actions.read;
-  const run = async (
-    operation: NativePluginMcpOperation,
-    observationId: number,
-    offerCancel?: OfferLoginCancellation,
-  ) => {
+  const signIn = async (observationId: number, offerCancel?: OfferLoginCancellation) => {
     if (!current()) return;
-    const started = await actions.submit(operation, observationId);
+    const started = await actions.submit('login', observationId);
     if (!current()) return;
-    if (operation === 'login' && offerCancel && !appName)
-      return waitForDialogLogin(actions, started, current, offerCancel);
+    if (offerCancel && !appName) return waitForDialogLogin(actions, started, current, offerCancel);
     options?.onSubmission?.(started);
     const settled = await waitForMcp(
       started,
-      (commandId) => actions.original('lookup', commandId, operation),
+      (commandId) => actions.original('lookup', commandId, 'login'),
       current,
       options?.onSubmission,
     );
@@ -212,13 +207,13 @@ export async function pluginMcpLoginPrompt(
     );
   if (!available(facts) || !facts.loginAllowed || (facts.credentialPresent && !reauthenticate))
     return;
-  const failure = (receipt: NativePluginMcpSubmission, operation: 'login' | 'connect') =>
+  const failure = (receipt: NativePluginMcpSubmission) =>
     appName
       ? pending(receipt)
         ? displayText('settings', 'resultUnknownCheckOriginalAction')
         : receipt.phase === 'cancelled'
           ? displayText('settings', 'cancelledYouCanRetry')
-          : appConnectionError(receipt.error, operation)
+          : appConnectionError(receipt.error, 'login')
       : mcpOperationFailure(receipt);
   return {
     id: actions.serverId,
@@ -234,32 +229,27 @@ export async function pluginMcpLoginPrompt(
         throw new AppConnectionFailure(loginStateChanged);
       if (appName && latest.ready === true) return;
       if (!latest.credentialPresent || reauthenticate) {
-        const login = await run('login', latest.observationId, offerCancel);
+        const login = await signIn(latest.observationId, offerCancel);
         if (!login) return;
         if (appName && pending(login)) return;
         if (pending(login))
           throw new LoginNeedsReview(displayText('settings', 'signinUnknownCloseAndCheckOriginal'));
-        if (login.phase !== 'completed') throw new AppConnectionFailure(failure(login, 'login'));
+        if (login.phase !== 'completed') throw new AppConnectionFailure(failure(login));
         reauthenticate = false;
       }
+      // Plugin details re-read readiness when the dialog closes. Only the
+      // direct app flow needs an immediate account confirmation here.
+      if (!immediate) return;
       const ready = await read();
       if (!current()) return;
-      if (immediate) {
-        if (
-          !ready?.directLogin ||
-          (!ready.credentialPresent && !ready.anonymousReady && !ready.ready)
-        )
-          throw new AppConnectionFailure(
-            displayText('settings', 'authorizationUnknownRefreshConnectionStatus'),
-          );
-        options?.onAuthorized?.(ready);
-      }
-      if (appName) return;
-      if (!ready?.canConnect)
-        throw new AppConnectionFailure(displayText('settings', 'signedInMCPUnavailableInThis'));
-      const connected = await run('connect', ready.observationId);
-      if (connected && connected.phase !== 'completed')
-        throw new AppConnectionFailure(failure(connected, 'connect'));
+      if (
+        !ready?.directLogin ||
+        (!ready.credentialPresent && !ready.anonymousReady && !ready.ready)
+      )
+        throw new AppConnectionFailure(
+          displayText('settings', 'authorizationUnknownRefreshConnectionStatus'),
+        );
+      options?.onAuthorized?.(ready);
     },
   };
 }

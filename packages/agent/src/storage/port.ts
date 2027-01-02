@@ -1137,6 +1137,7 @@ export interface Store {
   }): Promise<OperationRef[]>;
   ensureAgentFollowUp(input: EnsureAgentFollowUpInput): Promise<OperationRef>;
   markDispatching(input: DispatchInput): Promise<ExecutionRecord>;
+  verifyDispatchedTool(input: OwnedWrite & import('./types').ToolDispatchCheck): Promise<void>;
   /** Persists an actual started handle even if cancellation won while start was in flight. */
   markRunning(
     input: OwnedWrite & { executionId: string; reference: Json },
@@ -1578,6 +1579,7 @@ export interface Store {
       receipt: Json;
     },
   ): Promise<HostMutationRecord>;
+  readUserMcpDecisions(input: WriteContext & { subjectId: string }): Promise<HostMutationRecord[]>;
   getHostMutation(
     input: WriteContext & { commandId: string; subjectId: string },
   ): Promise<HostMutationRecord | null>;

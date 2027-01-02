@@ -404,14 +404,14 @@ test.skipIf(process.platform !== 'win32')(
       const sources = readMcpSources(options);
       expect(sources.user.error).toBeNull();
       expect(sources.workspace?.error).toBeNull();
-      // Both declarations retain their source identity. The pending project
+      // Both declarations retain their source identity. The project
       // declaration still shadows the user declaration for a bare name.
       expect(sources.registry.servers).toHaveLength(2);
       expect(sources.registry.servers[0]).toMatchObject({
         name: 'same',
         source: { kind: 'workspace' },
-        admitted: false,
-        reason: 'mcp_project_approval_pending',
+        admitted: true,
+        reason: null,
       });
       expect(sources.registry.servers[1]).toMatchObject({
         name: 'same',
@@ -419,15 +419,15 @@ test.skipIf(process.platform !== 'win32')(
         admitted: true,
       });
       expect(sources.registry.servers[0]?.id).not.toBe(sources.registry.servers[1]?.id);
-      // The exact same broad source ACL cannot become private approval metadata authority.
-      writeFileSync(join(profilePath, 'mcp-approvals.json'), '{}');
+      // The exact same broad source ACL cannot become private credential metadata authority.
+      writeFileSync(join(profilePath, 'mcp-auth-bindings.json'), '{}');
       const widened = spawnSync(
         'icacls.exe',
-        [join(profilePath, 'mcp-approvals.json'), '/grant', '*S-1-1-0:(F)'],
+        [join(profilePath, 'mcp-auth-bindings.json'), '/grant', '*S-1-1-0:(F)'],
         { encoding: 'utf8' },
       );
       expect(widened.status).toBe(0);
-      expect(readMcpSources(options).approvals.error).toBe('mcp_source_unavailable');
+      expect(readMcpSources(options).bindings.error).toBe('mcp_source_unavailable');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

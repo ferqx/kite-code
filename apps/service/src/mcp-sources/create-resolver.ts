@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mcpCanonical, registryApplicationStageVariable } from '@kite-ai/agent/config';
+import { mcpCanonical } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
   createMcpAdapter,
@@ -11,13 +11,11 @@ import {
   type McpScopedSourcePort,
   type McpScopedSourceResolution,
   mcpSourceConnectionJobId,
-  registryLocalStartupFailure,
 } from '@kite-ai/agent/mcp';
 import { mcpConnectionReviewTransport } from '../mcp-connection-review-facts';
 import { createMcpHttpTransportPort } from '../mcp-http-port';
-import { mcpHttpHeaders, mcpStdioEnvironment } from '../mcp-launch-configuration';
+import { mcpHttpHeaders } from '../mcp-launch-configuration';
 import type { createMcpOAuthSession } from '../mcp-oauth-session';
-import type { RegistryRuntime } from '../registry-python-runtime';
 import { userMcpOAuthScope } from '../user-mcp-credentials';
 import type { createSelection } from './create-selection';
 import type { createSourceContext } from './create-source-context';
@@ -33,6 +31,7 @@ import {
   seal,
   selectedSourceSnapshot,
 } from './shared';
+import { prepareSourceStdio, sourceStdioPort } from './source-stdio-port';
 
 export function createResolver(
   sourceContext: ReturnType<typeof createSourceContext>,
@@ -53,7 +52,6 @@ export function createResolver(
     oauthTarget,
     broker,
     oauthChallenges,
-    registryEnvironment,
     replacements,
   } = sourceContext;
   const {
@@ -61,7 +59,7 @@ export function createResolver(
     original,
     verifyReplacementParent,
     assertSnapshot,
-    acceptedMetadata,
+    verifyCredentialBindings,
     isolatedHttp,
     anonymousHttp,
   } = selectionContext;
@@ -147,7 +145,7 @@ export function createResolver(
         mcpCanonical(expected.readSet) !== mcpCanonical(replacement.expectedReadSet))
     )
       throw new McpAdapterError('mcp_source_stale');
-    await acceptedMetadata(source, now.state, entry);
+    await verifyCredentialBindings(source, entry);
     fresh({ signal });
     const snapshotDigest = openingDigest(expected, input.serverId);
     const captureDigest = replacement
@@ -206,9 +204,8 @@ export function createResolver(
       }
       fresh({ signal });
       const current = observe(source);
-      await acceptedMetadata(
+      await verifyCredentialBindings(
         source,
-        current.state,
         current.state.entries.find((entry) => entry.server.id === input.serverId)!,
       );
       fresh({ signal });
@@ -262,7 +259,12 @@ export function createResolver(
           ? oauthTarget(
               source,
               entry,
-              replacement ? expected.readSet! : readSelected,
+              replacement
+                ? expected.readSet!
+                : (signal) =>
+                    readSelected(signal).state.entries.find(
+                      (row) => row.server.id === input.serverId,
+                    ),
               useUserOAuth ? 'user' : 'workspace',
             )
           : null;
@@ -442,114 +444,18 @@ export function createResolver(
         assertFresh: (_binding, { signal }) => fresh({ signal }),
       });
     } else {
-      if (!options.stdio) throw new McpAdapterError('mcp_stdio_asset_unavailable');
-      const stdioEnvironment = mcpStdioEnvironment(entry.transport!, options.environment);
-      const managed = entry.managedPlugin;
-      const application =
-        managed &&
-        options.registryPackageEnvironment?.(
-          source.workspace.id,
-          managed.pluginId,
-          input.serverId,
-          managed.revision,
-        );
-      const appOwner = application &&
-        managed && {
-          storeId: source.sourceScope.storeId,
-          pluginId: managed.pluginId,
-          serverId: input.serverId,
-          instance: application.instance,
-          content: application.content,
-        };
-      const stdio = options.stdio;
-      const wireName = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
-      const makePort = (ownStage?: () => string) =>
-        createMcpStdioTransportPort({
-          ...stdio,
-          controlBase: stdio.controlBase ?? profile.coordinationPath,
-          servers: [
-            {
-              id: input.serverId,
-              configuration: { ...transport, args: [...transport.args], env: { ...transport.env } },
-              ...(entry.server.source.kind === 'user' || entry.managedPlugin
-                ? {
-                    environment:
-                      application && appOwner && ownStage
-                        ? {
-                            names: [
-                              ...stdioEnvironment.names,
-                              ...application.fields.map(({ name }) => wireName(name)),
-                              registryApplicationStageVariable,
-                            ],
-                            async resolve(_binding, context) {
-                              const base = stdioEnvironment.resolve();
-                              return registryEnvironment.read(
-                                appOwner,
-                                application,
-                                (values, verify) => {
-                                  fresh({ signal: context.signal });
-                                  verify();
-                                  pinnedEnvironment = verify;
-                                  return {
-                                    ...base,
-                                    ...Object.fromEntries(
-                                      Object.entries(values).map(([name, value]) => [
-                                        wireName(name),
-                                        value,
-                                      ]),
-                                    ),
-                                    [registryApplicationStageVariable]: ownStage(),
-                                  };
-                                },
-                              );
-                            },
-                          }
-                        : stdioEnvironment,
-                  }
-                : {}),
-            },
-          ],
-          allowedEnvNames: Object.keys(transport.env),
-          admit,
-          assertFresh: (_binding, { signal }) => fresh({ signal }),
-        });
-      if (application) {
-        const registryRuntime = options.registryRuntime;
-        if (!registryRuntime || !appOwner) throw new McpAdapterError('mcp_stdio_asset_unavailable');
-        port = {
-          async open(binding, context) {
-            let stage: ReturnType<RegistryRuntime['ownApplicationStage']> | undefined;
-            const owned = await makePort(() => {
-              stage = registryRuntime.ownApplicationStage();
-              return stage.name;
-            }).open(binding, context);
-            return {
-              ...owned,
-              readStartupFailure() {
-                const evidence = owned.readProcessEvidence?.();
-                if (!evidence) return;
-                let exit: number | null | undefined;
-                if (evidence.coverage === 'windows-job-members') exit = evidence.server?.exitCode;
-                else if ('server' in evidence) exit = evidence.server?.exit?.code;
-                const failure = Object.values(registryLocalStartupFailure).find(
-                  (candidate) => candidate.exit === exit,
-                );
-                return failure ? new McpAdapterError(failure.code) : undefined;
-              },
-              stopped: owned.stopped.then((proof) => {
-                if (proof.supervision === 'ended') {
-                  try {
-                    stage?.reclaim();
-                  } catch {
-                    // Filesystem cleanup can fail independently of the exact process stop proof.
-                  }
-                }
-                return proof;
-              }),
-            };
-          },
-        };
-      } else port = makePort();
+      port = sourceStdioPort(
+        sourceContext,
+        source,
+        entry,
+        transport,
+        createMcpStdioTransportPort,
+        admit,
+        fresh,
+        (verify) => {
+          pinnedEnvironment = verify;
+        },
+      );
     }
     if (replacement) {
       fresh({ signal });
@@ -949,23 +855,7 @@ export function createResolver(
                 ...[binding, context]: Parameters<McpLifecycleTransportPort['open']>
               ) {
                 await admit(binding, context);
-                try {
-                  if (!options.preparePluginStdio) throw Error('plugin_mcp_source_unavailable');
-                  await options.preparePluginStdio(
-                    source.workspace.id,
-                    entry.managedPlugin!,
-                    input.serverId,
-                    context.signal,
-                  );
-                } catch (error) {
-                  context.signal.throwIfAborted();
-                  if (
-                    error instanceof Error &&
-                    error.message === 'mcp_registry_python_verification_failed'
-                  )
-                    throw new McpAdapterError('mcp_registry_python_verification_failed');
-                  throw new McpAdapterError('plugin_mcp_stdio_preparation_failed');
-                }
+                await prepareSourceStdio(options, source.workspace.id, entry, context.signal);
                 fresh({ signal: context.signal });
               },
             }
@@ -1047,7 +937,7 @@ export function createResolver(
           input.configDigest !== configDigest)
       )
         return;
-      await acceptedMetadata(source, observed.state, entry);
+      await verifyCredentialBindings(source, entry);
       assertSnapshot(
         source,
         expected,

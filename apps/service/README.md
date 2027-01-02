@@ -4,7 +4,7 @@
 
 [默认宿主](src/configuration/create-bindings.ts)在常规工具装配时读取系统临时根，向文件和 Shell 传同一只读范围。声明来源限宿主，项目设置、工具输入和命令内环境不能扩大它。注入权限的自定义宿主沿原策略。文件返回窗口参与拒绝判等，用户缩小读取范围后仍单独审核。
 
-本地会话执行根查询的可选 `executionId` 只供可信调用方选择原执行。Service 在原 Store、会话和工作区范围内验证记录中的目录代次与物理身份。用户级与工作区自定义 MCP 在新 Run 封存 `mcpSessionConnection`。连接按已核实的服务及声明身份提供一份会话授权，原连接结束后按需新建。每次启动仍核验本地父执行、配置、输入和来源快照。原有任务保留原许可边界。计划接续沿同一委派、模型配置和要求核实父轮。提前求助核实已接收的直属子任务邮件，完成报告核实已消费的结果版本，两者不能互作完成证明。已登记的 MCP 原结果读取不依赖工作目录和活动连接。
+本地会话执行根查询的可选 `executionId` 只供可信调用方选择原执行。Service 在原 Store、会话和工作区范围内验证记录中的目录代次与物理身份。受管 MCP 由 Service 持有。会话按用户、工作区和当步选择读取已发布目录，业务调用仍由原 Execution 派发。原有任务保留原许可边界。计划接续沿同一委派、模型配置和要求核实父轮。提前求助核实已接收的直属子任务邮件，完成报告核实已消费的结果版本，两者不能互作完成证明。已登记的 MCP 原结果读取不依赖工作目录和活动连接。
 
 [文件写入审核](test/isolated/file-write-review.test.ts)分别报告 UTF-8 字节数、逻辑行数、LF 和 CR 数量及末尾 LF。空正文为零行，末尾 LF 结束当前行。[工作区检查](src/file-checkpoint-configuration.ts)把原生相对路径及文件身份传给审核层。[Agent](../../packages/agent/src/execution/file-write-evidence.ts)核实原文比较和本轮副本回执。[桌面精简历史测试](test/isolated/workspace-write-review.test.ts)在回环 HTTP 端核对实发材料，macOS 同时执行独立的 Shell 文件比较。审核拒绝或返回无效时，即使原文和副本完全一致也不派发。 [真实备份和归档调用回归](test/isolated/compact-file-backup-evidence.test.ts)核实当前用户明确指定的同目录副本、原模型调用身份以及后续覆盖的独立审核。
 
@@ -12,7 +12,7 @@
 
 [Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。只使用当前会话最近成功的业务模型偏好，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
 
-默认 Service 对 MCP 和外部委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)区分内部协作与实际远端效果。跨模式先核明文凭据、最终外发和破坏性动作。Auto 对符合[受限查询条件](../../packages/agent/src/permissions/mcp-session.ts)的普通动态 MCP 读取可直接放行。显式审核和独立读取绑定仍按原约束处理。同一轮内有成功低风险证据的相同封闭查询可免重复审核，普通通知不因此取得自由文本免审资格。见[真实连接夹具](test/isolated/mcp-configuration.test.ts)和[跨模式约束](../../docs/active/authorization.md#跨模式决策与复用)。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
+默认 Service 对 MCP 和外部委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)区分内部协作与实际远端效果。跨模式先核明文凭据、最终外发和破坏性动作。Auto 对已明确授权且就绪的受管来源提供策略信任依据，由权限层批准合格的常规读写。独立宿主不继承此信任。[受限查询条件](../../packages/agent/src/permissions/mcp-session.ts)只界定复用候选。同一轮内有成功低风险证据的相同封闭查询可免重复审核，普通通知不因此取得自由文本免审资格。见[真实连接夹具](test/isolated/mcp-configuration.test.ts)和[跨模式约束](../../docs/active/authorization.md#跨模式决策与复用)。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
 
 [审核契约](../../packages/agent/src/execution/action-assessment.ts)将适用领域和实际使用的两份审核指令绑定到一个摘要。[运行装配](src/configuration/create-run-binding.ts)保存当前摘要。恢复、权限刷新及子任务读取同一份[配置检查](src/permission-configuration.ts)。需要工具审核的快照缺少摘要或与当前摘要不一致时停止恢复。上一次[模型质量验收](../../tests/e2e/live/model/README.md#c-组收敛验收)仍未达标。
 
@@ -80,7 +80,9 @@ Windows 桌面开发制品和默认的 [Electron 桌面专用发行制品](../..
 
 [证书设置](src/mcp-certificate-trust.ts)只保存是否跳过校验。[HTTP 传输](src/mcp-http-port.ts)默认验证 HTTPS 目标，含手动证书字段的来源配置会被拒绝。直连和代理隧道遵循同一开关。见[本机 HTTPS 回归](test/isolated/mcp-http-port.test.ts)。
 
-[连接管理器](src/mcp-connection-manager.ts)为每个所有者独立管理连接。应用和用户设置复用认证策略、OAuth 凭据提供器、工具发现前后校验和关闭去重。关闭结果不明时保留原连接，禁止直接替换。应用按安装实例校验，用户设置按原来源和操作校验，只读取目录。[注册凭据标头](src/mcp-registry-headers.ts)只核验并写入已绑定的标头，不能改写地址、方法或正文。
+macOS 性能对照可在独立进程运行 `bun apps/service/test/fixtures/mcp-idle.ts 12`，来源数量可选 0、1、12、30。第二、三个参数分别选择会话数（1、10、50）和分钟数（1、60、480），长跑每分钟输出一次。[夹具](test/fixtures/mcp-idle.ts)用隔离配置启动实际 STDIO，重建管理器，默认执行 50 个会话后观察 60 秒。分别记录启动与首轮耗时、宿主 CPU、受管进程 RSS 和空闲轮询。RSS 合计包含共享页，管理器恢复时间不代表完整客户端冷启动时间。关闭后逐个核对已观察到的进程 ID 是否退出。
+
+[连接管理器](src/mcp-connection-manager.ts)按 Service 实例持有连接。同一服务的并发启动合并，不同服务独立启动和退役。旧实例关闭期间仅保留一次最新替换，停止失败不能发布替代连接。新增用户服务按名称推导用户级服务 ID，与其他设置操作按目标互斥，配置发布仍核对读取版本。模型步骤只读取可用目录，后台激活不延长会话等待。详见[生命周期](../../docs/active/mcp-control-plane.md)。用户来源与应用、项目发布使用隔离的槽位索引。[用户设置](src/user-mcp-management.ts)核对原操作与当前准确配置，[应用和项目发布](src/profile-app-connections.ts)核对安装及[工作区目标](src/mcp-sources/workspace-publications.ts)。每个代次常驻一个 Adapter scope。设置命令只读目录，业务入口须携带真实授权。停止未知时保留原槽位。见[跨会话回归](test/isolated/mcp-service-pool.cases.ts)。[注册凭据标头](src/mcp-registry-headers.ts)只核验并写入已绑定的标头，不能改写地址、方法或正文。
 
 内置应用 OAuth 写入或删除结果未知时，[原操作查询](src/plugin-authorization-handler.ts)在同一安装和账号锁下核对[凭据存储](../../packages/agent/src/config/README.md)的实际结果。确认后更新原回执并刷新或关闭连接。核对不重发授权或撤销请求，不能用本地记录推断远端撤销或资源清理成功。
 
@@ -414,7 +416,7 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 本机非TUI开发范围已完成命名、启动优化与客户端过程核对；原全量Service162任务／163文件为118任务通过／44失败，859pass／114fail／68skip，整体返回1，44个失败文件的114个当前失败均有HEAD同名失败；再以同目录、独立依赖与原生资产顺序切换HEAD／当前26份源码，7个原因有差异的完整文件均得到同一15个失败，源码已恢复。旧参数断言、私有目录／平台检查和清理错误保留，不宣称全量通过。本机原始证据已缺失。
 
-准备／Web清理的缓存诊断确认，HEAD同样先在`opening_store`得到`data_unavailable`，随后EPIPE覆盖原错误；恢复准备也在原私有路径检查失败，未取得该文件恢复资格。进程清理的EBUSY及补齐资产后Files边界旧参数断言均在HEAD重现。Client全量24任务／46文件为250pass／1fail，唯一恢复用例的60秒超时在补齐原生运行器的HEAD上同样重现。它们不替代本节测量或定向命名证据，也未因本次交付放宽保护。
+准备／Web清理的缓存诊断确认，HEAD同样先在`opening_store`得到`data_unavailable`，随后EPIPE覆盖原错误；恢复准备也在原私有路径检查失败，未取得该文件恢复资格。进程清理的EBUSY及补齐资产后Files边界旧参数断言均在HEAD重现。Client全量24任务／46文件为250pass／1fail，唯一恢复用例的60秒超时在补齐原生运行器的HEAD上同样重现。绑定不替代本节测量或定向命名证据，也未因本次交付放宽保护。
 
 当前同机固定预算已通过，范围限本节的默认 Service／本地 compatible Provider／同进程热态场景。配置同步读的重复叶子 preflight 已按[配置 owner](../../packages/agent/src/config/README.md)去除，原安全读取边界不变；按首次窄查询后同一场景、最近观测分位法复测，结果如下。每组仍为20次，长组前仍有100轮实际 seed，不将冷 profile 的单次值报告成分布。
 
@@ -492,7 +494,7 @@ HTTP 身份和 schema 准入、当前持久权限与来源读取、真实 transp
 
 Run 绑定与配置管理共用纯[模型参数校验](src/model-options.ts)，后者不再反向依赖默认装配；公开 `/configuration` 仍导出原 `parseModelPreset`。Files 默认捕获、Fork、Browser、Native 和离线恢复测试共用同一[本地 Provider](test/fixtures/file-checkpoint-provider.ts)，保持实际 SDK／HTTP、四步工具执行和各场景独立断言；该有限夹具声明自己的模型窗口，自动压缩仍由压缩测试单独验证。同 owner 算法复用与独立证明的取舍见[新架构精简决定](../../.agents/notes/implemented/simplification/2026-10-16-owner-local-algorithm-reuse.md)。
 
-项目来源的专用答案 schema、可信 observer 和有限原决定 Query 已实施；当前证明与历史读取边界见[Source owner](#项目来源决定的有限历史事实)，本片取舍与已完成的有限验收见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
+项目 MCP 继承工作区信任，见[来源与凭据](#项目来源与凭据绑定)。
 
 Session 管理提供 `POST /v1/sessions/{id}/fork`、`/rename`、`/delete`，输入为有限 closed schema，主体由可信宿主填入。Fork 核原 Store/selection/稳定配对边界，只复制历史与出处；未登记 namespace 规则默认 omit，可信注册可选择 copy/rebuild。有限 `namespaceReport` 与原命令 receipt 一致，`omittedExtensionState` 如实表示省略，HTTP 不接受内部准备计划。重命名和删除按 `ifRevision` 控制 CAS，原 command ID 查回原 Session 快照。删除原子保存整组 tombstone 和停止边界，关闭迟到创建/派发，异步通知真实 owner 收尾；回执不声称资源已停止，准确旧 ID 历史继续可读。历史物理清理和完整恢复资格尚未闭合。
 
@@ -775,9 +777,11 @@ macOS 的 Electron 桌面专用[内层清单](src/runtime-assets.ts)接受 arm64
 
 6 项定向测试包含真实独立 discovery 文件及 4 项 paired Service/SQLite/本机 compatible 端点场景：权限 barrier 中指令变化阻止旧文件写入并触发新的实际 Model 决策；Skill 正文/资源按需进入来源且不执行脚本；依赖与未知 Tool 选择局部失败；禁用 File Tool 只影响下一 Run，已准入等待 Run 保持原 binding 和快照。既有配置/vault 测试仍属于 owner 验证。
 
-默认 MCP 有两种可信来源。已有 programmatic `createDefaultProcessConfiguration({mcp})` 固定 Server 与合格 `transportPort` 保持独立；新增 [mcp-source-configuration.ts](src/mcp-source-configuration.ts) 从主配置同目录的全局 `mcp.json` 和实际 canonical Workspace 的 `.kite-code/mcp.json` 捕获原始条目，复用唯一全局 `builtin.mcp` lifecycle。原始 URL、command/args/env、认证材料和 unknown 字段只留在 host 私人来源，普通 Run/Job/Model 与 Query 只有安全 ID、名称、来源身份、版本、摘要和准入事实。项目同名 disabled、坏项、pending 或 rejected 仍遮蔽用户项。JSONC `agent.mcp` 按名称或来源限定引用选择；所有层均省略时选择已准入的有效来源，显式解析为空则选择零项，不能用选择动作批准来源。错误可选源不阻止无关 Files/Model；无合格 transport 的已选择静态 Server 仍在 Provider 前拒绝。
+受管项目的 MCP 与本地 Skill 继承[工作区信任](../../docs/active/mcp-project-approval.md)。已有 programmatic `createDefaultProcessConfiguration({mcp})` 固定 Server 与合格 `transportPort` 保持独立；新增 [mcp-source-configuration.ts](src/mcp-source-configuration.ts) 从主配置同目录的全局 `mcp.json` 和实际 canonical Workspace 的 `.kite-code/mcp.json` 捕获原始条目，复用唯一全局 `builtin.mcp` lifecycle。原始 URL、command/args/env、认证材料和 unknown 字段只留在 host 私人来源，普通 Run/Job/Model 与 Query 只有安全 ID、名称、来源身份、版本、摘要和准入事实。项目同名 disabled、坏项、pending 或 rejected 仍遮蔽用户项。JSONC `agent.mcp` 按名称或来源限定引用选择；所有层均省略时选择已准入的有效来源，显式解析为空则选择零项，不能用选择动作批准来源。错误可选源不阻止无关 Files/Model；无合格 transport 的已选择静态 Server 仍在 Provider 前拒绝。
 
-[来源结果](src/mcp-source-result.ts)与[条目修改结果](src/mcp-source-entry-mutations.ts)在核对原执行、完整结果摘要及原 HostMutation 后，复用 [MCP 的未派发拒绝证明](../../packages/agent/src/mcp/README.md#强制重连持久发布与原事实)，使用原 Store 的派发与拒绝事实区分失败和未知，不依赖公开英文说明。已派发、缺证明或未知结果保持未知；adapter 自己拥有的完整 binding／receipt codec 与原取消证明继续独立校验，不能用相同错误码补造未执行事实。[来源结果回归](test/isolated/mcp-source-result.test.ts)和[条目修改回归](test/isolated/mcp-source-entry-mutations.test.ts)覆盖真实拒绝与伪同码反例。
+[条目修改结果](src/mcp-source-entry-mutations.ts)在核对原执行、完整结果摘要及原 HostMutation 后，复用 [MCP 的未派发拒绝证明](../../packages/agent/src/mcp/README.md#强制重连持久发布与原事实)，使用原 Store 的派发与拒绝事实区分失败和未知，不依赖公开英文说明。已派发、缺证明或未知结果保持未知；adapter 自己拥有的完整 binding／receipt codec 与原取消证明继续独立校验，不能用相同错误码补造未执行事实。[来源结果回归](test/isolated/mcp-source-result.test.ts)和[条目修改回归](test/isolated/mcp-source-entry-mutations.test.ts)覆盖真实拒绝与伪同码反例。
+
+受管来源的只读位置查询对同一 Store、主体、工作区和准确配置的有效发布可附带 `publishedToolCount`。它只观察已发布目录，不启动连接或查询旧会话 Job。字段缺失表示没有可证明的当前数量，不能解释为零。参见[共享连接与查询](test/isolated/mcp-service-pool.cases.ts)。
 
 配置位置的专用只读展示由 [mcp-management.ts](src/mcp-management.ts) 的 `mcp.server.locations` v1 Query 提供，输入 `{}`。它复用 `sources()` 与 `readMcpSelection()`，返回同一真实 Store／Session／canonical Workspace 身份和完整 `readSet`，逐项附原 `serverId`／`configDigest` 及固定配置路径：用户目录 `~/.kite-code/mcp.json`、Workspace `.kite-code/mcp.json`。只有该路径的 canonical digest 与当前注册来源的 `pathDigest` 相等才返回路径；程序注册或无法核实位置返回 `null`。该有限路径展示不公开 URL、command、args、env、认证材料或文件正文，不读取任意客户端路径，不连接、读取凭据、调用 Model 或创建工作。它不进入选择 Action 的 canonical 输入、CAS 或权限依据。
 
@@ -787,11 +791,11 @@ Process assembler 把 source factory 绑定到真实 Runtime，macOS／Windows s
 
 同一 child Session 的显式追发使用 `input.follow_up`，来源继承通过 Store 已验证承载执行／前驱关系的 `RunRecord.carrierExecutionId` 定位原 Job；不能假设每轮都是首次 `child.start` 或从用户字符串猜 ID。父子 Session／Workspace／root work、冻结配置、来源摘要和 read-set 校验继续执行。[默认子来源回归](test/isolated/mcp-source-default-child.test.ts)同时核直接子 Agent 的首次、追发、独立连接审批、拒绝、漂移和冷读取；[真实模型入口](../../tests/e2e/live/model/README.md#全工具真实模型)另以同一 Agent 两轮实际结果证明默认装配可继续工作。
 
-同一正式 assembler 现按实际平台选包内 Windows stdio guardian，Source approval、原 SQL Job／parent input／capture digest、最后准入与 wire freshness 不另建路径。Windows executable 只收绝对 `.exe`＋原 argv；当前 `.cmd`／`.bat` 明确拒绝，无 COMSPEC／PATH fallback。原 Job／HANDLE／FILETIME、实际 guardian reap 与 observation close 的 v3 归[Agent MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，不借 Shell 权限或旧 Host carrier。本机[完整封装默认链](test/isolated/mcp-source-packaged-default.test.ts)核资产进入清单、实际默认来源／Tool／准确取消和 cold 原 Command／Execution／完整输出零 Provider／RPC；Windows 原生分支及 installed 维护／版本链仍待验，不将本机邻接计为资格。
+打包 Service 按实际平台选择包内 STDIO guardian。公共连接按用户设置的原始 HostMutation 或项目授权核对当前来源，独立会话连接仍核原 Job、父输入和快照。两类入口均保留实际传输检查。Windows executable 只收绝对 `.exe`＋原 argv；当前 `.cmd`／`.bat` 明确拒绝，无 COMSPEC／PATH fallback。原 Job／HANDLE／FILETIME、实际 guardian reap 与 observation close 的 v3 归[Agent MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，不借 Shell 权限或旧 Host carrier。本机[完整封装默认链](test/isolated/mcp-source-packaged-default.test.ts)核资产清单、实际默认来源与工具、Service 退出清理、冷启动自动恢复和持久断开。Windows HANDLE、进程树及原生安装维护仍须独立验收，见[端口验收](../../packages/agent/test/isolated/mcp/windows-stdio-port.test.ts)。
 
 [来源选择](src/mcp-sources/create-selection.ts)对已选服务封存实际声明、传输、来源和批准及凭据记录的摘要。[运行时解析](src/mcp-sources/create-resolver.ts)按目标复核，显示名称只取自已选来源。父子分别检查真实归属及权限，新委派只沿用仍有效的交集。冷恢复保留原选择和身份，缺少逐项证据的旧运行继续比较原读集。见[并发连接](test/isolated/mcp-parallel-connect.test.ts)、[子任务握手](test/isolated/mcp-source-delegated.test.ts)和[续派](test/isolated/child-followup-current-binding.test.ts)。
 
-普通 `mcp.sources.list@1` 提供冻结原 Run 安全目录与完整分页，`builtin.mcp.sources/mcp.sources` Query 读取当前安全目录，二者均不连接或查询 vault。来源批准和凭据绑定分别通过普通 Action、原 question accepted decision 与 HostMutation 保存；它们不替代 Workspace trust 或 Tool grant。`mcp.connect` 创建真实 `mcp.source.connection@1` Job，连接 Tool、Job、远端 Tool 各自授权。Job input 只有原 Store、safe server/config/capture digest、原 parent Execution/input digest、operation key 和 bootstrap ID。源/变量/批准/credential binding 在实际 vault/DNS、HTTP request 或 guardian spawn 前复核；拒绝、取消与无法确认 handle 停止保持准确原事实。HTTP loopback 只在可信测试选项中开放，stdio 资格及公共制品仍按实际日志记录。
+普通 `mcp.sources.list@1` 提供冻结原 Run 安全目录与完整分页，`builtin.mcp.sources/mcp.sources` Query 读取当前安全目录，二者均不连接或查询 vault。凭据绑定通过普通 Action、原 question accepted decision 与 HostMutation 保存；绑定不替代 Workspace trust 或 Tool grant。未装配公共管理器的嵌入宿主中，`mcp.connect` 创建真实 `mcp.source.connection@1` Job，连接 Tool、Job、远端 Tool 各自授权。Job input 只有原 Store、safe server/config/capture digest、原 parent Execution/input digest、operation key 和 bootstrap ID。源/变量/批准/credential binding 在实际 vault/DNS、HTTP request 或 guardian spawn 前复核；拒绝、取消与无法确认 handle 停止保持准确原事实。HTTP loopback 只在可信测试选项中开放，stdio 资格及公共制品仍按实际日志记录。
 
 `search_tools` 以 `source` 类型取得的成功模型结果由原 owner 纯呈现为 `items[].server_id`、`connected` 和 `next_cursor`，与后续连接／搜索的准确参数同名；工具搜索可用 `server_name` 匹配唯一的 `name`，优先原名，再尝试忽略大小写，始终与 `server_id` 互斥。来源查询支持 `source=plugin`，按受管插件身份先筛选后分页。单独传名称列出该服务工具，可加 `query` 过滤或用 `limit` 限制条数。静态注册使用注册 ID 作为服务名。解析只使用当前步骤已选来源，连接和授权仍绑定稳定 ID。原 ToolResult 保留 `id`，Query 保留 `id/nextAfterId`，来源目录本身不触发连接、vault 读取或权限豁免。[来源配置回归](test/isolated/mcp-source-configuration.test.ts)核原目录、下一模型字段及实际连接身份。
 
@@ -801,7 +805,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 普通有父 Run 的显式空选择同样保存准确血缘，自己的 read-set 保持 null。空后代只校验持久父子链与封存 manifest，不因父层存在 raw read-set 就取得源资格或依赖后来父文件的字节；非空选择仍走原 raw/read-set 派生和撤权验证。原空选择回归保持一次父连接、零 child 连接与零效果，并在破坏父可选来源字节后验证空孙派生；内部 `inheritance` 以实际父记录和完整快照摘要证明，不能把“有血缘”当成“有源授权”。
 
-[默认原始来源测试](test/isolated/mcp-source-default-configuration.test.ts)核对匿名 HTTP 从目录到调用的全过程。工作区模式下一次同意覆盖原连接 Tool 及其同源 Job，业务工具单独审批。Auto 对普通调用做独立审核，最终发送须人批，明文凭据外发在本地拒绝。测试也核对远端注解不扩权、快照与 Job 输入脱敏、冷恢复和空选择。[源码树外默认 stdio 制品](test/isolated/mcp-source-packaged-default.test.ts)独立 1/47：无 configure、原 profile/home、实际 guardian/server、一次效果、公开脱敏、准确取消两个所属 PID 与冷查询零 RPC。[派生来源](test/isolated/mcp-source-delegated.test.ts)和[默认 child 实际链](test/isolated/mcp-source-default-child.test.ts)分别核来源派生与主 Agent／直接子 Agent 的真实执行、独立审批、原载荷/schema 和来源漂移。工作区模式下，一次远端效果对应的审批卡数随来源和用户选择变化。带自定义请求头的父子独立连接保留五张，匿名 HTTP 各自连接需三张，可信宿主确认隔离且用户选择“允许后续执行”后需两张。该选择仅及原活动连接，同一根会话后续新建的直接子任务也可使用。远端返回会话标识或 Cookie、授权被清除或另行唤醒子任务时，不再借用根连接。更早的多层执行结果只属于当时范围，不作为当前允许下一层委派的依据。该组合不证明公开 child 冷 resume、OAuth/renewal、OS vault 或正式三平台资格。
+[默认原始来源测试](test/isolated/mcp-source-default-configuration.test.ts)核对匿名 HTTP 从目录到调用的全过程。公共连接下的已授权普通工具由 Auto 策略批准，派发保留证据，审核模型请求为零。独立会话宿主仍保留原连接与业务审批。最终发送和明文凭据继续受原人工确认和硬拒绝限制。测试也核对远端注解不扩权、快照与 Job 输入脱敏、冷恢复和空选择。[源码树外默认 stdio 制品](test/isolated/mcp-source-packaged-default.test.ts)由配对 Service 真实启动。测试核对用户明确启用、会话停止不关共享进程、退出后 guardian 与 server PID 消失、重新启动只恢复目录、手动断开后冷读保留原始 Command、Tool Execution 和输出且零新增 RPC。[派生来源](test/isolated/mcp-source-delegated.test.ts)和[默认 child 实际链](test/isolated/mcp-source-default-child.test.ts)分别核来源派生与主 Agent／直接子 Agent 的真实执行、独立审批、原载荷/schema 和来源漂移。工作区模式下，一次远端效果对应的审批卡数随来源和用户选择变化。带自定义请求头的父子独立连接保留五张，匿名 HTTP 各自连接需三张，可信宿主确认隔离且用户选择“允许后续执行”后需两张。该选择仅及原活动连接，同一根会话后续新建的直接子任务也可使用。远端返回会话标识或 Cookie、授权被清除或另行唤醒子任务时，不再借用根连接。更早的多层执行结果只属于当时范围，不作为当前允许下一层委派的依据。该组合不证明公开 child 冷 resume、OAuth/renewal、OS vault 或正式三平台资格。
 
 [实际冷后显式新连接](test/isolated/mcp-cold-reconnect.test.ts)使用公开 process/default configuration 工厂、源码外 Host 与已验证 candidate，同一 Profile/Store 正常关闭后重开。新 Action 和 connection Job 分别取得新的原 Ask 卡，才发生初始化、目录发现及下一安全 Step 的新 schema Tool；warm/cold 各一次真实效果。冷 bootstrap 后原历史 GET 窗口零 POST/Model/credential/socket/RPC；原 key 和 refresh 局部拒绝，旧 record/operation ref 不附上新目录。批准等待期间仅改变 source 原字节，真实 Job 在 socket 前拒绝，效果保持。当前单例1项65断言、固定10s业务/30s阶段/180s测试通过；stage 超时收束、网络关闭与证据发布的清理控制经源码审查，异常分支未实际注入。资格只覆盖本机 macOS/Bun、auth:none、可信 pinned loopback、fixture 独立 Ask 和正常 paired 关闭；不代表管理 UI 重连、OAuth/vault、SIGKILL/Task reconcile、Windows 或安装资格。实际原 IDs、冻结 SHA 与全部历史日志见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#冷后显式新-mcp-连接的公共链)。
 
@@ -809,7 +813,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 [默认 MCP 凭据测试](test/isolated/default-mcp-credentials.test.ts) 的 2 项测试、35 条断言证明默认 factory 的 profile/vault 交接、共享凭据管理、真实本机 RPC 与下一 Model 的准确 remote 目录、等待批准时零 secret/socket，以及查找期间撤销凭据阻止迟到 remote 请求；受影响的 5 文件组合通过 21 项测试、256 条断言。这些计数来自对应实际回归，不合并成全库或平台资格；没有调用付费 Provider 或用户 keychain。
 
-配置解析与每次 Step reader 不进行网络/进程 I/O。普通 `mcp.connect` Tool/Action 创建持久 detached connection Job，仅已派发 `start` 打开 transport 并发现 tools。下一安全 Model checkpoint 取得已缓存的附加 remote Extension、准确 schema/version、静态选中 Files/Skills/business Tool，以及非秘密 selected-server/config-digest/cache 事实，不复制全局 Extension。Ask 分别授权 connect（`external`）、connection Job（`network` 或 `process`）和各 remote Tool（`unknown`，不能从 annotations 得到 safeRead）。缓存目录 Query 零 Model/RPC，不从历史恢复推断重连。factory 生命周期覆盖进程/已知 Job，不随单 Run Files disposer 结束；准确 Session 后台取消停止其已知连接，另一 Session 保持 live。Core/Job 关闭监督所属 transport 事实，保留 unknown 停止结果。
+受管来源按工作区激活并后台发现，模型步骤按当前选择读取可用目录。以下会话 Job 合同适用于独立程序化注册和未装配公共管理器的宿主。配置解析与每次 Step reader 不进行网络/进程 I/O。普通 `mcp.connect` Tool/Action 创建持久 detached connection Job，仅已派发 `start` 打开 transport 并发现 tools。下一安全 Model checkpoint 取得已缓存的附加 remote Extension、准确 schema/version、静态选中 Files/Skills/business Tool，以及非秘密 selected-server/config-digest/cache 事实，不复制全局 Extension。Ask 分别授权 connect（`external`）、connection Job（`network` 或 `process`）和各 remote Tool（`unknown`，不能从 annotations 得到 safeRead）。缓存目录 Query 零 Model/RPC，不从历史恢复推断重连。factory 生命周期覆盖进程/已知 Job，不随单 Run Files disposer 结束；准确 Session 后台取消停止其已知连接，另一 Session 保持 live。Core/Job 关闭监督所属 transport 事实，保留 unknown 停止结果。
 
 四个静态 `mcp.resources.list/read`、`mcp.prompts.list/get` Tool/同名 Action 走同一普通持久执行面，metadata/allowed 表按每项准确 kind/ID/version 登记为 external、safeRead=false。Run 派发按原 frozen server/config 选择核准；非 Run Action 从实际 Session/Workspace 读取当前 trusted selection，并独立授权。JSONC 不能提供 URI/name 权限、transport、认证或执行代码。所有调用须绑定原 connectionKey/configDigest/generation；read/get 再绑定真实成功的 list Execution 与 canonical descriptor digest。固定原 live client、完整低信任正文/Artifact 和未知事实保留规则由 [MCP owner](../../packages/agent/src/mcp/README.md)负责。只读 Query `mcp.resources`、`mcp.prompts` 在冷打开时返回原缓存与 live=false，不连接或恢复历史。正常 process 的原 scoped ArtifactStore 支持完整大正文，缺该能力局部报告 unknown。
 
@@ -1330,7 +1334,7 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 [启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。保留绝对调用路径（例如 Python 虚拟环境的解释器链接）而不是用 realpath 替换；当两者不同，仅可信用户入口将解析出的 canonical target 一起存入用户来源并纳入来源/传输摘要，派发前与 Darwin/Windows guardian 启动前复核，目标变化拒绝且不会自动回退到另一程序。配置只接受当前格式，旧声明拒绝读取并保留原文件。用户设置的 `server/discover` 使用连接的初始化期限，STDIO 为 60 秒，HTTP 为 10 秒。SDK 请求超时映射为连接超时提示。原取消和已停止／未知资源语义不变。[STDIO 回归](test/isolated/user-mcp-stdio.test.ts)通过受管进程验证 1.8 秒后返回发现结果仍可读取工具目录并断开连接。 插件目录经同一个启动配置解析器进入 Electron Main。运行时校验直接引用 MCP 声明模块，[Node 打包回归](../desktop/test/isolated/native-mcp-input-node.test.ts)核对插件目录能从独立 CJS 制品启动。
 
-环境引用只对用户来源开放；项目条目不能借普通来源批准读取宿主环境。读取列表不读取这些变量或 Vault；HTTP 的 `environment` 策略只说明引用已配置，不冒充已登录，也不自动获得 OAuth 资格。原连接经过准确准入及 freshness 检查后，私有 port 才按所列名称读取：STDIO 除显式变量外只加入固定平台运行所需 PATH、HOME／USERPROFILE、临时目录与 Windows 系统目录变量；HTTP 只解析明确 Bearer／标头名称，协议保留标头与重复键拒绝。敏感 literal 键、proxy／loader/runtime 注入名仍拒绝，环境读取到的值不进入配置、SQL、journal、registry或普通结果。变量缺失保持零对应 RPC，可在修正后显式重试；授权撤销与 OS 环境管理不混用。
+环境引用只对用户来源开放；项目条目不能读取宿主环境。读取列表不读取这些变量或 Vault；HTTP 的 `environment` 策略只说明引用已配置，不冒充已登录，也不自动获得 OAuth 资格。原连接经过准确准入及 freshness 检查后，私有 port 才按所列名称读取：STDIO 除显式变量外只加入固定平台运行所需 PATH、HOME／USERPROFILE、临时目录与 Windows 系统目录变量；HTTP 只解析明确 Bearer／标头名称，协议保留标头与重复键拒绝。敏感 literal 键、proxy／loader/runtime 注入名仍拒绝，环境读取到的值不进入配置、SQL、journal、registry或普通结果。变量缺失保持零对应 RPC，可在修正后显式重试；授权撤销与 OS 环境管理不混用。
 
 2026-11-01 Windows x64／Bun1.4.3／Node24.15.0：[实际 STDIO](test/isolated/user-mcp-stdio.test.ts)通过独立 Node MCP 的完整 argv（空格／引号）、cwd、显式非秘密变量和私有变量传递、发现及断开；官方 npm `@modelcontextprotocol/server-memory` 通过 `npx -y` 从隔离缓存首次安装，完成协议握手、取得 `read_graph` 工具及原 Job 停止。两场景共13断言。HTTP 新增2项14断言通过，核真实 Bearer／标头、零读取列表、变量值不入配置／SQL／响应、缺失值零 RPC与重试恢复、401不打开浏览器。启动器路径专项2项通过，HTTP port与OAuth资源回归10项81断言通过，Windows port3项通过。UI证据归[Desktop owner](../desktop/docs/planning-and-settings.md#native-mcp-完整设置)。
 
@@ -1344,21 +1348,21 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 2026-11-01 Windows／Bun1.4.3，`bun test ./apps/service/test/isolated/user-mcp-management.test.ts --timeout 20000`运行26项：24项通过，含5项新增真实回环 HTTP 错误、元数据、精确取消、停止／配置失效清理及 OAuth 登录／刷新／清除／撤销。隔离夹具的 Windows 正常授权期限由1秒改为有界5秒；原1秒条件在未修改的 HEAD 管理器中同样返回 `mcp_oauth_timeout`，生产授权期限未变。两项 real connection Jobs 分别在 credential／oauth 的 `connect-one` 上触及原5000ms `waitForCommand` 期限；替换回 HEAD 管理器、保留当前夹具后两项同样超时，本轮没有改 Agent Run／Job 路径或放宽该断言，这两项 Windows 资格仍未取得；有限设置错误分类与明确停止的上述24项结果不替代它们。本机原始证据已缺失。
 
-Native 用户级设置使用独立 [user-mcp-management](src/user-mcp-management.ts) owner 与 `user_mcp_settings` capability。`GET/POST /v1/config/user/mcp` 读取和管理用户来源；`GET /v1/config/user/mcp/operations/:commandId` 只查原操作，`POST .../:commandId/cancel` 取消准确原操作；`GET /v1/config/user/mcp/tools` 读取当前用户连接的固定 generation 工具 metadata。闭合 schema 拒绝 Session、Workspace、范围切换及秘密。请求绑定真实 Store／认证 subject，来源固定 user，不读取项目配置、Workspace 或 trust，也不创建隐式实体。原 Session MCP Actions 与运行时项目来源保留。
+Native 用户级设置使用 [user-mcp-management](src/user-mcp-management.ts) 和 `user_mcp_settings` capability。`GET/POST /v1/config/user/mcp` 读取和管理用户来源，`GET /v1/config/user/mcp/operations/:commandId` 只查原操作，`POST .../:commandId/cancel` 取消准确原操作，`GET /v1/config/user/mcp/tools` 读取当前用户连接的固定 generation 工具 metadata。闭合 schema 拒绝 Session、Workspace、范围切换及秘密。请求绑定真实 Store／认证 subject，来源固定 user，不读取项目配置、Workspace 或 trust，也不创建隐式实体。项目来源按工作区范围独立核对。
 
-会话注册只接受名称与无凭据的 HTTPS 地址，核当前工作区与全局名称及工作区规范化地址是否已存在。精确用户答复绑定 Store、主体、会话、工作区、Run、Execution 和来源 read-set；漂移、取消或拒绝不发布。确认只经专用嵌套分派调用现有工作区 Add Action。子 Action 分别验证原命令输入和已准备输入摘要，并沿原 Tool/Run 核实际自动审核配置，不从父工具或确认卡借用审批；配置 CAS 仍负责发布边界。带有允许连接意图的一次确认只在精确新增回执落定后形成来源批准；绑定原工作区和该次新增代次，不连接、不登录、不授予工具调用权限。工作区的其他会话重读可见，精确删除和重新添加产生新的来源代次。[运行时测试](test/isolated/mcp-source-default-configuration.test.ts)。
+会话注册只接受名称与无凭据的 HTTPS 地址，核当前工作区与全局名称及工作区规范化地址是否已存在。精确用户答复绑定 Store、主体、会话、工作区、Run、Execution 和来源 read-set；漂移、取消或拒绝不发布。确认只经专用嵌套分派调用现有工作区 Add Action。子 Action 分别验证原命令输入和已准备输入摘要，并沿原 Tool/Run 核实际自动审核配置，不从父工具或确认卡借用审批；配置 CAS 仍负责发布边界。工作区声明发布后按当前信任与选择接入，不授予登录或工具调用权限。工作区的其他会话重读可见，精确删除和重新添加产生新的来源代次。[运行时测试](test/isolated/mcp-source-default-configuration.test.ts)。
 
-该 owner 管理来源增删／启停、已有引用绑定、认证状态与四项 OAuth 操作，以及设置连接／刷新／重连／断开。全局连接只允许 server/discover、工具目录和必要协议控制，不执行 `tools/call`、资源读取或 Task。HTTP 复用正式网络边界，stdio 使用明确 user binding 的原 guardian；不是伪造 Session／Execution。服务结束时等待已启动操作并停止准确所属连接，停止未知保 unknown。设置页关闭仅释放 metadata reader，不停止连接或取消操作。正常有限操作直接返回结算结果，长认证按原 ID 查询与取消。
+用户明确添加并启用、启用已有配置或确认连接后，[来源决定](../../packages/agent/src/storage/sqlite/host-mutations-README.md#用户-mcp-启动依据)绑定真实设置操作和当前生效目标。生效后由[连接管理器](src/mcp-connection-manager.ts)限并发启动，通过常驻 Adapter scope 发布目录。OAuth 需要用户登录时等待原入口，登录及凭据刷新不会撤销手动断开。冷启动获取当前主体各来源最新有效决定，无证据的旧配置继续可见，须由用户明确连接或启用。设置预览只允许目录和必要协议控制。原业务消费者按已选来源、作用域、工作区和权限使用同一活跃连接。服务结束时等待已启动操作并停止准确所属连接，停止未知保 unknown。设置页关闭仅释放 metadata reader，不停止连接或取消操作。正常有限操作直接返回结算结果，长认证按原 ID 查询与取消。
 
-用户启停在 `agent.mcp` 中修改全局限定引用。[来源选择](../../packages/agent/src/config/resource-selection.ts)按名称解析，项目与用户按来源身份取交集。未声明时默认 all，排除项保留自动发现。selected 模式只接纳 include 中列出的条目，空列表或 none 关闭全部。选择不改变连接声明、认证或批准。
+用户启停在 `agent.mcp` 中修改全局限定引用。[来源选择](../../packages/agent/src/config/resource-selection.ts)按名称解析，项目与用户按来源身份取交集。未声明时默认 all，排除项保留自动发现。selected 模式只接纳 include 中列出的条目，空列表或 none 关闭全部。单独编辑选择不会生成来源决定。设置中的显式启用操作同时核对当前目标和用户意图。
 
-用户 Remove 对准确 OAuth owned scope 持有与 Run 共享的认证锁，先核后端可用与本地材料，再发布来源删除，最后只清理该本地账户；不撤销远端、不删除共享手工凭据或其他 owned scope。文件已发布而清理失败时，原 HostMutation 保留 `configuration:published` 与 `outcome_unknown`，原 ID 查询或重提不再次删除。[管理器回归](test/isolated/user-mcp-management.test.ts)覆盖真实项目批准后的默认启停、同名遮蔽、显式空／非空选择、认证材料保持、后端锁定、清理未知和其他账户隔离；合成后端结果不替代真实系统凭据库或跨平台资格。
+用户 Remove 对准确 OAuth owned scope 持有与 Run 共享的认证锁，先核后端可用与本地材料，再发布来源删除，最后只清理该本地账户；不撤销远端、不删除共享手工凭据或其他 owned scope。文件已发布而清理失败时，原 HostMutation 保留 `configuration:published` 与 `outcome_unknown`，原 ID 查询或重提不再次删除。[管理器回归](test/isolated/user-mcp-management.test.ts)覆盖受信工作区的默认启停、同名遮蔽、显式空／非空选择、认证材料保持、后端锁定、清理未知和其他账户隔离；合成后端结果不替代真实系统凭据库或跨平台资格。
 
-HTTP／stdio 的公开 Session 与 user 工厂在运行时固定 owner 分支，不能通过传入另一个完整 binding 绕过用户协议白名单。目录发布在 RPC 返回后再核原来源和凭据绑定；当前同名来源漂移时不会把新地址与旧 ready 状态拼接，GET 只投影失效而不执行停止。实际 Run 使用全局用户凭据仍走原独立 Action／Job 权限，两个真实 Workspace 的默认拒绝与明确允许分别由 [manager 测试](test/isolated/user-mcp-management.test.ts)验证。
+HTTP 和 STDIO 各自固定 Session、用户、工作区的传输身份。管理入口不能直接发送业务调用。目录发布在 RPC 返回后再核原来源和凭据绑定，同名来源改变时 GET 标记失效，不拼接旧连接。设置首次读取工具页时按 TTL 和通知复核，翻页只消费同一代次。如果已就绪的用户传输意外退出且确证停止，延迟一秒后按当前来源资格尝试恢复一次。恢复后连续稳定运行一分钟才重新获得自动恢复机会。停止不明、用户明确断开或撤权后不自动恢复，业务请求绝不重放。见[短寿命 STDIO](test/isolated/user-mcp-stdio.test.ts)与[用户管理器测试](test/isolated/user-mcp-management.test.ts)。
 
 已持有连接的停止独立于当前来源文件：来源删除、MCP／用户 JSONC 或绑定文件变坏时，GET 仍保该 user owner 的安全行与有限清理观察，普通错误和写入禁用继续保留；只允许明确断开本 owner 持有的准确连接。该操作不要求重新添加来源，不读取或修复配置、不创建新 transport，保原 Store／subject／操作幂等、准确取消及停止证明；GET 本身不停止连接。两个同时 stop 仍互斥，未知停止保原 held owner，不能伪称已释放。
 
-原意图和最终结果使用现有 HostMutation 的闭合 `mcpSettings` marker；固定 command ID、Store、subject、read-set 和操作摘要。首次保存前验证非秘密请求，旧 ID 不获得重放权。没有活 owner 的 pending 只读投影为 outcome_unknown，GET 不写文件、访问 Vault、连接远端或补做效果。用户级凭据绑定与 OAuth owned scope 由准确 Profile／Store／user source／server／transport／auth 域派生；后续真实 Workspace 中匹配的用户来源可复用，项目批准、旧 Workspace 身份和工具权限不被扩大。详细身份及历史边界归[认证合同](../../docs/active/mcp-authentication.md)。[真实 HTTP](test/isolated/user-settings-global.test.ts)核空 Store 读写、项目同名隔离和零隐式 Session；具体资源、认证与取消测试归 [manager 测试](test/isolated/user-mcp-management.test.ts)。
+原意图和最终结果使用现有 HostMutation 的闭合 `mcpSettings` marker；固定 command ID、Store、subject、read-set 和操作摘要。首次保存前验证非秘密请求，旧 ID 不获得重放权。没有活 owner 的 pending 只读投影为 outcome_unknown，原操作回执 GET 不写文件、访问 Vault、连接远端或补做效果。用户级凭据绑定与 OAuth owned scope 由准确 Profile／Store／user source／server／transport／auth 域派生；后续真实 Workspace 中匹配的用户来源可复用，旧 Workspace 身份和工具权限不被扩大。详细身份及历史边界归[认证合同](../../docs/active/mcp-authentication.md)。[真实 HTTP](test/isolated/user-settings-global.test.ts)核空 Store 读写、项目同名隔离和零隐式 Session；具体资源、认证与取消测试归 [manager 测试](test/isolated/user-mcp-management.test.ts)。
 
 [Source factory](src/mcp-source-configuration.ts)沿默认一个CredentialVault/Broker的owned scope，身份绑定Profile、原Store、Workspace physical identity、Source、Server、raw/transport digest和auth profile。显式oauth可申请Login，省略auth的auto只在当前进程该域观察真实401后可Login；none/manual不升级。401 metadata URL/scopes只供私有协议，目录不公开。HTTP 传输能确认凭据检查在首个目录请求发送前失败时，将未发送证据交给目录刷新。已派发或缺少证明的操作仍按原回执结算。
 
@@ -1384,21 +1388,9 @@ Remove在准确原scope预检availability/presence、声明发表后local clear�
 
 Windows 的普通 Workspace JSONC/MCP 声明采用不可信 scope 有限读取；明确 Profile 配置、host-mutation key、Skill feature 与 TUI preferences 固定 private。该可信 host 选项不来自 JSONC/HTTP/Model。Profile、Store、WAL/SHM 和协调锁仍要求原生 current SID 私有 ACL；不会修改 Workspace 或既有不安全对象 ACL。原 HANDLE 的有限读取与最终原路径/ETag/活锁复核保持，最后检查与不合作编辑器 rename 的 race 仍不是原子 filesystem CAS。Windows 原生场景已接 CI，本机 macOS 邻接不能证明 win32 qualification。
 
-## 项目来源决定的有限历史事实
+## 项目来源与凭据绑定
 
-[Source factory](src/mcp-source-configuration.ts)只为准确 `builtin.mcp.sources/mcp.source.approve@1` Question提供闭合decision schema与ordered approved/rejected/cancel choices；credential Question保持。普通Action许可不替代Source Question。Source cancel在验证actual answered Question后保存原八字段proof与decision cancel/effectAttempted false，不begin mutation、不写批准文件；旧无proof cancel不补写，保unknown。
-
-[Process host](src/process-service.ts)只解析一次真实subject，同时作为`startService`主体和default factory observer；[configuration](src/configuration.ts)/[bootstrap](src/bootstrap.ts)传同一个冻结可信context，旧单参数configure继续可用。subject不来自startup JSON、JSONC、Query或Question；独立factory没有observer时，原结果Query有限unknown且不猜原Command.subject。
-
-[有限Query](src/mcp-source-result.ts)注册 `builtin.mcp.sources/mcp.source.result@1`，input恰commandId，返回唯一`builtin.mcp.source.result@1` Display；envelope≤16KiB、actions/artifactRefs空。payload恰storeId/sessionId/command/execution/serverId/phase/decision/proof/mutation/recordKey/reason；缺投影null，phase仅pending/saved/failed/cancelled/outcome_unknown。command投原id/Store/S/subject/kind/requestDigest/status/receipt executionId；execution投原id/Store/S/originCommandId/parent/kind/definition/version/inputDigest/status；mutation只投id/Store/subject/kind/scope/requestDigest/state/etag。先核公共readExecutionGroupSafety和实际当前Store，再读取原Command/Execution/Interaction/HostMutation；没有scope()/observe()/当前raw source/physical Workspace/vault/transport或cursor写入。Session只用真实workspaceId，不虚构Session.originStoreId。
-
-原Command须闭合准确Source请求与Core canonical digest；Execution只取原receipt.executionId、准确runless root Job/parent null/Source approve@1/inputDigest及同Store/S/subject。accepted未有Execution可pending；planned/dispatching/running一旦存在mutation即unknown。terminal另核实际receipt.status、非preparingNextAttempt及完整finalizationDigest。saved/cancel都必须闭合原result/details，不把部分succeeded、单mutationId或finish未知当终态证明。
-
-proof恰decisionId/storeId/sessionId/interactionId/acceptedRevision/subjectId/requestDigest/recordedAt：decimal revision最多256位、实际正timestamp、准确原answered Question/accepted revision/Action/version/Execution/request hash与原decision全部一致；历史无新schema的旧request只按原实际hash验，不重写Question。从原Question.user/workspace rootIdentity、immutable profileAccessKey、原Store及Session.workspaceId重建persistentScopeDigest，再核readSet.scopeDigest=hash({persistentScopeDigest,sessionId})。binding恰persistent scope/source identity hash/serverId/rawEntryDigest/transportDigest，recordKey=hash(binding)。value为binding+kind/decision/proof，mutation ID为mcp-source-加原executionId，digest=hash({executionId,inputDigest:hash原own.input,value})；原safeRequest须user scope、原approvalEtag及operationCount1，actual applied mutation/闭合receipt applied/64hex etag和原details.mutation完全匹配。saved还核connectionAttempted与credentialLookup均false。
-
-failed/cancelled仅在准确零effect及没有不明HostMutation时解除冲突。答复为取消的 Source 仍须完整原 proof 和持久作用域。普通 Action 未进入 adapter 的失败或取消沿原闭合结果、准确最终回执、无 mutation 与已持久取消请求核对。进入来源 Question 后因 Service 正常关闭或既有明确停止而取消时，读取还须核对原 Job 的准确终态回执、`effectAttempted:false`、原持久作用域和同一尝试中的原 Question。只在原卡 `cancelled`、首次 revision、无答复、无已接受 revision 且无原 HostMutation 时，才返回已取消。已有答复缺完整证明、不明关闭、不持久取消、reprepare、context_refresh_required 或不完整回执继续保留未知。读取不重新打开来源文件、配置或传输。[原结果回归](test/isolated/mcp-source-result.test.ts)
-
-[真实public Service/SQLite Query测试](test/isolated/mcp-source-result.test.ts)最终16项133断言通过、原5s/10s期限；默认Process无configure与自定义冻结subject、三decision、普通许可拒绝/持久取消零adapter、四来源CAS/零发布、缺错observer、原scope/proof/receipt/partial/运行中mutation反例及物理W移走后历史只读分别核证。此前五文件邻接32项391断言早于最终Query收紧；当前第27轮534文件/432唯一主任务完整默认已通过，准确作用域另见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。跨独立读watermark可保守unknown，下一次准确原GET确认，不改为猜saved；物理丢回执与恢复A→B由[CLI Host](../cli/README.md#tui-mcp-项目来源决定与原申请)单独验证。
+项目配置随工作区信任生效。Service 不注册逐来源审批动作或原决定查询，不读写单独的批准文件。凭据绑定仍核对当前主体、来源摘要、有效期、原问题答复及发布回执。配置变更和认证操作复用[来源读取集](src/mcp-source-read-set.ts)。
 
 ## 当前来源的强制重连准入
 
@@ -1410,7 +1402,7 @@ replacement captureDigest绑定完整新 snapshot/server及本次完整 R inputD
 
 ## 来源条目增删与原文件回执
 
-[Source entry producer](src/mcp-source-entry-mutations.ts)由当前 Source factory 注册普通 `builtin.mcp.sources/mcp.source.add@1` 与 `mcp.source.remove@1`。Add 输入恰 scope/name/entry/expectedReadSet，basic HTTP URL≤8192字、绝对 STDIO command≤4096字；拒控制字、URL raw query/fragment/userinfo 和变量插值。同层已有名称不能覆盖。Remove 输入恰 scope/serverId/expectedRawEntryDigest/expectedReadSet。输入不承接 path、Profile、subject、Store 重标、secret、header、env 或 trust。新增项目仍需原独立来源批准；普通 Action 许可不写批准事实。
+[Source entry producer](src/mcp-source-entry-mutations.ts)由当前 Source factory 注册普通 `builtin.mcp.sources/mcp.source.add@1` 与 `mcp.source.remove@1`。Add 输入恰 scope/name/entry/expectedReadSet，basic HTTP URL≤8192字、绝对 STDIO command≤4096字；拒控制字、URL raw query/fragment/userinfo 和变量插值。同层已有名称不能覆盖。Remove 输入恰 scope/serverId/expectedRawEntryDigest/expectedReadSet。输入不承接 path、Profile、subject、Store 重标、secret、header、env 或 trust。新增项目服务随工作区信任生效。
 
 执行核真实当前 Store/Session、可信 observer subject、准确原 Command closed request/digest、receipt Execution、原 root-work、runless Job/definition/version/full input 和 live dispatch。begin 后重读原 Session/Command/Execution，publication callback 再核 signal、canonical Workspace/dev/ino、variables与完整Source read-set。目标发布使用[Agent leaf](../../packages/agent/src/config/README.md#private-mcp-sources-and-approval-metadata)，原Execution ID注入创建标记，零Model/transport。Remove先预检准确owned OAuth后端和presence，声明发表后才本地清理；共享手工Bearer保留。声明发布和credentialCleanup分别证明，合同见[认证边界](../../docs/active/mcp-authentication.md)。
 
@@ -1705,7 +1697,7 @@ Windows 的真配对 Service 回归在 700 份资源校验尚未完成时读取�
 
 已登记的 npm 和 PyPI 包可以包含必填应用参数。封存的参数声明保留原顺序及固定值，支持有界字符串、十进制数字、布尔值和声明的选项。用户从配对 Desktop 的[私有配置端口](src/registry-mcp-package-config.ts)核对准确 Store、工作区、Session 和原表单后整组保存或清除。参数保存在所选安装实例及封存内容的本机配置中，准确回退时可再次读回该版本已有值。参数缺失时来源只有待配置事实，用户填写的值只在所选设置详情和启动所需的私有范围读取。改动参与来源读集，旧许可不能用于新的启动。实际调用以固定包版本为开端，解析后的应用参数按原序置于包后。可执行入口、启动器选项和环境仍由宿主决定。[分发校验](test/isolated/agent-plugin-registry.test.ts) · [回退回归](test/isolated/agent-marketplace-installation.test.ts)
 
-Windows 的配对 Service 回归使用真实 SQLite、原有来源审批和实际 guardian 子进程。确认保存之前与连接等待审批时改参数之后均观察到零启动。重新批准后，子进程收到固定包标识及新的单项应用参数。清除后拒绝新调用。用于本机验证的 Model HTTP 夹具收到正常请求，未收到参数原值。原审批内容和持久回执也未暴露参数。该验证使用受控本地 npm 夹具。[实际连接回归](test/isolated/mcp-source-configuration.test.ts)
+Windows 的配对 Service 回归使用真实 SQLite、实际 guardian 子进程。确认保存之前与连接等待审批时改参数之后均观察到零启动。重新批准后，子进程收到固定包标识及新的单项应用参数。清除后拒绝新调用。用于本机验证的 Model HTTP 夹具收到正常请求，未收到参数原值。原审批内容和持久回执也未暴露参数。该验证使用受控本地 npm 夹具。[实际连接回归](test/isolated/mcp-source-configuration.test.ts)
 
 Registry 本地包可声明必填、无默认值的环境变量。只封存经验证的名称及遮罩标记。配对 Service 的同一配置端口用独立 Vault 记录保存整组值，归属绑定 Profile、Store、插件、服务器、安装实例和准确版本内容。当前记录仅持有材料版本、槽位及存在状态。候选槽写入并逐项核对读回后，才以原观察切换当前记录。切换前失败保留旧组，切换后只移除原 Vault 槽。结果无法确认时，设置只读取当前状态。旧连接不能继续接受 Kite 派发的新请求。已经启动的进程须沿原生命周期停止。[凭据轮换回归](test/isolated/registry-package-environment.test.ts)
 
@@ -1743,7 +1735,7 @@ Windows 原生凭据库用随机测试账户验证 4,096 字符的合成 API Key
 
 Windows 原生凭据库另使用随机测试账户写入 7,432 字节的三项合成凭据，核对十个实际分段。独立进程读回准确字段后整组清除，另一新进程确认不存在可用凭据。最终删除测试账户并复读所有 88 个可能分段。默认隔离身份在第一次原生写入报告 `ERROR_ACCESS_DENIED`，上述成功结果使用获准的 Windows 宿主身份。受控 SQLite 和 TLS 回归另核对缺字段与错字段、连接携带完整标头及清除后拒绝旧材料。
 
-Windows 隔离 Electron 44.3.0 通过实际配对 Service 连接受控 HTTPS Registry MCP，独立来源、连接 Action 和连接 Job 获准后先执行 `initialize`、初始化通知、GET 和 `tools/list`。本机合成模型请求工具后，原审批卡未获准时没有业务请求。单次批准只产生一个 `tools/call`，服务端核对准确工具名、有界参数及唯一的合成 API Key 标头。远端响应暂缓时，模型尚未收到结果。释放后，Core 保存原批准和成功的 Tool 执行，模型读到准确结果，Windows 原窗口显示对应最终回复。测试的回环证书及凭据库均由隔离配对 Service 装配，公开远程业务仍无通过证据。[实窗过程](../desktop/docs/preview-and-plugins.md#native-插件设置)
+Windows 隔离 Electron 44.3.0 通过实际配对 Service 连接受控 HTTPS Registry MCP，当时的独立来源、连接 Action 和连接 Job 获准后先执行 `initialize`、初始化通知、GET 和 `tools/list`。本机合成模型请求工具后，原审批卡未获准时没有业务请求。单次批准只产生一个 `tools/call`，服务端核对准确工具名、有界参数及唯一的合成 API Key 标头。远端响应暂缓时，模型尚未收到结果。释放后，Core 保存原批准和成功的 Tool 执行，模型读到准确结果，Windows 原窗口显示对应最终回复。测试的回环证书及凭据库均由隔离配对 Service 装配，公开远程业务仍无通过证据。[实窗过程](../desktop/docs/preview-and-plugins.md#native-插件设置)
 
 工作区远程连接的 DNS 解析失败和目标地址拒绝，由[可信 HTTP 端口](src/mcp-http-port.ts)在创建传输前给出准确原因。Core 只在原连接标识及持久终态核验后发布明确失败。网络取消、结果未知及其他失败仍使用各自原回执。回归核对真实 SQLite 回执、原始 DNS 诊断与地址隔离，以及冷读取不重连。Windows 复跑使用官方已发布的 Microsoft Learn 1.0.0 条目补足 Registry 本次不可达，随后由真实端口解析官方端点，读回 DNS 失败及原 Job 明确终态。此次没有取得远程工具目录。[连接回归](test/isolated/mcp-source-configuration.test.ts) · [Microsoft Learn 官方 Registry 条目](https://registry.modelcontextprotocol.io/v0.1/servers/com.microsoft%2Fmicrosoft-learn-mcp/versions/1.0.0)
 

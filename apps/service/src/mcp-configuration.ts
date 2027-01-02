@@ -22,7 +22,7 @@ function catalogue() {
     dynamic: new Map<string, CapabilityDescription>(),
     constrained: new Map<string, NonNullable<ReturnType<typeof bindReadOperation>>>(),
     registeredNames: new Map<string, { serverName: string; toolName: string }>(),
-    reviewScopes: new Map<string, string>(),
+    reviewScopes: new Map<string, { inheritedSource: string; sourceAuthorized: boolean }>(),
     sourceByTool: new Map<string, string>(),
   };
 }
@@ -49,7 +49,13 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       view: ReturnType<typeof catalogue>;
     }
   >();
-  const lifecycle = options ? createMcpLifecycle(options) : undefined;
+  type ProfileRead = NonNullable<ReturnType<NonNullable<McpLifecycleOptions['profileRead']>>>;
+  const readViews = new Map<string, Map<string, ProfileRead>>();
+  function profileRead(sessionId: string, runId: string, ref: string) {
+    const read = readViews.get(runId)?.get(ref);
+    return read?.binding.sessionId === sessionId ? read : undefined;
+  }
+  const lifecycle = options ? createMcpLifecycle({ ...options, profileRead }) : undefined;
   const tools = new Map((lifecycle?.extension.tools ?? []).map((tool) => [tool.id, tool]));
   const actionIds = new Set(
     (lifecycle?.extension.actions ?? []).map((action) => `${lifecycle!.extension.id}/${action.id}`),
@@ -183,9 +189,12 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       plugin?: boolean;
     }[] = [],
     clientApps: ReadonlyMap<string, string> = new Map(),
-    connections?: ReturnType<
-      typeof import('./plugin-authorization-handler').createPluginAuthorization
-    >['connections'],
+    connections?: Pick<
+      ReturnType<
+        typeof import('./plugin-authorization-handler').createPluginAuthorization
+      >['connections'],
+      'selected' | 'managesUserSources'
+    >,
     reads?: McpReadAccess,
   ) {
     const skills = lifecycle ? createMcpSkills(lifecycle.invokeSkillAction) : undefined;
@@ -213,6 +222,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
     const pluginIds = new Set(sourceServers.filter((s) => s.plugin).map((s) => s.id));
     const sourceNames = new Map(sourceServers.map(({ id, name }) => [id, name]));
+    const managed = (id: string) =>
+      clientApps.has(id) || (selectedSources.has(id) && !!connections?.managesUserSources());
     const origins = new Map(
       sourceServers.map((s) => [s.id, s.plugin ? 'managed_plugin' : s.source?.kind]),
     );
@@ -253,7 +264,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     };
     const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
     let registryOwner: Actor | undefined;
+    const currentReads = new Map<string, ProfileRead>();
     const dispose = () => {
+      if (registryOwner && readViews.get(registryOwner.runId) === currentReads)
+        readViews.delete(registryOwner.runId);
+      currentReads.clear();
       if (registryOwner && actors.get(registryOwner.runId)?.view === local)
         actors.delete(registryOwner.runId);
       registryOwner = undefined;
@@ -346,6 +361,20 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         ]);
       };
       const nextSkills = new Map<string, McpSkillSource>();
+      const profileApps = await connections?.selected(
+        input.command.originStoreId,
+        [...selectedSources.keys()].filter(
+          (id) =>
+            selectedServerIds.includes(id) &&
+            (!input.revalidateOnly || projectedConnections.has(id)),
+        ),
+        clientApps,
+        input.revalidateOnly ? 'observe' : 'warm',
+        input.command.subjectId,
+        selectedSources,
+        input.session.workspaceId,
+        registryOwner?.runId === input.run.id ? undefined : input.session.id,
+      );
       const cached = lifecycle
         ? await lifecycle.readStepCapabilities({
             ...input,
@@ -393,19 +422,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               toolIds.includes('mcp.sources.list') ||
               (toolIds.includes('mcp.connect') && !!options?.scopedSources),
             selectedSources,
-            profileApps: reads?.readOnly
-              ? []
-              : await connections?.selected(
-                  input.command.originStoreId,
-                  [...selectedSources.keys()].filter(
-                    (id) =>
-                      selectedServerIds.includes(id) &&
-                      clientApps.has(id) &&
-                      (!input.revalidateOnly || projectedConnections.has(id)),
-                  ),
-                  clientApps,
-                  input.revalidateOnly ? 'observe' : 'warm',
-                ),
+            profileApps,
+            managedServerIds: new Set([...selectedSources.keys()].filter(managed)),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
       skillSources = nextSkills;
@@ -420,7 +438,10 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               : [];
           }),
         );
-      const registrations = new Map<string, string>();
+      const registrations = new Map<
+        string,
+        Pick<CapabilityDescription, 'mcpRegistration' | 'mcpGrantRegistration'>
+      >();
       const borrowed = new Map<string, NonNullable<CapabilityDescription['mcpBorrowProof']>>();
       constrained.clear();
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
@@ -435,6 +456,39 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         runId: input.run.id,
         serverIds: new Set(selectedServerIds),
       };
+      const byIdentity = new Map(profileApps?.map((app) => [app.identity, app]));
+      if (!reads?.readOnly && byIdentity.size) {
+        for (const fact of facts.mcp.map(object)) {
+          if (fact.sourceAuthorized !== true || typeof fact.profileConnectionId !== 'string')
+            continue;
+          const app = byIdentity.get(fact.profileConnectionId);
+          if (!app) continue;
+          const { sessionId, runId, storeId: originalStoreId } = registryOwner;
+          const { generation, configDigest } = app.adapter.getCatalogue();
+          const binding = {
+            originalStoreId,
+            sessionId,
+            runId,
+            serverId: app.serverId,
+            profileConnectionId: app.identity,
+            configDigest,
+            generation,
+          };
+          const ref = 'mc_' + createHash('sha256').update(JSON.stringify(binding)).digest('hex');
+          fact.profileReadRef = ref;
+          currentReads.set(ref, {
+            binding: { ...binding, connectionKey: ref },
+            scope: app.scope,
+            assertFresh() {
+              app.assertFresh();
+              const current = app.adapter.getCatalogue();
+              if (!current.available || current.generation !== generation)
+                throw new AgentError('mcp_catalogue_stale');
+            },
+          });
+        }
+      }
+      if (currentReads.size) readViews.set(input.run.id, currentReads);
       const extensions = cached.extensions.flatMap((extension) => {
         if (extension.id === 'builtin.mcp.discovery')
           return !reads || reads.allowed(extension.id, 'mcp.tools.search', '1') ? [extension] : [];
@@ -452,8 +506,38 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             String(info.generation) === extension.version
           );
         });
-        const serverName =
-          servers.length === 1 ? displayName(object(servers[0]!).serverName) : undefined;
+        if (servers.length !== 1) return [];
+        const fact = object(servers[0]!);
+        const serverName = displayName(fact.serverName);
+        if (!serverName) return [];
+        const connection = fact.connectionExecutionId ?? fact.profileConnectionId;
+        const source = selectedSources.get(serverId);
+        const publication =
+          typeof fact.profileConnectionId === 'string'
+            ? byIdentity.get(fact.profileConnectionId)
+            : undefined;
+        const sourceAuthorized =
+          !!source && fact.sourceAuthorized === true && publication?.serverId === serverId;
+        const authority = sourceAuthorized ? publication.authorizationId : undefined;
+        const origin =
+          source && (!fact.profileConnectionId || sourceAuthorized)
+            ? [
+                input.command.originStoreId,
+                input.command.subjectId,
+                input.session.workspaceId,
+                serverId,
+                source.rawEntryDigest,
+                source.configDigest,
+              ]
+            : undefined;
+        // grantScopeDigest already binds the exact tool id, descriptor version and
+        // argument boundary. Only this source/account part survives a reconnect.
+        const mcpGrantRegistration =
+          authority && origin
+            ? createHash('sha256')
+                .update(JSON.stringify([...origin, authority]))
+                .digest('hex')
+            : undefined;
         const tools = (extension.tools ?? []).filter((tool) => {
           let metadata = projectedTools.get(tool);
           if (!metadata) {
@@ -463,10 +547,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             projectedTools.set(tool, metadata);
           }
           const toolName = displayName(metadata.name);
-          if (!serverName || !toolName) return false;
+          if (!toolName) return false;
           const exact = key('tool', tool.id, tool.version);
-          const fact = object(servers[0]!);
-          const connection = fact.connectionExecutionId ?? fact.profileConnectionId;
           if (fact.mcpBorrowProof !== undefined) {
             const proof = object(fact.mcpBorrowProof);
             if (
@@ -480,14 +562,19 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             borrowed.set(exact, proof as NonNullable<CapabilityDescription['mcpBorrowProof']>);
           }
           const raw = permits.has(serverId) && lifecycle?.readToolReviewMetadata(tool);
-          if (raw && typeof connection === 'string' && connection && !fact.profileConnectionId) {
+          if (
+            raw &&
+            typeof connection === 'string' &&
+            connection &&
+            (!fact.profileConnectionId || sourceAuthorized)
+          ) {
             const bound = readBinding(
               serverId,
               serverName,
               tool.id,
               tool.version,
               raw,
-              extension.version,
+              authority ?? extension.version,
             );
             if (bound) constrained.set(exact, bound);
           }
@@ -498,9 +585,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             else fact.readScopes = [readScope.revision];
           }
           if (typeof connection === 'string' && connection)
-            registrations.set(
-              exact,
-              createHash('sha256')
+            registrations.set(exact, {
+              ...(mcpGrantRegistration && { mcpGrantRegistration }),
+              mcpRegistration: createHash('sha256')
                 .update(
                   JSON.stringify([
                     serverId,
@@ -512,36 +599,14 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                   ]),
                 )
                 .digest('hex'),
-            );
-          // The inherited source is the common ceiling. The actual connection
-          // remains specific to each session and must still bind its own policy.
-          const source = selectedSources.get(serverId);
-          if (
-            source &&
-            typeof fact.connectionExecutionId === 'string' &&
-            fact.connectionExecutionId &&
-            !fact.profileConnectionId &&
-            registrations.has(exact)
-          ) {
-            reviewScopes.set(
-              exact,
-              createHash('sha256')
-                .update(
-                  JSON.stringify([
-                    // A refusal follows this principal, service and operation.
-                    // The local registration and read proof above still bind
-                    // catalogue generation, descriptor and reviewer separately.
-                    input.command.originStoreId,
-                    input.command.subjectId,
-                    input.session.workspaceId,
-                    serverId,
-                    source.rawEntryDigest,
-                    source.configDigest,
-                    tool.id,
-                  ]),
-                )
-                .digest('hex'),
-            );
+            });
+          // A refusal follows the selected source across connection rotations.
+          // The registration above still binds the live slot and catalogue.
+          if (origin && registrations.has(exact)) {
+            const inheritedSource = createHash('sha256')
+              .update(JSON.stringify([...origin, tool.id]))
+              .digest('hex');
+            reviewScopes.set(exact, { sourceAuthorized, inheritedSource });
           }
           toolMetadata.set(exact, metadata);
           if (registrations.has(exact)) sourceByTool.set(exact, serverId);
@@ -571,9 +636,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                             )!,
                           }
                         : {}),
-                      mcpRegistration: registrations.get(
-                        key(kind, definition.id, definition.version),
-                      ),
+                      ...registrations.get(key(kind, definition.id, definition.version)),
                       untrustedMcpTool: toolMetadata.get(
                         key(kind, definition.id, definition.version),
                       )!,
@@ -624,6 +687,13 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             )
             .map((server) => {
               const name = sourceNames.get(server.id);
+              if (managed(server.id))
+                return {
+                  ...server,
+                  ...(name && { name }),
+                  ...(pluginIds.has(server.id) && { plugin: true }),
+                  clientManaged: true,
+                };
               return name
                 ? { ...server, name, ...(pluginIds.has(server.id) ? { plugin: true } : {}) }
                 : server;
@@ -657,6 +727,16 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
             ? [delegated]
             : []),
         ]);
+      },
+      profileReadHint(request: AuthorizationRequest) {
+        const ref = object(request.input).connectionRef;
+        if (
+          !request.runId ||
+          typeof ref !== 'string' ||
+          !['mcp.resources.list', 'mcp.prompts.list'].includes(request.definitionId)
+        )
+          return;
+        return profileRead(request.sessionId, request.runId, ref)?.binding;
       },
       connectionIdentity(request: AuthorizationRequest) {
         if (
@@ -778,16 +858,18 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               !registryOwner.serverIds.has(input.serverId))
           )
             return 'mcp_server_not_selected';
-          if (
-            request.kind === 'tool' &&
-            request.definitionId === 'mcp.connect' &&
-            clientApps.has(input.serverId)
-          )
-            return 'mcp_connection_client_managed';
           const reconnect =
             request.kind === 'job' &&
             ['mcp.reconnect', 'builtin.mcp/mcp.reconnect'].includes(request.definitionId) &&
             request.definitionVersion === '1';
+          if (
+            (reconnect ||
+              request.definitionId === 'mcp.connect' ||
+              request.definitionId === 'builtin.mcp/mcp.connect' ||
+              request.definitionId === mcpSourceConnectionJobId) &&
+            managed(input.serverId)
+          )
+            return 'mcp_connection_client_managed';
           if (reconnect) {
             const replacement =
               input.replacement &&

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
@@ -20,24 +20,19 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import {
+  authorizeMcpBusinessTransport,
   createMcpAdapter,
   createUserMcpStdioTransportPort,
+  McpCredentialUnavailableBeforeRequest,
   type McpHostTransportPort,
   type McpStdioPortOptions,
   type McpTransportConfiguration,
   type McpUserTransportBinding,
-  mcpVersionNegotiation,
 } from '@kite-ai/agent/mcp';
+import { fileServerId } from '@kite-ai/agent/mcp-entry';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord } from '@kite-ai/agent/storage';
-import {
-  Client,
-  SdkError,
-  SdkErrorCode,
-  SdkHttpError,
-  type Tool,
-} from '@modelcontextprotocol/client';
-import { ListToolsResultSchema } from '@modelcontextprotocol/core';
+import { SdkError, SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client';
 import { userSettings } from './configuration-document';
 import {
   type UserMcpOperationResult,
@@ -53,6 +48,8 @@ import {
   connectionProvider,
   McpConnectionManager,
   sourceAuthPolicy as policy,
+  retryEndedMcp,
+  startMcp,
 } from './mcp-connection-manager';
 import {
   createUserMcpHttpTransportPort,
@@ -62,11 +59,13 @@ import {
 import {
   type McpEnvironmentReader,
   mcpHttpHeaders,
+  mcpLaunchTransport,
   mcpStdioEnvironment,
   resolveMcpLaunchEntry,
 } from './mcp-launch-configuration';
 import { openMcpOAuthBrowser } from './mcp-oauth-browser';
 import { createMcpOAuthSession, type McpOAuthSessionOptions } from './mcp-oauth-session';
+import type { Active } from './profile-app-connections';
 import { acquireUserMcpOAuth, userMcpOAuthScope } from './user-mcp-credentials';
 
 export interface UserMcpIdentity {
@@ -82,6 +81,7 @@ export interface UserMcpSettingsInput extends UserMcpOperationIdentity {
 }
 export interface UserMcpManagementOptions {
   profile: ProfileSelection;
+  manager?: McpConnectionManager;
   runtime: () => AgentRuntime;
   credentialVault: ReturnType<typeof createCredentialVault>;
   /** Trusted complete user configuration path, for its existing MCP enabled selection. */
@@ -105,6 +105,13 @@ export interface UserMcpManagementOptions {
 }
 type PendingSource = { name: string; raw: Record<string, Json> };
 export interface UserMcpManagementPort {
+  start?(storeId: string): Promise<void>;
+  selected?(
+    expectedStoreId: string,
+    ids: readonly string[],
+    subjectId: string,
+    selectedSources: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string | null }>,
+  ): Active[];
   withPendingSource?(
     identity: UserMcpIdentity,
     source: PendingSource,
@@ -150,27 +157,42 @@ function safeCode(error: unknown, fallback = 'mcp_settings_unavailable'): string
   return typeof value === 'string' && /^[a-z0-9_]{1,128}$/.test(value) ? value : fallback;
 }
 
-/** User-only configuration/catalogue owner. It exposes no Agent tool execution entry point. */
+// The approval links the authenticated settings operation to what was actually
+// published, including the resolved launcher and effective transport.
+function sourceDecision(entry: McpPrivateSourceEntry) {
+  const { id, source, rawEntryDigest, transportDigest } = entry.server;
+  return { serverId: id, digest: hash({ source, rawEntryDigest, transportDigest }) };
+}
+
+type Owned = Awaited<ReturnType<McpHostTransportPort<McpUserTransportBinding>['open']>>;
+export type UserMcpConnection = {
+  active: Active;
+  assertCredential?: () => void;
+  published: boolean;
+  owned: Owned;
+  controller: AbortController;
+  configuration: McpTransportConfiguration;
+  entry: McpPrivateSourceEntry;
+  generation: number;
+  tools: ReturnType<Active['adapter']['getToolsMetadata']>['tools'];
+  state: ConnectionState['state'];
+  commandId: string;
+  subjectId: string;
+  requestDigest: string;
+};
+
+/** Settings RPCs manage connections. Only the host can select their business scopes. */
 export function createUserMcpManagement(options: UserMcpManagementOptions): UserMcpManagementPort {
   const { profile, credentialVault: vault } = options;
   let storeId: string | undefined,
     subjectId = options.subjectId,
     closed = false;
-  type Owned = Awaited<ReturnType<McpHostTransportPort<McpUserTransportBinding>['open']>>;
-  type Connection = {
-    client: Client;
-    owned: Owned;
-    controller: AbortController;
-    configuration: McpTransportConfiguration;
-    entry: McpPrivateSourceEntry;
-    generation: number;
-    tools: Tool[];
-    state: ConnectionState['state'];
-    commandId: string;
-    subjectId: string;
-    requestDigest: string;
-  };
-  const connections = new McpConnectionManager<Connection>();
+  const { users: connections } = options.manager ?? new McpConnectionManager();
+  const opening = new Map<
+    string,
+    { controller: AbortController; task: Promise<void>; entry: McpPrivateSourceEntry }
+  >();
+
   const previews = new AsyncLocalStorage<PendingSource>();
   const pendingSources = new Map<string, PendingSource>();
   // Transport callbacks may outlive the first connection. Fall back to the published source then.
@@ -188,7 +210,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     {
       controller: AbortController;
       done: Promise<void>;
-      serverId?: string;
+      serverId: string;
       kind: UserMcpSettingsOperation['kind'];
     }
   >();
@@ -304,32 +326,19 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
   function active(observed: ReturnType<typeof observe>, entry: McpPrivateSourceEntry) {
     return preview()?.name === entry.server.name || selected(observed, entry);
   }
-  function transport(entry: McpPrivateSourceEntry): McpTransportConfiguration {
-    const value = entry.transport;
-    if (value?.type === 'http' && typeof value.url === 'string')
-      return { type: 'http', url: value.url };
-    if (value?.type === 'stdio' && typeof value.command === 'string')
-      return {
-        type: 'stdio',
-        command: value.command,
-        ...(typeof value.commandTarget === 'string' ? { commandTarget: value.commandTarget } : {}),
-        args: value.args as string[],
-        env: value.env as Record<string, string>,
-        cwd: typeof value.cwd === 'string' ? value.cwd : profile.profilePath,
-      };
-    throw new AgentError('mcp_transport_unavailable');
-  }
-  function assertEntry(original: McpPrivateSourceEntry, enabled: boolean, signal: AbortSignal) {
+  function assertEntry(
+    original: McpPrivateSourceEntry,
+    enabled: boolean,
+    signal: AbortSignal,
+    snapshot?: ReturnType<typeof observe>,
+  ) {
     signal.throwIfAborted();
     if (closed) throw new AgentError('mcp_settings_unavailable');
-    const current = observe(),
+    const current = snapshot ?? observe(),
       entry = current.state.entries.find((row) => row.server.id === original.server.id);
     if (
       entry?.server.source.kind !== 'user' ||
-      hash(entry.server.source) !== hash(original.server.source) ||
-      entry.server.rawEntryDigest !== original.server.rawEntryDigest ||
-      entry.server.transportDigest !== original.server.transportDigest ||
-      hash(entry.userCredentialBinding ?? null) !== hash(original.userCredentialBinding ?? null) ||
+      !sameEntry(original, entry) ||
       (enabled && !active(current, entry))
     )
       throw new AgentError('mcp_source_conflict');
@@ -414,6 +423,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     entry: McpPrivateSourceEntry,
     signal: AbortSignal,
     action: 'login' | 'authRefresh' | 'clear' | 'revoke' | 'credential',
+    checkRevision?: (revision: string, grantId: string) => void,
   ) {
     const scope = userMcpOAuthScope(profile.profileAccessKey, storeId!, entry);
     const release = await acquireUserMcpOAuth(scope, signal);
@@ -462,7 +472,8 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       }
       if (action === 'revoke') return session.revoke();
       const current = await session.credential();
-      if (!current) return null;
+      if (!current) throw new McpCredentialUnavailableBeforeRequest();
+      checkRevision?.(current.tokenRevision, current.grantId);
       const provider = connectionProvider({
         vault,
         scope,
@@ -470,7 +481,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         assertFresh: () => assertEntry(entry, true, signal),
       });
       try {
-        return await provider.readAccessToken(current.tokenRevision);
+        const token = await provider.readAccessToken(current.tokenRevision);
+        if (!token) throw new McpCredentialUnavailableBeforeRequest();
+        return token;
       } finally {
         provider.cancel();
       }
@@ -519,10 +532,14 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       return;
     }
     return connections.retire(serverId, connection, async () => {
-      const result = await Promise.allSettled([connection.owned.stop(), connection.client.close()]);
+      const result = await Promise.allSettled([
+        connection.owned.stop(),
+        connection.active.adapter.close(),
+      ]);
       const proof = result[0];
       if (
         proof.status === 'rejected' ||
+        result[1].status === 'rejected' ||
         !['stopped', 'already_finished'].includes(proof.value.status)
       ) {
         connection.state = 'outcome_unknown';
@@ -536,14 +553,23 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       connectionFacts.set(serverId, disconnected());
     });
   }
-  async function readCatalogue(connection: Connection, signal: AbortSignal) {
+  async function readCatalogue(connection: UserMcpConnection, signal: AbortSignal) {
     const id = connection.entry.server.id;
-    const tools = await connections.discover(
+    const { scope } = connection.active;
+    await connections.discover(
       id,
       connection,
-      () => fetchTools(connection, signal),
+      async () => {
+        if (connection.state === 'ready') await scope.currentTools(signal, true);
+        else await scope.snapshotTools();
+      },
       () => assertEntry(connection.entry, true, signal),
     );
+    updateCatalogue(connection);
+  }
+  function updateCatalogue(connection: UserMcpConnection) {
+    const id = connection.entry.server.id;
+    const tools = connection.active.adapter.getToolsMetadata().tools;
     connection.tools = tools;
     connection.generation = ++generation;
     connection.state = 'ready';
@@ -553,34 +579,61 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       toolCount: tools.length,
     });
   }
-  async function fetchTools(connection: Connection, signal: AbortSignal) {
-    if (!connection.client.getServerCapabilities()?.tools) return [];
-    const tools: Tool[] = [],
-      cursors = new Set<string>();
-    let cursor: string | undefined;
-    for (let page = 0; page < 64; page++) {
-      assertEntry(connection.entry, true, signal);
-      const result = await connection.client.request(
-        { method: 'tools/list', params: cursor ? { cursor } : {} },
-        ListToolsResultSchema,
-        { signal, timeout: 10000 },
-      );
-      assertEntry(connection.entry, true, signal);
-      tools.push(...result.tools);
-      if (tools.length > 4096 || Buffer.byteLength(JSON.stringify(tools)) > 8 * 1024 * 1024)
-        throw new AgentError('mcp_tools_metadata_limit');
-      if (!result.nextCursor) return structuredClone(tools);
-      if (cursors.has(result.nextCursor)) throw new AgentError('mcp_cursor_repeated');
-      cursors.add(result.nextCursor);
-      cursor = result.nextCursor;
+  async function cancelOpening(serverId: string) {
+    const attempt = opening.get(serverId);
+    if (attempt) {
+      attempt.controller.abort();
+      await attempt.task.catch(() => {});
     }
-    throw new AgentError('mcp_catalogue_limit');
   }
-  async function connect(
-    input: UserMcpSettingsInput,
+  function connect(
+    input: UserMcpOperationIdentity,
+    record: HostMutationRecord,
+    entry: McpPrivateSourceEntry,
+    signal?: AbortSignal,
+    recovering = false,
+  ) {
+    const id = entry.server.id;
+    const current = opening.get(id);
+    if (current) {
+      if (!sameEntry(current.entry, entry)) throw new AgentError('mcp_source_conflict');
+      return current.task;
+    }
+    const live = connections.get(id);
+    if (live?.state === 'ready' && sameEntry(live.entry, entry)) {
+      live.active.assertFresh();
+      return Promise.resolve();
+    }
+    const controller = new AbortController();
+    const startSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    if (!live && connectionFacts.get(id)?.state !== 'outcome_unknown')
+      connectionFacts.set(id, { state: 'connecting', generation: null, toolCount: null });
+    const task = startMcp(startSignal, async () => {
+      if (
+        record.state === 'applied' &&
+        policy(entry) === 'oauth' &&
+        (await authentication(entry, startSignal)).status !== 'present'
+      ) {
+        connectionFacts.set(id, disconnected());
+        return;
+      }
+      await open(input, record, entry, startSignal, recovering);
+    })
+      .catch((error) => {
+        if (!connections.has(id) && connectionFacts.get(id)?.state !== 'outcome_unknown')
+          connectionFacts.set(id, { state: 'failed', generation: null, toolCount: null });
+        throw error;
+      })
+      .finally(() => opening.delete(id));
+    opening.set(id, { controller, task, entry });
+    return task;
+  }
+  async function open(
+    input: UserMcpOperationIdentity,
     record: HostMutationRecord,
     entry: McpPrivateSourceEntry,
     signal: AbortSignal,
+    recovering: boolean,
   ) {
     if (
       connections.has(entry.server.id) &&
@@ -594,12 +647,13 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       throw new AgentError('mcp_connection_exists');
     if (!entry.server.admitted)
       throw new AgentError(entry.server.reason ?? 'mcp_server_not_admitted');
-    if (!active(observe(), entry)) throw new AgentError('mcp_server_disabled');
-    const configuration = transport(entry),
-      configDigest = createMcpAdapter({
-        id: entry.server.id,
-        transport: configuration,
-      }).getCatalogue().configDigest;
+    assertEntry(entry, true, signal);
+    const configuration = mcpLaunchTransport(entry, profile.profilePath);
+    if (!configuration) throw new AgentError('mcp_transport_unavailable');
+    const configDigest = createMcpAdapter({
+      id: entry.server.id,
+      transport: configuration,
+    }).getCatalogue().configDigest;
     const controller = new AbortController(),
       lifetimeSignal = controller.signal;
     const cancelled = () => controller.abort();
@@ -618,20 +672,46 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     const admit = async () => {
       const host = await identify(input),
         original = await host.getHostMutation(input);
-      const live = connections.get(entry.server.id);
       if (
         !original ||
         original.requestDigest !== record.requestDigest ||
-        !['pending', ...(live ? ['applied'] : [])].includes(original.state)
+        !(
+          original.state === 'applied' ||
+          (record.state === 'pending' && original.state === 'pending')
+        )
       )
         throw new AgentError('operation_unverifiable');
       assertEntry(entry, true, lifetimeSignal);
     };
-    const assertFresh = () => assertEntry(entry, true, lifetimeSignal);
+    let credentialCurrent: (() => void) | undefined;
+    const assertFresh = () => {
+      assertEntry(entry, true, lifetimeSignal);
+      credentialCurrent?.();
+    };
     let port: McpHostTransportPort<McpUserTransportBinding>;
     let wireFailure: string | undefined;
+    let grantId: string | null = null;
+    let environmentId: string | null = null;
     if (configuration.type === 'http') {
       const kind = policy(entry);
+      let tokenRevision: string | null | undefined;
+      const bindRevision = (revision: string | null, grant: string | null = null) => {
+        if (tokenRevision !== undefined && tokenRevision !== revision) {
+          // The old RPC belongs to the previous private catalogue. Retire it
+          // before fetching a new catalogue, without replaying the operation.
+          const id = entry.server.id;
+          if (connection?.state === 'ready' && connections.get(id) === connection) {
+            connection.published = false;
+            connection.active.adapter.invalidateCatalogue();
+            void stop(id)
+              .then(() => (revision === null ? undefined : restore(id)))
+              .catch(() => {});
+          }
+          throw new McpCredentialUnavailableBeforeRequest();
+        }
+        tokenRevision = revision;
+        grantId = grant;
+      };
       port = createUserMcpHttpTransportPort({
         ...options.http,
         onPostResult: (code) => {
@@ -643,7 +723,12 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
           {
             id: entry.server.id,
             url: configuration.url,
-            ...mcpHttpHeaders(entry.transport!, options.environment),
+            ...mcpHttpHeaders(entry.transport!, options.environment, (headers) => {
+              const digest = hash(headers);
+              if (environmentId && environmentId !== digest)
+                throw new McpCredentialUnavailableBeforeRequest();
+              environmentId = digest;
+            }),
             ...(kind === 'none' || kind === 'environment'
               ? {}
               : {
@@ -654,8 +739,17 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
                       return vault.resolve(binding.vaultRef);
                     }
                     const auth = await authentication(entry, lifetimeSignal);
-                    if (auth.status !== 'present') return null;
-                    return await oauth(entry, lifetimeSignal, 'credential');
+                    if (auth.status !== 'present') {
+                      bindRevision(null);
+                      if (kind === 'oauth') throw new McpCredentialUnavailableBeforeRequest();
+                      return null;
+                    }
+                    const token = await oauth(entry, lifetimeSignal, 'credential', bindRevision);
+                    if (!credentialCurrent) {
+                      const scope = userMcpOAuthScope(profile.profileAccessKey, storeId!, entry);
+                      credentialCurrent = await vault.withOwnedValue(scope, (_, check) => check);
+                    }
+                    return token;
                   },
                 }),
             ...(kind === 'oauth' || kind === 'auto'
@@ -688,7 +782,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
               args: [...configuration.args],
               env: { ...configuration.env },
             },
-            environment: mcpStdioEnvironment(entry.transport!, options.environment),
+            environment: mcpStdioEnvironment(entry.transport!, options.environment, (values) => {
+              environmentId = hash(values);
+            }),
           },
         ],
         allowedEnvNames: Object.keys(configuration.env),
@@ -701,18 +797,42 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       generation: null,
       toolCount: null,
     });
-    let owned: Owned | undefined, connection: Connection | undefined;
+    let owned: Owned | undefined, connection: UserMcpConnection | undefined;
     try {
+      const businessTransport = authorizeMcpBusinessTransport(binding);
       owned = await port.open(binding, { signal: lifetimeSignal });
-      const client = new Client(
-        { name: 'kite-user-mcp-settings', version: '1' },
-        {
-          capabilities: {},
-          versionNegotiation: mcpVersionNegotiation(),
+      const channel = owned;
+      const identity = randomUUID();
+      const adapter = createMcpAdapter({
+        id: entry.server.id,
+        transport: configuration,
+        businessTransport,
+        shared: true,
+        skillDiscovery: true,
+        assertFresh,
+        admitToolCall: async () => {
+          if (!connection?.published || connection.state !== 'ready')
+            throw new AgentError('mcp_source_decision_invalid');
+          await admit();
         },
-      );
+        ...(configuration.type === 'stdio' ? { initializeTimeoutMs: 60000 } : {}),
+        limits: { maxPages: 64, maxItems: 4096, maxFrameBytes: 8 * 1024 * 1024 },
+        createTransport: async () => {
+          assertFresh();
+          return channel.transport;
+        },
+      });
       connection = {
-        client,
+        active: {
+          serverId: entry.server.id,
+          label: entry.server.name,
+          sourceAuthorized: true,
+          identity,
+          adapter,
+          scope: adapter.scope(identity),
+          assertFresh,
+        },
+        published: false,
         owned,
         controller,
         configuration,
@@ -725,30 +845,31 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         requestDigest: record.requestDigest,
       };
       connections.publish(entry.server.id, connection);
-      client.onclose = () => {
-        if (connections.get(entry.server.id) === connection && connection!.state === 'ready') {
-          connection!.state = 'disconnected';
-          connectionFacts.set(entry.server.id, disconnected());
-        }
-      };
-      await client.connect(owned.transport, {
-        signal,
-        timeout: configuration.type === 'stdio' ? 60000 : 10000,
-      });
       await readCatalogue(connection, signal);
+      connection.assertCredential = credentialCurrent;
+      connection.active.authorizationId = hash([
+        binding.scopeId,
+        sourceDecision(entry).digest,
+        configDigest,
+        entry.userCredentialBinding ?? null,
+        grantId,
+        environmentId,
+      ]);
+      connection.published = record.state === 'applied';
+      const readyAt = performance.now();
+      const live = connection;
       void owned.stopped
         .then((proof) => {
-          if (connections.get(entry.server.id) !== connection) return;
-          connection!.state = proof.supervision === 'ended' ? 'disconnected' : 'outcome_unknown';
-          connectionFacts.set(entry.server.id, {
-            state: connection!.state,
-            generation: null,
-            toolCount: null,
-          });
+          const id = entry.server.id;
+          if (connections.get(id) !== live) return;
+          live.state = proof.supervision === 'ended' ? 'disconnected' : 'outcome_unknown';
+          connectionFacts.set(id, { state: live.state, generation: null, toolCount: null });
+          if (live.state === 'disconnected' && live.published)
+            retryEndedMcp(lifetimeSignal, recovering, readyAt, () => restore(id, live));
         })
         .catch(() => {
-          if (connections.get(entry.server.id) === connection) {
-            connection!.state = 'outcome_unknown';
+          if (connections.get(entry.server.id) === live) {
+            live.state = 'outcome_unknown';
             connectionFacts.set(entry.server.id, {
               state: 'outcome_unknown',
               generation: null,
@@ -822,13 +943,17 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     const receipt = emptyReceipt(),
       signal = controller.signal;
     let credentialBindingDigest: string | undefined;
+    let decision: ReturnType<typeof sourceDecision> | undefined;
     let state: UserMcpOperationResult['state'] = 'applied';
     try {
       if (input.operation.kind === 'disconnect') {
         const serverId = input.operation.serverId;
         signal.throwIfAborted();
-        if (!connections.has(serverId) && !connectionFacts.has(serverId))
+        if (!connections.has(serverId) && !connectionFacts.has(serverId) && !opening.has(serverId))
           throw new AgentError('mcp_connection_unavailable');
+        // The stop intent is already durable. Invalidate dispatch now, before
+        // joining any earlier settings operation that may still be settling.
+        connections.get(serverId)?.controller.abort();
         const originalTasks = [...tasks.entries()]
           .filter(
             ([taskKey, task]) =>
@@ -836,6 +961,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
           )
           .map(([, task]) => task);
         for (const task of originalTasks) task.controller.abort();
+        await cancelOpening(serverId);
         await Promise.all(originalTasks.map((task) => task.done));
         await stop(serverId);
         receipt.connection = connectionFacts.get(serverId) ?? disconnected();
@@ -851,7 +977,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
               : undefined;
         if (op.kind !== 'add' && !entry) throw new AgentError('mcp_source_entry_conflict');
         if (op.kind === 'add') {
-          writeMcpSourceEntry({
+          const written = writeMcpSourceEntry({
             ...observed.source,
             expectedReadSet: observed.state.readSet,
             operationId: input.commandId,
@@ -868,9 +994,17 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
             },
           });
           receipt.configuration = 'published';
+          const added = observe().state.entries.find(
+            (row) => row.server.id === written.target.serverId,
+          );
+          if (!added || added.server.rawEntryDigest !== written.target.rawEntryDigest)
+            throw new AgentError('mcp_source_conflict');
+          decision = sourceDecision(added);
         } else if (op.kind === 'remove' || op.kind === 'enabled') {
-          if (op.kind !== 'enabled' || !op.enabled || preview()?.name !== entry!.server.name)
+          if (op.kind !== 'enabled' || !op.enabled || preview()?.name !== entry!.server.name) {
+            await cancelOpening(entry!.server.id);
             await stop(entry!.server.id);
+          }
           if (op.kind === 'remove' || (op.enabled && !entry!.server.enabled)) {
             const cleanup =
               op.kind === 'remove' && ['oauth', 'auto'].includes(policy(entry!))
@@ -950,10 +1084,23 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
               },
             });
             receipt.configuration = 'published';
+            if (op.enabled) {
+              const enabled = current.state.entries.find((row) => row.server.id === op.serverId);
+              if (
+                !enabled ||
+                hash(obj(enabled.raw)) !==
+                  hash(
+                    entry!.server.enabled ? obj(entry!.raw) : { ...obj(entry!.raw), enabled: true },
+                  )
+              )
+                throw new AgentError('mcp_source_conflict');
+              decision = sourceDecision(enabled);
+            }
           }
           receipt.connection = connectionFacts.get(entry!.server.id) ?? disconnected();
         } else if (op.kind === 'connect') await connect(input, record, entry!, signal);
         else if (op.kind === 'reconnect') {
+          await cancelOpening(op.serverId);
           await stop(op.serverId);
           await connect(input, record, entry!, signal);
         } else if (op.kind === 'refresh') {
@@ -964,6 +1111,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
           op.kind === 'bind' ||
           ((op.kind === 'clear' || op.kind === 'revoke') && policy(entry!) === 'credential')
         ) {
+          await cancelOpening(entry!.server.id);
           await stop(entry!.server.id);
           const auth = obj(entry!.transport?.auth),
             binding = userMcpSourceBinding(observed.source, entry!);
@@ -1023,12 +1171,14 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
             op.kind === 'login' ||
             op.kind === 'authRefresh'
           ) {
+            await cancelOpening(entry!.server.id);
             await stop(entry!.server.id);
             const result = await oauth(entry!, signal, op.kind);
             if (op.kind === 'revoke') receipt.revocation = result as 'completed' | 'not_supported';
           }
         }
         if (entry) {
+          if (op.kind === 'connect' || op.kind === 'reconnect') decision = sourceDecision(entry);
           const current = observe().state.entries.find((row) => row.server.id === entry.server.id);
           if (current)
             receipt.authentication =
@@ -1054,15 +1204,33 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         receipt.configuration = 'outcome_unknown';
     }
     try {
-      await options.runtime().finishHostMutation({
+      const finished = await options.runtime().finishHostMutation({
         ...input,
         requestDigest: record.requestDigest,
         state,
         receipt: {
           ...receipt,
           ...(credentialBindingDigest ? { credentialBindingDigest } : {}),
+          ...(decision && state === 'applied' ? { sourceDecision: decision } : {}),
         } as unknown as Json,
       });
+      if (finished.state === 'applied') {
+        const op = input.operation;
+        if (op.kind === 'connect' || op.kind === 'reconnect') {
+          const live = connections.get(op.serverId);
+          if (live && live.commandId === input.commandId) live.published = true;
+        } else if (decision) {
+          void resume(finished).catch(() => {});
+        } else if (op.kind === 'bind' || op.kind === 'login' || op.kind === 'authRefresh') {
+          await restore(op.serverId).catch(() => {
+            connectionFacts.set(op.serverId, {
+              state: 'failed',
+              generation: null,
+              toolCount: null,
+            });
+          });
+        }
+      }
     } catch {
       // Publication uncertainty never leaves a newly established catalogue owner running
       // after its original durable completion could not be observed.
@@ -1078,7 +1246,82 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       }
     }
   }
+  async function resume(record: HostMutationRecord, observed = observe(), recovering = false) {
+    const proof = obj(obj(record.receipt).sourceDecision);
+    const entry = observed.state.entries.find((row) => row.server.id === proof.serverId);
+    if (
+      !entry?.server.admitted ||
+      !selected(observed, entry) ||
+      sourceDecision(entry).digest !== proof.digest ||
+      pendingSources.has(entry.server.name)
+    )
+      return;
+    const id = entry.server.id;
+    if (
+      closed ||
+      [...tasks.values()].some(
+        (task) =>
+          task.serverId === id && ['disconnect', 'remove', 'clear', 'revoke'].includes(task.kind),
+      )
+    )
+      return;
+    await connect(
+      { expectedStoreId: record.originStoreId, subjectId: record.subjectId, commandId: record.id },
+      record,
+      entry,
+      undefined,
+      recovering,
+    );
+  }
+  async function restore(only?: string, previous?: UserMcpConnection) {
+    const records = await options
+      .runtime()
+      .readUserMcpDecisions({ expectedStoreId: storeId!, subjectId: subjectId! });
+    if (
+      previous &&
+      (previous.controller.signal.aborted || connections.get(previous.entry.server.id) !== previous)
+    )
+      return;
+    const observed = observe();
+    const openingAll = Promise.allSettled(
+      records
+        .filter((record) => !only || obj(obj(record.receipt).sourceDecision).serverId === only)
+        .map((record) => resume(record, observed, !!previous)),
+    );
+    if (!only) await openingAll;
+  }
   return {
+    async start(expectedStoreId) {
+      if (!subjectId) return;
+      await identify({ expectedStoreId, subjectId });
+      await restore();
+    },
+    selected(expectedStoreId, ids, consumer, selection) {
+      if (closed || storeId !== expectedStoreId || consumer !== subjectId) return [];
+      // One synchronous selection sees one source snapshot. RPC admission
+      // still observes the current source after every wait.
+      let snapshot: ReturnType<typeof observe> | undefined;
+      return ids.flatMap((id) => {
+        const live = connections.get(id),
+          current = selection.get(id);
+        if (
+          !live?.published ||
+          live.state !== 'ready' ||
+          pendingSources.has(live.entry.server.name) ||
+          current?.rawEntryDigest !== live.entry.server.rawEntryDigest ||
+          current.configDigest !== live.active.adapter.getCatalogue().configDigest
+        )
+          return [];
+        try {
+          snapshot ??= observe();
+          assertEntry(live.entry, true, live.controller.signal, snapshot);
+          live.assertCredential?.();
+          return live.active.adapter.isConnected() ? [live.active] : [];
+        } catch {
+          return [];
+        }
+      });
+    },
     async withPendingSource(identity, source, work) {
       await identify(identity);
       if (pendingSources.has(source.name)) throw new AgentError('mcp_operation_busy');
@@ -1109,6 +1352,10 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
           const live = connections.get(entry.server.id);
           const stale = live && (!sameEntry(live.entry, entry) || !active(observed, entry));
           if (stale) diagnostics.push('mcp_source_conflict');
+          else if (live?.state === 'ready') {
+            const metadata = live.active.adapter.getToolsMetadata();
+            if (metadata.available && live.tools !== metadata.tools) updateCatalogue(live);
+          }
           if (entry.server.transport === 'stdio' && !options.stdio)
             diagnostics.push('mcp_stdio_asset_unavailable');
           sources.push({
@@ -1188,12 +1435,13 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         );
       const controller = new AbortController(),
         taskKey = key(input),
-        server = 'serverId' in operation ? operation.serverId : undefined;
+        server =
+          operation.kind === 'add' ? fileServerId(operation.name, 'user') : operation.serverId;
       const entry = {
         controller,
         done: Promise.resolve(),
         kind: operation.kind,
-        ...(server ? { serverId: server } : {}),
+        serverId: server,
       };
       tasks.set(taskKey, entry);
       entry.done = Promise.resolve()
@@ -1203,9 +1451,8 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
               [...tasks.entries()].some(
                 ([otherKey, task]) =>
                   otherKey !== taskKey &&
-                  (operation.kind === 'disconnect'
-                    ? task.kind === 'disconnect' && task.serverId === server
-                    : !server || !task.serverId || task.serverId === server),
+                  task.serverId === server &&
+                  (operation.kind !== 'disconnect' || task.kind === 'disconnect'),
               )
             ) {
               await host.finishHostMutation({
@@ -1243,7 +1490,13 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       const connection = connections.get(input.serverId);
       if (connection?.state !== 'ready' || connection.generation !== input.generation)
         throw new AgentError('mcp_tools_snapshot_stale');
-      assertEntry(connection.entry, true, connection.controller.signal);
+      connection.active.assertFresh();
+      if (input.afterIndex === undefined) await connection.active.scope.currentTools();
+      const metadata = connection.active.adapter.getToolsMetadata();
+      if (!metadata.available) throw new AgentError('mcp_tools_snapshot_stale');
+      if (connection.tools !== metadata.tools) updateCatalogue(connection);
+      if (connection.generation !== input.generation)
+        throw new AgentError('mcp_tools_snapshot_stale');
       const after = input.afterIndex === undefined ? 0 : input.afterIndex + 1;
       if (!Number.isSafeInteger(after) || after < 0 || after > connection.tools.length)
         throw new AgentError('mcp_tools_cursor_invalid');
@@ -1251,20 +1504,14 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       let bytes = 0,
         index = after;
       for (; index < connection.tools.length && entries.length < 32; index++) {
-        const descriptor = connection.tools[index]!,
+        const { descriptor, definitionId, definitionVersion } = connection.tools[index]!,
           size = Buffer.byteLength(JSON.stringify(descriptor));
         if (size > 1024 * 1024) throw new AgentError('mcp_tools_metadata_limit');
         if (entries.length && bytes + size > 1024 * 1024) break;
         entries.push({
           index,
-          definitionId: `mcp.${input.serverId}.${hash(descriptor.name).slice(0, 32)}`,
-          definitionVersion: hash({
-            configDigest: createMcpAdapter({
-              id: input.serverId,
-              transport: connection.configuration,
-            }).getCatalogue().configDigest,
-            descriptor,
-          }),
+          definitionId,
+          definitionVersion,
           descriptor: descriptor as Json,
         });
         bytes += size;
@@ -1284,6 +1531,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       closeTask = (async () => {
         closed = true;
         for (const task of tasks.values()) task.controller.abort();
+        await Promise.all([...opening.keys()].map(cancelOpening));
         await Promise.all([...tasks.values()].map((task) => task.done));
         const result = await Promise.allSettled([...connections.keys()].map(stop));
         if (result.some((row) => row.status === 'rejected'))

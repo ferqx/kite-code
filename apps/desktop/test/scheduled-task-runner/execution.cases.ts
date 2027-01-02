@@ -23,6 +23,80 @@ import { sharedProjectlessWorkspaceId } from '../../src/native-projectless';
 import { fakeClient, fixture } from './fixture';
 
 export function registerExecutionTests() {
+  test('empty scheduler re-arms without reading the clock zone and picks up the first task', async () => {
+    const f = fixture(),
+      c = fakeClient(f);
+    const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+    f.data.deleteScheduledTask(input.id);
+    let zoneReads = 0;
+    const runner = new ScheduledTaskRunner(c.client, f.data, {
+      clock: f.clock,
+      timeZone() {
+        zoneReads++;
+        return 'UTC';
+      },
+    });
+    function fireTimer() {
+      expect(f.timers.size).toBe(1);
+      const [id, fire] = f.timers.entries().next().value!;
+      f.timers.delete(id);
+      fire();
+      expect(f.timers.size).toBe(1);
+    }
+    try {
+      runner.start();
+      fireTimer();
+      expect(zoneReads).toBe(0);
+      f.data.saveScheduledTask(input, f.clock.now());
+      f.advance(60000);
+      fireTimer();
+      await runner.tick();
+      expect(c.posts).toEqual(['create', 'start']);
+      const run = f.data.scheduledTaskRuns()[0]!;
+      Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
+      await runner.tick();
+      f.data.deleteScheduledTask(input.id);
+      const before = zoneReads;
+      fireTimer();
+      expect(zoneReads).toBe(before);
+      expect(c.posts).toEqual(['create', 'start']);
+    } finally {
+      await runner.stop();
+      expect(f.timers.size).toBe(0);
+      f.db.close();
+    }
+  });
+
+  test('an unchanged schedule still observes clock changes and settles paused manual runs', async () => {
+    const f = fixture(),
+      c = fakeClient(f);
+    let zone = 'UTC';
+    const runner = new ScheduledTaskRunner(c.client, f.data, {
+      clock: f.clock,
+      timeZone: () => zone,
+    });
+    try {
+      runner.start();
+      await runner.tick();
+      zone = 'Europe/Berlin';
+      await runner.tick();
+      expect(f.data.scheduledTasks()[0]!.schedule.timeZone).toBe(zone);
+      await runner.toggle(f.task.id, false);
+      await runner.runNow(f.task.id);
+      await runner.tick();
+      const run = f.data.scheduledTaskRuns()[0]!;
+      expect(run.status).toBe('waiting');
+      Object.assign(c.runs.get(run.serviceRunId!)!, { status: 'completed', isActive: false });
+      f.advance(86400000);
+      await runner.tick();
+      expect(f.data.scheduledTaskRuns()[0]!.status).toBe('completed');
+      expect(c.posts).toEqual(['create', 'start']);
+    } finally {
+      await runner.stop();
+      f.db.close();
+    }
+  });
+
   test('scheduler uses host time for writes, listing and clock changes without rewriting old run snapshots', async () => {
     const f = fixture(),
       c = fakeClient(f);

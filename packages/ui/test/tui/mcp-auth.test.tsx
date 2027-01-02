@@ -130,9 +130,6 @@ function fixture(saved: TuiCallerIntent[] = []) {
           if (readFailed) throw Error('source_removed');
           return snapshot;
         },
-        list: async () => [],
-        submit: async (i) => ({ intent: i, phase: 'outcome_unknown' }),
-        lookup: async (i) => ({ intent: i, phase: 'outcome_unknown' }),
       },
     },
     mcpAuth: {

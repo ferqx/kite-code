@@ -39,6 +39,7 @@ import {
   registryPackageConfigurationPath,
 } from '../../src/registry-mcp-package-config';
 import { createRegistryRuntime } from '../../src/registry-python-runtime';
+import { createUserMcpManagement } from '../../src/user-mcp-management';
 
 export const managedFixturePluginId = `plugin-${'3'.repeat(64)}`;
 export const managedActivation = (n: number) =>
@@ -129,6 +130,7 @@ export async function fixture(
   stdio = false,
   safePolicy = false,
   managedPlugin: boolean | 'stdio' | 'registry' | 'registry-group' | 'registry-package' = false,
+  pooled = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-scoped-mcp-source-')));
   const registryPackage = managedPlugin === 'registry-package';
@@ -404,6 +406,7 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
   let selection: McpSourceSelectionInput = { present: false, configurations: [] };
   let sourcePermission: 'allow' | 'deny' | 'ask' = 'allow';
   const sources = createMcpSourceConfiguration({
+    ...(pooled && { observerSubjectId: 'user' }),
     profile,
     userRoot: profile.profilePath,
     runtime: () => runtime,
@@ -468,6 +471,18 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
       },
     },
   });
+  const users = pooled
+    ? sources.pluginAuthorization.connections.bindUserSources(
+        createUserMcpManagement({
+          profile,
+          manager: sources.pluginAuthorization.connections.manager,
+          runtime: () => runtime,
+          credentialVault: vault,
+          userConfigurationPath: join(profile.profilePath, 'config.json'),
+          subjectId: 'user',
+        }),
+      )
+    : undefined;
   const lifecycle = createMcpLifecycle({ servers: [], scopedSources: sources.sourcePort });
   const modelBodies: Record<string, unknown>[] = [];
   let directoryModel = false;
@@ -770,6 +785,10 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
     },
     async close(expectedUnknown = false) {
       try {
+        if (users) {
+          await sources.pluginAuthorization.connections.close();
+          await users.close();
+        }
         if (expectedUnknown) {
           const before = await store.listExecutions('a');
           expect(await runtime.close().catch((error: unknown) => error)).toMatchObject({

@@ -17,6 +17,7 @@ import {
   type McpLifecycleTransportPort,
   type McpSessionTransportBinding,
   type McpUserTransportBinding,
+  type McpWorkspaceTransportBinding,
   userMcpMessageAllowed,
   validMcpTransportOwner,
 } from '@kite-ai/agent/mcp';
@@ -79,7 +80,10 @@ type Binding = McpHostTransportBinding | AppCatalogueBinding | ProfileAppBinding
 type HttpPort<B extends Binding> = {
   open(binding: B, options: { signal: AbortSignal }): ReturnType<McpLifecycleTransportPort['open']>;
 };
-function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue' | 'profile-app') {
+function validOwner(
+  binding: Binding,
+  owner: 'session' | 'user' | 'workspace' | 'app-catalogue' | 'profile-app',
+) {
   if ('owner' in binding && (binding.owner === 'app-catalogue' || binding.owner === 'profile-app'))
     return (
       owner === binding.owner &&
@@ -141,7 +145,7 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
         scopes?: readonly string[];
       },
     ): void;
-    /** User settings and paired app catalogue readers only. No Session credential binding. */
+    /** Managed Service sources and paired app catalogue readers only. No Session credential binding. */
     managementCredential?: (binding: B, options: { signal: AbortSignal }) => Promise<string | null>;
     /** Registry material is pinned to the original Job or to the verified app installation. */
     registryCredential?: AppCredential;
@@ -172,6 +176,11 @@ export function createUserMcpHttpTransportPort(
   options: McpHttpPortOptions<McpUserTransportBinding>,
 ): McpHostTransportPort<McpUserTransportBinding> {
   return createHostMcpHttpTransportPort(options, 'user');
+}
+export function createWorkspaceMcpHttpTransportPort(
+  options: McpHttpPortOptions<McpWorkspaceTransportBinding>,
+): McpHostTransportPort<McpWorkspaceTransportBinding> {
+  return createHostMcpHttpTransportPort(options, 'workspace');
 }
 export function openAppCatalogueTransport(
   options: Omit<McpHttpPortOptions<AppCatalogueBinding>, 'servers'> & {
@@ -294,7 +303,7 @@ export function openProfileAppCredentialControl(
 }
 function createHostMcpHttpTransportPort<B extends Binding>(
   options: McpHttpPortOptions<B>,
-  owner: 'session' | 'user' | 'app-catalogue' | 'profile-app',
+  owner: 'session' | 'user' | 'workspace' | 'app-catalogue' | 'profile-app',
   publicAccessDenied?: (rpcMethod?: string) => void,
   credentialControl?: { local: boolean },
   authorizationRoute?: ProfileAppTransportOptions['authorizationRoute'],
@@ -447,6 +456,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
   }
   return {
     async open(binding, { signal }) {
+      const originalBinding = binding;
       binding = Object.freeze({
         ...binding,
         configuration: Object.freeze(structuredClone(binding.configuration)),
@@ -693,7 +703,9 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                   'method' in rpc &&
                   typeof rpc.method === 'string' &&
                   catalogueMethods.has(rpc.method)
-                : binding.owner === 'user' && userMcpMessageAllowed(binding, rpc);
+                : 'owner' in originalBinding &&
+                  (originalBinding.owner === 'user' || originalBinding.owner === 'workspace') &&
+                  userMcpMessageAllowed(originalBinding, rpc);
             if (!allowed) throw new McpHttpPortError('mcp_settings_method_denied');
             if (
               credentialControl &&

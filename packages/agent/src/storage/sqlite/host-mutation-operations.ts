@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateMcpSourceEntry } from '../../config/mcp-entry';
+import { fileServerId, validateMcpSourceEntry } from '../../config/mcp-entry';
 import {
   modelEfforts,
   validInitialModelSettings,
@@ -567,10 +567,20 @@ function receipt(
       kind !== 'config.user.write' ||
       !exact(
         value,
-        value.credentialBindingDigest === undefined
-          ? 'authentication,cancelled,code,configuration,connection,revocation'
-          : 'authentication,cancelled,code,configuration,connection,credentialBindingDigest,revocation',
+        value.sourceDecision !== undefined
+          ? 'authentication,cancelled,code,configuration,connection,revocation,sourceDecision'
+          : value.credentialBindingDigest === undefined
+            ? 'authentication,cancelled,code,configuration,connection,revocation'
+            : 'authentication,cancelled,code,configuration,connection,credentialBindingDigest,revocation',
       ) ||
+      (value.sourceDecision !== undefined &&
+        (state !== 'applied' ||
+          !object(value.sourceDecision) ||
+          !exact(value.sourceDecision, 'digest,serverId') ||
+          typeof value.sourceDecision.serverId !== 'string' ||
+          !/^mcp-[a-f0-9]{64}$/.test(value.sourceDecision.serverId) ||
+          typeof value.sourceDecision.digest !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(value.sourceDecision.digest))) ||
       (value.code !== null &&
         (typeof value.code !== 'string' || !/^[a-z0-9_]{1,128}$/.test(value.code))) ||
       (state === 'applied' ? value.code !== null : typeof value.code !== 'string') ||
@@ -698,9 +708,44 @@ function savedSettings(db: SqliteOperations, row: Row) {
 }
 export function callHostMutation(
   db: SqliteOperations,
-  method: 'beginHostMutation' | 'finishHostMutation' | 'getHostMutation' | 'readHostControl',
+  method:
+    | 'beginHostMutation'
+    | 'finishHostMutation'
+    | 'getHostMutation'
+    | 'readUserMcpDecisions'
+    | 'readHostControl',
   args: unknown[],
 ): unknown {
+  if (method === 'readUserMcpDecisions') {
+    const input = args[0] as Parameters<Store['readUserMcpDecisions']>[0];
+    db.identity(input.expectedStoreId);
+    if (!input.subjectId || input.subjectId.length > 256)
+      throw new AgentError('host_mutation_scope_denied');
+    // A durable stop intent supersedes a previous opt-in even when shutdown
+    // interrupted cleanup. No transport or caller-supplied file grants trust.
+    const rows = db.rows(
+      `WITH decisions AS (
+         SELECT rowid AS seq, COALESCE(
+           json_extract(safe_request_json,'$.mcpSettings.operation.serverId'),
+           json_extract(receipt_json,'$.sourceDecision.serverId')) AS target
+         FROM host_mutation
+         WHERE origin_store_id=? AND subject_id=? AND scope='user' AND kind='config.user.write'
+           AND ((state='applied' AND json_type(receipt_json,'$.sourceDecision')='object')
+             OR (state!='failed' AND (
+               json_extract(safe_request_json,'$.mcpSettings.operation.kind') IN ('disconnect','remove')
+               OR json_extract(safe_request_json,'$.mcpSettings.operation.enabled')=0)))
+       )
+       SELECT * FROM host_mutation WHERE rowid IN (
+         SELECT MAX(seq) FROM decisions WHERE target IS NOT NULL GROUP BY target
+       ) AND state='applied' AND json_type(receipt_json,'$.sourceDecision')='object'`,
+      input.expectedStoreId,
+      input.subjectId,
+    );
+    return rows.map((row) => {
+      savedSettings(db, row);
+      return record(row);
+    });
+  }
   if (method === 'readHostControl') {
     const input = args[0] as Parameters<Store['readHostControl']>[0];
     db.db.run('BEGIN');
@@ -856,6 +901,24 @@ export function callHostMutation(
       }
     } else {
       const value = savedSettings(db, row);
+      const decision = (input.receipt as { sourceDecision?: { serverId: string } } | null)
+        ?.sourceDecision;
+      if (decision) {
+        const operation = (value.mcpSettings as { operation?: Record<string, Json> } | undefined)
+          ?.operation;
+        if (
+          !operation ||
+          (operation.kind === 'add'
+            ? fileServerId(String(operation.name), 'user') !== decision.serverId
+            : operation.serverId !== decision.serverId ||
+              !(
+                operation.kind === 'connect' ||
+                operation.kind === 'reconnect' ||
+                (operation.kind === 'enabled' && operation.enabled === true)
+              ))
+        )
+          throw new AgentError('invalid_host_mutation');
+      }
       receipt(
         row.kind as HostMutationRecord['kind'],
         input.state,

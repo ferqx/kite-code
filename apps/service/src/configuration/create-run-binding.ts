@@ -626,10 +626,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               return generateImage(request);
             })
           : undefined;
+      const managedMcp =
+        mcpSources.pluginAuthorization.connections.managesUserSources() &&
+        !mcpRegistry.servers.length;
       const toolIds = (effective.tools ?? [])
         .filter(
           (tool) =>
             tool.enabled !== false &&
+            (!managedMcp || tool.id !== 'mcp.connect') &&
             tool.id !== 'web.search' &&
             tool.id !== imageGenerationToolId &&
             currentTool(tool.id) &&
@@ -814,7 +818,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         !selection?.readOnlyTask &&
         !selection?.toolIds;
       if (discoverMcp || selectedSources.servers.length) {
-        for (const id of [selectedSources.directoryToolId, 'mcp.connect'])
+        for (const id of managedMcp
+          ? [selectedSources.directoryToolId]
+          : [selectedSources.directoryToolId, 'mcp.connect'])
           if (
             allowedTool(id) &&
             !toolIds.includes(id) &&
@@ -861,10 +867,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         mcpSources.pluginAuthorization.connections,
         {
           readOnly: readOnlyMcp,
-          delegation:
-            selection?.inheritDynamicMcp && toolIds.includes('mcp.connect')
-              ? selectedSources.snapshot.inheritance
-              : undefined,
+          delegation: selection?.inheritDynamicMcp
+            ? selectedSources.snapshot.inheritance
+            : undefined,
           recipient: contextTokenModelBindingDigest,
           readBindings: selectedSources.readBindings,
           allowed(extensionId, id, version) {

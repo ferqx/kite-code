@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [Tool](../../../packages/agent/src/execution/dispatch/tool.ts) | 模型提出了哪项调用，应该收到哪份结果？ | `read_file` 可以直接返回内容。`exec_command` 可以返回仍在运行的命令句柄 |
 | [Action](../../../packages/agent/src/execution/dispatch/action.ts) | 客户端、宿主或扩展要求执行哪项业务操作？ | `extension.invoke` 先只读准备，再按准备结果执行，也可登记子操作 |
-| [Job](../../../packages/agent/src/execution/dispatch/job.ts) | 谁启动、观察、停止和清理需要持续监督的工作？ | Shell 命令、MCP 连接、承载子 Run 的工作 |
+| [Job](../../../packages/agent/src/execution/dispatch/job.ts) | 谁启动、观察、停止和清理需要持续监督的工作？ | Shell 命令、独立宿主的 MCP 连接、承载子 Run 的工作 |
 | [Execution](../../../packages/agent/src/storage/types.ts) | 这次操作依据什么请求，派发过吗，结果如何？ | Store 中的一次执行记录。类型有 `model`、`tool`、`job` |
 
 这四者没有固定的逐级调用顺序。Tool 可以直接完成，也可以登记 Job。Action 有[独立的业务事件和结算](../../../packages/agent/src/storage/sqlite/extension-operations.ts)，底层复用没有 Run ID 的 `job` 记录。只看这个字段无法断定启动过进程。
@@ -43,7 +43,7 @@
 | --- | --- | --- |
 | 普通调用按序准入 | 默认有序策略下，前项已提交派发，或有可信的未派发结算后，后项可以继续检查 | 不必等所有前项运行完。并发准备也不保证可以同时产生效果 |
 | 文件依赖 | 同一目标要等前项结算。可确认独立的操作可以先审核、先执行 | 路径字符串不同仍可能指向同一文件，或必须创建同一上级目录 |
-| 同批 MCP 连接 | 符合条件的新 `mcp.connect` 按 `serverId` 分开。相同服务等前项完成，不同服务可并行。独立读取核实权限后可越过连接等待，未分类调用仍等待前项 | 同批调度不能代替[跨入口连接协调](../../../packages/agent/src/mcp/lifecycle/create-registry.ts)和当前权限 |
+| 独立宿主同批 MCP 连接 | 符合条件的新 `mcp.connect` 按 `serverId` 分开。相同服务等前项完成，不同服务可并行。独立读取核实权限后可越过连接等待，未分类调用仍等待前项 | 同批调度不能代替[跨入口连接协调](../../../packages/agent/src/mcp/lifecycle/create-registry.ts)和当前权限 |
 | 宿主容量 | 声明进程槽的工作等进程许可。模型槽由宿主选择是否限制。普通授权等待不占用该操作的执行槽 | 默认内置 Shell、常驻 MCP 连接没有统一挤进同一个进程池。标题、子任务名额还有各自规则 |
 | 工具结果写入 | 同一来源模型的 `finishTool` 最多并行处理两份结算，避免大结果集中写入 | 这里的 2 不是整批工具的执行并发上限 |
 
@@ -90,5 +90,9 @@
 | 已合并结果引用校验 | [统一派发](../../../packages/agent/src/execution/dispatch/core.ts)先校验模型正文的引用形式与 UTF-8 编码声明，再分别按原作用域核验引用。正文单列，附件按原列表计数，上限 64。同一 Run 内，单个结果的图片、正文和附件只在第一次需要时查原 Command，复用其 Store、会话和主体。各组共用本次结算已核实的[原引用](../../../packages/agent/src/runtime/core.ts)。只有 Store、会话、主体、引用 ID、作用域类型与 ID、媒体类型和大小全部一致才省去再次查询 | Tool 先核验图片，Action 和 Job 保留各自的图片拒绝码及结算方式。[附件边界与错误顺序](../../../packages/agent/test/isolated/artifacts/context.test.ts)验证正文加 64 个相同附件只查一次，下一次执行重新查。错误编码、伪造元数据和跨作用域引用仍拒绝。Job [冷恢复](../../../packages/agent/src/runtime/resume.ts)仍按合计数量检查并读取正文 |
 
 ### MCP 连接核验
+
+[公共连接](../../../apps/service/src/mcp-connection-manager.ts)不创建会话 Job，也不保活命令轮询。已选目录按 Run 投影，调用进入同一 Adapter 的请求队列。获取名额后核对原执行和当前授权，随后确认原工具及目录代次。独立取消仅作用于当前 RPC。资源和提示词在当前消费者的目录里解析目标，内容读取继续核对原列表回执。历史回执不能恢复已退出的连接。见[跨包合同](../../active/mcp-control-plane.md)。
+
+下列 Job 操作仍适用于独立宿主与原记录。
 
  [刷新](../../../packages/agent/src/mcp/lifecycle/create-connections.ts)和[资源及提示读取](../../../packages/agent/src/mcp/lifecycle/create-mcp-extension.ts)每次调用 `verifyLiveConnection` 核对发布、配置、连接记录、目录代次和实际执行。同一次同步核验只取一份目录判断代次和可用性，等待后仍需重新核对。仅刷新要求请求的 `connectionExecutionId` 匹配。读取仍先处理 Skill 分支。各入口单独核对已有结果，在调用前使用当时仍有效的连接范围。[TUI 资源和提示目录](../../../apps/cli/test/mcp-retained-directory.test.ts)查询前后分别核对会话与工作区身份，两次都不请求历史消息。[刷新回归](../../../apps/service/test/isolated/mcp-management.test.ts)和[资源及提示回归](../../../apps/service/test/isolated/mcp-resources-prompts.test.ts)核对拒绝原因与远端调用次数。

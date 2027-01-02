@@ -141,6 +141,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
     case 'beginHostMutation':
     case 'finishHostMutation':
     case 'readHostControl':
+    case 'readUserMcpDecisions':
     case 'getHostMutation':
       return callHostMutation(this, method, args);
     case 'shellReview':

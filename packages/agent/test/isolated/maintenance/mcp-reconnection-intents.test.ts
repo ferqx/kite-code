@@ -167,7 +167,6 @@ test('public v21 create/inspect/restore retains original source/static and previ
       proof: proof(bytes),
     });
     for (const asset of [
-      'mcpSourceApprovalIntents',
       'mcpConnectionIntents',
       'mcpSelectionIntents',
       'fileRecoveryIntents',
@@ -465,7 +464,6 @@ test('absent reconnect asset keeps v21 metadata; old v2-v10 physical whitelist a
       const disguised = structuredClone(manifest);
       disguised.version = version;
       delete disguised.assets.mcpReconnectionIntents;
-      if (version < 10) delete disguised.assets.mcpSourceApprovalIntents;
       if (version < 9) delete disguised.assets.mcpConnectionIntents;
       if (version < 8) delete disguised.assets.mcpSelectionIntents;
       if (version < 6) delete disguised.assets.fileRecoveryIntents;

@@ -568,6 +568,7 @@ export class AgentRuntime {
     this.readArtifactStream = this.accountEntry(this.readArtifactStream, 'observation');
     this.readHostControl = this.accountEntry(this.readHostControl, 'observation');
     this.listPermissionGrants = this.accountEntry(this.listPermissionGrants, 'observation');
+    this.readUserMcpDecisions = this.accountEntry(this.readUserMcpDecisions, 'observation');
     this.getHostMutation = this.accountEntry(this.getHostMutation, 'observation');
     this.getInteraction = this.accountEntry(this.getInteraction, 'observation');
     this.listInteractions = this.accountEntry(this.listInteractions, 'observation');
@@ -1147,6 +1148,10 @@ export class AgentRuntime {
 
   clearPermissionGrants(...args: Parameters<typeof artifactsOps.clearPermissionGrants>) {
     return artifactsOps.clearPermissionGrants.call(this, ...args);
+  }
+
+  readUserMcpDecisions(...args: Parameters<typeof artifactsOps.readUserMcpDecisions>) {
+    return artifactsOps.readUserMcpDecisions.call(this, ...args);
   }
 
   getHostMutation(...args: Parameters<typeof artifactsOps.getHostMutation>) {

@@ -9,7 +9,6 @@ import {
   decodeMcpManagementSnapshot,
   decodeMcpReconnectionFact,
   decodeMcpSourceMutationResult,
-  decodeMcpSourceResult,
   decodeMcpSourcesPage,
   type McpCommandRequest,
   type QueryResponse,
@@ -165,21 +164,6 @@ const fixtures = [
     }),
   ],
   [
-    decodeMcpSourceResult,
-    display('builtin.mcp.sources', 'builtin.mcp.source.result', {
-      ...scope,
-      command,
-      execution: { ...execution, definitionId: 'builtin.mcp.sources/mcp.source.approve' },
-      serverId,
-      phase: 'pending',
-      decision: null,
-      proof: null,
-      mutation: null,
-      recordKey: null,
-      reason: null,
-    }),
-  ],
-  [
     decodeMcpSourceMutationResult,
     display('builtin.mcp.sources', 'builtin.mcp.source.mutation.result', {
       ...scope,
@@ -234,7 +218,7 @@ const fixtures = [
   ],
 ] as const;
 // Auth's producer intentionally does not publish Command.kind.
-delete payload(fixtures[7][1]).command.kind;
+delete payload(fixtures[6][1]).command.kind;
 type MutablePayload = Record<string, unknown> & {
   command: Record<string, unknown>;
   execution: Record<string, unknown>;
@@ -279,7 +263,6 @@ const requests = [
     target,
     replacement: { kind: 'source', expectedConfigDigest: hash, expectedReadSet: readSet },
   }),
-  request('builtin.mcp.sources', 'mcp.source.approve', { serverId, expectedReadSet: readSet }),
   request('builtin.mcp.sources', 'mcp.credential.bind', {
     serverId,
     expectedReadSet: readSet,
@@ -367,8 +350,8 @@ describe('closed browser-safe MCP contracts', () => {
       expect(() => validateMcpCommandRequest({ ...r, input: changed })).toThrow();
     expect(() =>
       validateMcpCommandRequest({
-        ...requests[5],
-        input: { ...requests[5]!.input, token: 'secret' },
+        ...requests[4],
+        input: { ...requests[4]!.input, token: 'secret' },
       }),
     ).toThrow();
     expect(() =>
@@ -381,15 +364,15 @@ describe('closed browser-safe MCP contracts', () => {
         }),
       ),
     ).toThrow();
-    const mutation = structuredClone(fixtures[5][1]);
+    const mutation = structuredClone(fixtures[4][1]);
     payload(mutation).credentialCleanup.status = { toString: () => 'completed' };
     expect(() => decodeMcpSourceMutationResult(mutation)).toThrow();
-    const auth = structuredClone(fixtures[7][1]);
+    const auth = structuredClone(fixtures[6][1]);
     payload(auth).authStatus = true;
     expect(() => decodeMcpAuthResult(auth)).toThrow();
   });
   test('historical Source/Auth never rebind Store, Session, Command, execution or binding', () => {
-    for (const index of [4, 5, 7]) {
+    for (const index of [4, 6]) {
       const [decode, fixture] = fixtures[index]!;
       for (const changed of ['originStoreId', 'sessionId', 'originCommandId']) {
         const bad = structuredClone(fixture);
@@ -397,7 +380,7 @@ describe('closed browser-safe MCP contracts', () => {
         expect(() => decode(bad)).toThrow();
       }
     }
-    const bad = structuredClone(fixtures[7][1]);
+    const bad = structuredClone(fixtures[6][1]);
     payload(bad).binding.inputDigest = 'b'.repeat(64);
     expect(() => decodeMcpAuthResult(bad)).toThrow();
   });
@@ -503,7 +486,7 @@ test('saved source declarations and cleanup remain separate original facts', () 
     state: 'applied',
     etag: hash,
   };
-  const remove = structuredClone(fixtures[5][1]);
+  const remove = structuredClone(fixtures[4][1]);
   Object.assign(payload(remove), {
     phase: 'saved',
     mutation,
@@ -543,28 +526,7 @@ test('saved source declarations and cleanup remain separate original facts', () 
     payload(badScope).mutation = { ...workspaceMutation, scope: invalidScope };
     expect(() => decodeMcpSourceMutationResult(badScope)).toThrow();
   }
-  const approve = structuredClone(fixtures[4][1]);
-  Object.assign(payload(approve), {
-    phase: 'saved',
-    decision: 'approved',
-    mutation,
-    recordKey: hash,
-    proof: {
-      decisionId: 'interaction@1',
-      storeId: 'store',
-      sessionId: 'session',
-      interactionId: 'interaction',
-      acceptedRevision: '1',
-      subjectId: 'subject',
-      requestDigest: 'b'.repeat(64),
-      recordedAt: 1234,
-    },
-  });
-  expect(decodeMcpSourceResult(approve).decision).toBe('approved');
-  const bad = structuredClone(approve);
-  payload(bad).proof.storeId = 'foreign';
-  expect(() => decodeMcpSourceResult(bad)).toThrow();
-  const stdio = structuredClone(requests[6]!);
+  const stdio = structuredClone(requests[5]!);
   (stdio.input as unknown as Record<string, unknown>).entry = {
     type: 'stdio',
     command: '/usr/local/bin/example',

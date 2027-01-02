@@ -52,6 +52,7 @@ export async function requestMcpConnection(
   )
     return;
   const server = observed.items.find((row) => row.id === serverId);
+  if (this.port.mcp?.serviceManaged && server?.source.kind !== 'programmatic') return;
   if (!server?.admitted || !server.selected || !server.available) {
     this.publish({ error: 'mcp_connection_unavailable' });
     return;
@@ -257,17 +258,21 @@ export function selectMcpReconnection(this: TuiController, commandId: string) {
 
 export function canReviewMcpReconnection(this: TuiController, kind: 'connection' | 'reconnection') {
   const session = this.value.snapshot?.view.session;
+  const original = kind === 'connection' ? this.value.mcpConnection : this.value.mcpReconnection;
+  if (
+    this.port.mcp?.serviceManaged &&
+    !this.value.mcp?.facts?.items.some(
+      (row) =>
+        row.id === original?.intent.request.input.serverId && row.source.kind === 'programmatic',
+    )
+  )
+    return false;
   return (
     !!session &&
     !!this.port.mcp?.reconnection &&
     !this.value.stale &&
     !this.value.snapshotStale &&
-    !!reconnectionCarrier(
-      kind === 'connection' ? this.value.mcpConnection : this.value.mcpReconnection,
-      this.port.storeId,
-      session.id,
-      session.workspaceId,
-    )
+    !!reconnectionCarrier(original, this.port.storeId, session.id, session.workspaceId)
   );
 }
 
@@ -799,38 +804,6 @@ export async function lookupMcpSourceMutation(this: TuiController) {
   }
 }
 
-export async function restoreMcpSources(this: TuiController) {
-  const port = this.port.mcp?.source;
-  if (!port) return false;
-  try {
-    const rows = await port.list();
-    if (rows.length > 128) throw Error('mcp_source_intent_limit');
-    const restored = new Map(this.mcpSourceIntents),
-      seen = new Set<string>();
-    for (const row of rows) {
-      const id = row.intent.request.commandId;
-      if (seen.has(id)) throw Error('mcp_source_restore_conflict');
-      seen.add(id);
-      const known = restored.get(id);
-      if (known && JSON.stringify(known.intent) !== JSON.stringify(row.intent))
-        throw Error('mcp_source_restore_conflict');
-      restored.set(id, known ?? freezeIntent(structuredClone(row)));
-    }
-    if (restored.size > 128) throw Error('mcp_source_intent_limit');
-    if (this.disposed) return false;
-    this.mcpSourceIntents = restored;
-    this.publish({ mcpSourceSaved: [...restored.values()], mcpSourceUnavailable: undefined });
-    return true;
-  } catch (error) {
-    if (!this.disposed)
-      this.publish({
-        mcpSourceUnavailable:
-          error instanceof Error ? error.message : 'mcp_source_journal_unavailable',
-      });
-    return false;
-  }
-}
-
 export async function openMcpSources(this: TuiController) {
   this.closeMcpReconnections();
   const session = this.value.snapshot?.view.session,
@@ -838,7 +811,6 @@ export async function openMcpSources(this: TuiController) {
   if (!session || !port || this.disposed) return;
   this.mcpAuthRead?.abort();
   this.mcpSourceRead?.abort();
-  this.mcpSourceLookupRead?.abort();
   const read = this.reading(),
     generation = this.generation;
   this.mcpSourceRead = read;
@@ -854,21 +826,10 @@ export async function openMcpSources(this: TuiController) {
   this.publish({
     panel: 'mcp',
     mcpSourceOpen: true,
-    mcpSourceReading: false,
     mcpSource: { read: 'reading' },
     error: undefined,
   });
   try {
-    await this.restoreMcpSources();
-    if (!current()) return;
-    this.publish({
-      mcpSourceOutcome: [...this.mcpSourceIntents.values()].find(
-        (row) =>
-          row.intent.workspaceId === session.workspaceId &&
-          row.intent.request.expectedStoreId === this.port.storeId &&
-          ['pending', 'outcome_unknown'].includes(row.phase),
-      ),
-    });
     const facts = await port.read(session.id, read.signal);
     if (!current()) return;
     if (

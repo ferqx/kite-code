@@ -106,6 +106,71 @@ for (const decision of ['approve', 'deny', 'unspecified'] as const)
     process.platform === 'win32' ? 150000 : 30000,
   );
 
+for (const role of ['general', 'explore'] as const)
+  test(`Service-owned Auto MCP trust obeys the ${role} child role without a connection Job`, async () => {
+    const f = await fixture('unconnected', 'deny', undefined, false, role);
+    try {
+      const storeId = f.expectedStoreId;
+      const view = await f.client.getUserMcpSettings({ storeId });
+      const source = view.sources.find((row) => row.name === 'owned')!;
+      expect(source.connection.state).toBe('disconnected');
+      const commandId = 'connect-owned';
+      let receipt = await f.client.updateUserMcpSettings({
+        storeId,
+        commandId,
+        expectedReadSet: view.readSet!,
+        operation: { kind: 'connect', serverId: source.id },
+      });
+      const deadline = Date.now() + 10000;
+      while (receipt.state === 'pending') {
+        if (Date.now() > deadline) throw Error('owned_connection_deadline');
+        await Bun.sleep(10);
+        receipt = await f.client.getUserMcpOperation(commandId, { storeId });
+      }
+      expect(receipt.state).toBe('applied');
+      expect(f.rpc).toEqual(['server/discover', 'tools/list']);
+      const approvals = await f.run(15000, {
+        commandId: 'child-use',
+        content: 'Delegate the change to exact in the owned service.',
+      });
+      const parent = await f.store.listExecutions('parent');
+      const carrier = parent.find((e) => e.definitionId === `agent/${role}`)!;
+      expect(carrier.status).toBe('succeeded');
+      expect(typeof carrier.childSessionId).toBe('string');
+      const childId = carrier.childSessionId!;
+      const child = await f.store.listExecutions(childId);
+      expect(
+        [...parent, ...child].filter(
+          (e) => e.definitionId === 'mcp.connect' || e.definitionId === 'mcp.source.connection',
+        ),
+      ).toEqual([]);
+      expect(approvals).toEqual([]);
+      const tools = child.filter((e) => e.definitionId.startsWith('mcp.mcp-'));
+      expect(f.reviewed).toEqual([]);
+      if (role === 'general') {
+        expect(tools).toMatchObject([
+          {
+            kind: 'tool',
+            status: 'succeeded',
+            sessionId: childId,
+            authorization: { dispatched: true },
+          },
+        ]);
+        expect(tools[0]!.authorization?.check).toBeUndefined();
+        expect(tools[0]!.authorization?.human).toBeUndefined();
+        expect(f.rpc).toEqual(['server/discover', 'tools/list', 'tools/call']);
+        expect(f.effects).toBe(1);
+      } else {
+        expect(f.counts.child).toBe(2);
+        expect(tools).toEqual([]);
+        expect(f.rpc).toEqual(['server/discover', 'tools/list']);
+        expect(f.effects).toBe(0);
+      }
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+
 for (const full of [false, true])
   test(
     `general child independently discovers and executes a selected cold server (full=${full})`,
@@ -248,6 +313,7 @@ async function fixture(
   actorReview?: 'approve' | 'deny' | 'cancel',
   sharing?: 'allow' | 'clear' | 'cookie' | 'session' | 'header' | 'query',
   full = false,
+  pooledRole?: 'general' | 'explore',
 ) {
   const reviewed: string[] = [];
   let markRemoteReview!: () => void;
@@ -328,7 +394,7 @@ async function fixture(
           id: body.id,
           result: {
             resultType: 'complete',
-            ttlMs: 0,
+            ttlMs: pooledRole ? 60000 : 0,
             cacheScope: 'private',
             ...(result as object),
           },
@@ -425,6 +491,7 @@ async function fixture(
           name: 'spawn_agent',
           input: {
             message: 'CHILD_OWNED_REQUEST',
+            ...(pooledRole && { agent_type: pooledRole }),
             task_name: 'Check the owned MCP source',
           },
         };
@@ -444,8 +511,8 @@ async function fixture(
         sharing !== 'query'
       ) {
         const name = JSON.stringify(messages).match(/mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
-        expect(name).toBeDefined();
-        call = { name: name!, input: args };
+        if (pooledRole !== 'explore') expect(name).toBeDefined();
+        if (name) call = { name, input: args };
       }
       const calls = call ? [call] : [];
       const frame = (delta: unknown, finishReason: string | null) =>
@@ -487,12 +554,13 @@ async function fixture(
   );
   // Default role resolver and durable permission manager; only owned HTTP transport opt-in is supplied.
   const host = createDefaultProcessConfiguration({
+    ...(pooledRole && { ordinaryHostTools: true, observerSubjectId: 'user' }),
     hostConfiguration: {
       configuration: {
         tools: [
           { id: 'task.spawn', definitionVersion: '1' },
           { id: 'mcp.sources.list', definitionVersion: '1' },
-          { id: 'mcp.connect', definitionVersion: '1' },
+          ...(pooledRole ? [] : [{ id: 'mcp.connect', definitionVersion: '1' }]),
           ...(scenario === 'followup' ? [{ id: 'task.follow_up', definitionVersion: '1' }] : []),
         ],
       },
@@ -636,6 +704,7 @@ async function fixture(
     },
     subjectId: 'user',
     buildId: 'default-child-owned',
+    userMcpManagement: pooledRole ? host.userMcpManagement?.(runtime) : undefined,
   });
   const client = createClient({
     endpoint: service.endpoint,

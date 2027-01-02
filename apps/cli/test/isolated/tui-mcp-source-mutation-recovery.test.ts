@@ -18,10 +18,9 @@ import { createDefaultProcessConfiguration } from '@kite-ai/service/configuratio
 import type { TuiMcpSourceMutationIntent } from '@kite-ai/ui/tui';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement } from '../../../service/src/permission-management';
-import { openMcpSourceApprovalJournal } from '../../host/mcp-source-approval-journal';
 import { openMcpSourceMutationJournal } from '../../host/mcp-source-mutation-journal';
-import { createTuiMcpSourceApprovalPort } from '../../host/tui-mcp-source-approval';
 import { createTuiMcpSourceMutationPort } from '../../host/tui-mcp-source-mutation';
+import { createTuiMcpSourcePort } from '../../host/tui-mcp-sources';
 
 const signal = () => new AbortController().signal;
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
@@ -58,7 +57,6 @@ async function fixture(many: boolean) {
     acquireWriteLock: () => acquireProfileDataLock(access, 'tui_private'),
   });
   let journal = openMcpSourceMutationJournal(journalOptions());
-  let approvalJournal = openMcpSourceApprovalJournal(journalOptions());
   let callerOpen = true;
   let vault = 0;
   const vaultCalls = { availability: 0, presence: 0, put: 0, remove: 0 };
@@ -220,7 +218,7 @@ async function fixture(many: boolean) {
       return client.invokeExtension(...args);
     },
   };
-  const sourcePort = () => createTuiMcpSourceApprovalPort(tracked, storeId, approvalJournal);
+  const sourcePort = () => createTuiMcpSourcePort(tracked, storeId);
   const port = () => createTuiMcpSourceMutationPort(tracked, storeId, journal, sourcePort().read);
   async function approve(commandId: string) {
     const interaction = await until(async () => {
@@ -256,14 +254,12 @@ async function fixture(many: boolean) {
   function offline() {
     client.disposeNetwork();
     journal.close();
-    approvalJournal.close();
     access.lock.release();
     callerOpen = false;
   }
   async function reopen() {
     access = acquireProfileAccess(profile);
     journal = openMcpSourceMutationJournal(journalOptions());
-    approvalJournal = openMcpSourceApprovalJournal(journalOptions());
     callerOpen = true;
     client = await makeClient();
   }

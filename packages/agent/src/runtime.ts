@@ -62,6 +62,7 @@ export type AgentRuntime = Pick<
   | 'readHostControl'
   | 'listPermissionGrants'
   | 'clearPermissionGrants'
+  | 'readUserMcpDecisions'
   | 'getHostMutation'
   | 'getInteraction'
   | 'listInteractions'

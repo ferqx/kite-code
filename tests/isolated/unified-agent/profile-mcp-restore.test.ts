@@ -26,7 +26,6 @@ import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesy
 const repositoryRoot = resolve(import.meta.dir, '../../..');
 const files = [
   ['mcpConfiguration', 'mcp.json'],
-  ['mcpApprovals', 'mcp-approvals.json'],
   ['mcpAuthBindings', 'mcp-auth-bindings.json'],
 ] as const;
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -110,7 +109,7 @@ async function decision(
   client: Client,
   storeId: string,
   name: string,
-  actionId: 'mcp.source.approve' | 'mcp.credential.bind',
+  actionId: 'mcp.credential.bind',
   commandId: string,
 ) {
   const catalogue = await directory(client),
@@ -142,7 +141,7 @@ async function decision(
     expectedRevision: card.revision,
     answer: {
       kind: 'question',
-      answers: { decision: actionId === 'mcp.source.approve' ? 'approved' : 'bind' },
+      answers: { decision: 'bind' },
     },
   });
   expect(answer.originStoreId).toBe(storeId);
@@ -186,7 +185,7 @@ async function full(client: Client, storeId: string, phase: string, workspace: s
 }
 
 test(
-  'installed maintenance restores raw MCP configuration into a new Store; cold default Service preserves user trust and requires current project/credential Questions',
+  'installed maintenance restores raw MCP configuration into a new Store; cold default Service preserves user trust and uses workspace trust and requires a current credential binding',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-profile-mcp-restore-'));
     const home = join(root, 'home'),
@@ -342,35 +341,25 @@ test(
       await full(child.client, storeA, 'A', workspace);
       let current = await directory(child.client);
       expect(current.items.find((item) => item.name === 'user')?.admitted).toBe(true);
-      expect(current.items.find((item) => item.name === 'project')?.reason).toBe(
-        'mcp_project_approval_pending',
-      );
+      expect(current.items.find((item) => item.name === 'project')?.admitted).toBe(true);
       expect(current.items.find((item) => item.name === 'manual')?.reason).toBe(
         'mcp_credential_binding_required',
       );
-      const oldApproval = await decision(
-          child.client,
-          storeA,
-          'project',
-          'mcp.source.approve',
-          'A-project',
-        ),
-        oldBinding = await decision(
-          child.client,
-          storeA,
-          'manual',
-          'mcp.credential.bind',
-          'A-binding',
-        );
+      const oldBinding = await decision(
+        child.client,
+        storeA,
+        'manual',
+        'mcp.credential.bind',
+        'A-binding',
+      );
       current = await directory(child.client);
       expect(current.items.every((item) => item.admitted)).toBe(true);
       expect(existsSync(ledger)).toBe(false);
       expect(modelCalls).toBe(0);
       const originals = files.map(([, path]) => readFileSync(join(profile.profilePath, path)));
       expect(originals[0]).toEqual(retiredBytes);
-      expect(originals[1]!.toString()).toContain(oldApproval.card.id);
-      expect(originals[2]!.toString()).toContain(oldBinding.card.id);
-      expect(originals[2]!.toString()).toContain(credentialRef);
+      expect(originals[1]!.toString()).toContain(oldBinding.card.id);
+      expect(originals[1]!.toString()).toContain(credentialRef);
       await child.close();
       expect(await child.exited).toBe(0);
       expect(alive(child.pid)).toBe(false);
@@ -386,10 +375,7 @@ test(
       expect(backup.manifest.version).toBe(21);
       expect(backup.manifest.assets.desktopUi.present).toBe(false);
       expect(backup.manifest.source.storeId).toBe(storeA);
-      const originalQuestions = questions(join(backup.directory, 'core.db'), [
-        oldApproval.card.id,
-        oldBinding.card.id,
-      ]);
+      const originalQuestions = questions(join(backup.directory, 'core.db'), [oldBinding.card.id]);
       for (const card of originalQuestions)
         expect(card).toMatchObject({ origin_store_id: storeA, state: 'answered' });
       for (const [index, [key, path]] of files.entries()) {
@@ -445,9 +431,7 @@ test(
         start = wire.length;
       const cold = await directory(child.client);
       expect(cold.items.find((item) => item.name === 'user')?.admitted).toBe(true);
-      expect(cold.items.find((item) => item.name === 'project')?.reason).toBe(
-        'mcp_project_approval_pending',
-      );
+      expect(cold.items.find((item) => item.name === 'project')?.admitted).toBe(true);
       expect(cold.items.find((item) => item.name === 'manual')?.reason).toBe(
         'mcp_credential_binding_required',
       );
@@ -466,7 +450,7 @@ test(
         'PRIVATE_MANUAL_SENTINEL',
       ])
         expect(coldJSON).not.toContain(privateValue);
-      for (const old of [oldApproval, oldBinding]) {
+      for (const old of [oldBinding]) {
         expect((await child.client.getCommand(old.request.commandId)).originStoreId).toBe(storeA);
         expect((await child.client.getExecution(old.execution.id)).originStoreId).toBe(storeA);
       }
@@ -477,9 +461,7 @@ test(
           .filter((card) => card.kind === 'question')
           .map((card) => card.originStoreId),
       ).toEqual([]);
-      expect(questions(profile.databasePath, [oldApproval.card.id, oldBinding.card.id])).toEqual(
-        originalQuestions,
-      );
+      expect(questions(profile.databasePath, [oldBinding.card.id])).toEqual(originalQuestions);
       expect(await child.client.getView('s')).toEqual(beforeView);
       expect(await reader.getMetadata()).toEqual(before);
       const coldReads = wire.slice(start);
@@ -489,33 +471,24 @@ test(
       for (const [index, [, path]] of files.entries())
         expect(readFileSync(join(profile.profilePath, path))).toEqual(originals[index]!);
       const cursor = (await reader.getMetadata()).lastChangeCursor;
-      await expect(child.client.invokeExtension('s', oldApproval.request)).rejects.toMatchObject({
+      await expect(child.client.invokeExtension('s', oldBinding.request)).rejects.toMatchObject({
         code: 'store_identity_mismatch',
       });
       expect((await reader.getMetadata()).lastChangeCursor).toBe(cursor);
       await full(child.client, storeB, 'B', workspace);
-      const newApproval = await decision(
-          child.client,
-          storeB,
-          'project',
-          'mcp.source.approve',
-          'B-project',
-        ),
-        newBinding = await decision(
-          child.client,
-          storeB,
-          'manual',
-          'mcp.credential.bind',
-          'B-binding',
-        );
-      expect(newApproval.card.id).not.toBe(oldApproval.card.id);
+      const newBinding = await decision(
+        child.client,
+        storeB,
+        'manual',
+        'mcp.credential.bind',
+        'B-binding',
+      );
       expect(newBinding.card.id).not.toBe(oldBinding.card.id);
       expect((await directory(child.client)).items.every((item) => item.admitted)).toBe(true);
-      for (const [key, path] of files.slice(1)) {
+      for (const [, path] of files.slice(1)) {
         const records = JSON.parse(readFileSync(join(profile.profilePath, path), 'utf8'))
           .records as Record<string, { proof: { storeId: string } }>;
-        const old = JSON.parse(originals[key === 'mcpApprovals' ? 1 : 2]!.toString())
-          .records as typeof records;
+        const old = JSON.parse(originals[1]!.toString()).records as typeof records;
         for (const [recordId, original] of Object.entries(old))
           expect(records[recordId]).toEqual(original);
         expect(
@@ -787,8 +760,8 @@ test(
             path,
             proof: backup.manifest.assets[key].proof,
           })),
-          originalQuestions: [oldApproval.card.id, oldBinding.card.id],
-          currentQuestions: [newApproval.card.id, newBinding.card.id],
+          originalQuestions: [oldBinding.card.id],
+          currentQuestions: [newBinding.card.id],
           coldMethods: coldReads.map((row) => row.method),
           providerCalls: modelCalls,
           originalRawBytesPreserved: true,

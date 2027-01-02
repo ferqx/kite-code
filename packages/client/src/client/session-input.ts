@@ -474,17 +474,26 @@ export async function getPluginReadiness(
   this: AgentClient,
   workspaceId: string,
   storeId: string,
-  { signal }: { signal?: AbortSignal } = {},
+  {
+    signal,
+    warmOnly,
+    refreshServerId,
+  }: { signal?: AbortSignal; warmOnly?: boolean; refreshServerId?: string } = {},
 ) {
   this.requireConnection();
   validateRequest('HostStatusQuery', { workspaceId });
-  validateRequest('PluginReadinessQuery', { storeId });
+  const query = {
+    storeId,
+    ...(warmOnly ? { warmOnly: 'true' } : {}),
+    ...(refreshServerId !== undefined ? { refreshServerId } : {}),
+  };
+  validateRequest('PluginReadinessQuery', query);
   const generation = this.connectionGeneration;
   await this.verifyConnection({ signal });
   if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
   if (this.lastServer?.storeId !== storeId) throw new ClientError('store_identity_mismatch');
   const result = await this.fetchJSON(
-    `/v1/workspaces/${encodeURIComponent(workspaceId)}/plugin-readiness?${new URLSearchParams({ storeId })}`,
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/plugin-readiness?${new URLSearchParams(query)}`,
     'PluginReadiness',
     { signal },
   );

@@ -45,6 +45,7 @@ export function createMcpExtension(
     id: (typeof mcpReadToolIds)[number],
     input: Json,
     context: ActionContext,
+    originalInput?: Json,
   ): Promise<ToolResult> {
     const reject = (code: string): ToolResult => ({
       outcome: context.signal.aborted ? 'cancelled' : 'failed',
@@ -66,7 +67,25 @@ export function createMcpExtension(
       const result = await registryState.skillActions.execute(id, request, own, context.signal);
       if (result) return result;
     }
-    const verified = await verifyLiveConnection(request, context, own.originStoreId, 'read');
+    const pooled =
+      request.profileConnectionId && own.runId && typeof request.connectionKey === 'string'
+        ? registryState.options.profileRead?.(context.sessionId, own.runId, request.connectionKey)
+        : undefined;
+    if (
+      request.profileConnectionId &&
+      (!pooled ||
+        pooled.binding.profileConnectionId !== request.profileConnectionId ||
+        pooled.binding.serverId !== request.serverId ||
+        pooled.binding.configDigest !== request.configDigest ||
+        pooled.binding.generation !== request.generation)
+    )
+      return reject('mcp_catalogue_stale');
+    const verified = pooled
+      ? {
+          entry: { scope: pooled.scope, executionId: undefined },
+          server: { id: String(request.serverId), configDigest: String(request.configDigest) },
+        }
+      : await verifyLiveConnection(request, context, own.originStoreId, 'read');
     if (typeof verified === 'string') return reject(verified);
     const { entry, server } = verified;
     const family = id.startsWith('mcp.resources.') ? 'resources' : 'prompts';
@@ -86,7 +105,9 @@ export function createMcpExtension(
       configDigest: server.configDigest,
       generation: Number(request.generation),
       connectionKey: String(request.connectionKey),
-      connectionExecutionId: entry.executionId,
+      ...(entry.executionId
+        ? { connectionExecutionId: entry.executionId }
+        : { profileConnectionId: request.profileConnectionId! }),
     });
     let rpc: McpReadRequest;
     if (id.endsWith('.list'))
@@ -110,6 +131,7 @@ export function createMcpExtension(
         source.sessionId !== context.sessionId ||
         source.serverId !== server.id ||
         source.connectionExecutionId !== entry.executionId ||
+        source.profileConnectionId !== request.profileConnectionId ||
         source.configDigest !== request.configDigest ||
         source.generation !== request.generation ||
         !Array.isArray(catalogue.descriptors)
@@ -164,9 +186,11 @@ export function createMcpExtension(
     if (!scope) return reject('mcp_connection_unavailable');
     let result: ToolResult;
     try {
-      result = await scope
-        .captureRead(Number(request.generation))
-        .execute(rpc, { signal: context.signal });
+      pooled?.assertFresh();
+      result = await scope.captureRead(Number(request.generation)).execute(rpc, {
+        signal: context.signal,
+        ...(pooled && { consumer: context as ToolContext, originalInput }),
+      });
     } catch (error) {
       return reject(error instanceof McpAdapterError ? error.code : 'mcp_connection_unavailable');
     }
@@ -444,11 +468,18 @@ export function createMcpExtension(
         execute: async (input: Json, context: ToolContext): Promise<ToolResult> => {
           let resolved: Record<string, Json>;
           try {
-            resolved = await mcpModelInput(
-              input,
-              id.endsWith('.list') ? 'connection' : id.endsWith('.read') ? 'resource' : 'prompt',
-              context,
-            );
+            const ref = object(input).connectionRef;
+            const pooled =
+              id.endsWith('.list') && context.runId && typeof ref === 'string'
+                ? registryState.options.profileRead?.(context.sessionId, context.runId, ref)
+                : undefined;
+            resolved =
+              pooled?.binding ??
+              (await mcpModelInput(
+                input,
+                id.endsWith('.list') ? 'connection' : id.endsWith('.read') ? 'resource' : 'prompt',
+                context,
+              ));
           } catch (error) {
             if (!(error instanceof AgentError)) throw error;
             return {
@@ -457,7 +488,7 @@ export function createMcpExtension(
               details: { code: error.code, adapterAttempted: false },
             };
           }
-          const result = await read(id, resolved, context);
+          const result = await read(id, resolved, context, input);
           if (!id.endsWith('.list')) return result;
           const listed = mcpReferenceResult(
             result,

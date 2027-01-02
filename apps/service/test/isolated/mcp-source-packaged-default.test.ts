@@ -4,10 +4,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import { testTerminalBundle } from '../../../../tests/fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { routeId } from '../../src/user-configuration';
+import { mcpReviewResponse } from '../fixtures/mcp-review-response';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -31,7 +31,7 @@ function alive(pid: number) {
   }
 }
 
-test('sealed default process discovers and executes owned stdio sources using persistent SDK policy, then stops without cold respawn', async () => {
+test('sealed default Service restores explicitly enabled stdio, shares its tools in Auto and honors persistent disconnect', async () => {
   const root = realpathSync(temporaryDirectory('kite-packaged-default-mcp-'));
   const workspace = join(root, 'workspace');
   const home = join(root, 'home');
@@ -86,12 +86,20 @@ test('sealed default process discovers and executes owned stdio sources using pe
   );
   let step = 0;
   let ordinary = false;
+  const reviews: string[] = [];
   const bodies: Record<string, unknown>[] = [];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
+      const packet = (body.messages as { content: string }[]).at(-1)?.content;
+      if (packet?.startsWith('Recorded events\n')) {
+        expect(body.tools ?? []).toEqual([]);
+        expect(existsSync(`${ledger}.effects`)).toBeFalse();
+        reviews.push(packet);
+        return mcpReviewResponse();
+      }
       bodies.push(body);
       let call: { name: string; input: unknown } | null = null;
       const n = step++;
@@ -154,7 +162,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
   let candidateAccess:
     | ReturnType<typeof import('@kite-ai/agent/artifact-access').acquireArtifactAccess>
     | undefined;
-  let originalJobId: string | undefined;
+
   const launch = (id: string) =>
     launchPairedService({
       entrypoint: join(built.root, built.manifest.entries.service),
@@ -203,8 +211,8 @@ test('sealed default process discovers and executes owned stdio sources using pe
       (
         await client.setPermissionMode('s', {
           expectedStoreId,
-          commandId: 'full',
-          mode: 'full',
+          commandId: 'auto',
+          mode: 'auto',
           ifRevision: mode.revision,
           makeDefault: false,
           ifDefaultRevision: mode.defaultRevision,
@@ -228,6 +236,58 @@ test('sealed default process discovers and executes owned stdio sources using pe
     expect(JSON.stringify(directory)).toContain('owned');
     expect(JSON.stringify(directory)).not.toContain(serverPath);
     expect(existsSync(`${ledger}.pid`)).toBe(false);
+    const settings = await client.getUserMcpSettings({ storeId: expectedStoreId });
+    const source = settings.sources.find((item) => item.name === 'owned')!;
+    expect(source.connection.state).toBe('disconnected');
+    const serverId = source.id;
+    const update = async (
+      operation:
+        | { kind: 'enabled'; enabled: boolean; serverId: string }
+        | { kind: 'disconnect'; serverId: string },
+    ) => {
+      const current = child!.client,
+        storeId = expectedStoreId;
+      const commandId = 'settings-' + operation.kind;
+      const before = await current.getUserMcpSettings({ storeId });
+      await current.updateUserMcpSettings({
+        storeId,
+        commandId,
+        expectedReadSet: before.readSet!,
+        operation,
+      });
+      const result = await until(
+        () => current.getUserMcpOperation(commandId, { storeId }),
+        (x) => x.state !== 'pending',
+      );
+      expect(result.state).toBe('applied');
+      return result;
+    };
+    const ready = async () => {
+      const view = await until(
+        () => child!.client.getUserMcpSettings({ storeId: expectedStoreId }),
+        (s) => s.sources.some((item) => item.id === serverId && item.connection.state === 'ready'),
+      );
+      expect(view.sources.find((item) => item.id === serverId)!.connection.toolCount).toBe(1);
+      const pid = JSON.parse(readFileSync(`${ledger}.pid`, 'utf8')) as {
+        server: number;
+        guardian: number;
+        visible: string;
+      };
+      expect(pid.visible).toBe('PRIVATE_OWNED_ENV_SENTINEL');
+      expect(pid.server).not.toBe(pid.guardian);
+      expect(alive(pid.server)).toBeTrue();
+      expect(alive(pid.guardian)).toBeTrue();
+      return pid;
+    };
+    const stopped = async (pid: { server: number; guardian: number }) =>
+      until(
+        async () => [alive(pid.server), alive(pid.guardian)],
+        (states) => states.every((state) => !state),
+      );
+    const activation = await update({ kind: 'enabled', enabled: true, serverId });
+    expect(activation.receipt.configuration).toBe('published');
+    const owned = await ready();
+    expect(existsSync(`${ledger}.effects`)).toBeFalse();
     await client.startRun('s', {
       expectedStoreId,
       commandId: 'work',
@@ -245,48 +305,30 @@ test('sealed default process discovers and executes owned stdio sources using pe
       ),
     ).toHaveLength(4);
     expect(
-      view.executions.some(
-        (execution) =>
-          execution.definitionId === 'mcp.source.connection' && execution.status === 'running',
+      view.executions.some((e) =>
+        ['mcp.connect', 'mcp.source.connection'].includes(e.definitionId),
       ),
-    ).toBe(true);
-    expect(readFileSync(`${ledger}.effects`, 'utf8').trim().split('\n')).toHaveLength(1);
+    ).toBeFalse();
+    const executed = view.executions.filter((e) => e.definitionId.startsWith(`mcp.${serverId}.`));
+    expect(executed).toHaveLength(1);
+    const toolId = executed[0]!.id;
+    const historical = await client.getExecution(toolId);
+    expect(historical.status).toBe('succeeded');
+    const originalOutput = await client.listExecutionOutput(toolId);
+    const effects = () =>
+      readFileSync(`${ledger}.effects`, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+    expect(effects()).toEqual([
+      expect.objectContaining({ name: 'packaged_effect', arguments: { value: 'exact' } }),
+    ]);
+    expect(bodies).toHaveLength(4);
+    expect(reviews).toEqual([]);
     expect(JSON.stringify(bodies)).not.toContain('PRIVATE_RAW_SOURCE_SENTINEL');
     expect(JSON.stringify(bodies)).not.toContain(serverPath);
     expect(JSON.stringify(bodies)).not.toContain('PRIVATE_OWNED_ENV_SENTINEL');
-    const owned = JSON.parse(readFileSync(`${ledger}.pid`, 'utf8')) as {
-      server: number;
-      guardian: number;
-      visible: string;
-    };
-    expect(owned.visible).toBe('PRIVATE_OWNED_ENV_SENTINEL');
-    const connectionId = view.executions.find(
-      (execution) => execution.definitionId === 'mcp.source.connection',
-    )!.id;
-    const readyOutput = await client.listExecutionOutput(connectionId);
-    const ready = JSON.parse(
-      readyOutput.items.find((row) => row.stream === 'progress')!.content,
-    ) as { ready: boolean; ownedProcesses: McpStdioProcessEvidence };
-    expect(ready.ready).toBe(true);
-    if (process.platform === 'win32') {
-      expect(ready.ownedProcesses).toMatchObject({
-        version: 3,
-        coverage: 'windows-job-members',
-        ownerPid: child.pid,
-        binding: { originalStoreId: expectedStoreId, sessionId: 's', executionId: connectionId },
-        guardian: {
-          pid: owned.guardian,
-          parentPid: child.pid,
-          exit: null,
-          kernelState: 'alive',
-          observationClosed: false,
-        },
-        server: { pid: owned.server, exitCode: null, waitConfirmed: false },
-        job: { treeStopped: false },
-        closed: false,
-        closeUnknown: false,
-      });
-    }
+    const originalCommand = await client.getCommand('work');
     await client.cancelSession('s', {
       expectedStoreId,
       commandId: 'stop',
@@ -294,50 +336,15 @@ test('sealed default process discovers and executes owned stdio sources using pe
       includeBackground: true,
     });
     await until(
-      async () => [alive(owned.server), alive(owned.guardian)],
-      (states) => states.every((state) => !state),
+      () => client.getCommand('stop'),
+      (result) => result.status === 'applied',
     );
-    const stopped = await until(
-      () => client.getExecution(connectionId),
-      (execution) => execution.status === 'cancelled',
-    );
-    const terminal = stopped.result as unknown as {
-      details: {
-        transportStopped: boolean;
-        remoteToolStopConfirmed: boolean;
-        ownedProcesses: McpStdioProcessEvidence;
-      };
-    };
-    expect(terminal.details.transportStopped).toBe(true);
-    expect(terminal.details.remoteToolStopConfirmed).toBe(false);
-    expect(terminal.details.ownedProcesses.binding).toEqual(ready.ownedProcesses.binding);
-    if (process.platform === 'win32') {
-      if (ready.ownedProcesses.version !== 3 || terminal.details.ownedProcesses.version !== 3)
-        throw Error('packaged_windows_job_evidence_required');
-      expect(terminal.details.ownedProcesses).toMatchObject({
-        guardian: {
-          pid: owned.guardian,
-          creationTime: ready.ownedProcesses.guardian!.creationTime,
-          exit: { code: 0, signal: null, reaped: true },
-          kernelState: 'dead',
-          observationClosed: true,
-        },
-        server: {
-          pid: owned.server,
-          creationTime: ready.ownedProcesses.server!.creationTime,
-          waitConfirmed: true,
-        },
-        job: { activeProcesses: 0, treeStopped: true },
-        closed: true,
-        closeUnknown: false,
-      });
-    }
-    const stoppedOutput = await client.listExecutionOutput(connectionId);
-    expect(stoppedOutput).toEqual(readyOutput);
-    const originalCommand = await client.getCommand('work');
+    // Session cancellation must leave the Service-owned process intact.
+    expect(await ready()).toEqual(owned);
     await child.close();
     expect(await child.exited).toBe(0);
     expect(alive(child.pid)).toBe(false);
+    await stopped(owned);
     // Read the actual stopped process database; the public Execution projection deliberately omits input.
     // Select the original candidate engine before this host's first Database, matching the Service.
     const { initializeSqliteEngine } = (await import(
@@ -351,19 +358,63 @@ test('sealed default process discovers and executes owned stdio sources using pe
     expect(coldEngine.sourceId).toBe(built.manifest.sqlite.sourceId);
     const database = new Database(profile.databasePath, { readonly: true });
     try {
-      const job = database
-        .query("SELECT * FROM execution WHERE adapter_id = 'mcp.source.connection'")
+      expect(
+        database
+          .query(
+            "SELECT id FROM execution WHERE adapter_id IN ('mcp.source.connection','mcp.connect')",
+          )
+          .all(),
+      ).toEqual([]);
+      const tool = database.query('SELECT * FROM execution WHERE id=?').get(toolId) as Record<
+        string,
+        unknown
+      >;
+      expect(tool).toMatchObject({
+        origin_store_id: expectedStoreId,
+        session_id: 's',
+        state: 'succeeded',
+        dispatched: 1,
+      });
+      expect(JSON.parse(String(tool.intent_json))).toEqual({ value: 'exact' });
+      const applied = database
+        .query("SELECT * FROM host_mutation WHERE id='settings-enabled'")
         .get() as Record<string, unknown>;
-      originalJobId = String(job.id);
-      expect(job.origin_store_id).toBe(expectedStoreId);
-      expect(job.session_id).toBe('s');
-      expect(job.definition_version).toBe('1');
-      expect(job.state).toBe('cancelled');
-      const input = JSON.parse(String(job.intent_json)) as Record<string, unknown>;
-      expect(input.captureDigest).toMatch(/^[a-f0-9]{64}$/);
-      expect(input.configDigest).toMatch(/^[a-f0-9]{64}$/);
-      expect(input.parentInputDigest).toMatch(/^[a-f0-9]{64}$/);
-      expect(input.parentExecutionId).toBe(job.parent_execution_id);
+      expect(applied).toMatchObject({
+        origin_store_id: expectedStoreId,
+        scope: 'user',
+        state: 'applied',
+        kind: 'config.user.write',
+      });
+      const receipt = JSON.parse(String(applied.receipt_json));
+      expect(receipt.sourceDecision).toMatchObject({
+        serverId,
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      const input = JSON.parse(String(applied.safe_request_json));
+      expect(input.mcpSettings).toMatchObject({
+        operation: { kind: 'enabled', enabled: true, serverId },
+      });
+      expect(
+        database
+          .query('SELECT state,action_domain FROM shell_review WHERE execution_id=?')
+          .all(toolId),
+      ).toEqual([]);
+      expect(JSON.parse(String(tool.dispatch_authorization_json))).toMatchObject({
+        allowed: true,
+        snapshot: {
+          namespace: 'builtin.business.permissions',
+          data: {
+            current: {
+              namespace: 'builtin.permissions',
+              data: {
+                mode: 'auto',
+                policyTrust: 'mcp_user_authorization',
+                policyTrustFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+              },
+            },
+          },
+        },
+      });
       for (const privateValue of [
         serverPath,
         runtime,
@@ -372,7 +423,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
         'PRIVATE_RAW_SOURCE_SENTINEL',
         'PRIVATE_OWNED_ENV_SENTINEL',
       ])
-        expect(JSON.stringify(input)).not.toContain(privateValue);
+        expect(JSON.stringify([input, receipt])).not.toContain(privateValue);
       const originalRun = database
         .query("SELECT config_json FROM run WHERE origin_command_id = 'work'")
         .get() as { config_json: string };
@@ -381,24 +432,47 @@ test('sealed default process discovers and executes owned stdio sources using pe
     } finally {
       database.close();
     }
+    const callsBeforeRestart = bodies.length;
+    child = await launch('packaged-restore');
+    const restored = await ready();
+    expect(restored.server).not.toBe(owned.server);
+    expect(restored.guardian).not.toBe(owned.guardian);
+    expect(effects()).toHaveLength(1);
+    expect(bodies.length).toBe(callsBeforeRestart);
+    expect(reviews).toEqual([]);
+    expect(await child.client.getExecution(toolId)).toEqual(historical);
+    expect(
+      await child.client.getUserMcpOperation('settings-enabled', { storeId: expectedStoreId }),
+    ).toEqual(activation);
+    const disconnected = await update({ kind: 'disconnect', serverId });
+    expect(disconnected.receipt.connection?.state).toBe('disconnected');
+    await stopped(restored);
+    await child.close();
+    expect(await child.exited).toBe(0);
     const stoppedRpc = readFileSync(ledger, 'utf8');
     const stoppedPidLedger = readFileSync(`${ledger}.pid`, 'utf8');
     const providerBeforeCold = bodies.length;
     child = await launch('packaged-cold');
     const coldCursor = (await child.client.getView('s')).snapshotCursor;
     expect(await child.client.getCommand('work')).toEqual(originalCommand);
-    expect(await child.client.getExecution(connectionId)).toEqual(stopped);
-    expect(await child.client.listExecutionOutput(connectionId)).toEqual(stoppedOutput);
+    expect(await child.client.getExecution(toolId)).toEqual(historical);
+    expect(await child.client.listExecutionOutput(toolId)).toEqual(originalOutput);
+    expect(
+      await child.client.getUserMcpOperation('settings-disconnect', { storeId: expectedStoreId }),
+    ).toEqual(disconnected);
+    const cold = await child.client.getUserMcpSettings({ storeId: expectedStoreId });
+    expect(cold.sources.find((item) => item.id === serverId)?.connection.state).toBe(
+      'disconnected',
+    );
     await child.client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {});
     await child.client.queryExtension('s', 'builtin.mcp', 'mcp.catalogue', {});
     expect((await child.client.getView('s')).snapshotCursor).toBe(coldCursor);
     expect(bodies.length).toBe(providerBeforeCold);
+    expect(reviews).toEqual([]);
     expect(readFileSync(ledger, 'utf8')).toBe(stoppedRpc);
     expect(readFileSync(`${ledger}.pid`, 'utf8')).toBe(stoppedPidLedger);
     expect(readFileSync(`${ledger}.effects`, 'utf8').trim().split('\n')).toHaveLength(1);
-    expect(readFileSync(ledger, 'utf8')).toBe(stoppedRpc);
-    expect(readFileSync(`${ledger}.pid`, 'utf8')).toBe(stoppedPidLedger);
-    expect(alive(owned.server)).toBe(false);
+    expect(alive(restored.server)).toBe(false);
     writeFileSync(sourcePath, '{ invalid owned source');
     ordinary = true;
     await child.client.startRun('s', {
@@ -427,8 +501,10 @@ test('sealed default process discovers and executes owned stdio sources using pe
         storeId: expectedStoreId,
         commandId: 'work',
         runId: view.runs.find((run) => run.originCommandId === 'work')?.id,
-        connectionExecutionId: originalJobId,
+        toolExecutionId: toolId,
+        sourceDecisionId: activation.commandId,
         provider: bodies.length,
+        reviews: reviews.length,
         effects: 1,
         coldRpcSha256: createHash('sha256').update(stoppedRpc).digest('hex'),
         coldPidLedgerSha256: createHash('sha256').update(stoppedPidLedger).digest('hex'),

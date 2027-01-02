@@ -1,5 +1,7 @@
 # 独立终端消费者
 
+受管的用户和项目来源由客户端维护连接。[MCP 面板](mcp-panel.tsx)保留选择、来源目录和原申请查询，不再创建会话连接与强制重连。程序化注册及无设置管理器的独立宿主沿原合同。见[终端交互回归](../../test/tui/mcp-connection.test.tsx)。
+
 [审批面板](approval-panel.tsx)按原卡核对父子 MCP 身份。只展示宿主登记的服务和操作，不将远端输入中的路径或命令作为目标。自定义 MCP 新连接卡只提供「允许连接」与拒绝，保留服务端的原选项 ID。核实网站来源或应用后，审批卡只提供「允许访问此网站」或「允许操作此应用」和拒绝。授权在当前会话内有效，切换来源或应用时单独确认。恢复旧卡使用共享客户端核实的单站范围，忽略已退役的全站选项。网站审批展示来源，排队中的导航预览不展开完整网址。新普通卡显示允许一次、可选的允许后续执行及拒绝，待办选择器合并相同授权申请并使用文件目标或 MCP 名称，不展示子会话 ID。授权目录保留可核实的 MCP 服务和操作名称。[真实 PTY](../../test/isolated/tui/approval-presentation.test.ts)核对选项、翻页、草稿和取消。MCP 选项不重复渲染选中标签。卡片草稿未清空时 Enter 不隐式签发许可，明确答复后使用原数据库重新启动 PTY 核对历史和零重放。
 
 [生成图片的工具卡](execution-projection.tsx)只对准确内置绑定的成功回执显示原文件名和 `/export image` 命令。[导出控制](controller/commands.ts)按原会话和选择代次申请[宿主保存](../../../../apps/cli/host/image-export.ts)，切换后丢弃旧回执，普通 `/export` 仍只使用已加载的文本。[导出回归](../../test/tui/export.test.ts)
@@ -117,15 +119,9 @@ controller固定读取代次及原Store/Session/Workspace/identity/read-set，�
 
 [Ink/controller测试](../../test/tui/mcp.test.tsx)当前15项501断言通过，包含空目录和失败目录中真实上下键选择第二个保存原 ID、再显式原查询且零 submit；较早数组 enum coercion 的严格字符串反例保留。普通Action/HostMutation效果、durable prepare 与冷 GET 由[CLI host](../../../../apps/cli/README.md#tui-mcp-目录与配置选择)负责；当前源码的实际 PTY 1项21断言另核 active Run/审批/草稿不被管理面板取消。[冷重开真实 TUI](../../../../apps/cli/test/isolated/tui-mcp-cold-pty.test.ts)另以真实80×24键盘在空目录选择第二原 ID，明确原查询后核原回执、冷轮零 POST，当前1项44断言只证明 macOS paired 正常退出后的重新打开；不混称独立 SIGKILL/物理丢响应资格。完整认证、重连、增删和三平台/安装资格仍按整体进度核对，不将有限启停当完整MCP中心。持久取舍及原Select理由见[scoped MCP提案](../../../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md#当前-tui-的有限-server-选择)。
 
-## MCP 项目来源与原决定申请
+## MCP 项目来源目录
 
-[Source DTO](mcp-source.ts)通过可选 `TuiMcpPort.source` 独立提供完整安全快照、原intent及有限fact，不导入Runtime、SQL或FS。[Source panel](mcp-source-panel.tsx)从空或失败的管理目录仍可进入，25项本地分页和原ID列表不借管理32项上限。有效workspace source binding/transport可Review，未准入、已拒绝、禁用及已准入均可申请，用户/程序源不获项目审批入口；独立确认只submit原申请后返回待决卡，不预答Question、不连接或授Tool权限。
-
-[专用Question识别](mcp-source-question.ts)只接准确Source Action@1、pending question、原Execution/Store/S及request.kind。schema须闭合object/additionalProperties:false/required decision enum三值，choices同顺序string。[输入层](index.tsx)沿完整interactionKey隔离原Store/source/presentation/id/revision，初始unset；上下显式approved/rejected/cancel，空Enter零Answer。revision/scope清旧选择；该Question的Esc仅清选择/草稿，Ctrl+C再closePanel，均不业务取消；其他Question和credential分支保持。
-
-controller的SourceReader沿Abort、generation、原S/W、panel及原Command ID阻止迟到覆盖。Source面板打开后由自己的完整读取维护观察；后台管理目录的认证补充读取不得替换该观察或清空已进入的Review。面板关闭时管理目录仍可发布完整Source事实，独立刷新及Session/Store变化继续使旧审批观察失效。原ID按同Workspace可跨Session或显示foreign Store，选择零GET、明确Check原S/Command才lookup；关闭/返回/切scope只结束所属读取。新申请冲突只核当前Store+Workspace+Server，unknown/pending不因换S解除。迟到submit结果更新原记录，不能覆盖后来选中的ID。cold journal终态只显示unknown；saved/failed/cancelled文案还要求有限fact匹配准确Store/S/Command/server/phase，pending只表示等待。
-
-[Source controller/Ink](../../test/tui/mcp-source.test.tsx)当前27项152断言通过，原四controller/MCP/connection/Tools邻接63项873断言通过；固定文案沿[presentation](presentation.tsx)翻译，原Server metadata不翻译。当前证据涵盖明确选择/空Enter、schema/revision/presentation反例、同W跨S/foreign记录、removed/failed目录、迟到及关闭读取，不新增真实HTTP、PTY或异常清理资格；真实Host与源码外keyboard由[CLI owner](../../../../apps/cli/README.md#tui-mcp-项目来源决定与原申请)和[总体进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)分别维护。
+项目来源目录保留分页、详情与刷新，移除逐来源信任入口。默认服务按[工作区信任](../../../../docs/active/mcp-project-approval.md)自动管理项目连接。
 
 ## MCP 显式连接与原申请
 

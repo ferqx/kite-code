@@ -193,13 +193,14 @@ try {
   await key('\r');
   await wait('owned-server');
   await check('refresh');
+  await wait('Server list ready');
   // Root MCP Ctrl+C cancels the active Run. Exercise the local reader scope.
   await choose('Saved tool snapshots');
   await key('\r');
   await wait('MCP Tools · saved metadata');
   await wait('Reading does not connect or authorize tools.');
   await key('\x03');
-  await wait('仅此次');
+  await wait('允许一次');
   // The subsequent control read proves the exact original pending ID and revision.
   await wait('approval [');
   await check('ctrl-c');
@@ -207,7 +208,7 @@ try {
   await key('/clear');
   await wait('/clear');
   await key('\r');
-  await wait('仅此次');
+  await wait('允许一次');
   // The subsequent control read proves the exact original pending ID and revision.
   await wait('approval [');
   await check('clear');
@@ -216,7 +217,7 @@ try {
     false,
   );
   await key('PRIVATE_CARD_DRAFT');
-  await wait('仅此次');
+  await wait('允许一次');
   // The subsequent control read proves the exact original pending ID and revision.
   await wait('approval [');
   await wait('PRIVATE_CARD_DRAFT');

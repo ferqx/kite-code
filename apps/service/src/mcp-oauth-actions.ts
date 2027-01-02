@@ -11,7 +11,7 @@ import { McpAdapterError } from '@kite-ai/agent/mcp';
 import type { CommandRecord, ExecutionRecord, JsonSchema } from '@kite-ai/agent/storage';
 import { decodeMcpOAuthLauncherEvidence, type McpAuthBinding } from './mcp-oauth-launcher-evidence';
 import { type createMcpOAuthSession, McpOAuthSessionError } from './mcp-oauth-session';
-import { validMcpSourceReadSet } from './mcp-source-result';
+import { validMcpSourceReadSet } from './mcp-source-read-set';
 
 const extensionId = 'builtin.mcp.sources';
 const actions = [
@@ -155,6 +155,7 @@ function display(contentType: string, payload: Record<string, Json>) {
 export function createMcpOAuthActions(options: {
   runtime(): Host;
   observerSubjectId?: string;
+  onChanged?(workspaceId: string, serverId: string): void;
   readSetSchema: JsonSchema;
   resolve(sessionId: string, serverId: string, readSet: McpSourceReadSet): Promise<McpOAuthTarget>;
 }): { actions: ActionDefinition[]; queries: QueryDefinition[] } {
@@ -315,6 +316,15 @@ export function createMcpOAuthActions(options: {
       } catch {
         cleanupFailed = true;
       }
+    }
+    if (
+      !cleanupFailed &&
+      identity &&
+      response.outcome === 'succeeded' &&
+      response.details.authStatus !== 'not_supported'
+    ) {
+      const { workspaceId, serverId } = identity as Binding;
+      options.onChanged?.(workspaceId, serverId);
     }
     return cleanupFailed
       ? result('outcome_unknown', 'mcp_oauth_cleanup_unknown', 'unknown')

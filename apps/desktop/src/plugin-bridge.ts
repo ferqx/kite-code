@@ -100,7 +100,7 @@ export type NativePluginComponentToggle = {
   enabled: boolean;
 };
 
-export type NativePluginMcpOperation = 'approve' | 'connect' | 'login' | 'clear' | 'revoke';
+export type NativePluginMcpOperation = 'connect' | 'login' | 'clear' | 'revoke';
 const runtimeConnectionFailures = new Set([
   'mcp_connection_failed',
   'mcp_connection_timeout',
@@ -230,7 +230,7 @@ type McpScope = Scope & {
 };
 export type NativePluginMcpRequest = McpScope &
   (
-    | { method: 'settings.plugins.mcp.read' }
+    | { method: 'settings.plugins.mcp.read'; refresh?: true }
     | { method: 'settings.plugins.mcp.tools'; revision: string; snapshot?: string; start?: number }
     | { method: 'settings.plugins.mcp.skills'; revision: string; snapshot: string }
     | { method: 'settings.plugins.mcp.skill'; revision: string; snapshot: string; skillId: string }
@@ -389,7 +389,7 @@ export const nativePluginFields = {
     'attemptId',
     'secret',
   ],
-  'settings.plugins.mcp.read': mcpFields,
+  'settings.plugins.mcp.read': [...mcpFields, 'refresh'],
   'settings.plugins.mcp.tools': [...mcpFields, 'revision', 'snapshot', 'start'],
   'settings.plugins.mcp.skills': [...mcpFields, 'revision', 'snapshot'],
   'settings.plugins.mcp.skill': [...mcpFields, 'revision', 'snapshot', 'skillId'],
@@ -702,6 +702,8 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
         ? credentialSecret(v.secret)
         : !('secret' in v) &&
             (v.operation === 'login' || v.operation === 'clear' || v.operation === 'revoke');
+    case 'settings.plugins.mcp.read':
+      return !('refresh' in v) || v.refresh === true;
     case 'settings.plugins.mcp.tools':
       return (
         typeof v.revision === 'string' &&
@@ -736,8 +738,7 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
       return (
         Number.isSafeInteger(v.observationId) &&
         Number(v.observationId) > 0 &&
-        (v.operation === 'approve' ||
-          v.operation === 'connect' ||
+        (v.operation === 'connect' ||
           v.operation === 'login' ||
           v.operation === 'clear' ||
           v.operation === 'revoke')

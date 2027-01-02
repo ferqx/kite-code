@@ -93,7 +93,6 @@ test('two Profiles share just the global MCP definition and compare the same fil
     expect(a.user.path).toBe(join(userRoot, 'mcp.json'));
     expect(b.user.etag).toBe(a.user.etag);
     expect(b.registry.servers[0]?.name).toBe('docs');
-    expect(a.approvals.path).not.toBe(b.approvals.path);
     expect(a.bindings.path).not.toBe(b.bindings.path);
     expect(a.readSet.scopeDigest).not.toBe(b.readSet.scopeDigest);
     expect(readFileSync(join(first.profilePath, 'mcp.json'), 'utf8')).toBe('{bad retired file');

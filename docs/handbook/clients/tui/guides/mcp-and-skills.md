@@ -4,15 +4,19 @@ MCP 提供外部工具和资源，Skills 提供可发现的任务指导。它们
 
 ## MCP 管理
 
-项目来源已有独立 Review、明确批准/拒绝/cancel 与原决定查回，步骤见[项目来源与原决定](#项目来源与原决定)；本片已完成的源码外键盘和当前完整默认验收及限制见[Source 决定](../../../../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
+默认服务会自动连接你在客户端明确启用的合格来源。终端的用户和项目选择控制后续任务可见的服务。项目来源列表只展示配置，项目中的 MCP 和 Skill 继承工作区信任。自动模式下，已授权且就绪的可信服务的常规读写由策略直接批准，无需 AI 审核，已有人工确认要求仍然生效。
+
+会话不等待 MCP 连接和目录刷新。尚未就绪的工具可能暂时搜不到，后续步骤可使用已发布的工具。受管来源详情会显示已核实的连接与工具数量，无法核实时显示未知。旧连接申请可继续查询。下文的申请连接、重试与强制重连仅适用于程序注册来源或仍由会话管理连接的独立宿主。
+
+
 
 当前原目录工具快照与完整描述查看已接入通用 Terminal；暖读和同Profile冷重开后的实际键盘链已验证，准确范围仍按[总体进度](../../../../plans/unified-agent-refactor-v1-progress.md)核对。
 
-完整管理的产品预期包括配置、认证、连接重试和工具查看。当前新正式 Terminal 的 `/mcp` 已提供安全目录、范围启停、显式连接、强制重连、基本来源条目增删、HTTP Source 认证与各自原申请查询。owned OAuth 本地清理与声明发布分别显示；实际制品、系统浏览器、OAuth PTY 和平台资格按[当前进度](../../../../plans/unified-agent-refactor-v1-progress.md)核对。
+完整管理的产品预期包括配置、认证、连接重试和工具查看。Terminal 的 `/mcp` 已提供安全目录、范围启停、基本来源条目增删、HTTP Source 认证与各自原申请查询。owned OAuth 本地清理与声明发布分别显示；实际制品、系统浏览器、OAuth PTY 和平台资格按[当前进度](../../../../plans/unified-agent-refactor-v1-progress.md)核对。
 
-保存配置、项目来源批准、实际连接和本地 owned OAuth 凭据清理各自核实，不由配置保存推断全部完成。
+保存配置、工作区信任、实际连接和本地 owned OAuth 凭据清理各自核实，不由配置保存推断全部完成。
 
-来源批准保存后返回原服务器详情并保留成功提示。“重试连接”先核当前选入与连接资格，需要的审核仍须明确回答；待决默认可稍后决定，不会因按下空 Enter 而批准连接。模型可使用已选入连接的正式工具发现、资源目录和读取；目录只显示已核实的资源 URI，不显示内部连接引用，资源正文交给当前任务，缺失或过期目录在读取前拒绝，不重连补齐。
+“重试连接”先核当前选入与连接资格，需要的审核仍须明确回答；待决默认可稍后决定，不会因按下空 Enter 而批准连接。模型可使用已选入连接的正式工具发现、资源目录和读取；目录只显示已核实的资源 URI，不显示内部连接引用，资源正文交给当前任务，缺失或过期目录在读取前拒绝，不重连补齐。
 
 输入 `/mcp` 打开管理面板。上下选择 Server，Enter 查看详情；按界面提供的操作进行连接、配置、认证或查看工具。Esc 返回上一层。操作失败时保留结果提示，不能因下一次状态刷新就假定配置已应用。
 
@@ -28,9 +32,9 @@ Server移除或冷重开后仍可查看已保存的历史；旧generation不会�
 
 ## 离线备份与恢复
 
-[离线维护](../../../cli/commands.md#通用开发入口离线维护)保存 Profile 的 MCP 声明、项目批准记录和凭据引用绑定原文，缺失文件保持缺失，原配置可能含敏感内容。项目声明仍由工作区文件提供，Vault中的凭据正文不复制。
+[离线维护](../../../cli/commands.md#通用开发入口离线维护)保存 Profile 的 MCP 声明和凭据引用绑定原文，缺失文件保持缺失，原配置可能含敏感内容。项目声明仍由工作区文件提供，Vault中的凭据正文不复制。
 
-恢复生成新 Store后，无认证用户来源沿原信任规则可用；项目来源和使用 credential ref的来源需分别回答当前批准／绑定问题。旧记录保留原身份，不能作为新提交或执行许可。目标 Vault缺少原凭据时，绑定记录不证明凭据可用。查看目录不连接、不读凭据或启动模型，实际连接仍须独立申请。
+恢复生成新 Store 后，用户来源需核实当前 Store 的来源决定；项目来源跟随工作区信任，凭据引用仍须绑定。旧记录保留原身份，不能作为新提交或执行许可。目标 Vault缺少原凭据时，绑定记录不证明凭据可用。查看目录不连接、不读凭据或启动模型，受管来源按当前授权恢复。
 
 ## 通用 TUI 的 MCP 目录与选择
 
@@ -46,7 +50,7 @@ Server移除或冷重开后仍可查看已保存的历史；旧generation不会�
 
 ## 显式连接与原申请
 
-当前 Server 已准入、被选择、配置可用，且目录观察有效时，详情提供“Request connection”（申请连接）。先选择该选项，再在确认页核对准确 Server ID、来源、transport 与 Session；独立 Enter 才申请。请求和实际连接 Job 分别经过普通审批，等待或命令受理都不表示目录已就绪。来源未准入、已禁用、不可用或观察过期时，先核对来源和目录。
+在由会话管理连接的宿主中，当前 Server 已准入、被选择、配置可用，且目录观察有效时，详情提供“Request connection”（申请连接）。先选择该选项，再在确认页核对准确 Server ID、来源、transport 与 Session；独立 Enter 才申请。请求和实际连接 Job 分别经过普通审批，等待或命令受理都不表示目录已就绪。来源未准入、已禁用、不可用或观察过期时，先核对来源和目录。
 
 结果分别显示原目录是否 ready、当前 live 是否确认，以及原申请新建还是复用了连接。申请连接可以复用同一来源的现有连接；“Reused original connection”不表示重新连接。原目录 ready 可以在冷重开、移除来源或停止连接后继续存在，当前 live 与 current generation 单独显示。连接和查看不授予工具执行权限。
 
@@ -66,33 +70,25 @@ Esc、关闭管理面板和切会话释放所属读取，已提交的工作与�
 
 在强制重连子页按 Esc 或 Ctrl+C 返回父 MCP 面板，只结束所属读取，已提交工作和原待决审批继续；从根 MCP 面板返回主界面使用 Esc，根面板的 Ctrl+C 请求取消当前轮。主界面有待决审批时先回答原卡片，完成后才恢复任务输入。关闭或切会话后的迟到结果只保存到原记录。当前实现、有限实际 Host 和源码外键盘验收范围由[CLI owner](../../../../../apps/cli/README.md#tui-mcp-强制重连与原申请)、[共享 TUI](../../../../../packages/ui/src/tui/README.md#mcp-强制重连与原申请)及[总体进度](../../../../plans/unified-agent-refactor-v1-progress.md)分别记录。
 
-## 项目来源与原决定
+## 项目来源与工作区信任
 
-在 `/mcp` 中选择“Project sources”（项目来源），上下选择来源，Enter 查看详情。目录为空或读取失败时，该入口仍可进入，并保留原决定申请。目录按可见的上一页/下一页浏览，不把管理 Server 列表的容量视为项目来源数。
-
-有效项目传输及来源身份存在时，详情提供“Review project source”（审查项目来源）；尚未准入、已拒绝或禁用的项目也可申请，已经准入的项目可以再次审查并拒绝。用户或程序来源不经项目批准。在独立确认页核对准确 Server、名称、来源和传输，再 Enter 申请。确认只提交申请，普通 Action 许可与随后原 Source Question 分别决定，不连接 Server，也不授予 Tool 权限。
-
-原 Source Question 初始没有答案；用上下键明确选择 approved、rejected 或 cancel，再 Enter 回答。空 Enter 不提交答案。该 Question 的 Esc 清除尚未提交的选择，Ctrl+C 关闭当前面板；这些按键不代替 cancel 决定，也不取消原工作。其他普通审批或问题继续使用各自的回答方式。命令受理、等待或保存答案均不表示决定已发布；原证明和实际发布确认后才显示来源批准或拒绝已保存。
-
-结果未知时，先选择原申请，再选“Check original source decision”（查询原来源决定）。同一 Workspace 可看到其他 Session 的原申请；只选择零查询，明确 Check 才读取准确原 Session/Command。重开同一 Profile 不自动查询原结果或重复提交；移除来源文件、改名或删除工作区目录不妨碍读取已经保存的原决定。不能用新 Session、来源版本或新申请 ID 绕过同 Store、Workspace、Server 的未知决定。
-
-关闭来源面板、返回或切 Session 仅结束所属读取，原待决 Question 和已提交工作继续。离线恢复生成新 Store 后，旧申请保留原身份，不能成为新 Store 的查询或提交许可。实际操作和验证边界由[共享 TUI](../../../../../packages/ui/src/tui/README.md#mcp-项目来源与原决定申请)、[CLI Host](../../../../../apps/cli/README.md#tui-mcp-项目来源决定与原申请)及[当前进度](../../../../plans/unified-agent-refactor-v1-progress.md)维护。
+工作区获得信任后，Kite 自动信任其中已启用的 MCP 和 Skill，无需逐项确认。项目配置可以启动本地进程或连接远端服务。只信任你愿意运行其中配置的项目。停用、账号认证和具体工具调用的权限限制仍然有效。
 
 ## 来源条目增删与原申请
 
 在 `/mcp` 中选择“Source entry changes”（来源条目变更）。选择“Add source entry”（新增来源条目），依次输入名称，选择 HTTP 或 STDIO，输入无凭据 HTTP URL 或绝对 STDIO command，再选择 Current project 或 All projects。名称须为最多 128 字符的字母、数字、点、下划线或连字符，首字符须为字母或数字；同一来源层已有名称时拒绝覆盖。基本表单不收集 args、env、headers、认证或工具策略；这些高级声明仍按[手工配置参考](#手工配置参考)维护。空值或非法值保留当前编辑内容和错误提示，不提交修改。
 
-Review 显示本次输入和目标范围，可上下滚动，Home/End 到首尾；Enter 进入独立 Confirm，再次 Enter 才申请普通 Action。若普通执行许可需要审批，回到主界面回答准确原卡片。等待、命令受理或回答审批都不表示文件已保存。新增项目声明仍需另行审查项目来源；保存不连接、不启动模型，也不授予工具权限。新增同名项目条目会遮蔽用户声明，尚未批准或不可用时仍然如此。
+Review 显示本次输入和目标范围，可上下滚动，Home/End 到首尾；Enter 进入独立 Confirm，再次 Enter 才申请普通 Action。若普通执行许可需要审批，回到主界面回答准确原卡片。等待、命令受理或回答审批都不表示文件已保存。新增项目声明随工作区信任生效。新增同名项目条目会遮蔽用户声明，尚未批准或不可用时仍然如此。
 
 移除时选择准确的“Remove source entry”（移除来源条目）行。Review 与 Confirm 均展示原来源、原条目摘要和同名用户 fallback。对该来源自有 OAuth 凭据，先检查后端可用性，再删除声明并清理准确本地凭据；后端 locked/unavailable 时拒绝发布。声明已删而清理失败或未知时，分别保留“来源已删除”与凭据清理提示，不回滚声明、不默认撤销远端 Token。手工共享 Bearer 引用保留。旧执行与连接仍保原身份，移除不停止已有连接，也不证明远端工具已停止；source-entry saved 只证明声明发布。
 
-“Original source change”（原来源变更）行保留原申请 ID、Store 和 Session；只选择零查询。明确选择“Check original source change”才核原 Command 和有限结果。选择或查回原申请不取消当前来源目录的读取；读取完成后，当前可移除的条目仍会显示。冷重开不自动查询或重新提交；来源文件或工作区目录被移除仍可查已经保存的原结果。未知时先查原申请，不能用新 ID、另一个 Session 或同文件其他名称绕过未确认修改；用户来源的未确认修改也会阻止其他工作区触及同源。来源批准与修改共享实际来源依赖的冲突检查。坏申请文件、容量满或保存失败均拒绝新修改，不删除 unknown 腾出空间。
+“Original source change”（原来源变更）行保留原申请 ID、Store 和 Session；只选择零查询。明确选择“Check original source change”才核原 Command 和有限结果。选择或查回原申请不取消当前来源目录的读取；读取完成后，当前可移除的条目仍会显示。冷重开不自动查询或重新提交；来源文件或工作区目录被移除仍可查已经保存的原结果。未知时先查原申请，不能用新 ID、另一个 Session 或同文件其他名称绕过未确认修改；用户来源的未确认修改也会阻止其他工作区触及同源。坏申请文件、容量满或保存失败均拒绝新修改，不删除 unknown 腾出空间。
 
 Esc 返回当前编辑步骤或父面板；Ctrl+C、关闭或切 Session/Workspace 只结束所属读取，已提交工作和原待决审批继续。离线备份保完整原申请字节；恢复到新 Store 后仍显示原身份，原申请不能成为新 Store 的查询或提交许可。实现和实际资格由[CLI Host](../../../../../apps/cli/README.md#tui-mcp-来源条目增删与原申请)、[共享 TUI](../../../../../packages/ui/src/tui/README.md#mcp-来源条目增删与原申请)及[当前进度](../../../../plans/unified-agent-refactor-v1-progress.md)核对。
 
 ## HTTP 认证与原申请
 
-HTTP Source 详情提供“Authentication”（认证）。读取当前状态显示凭据后端与是否已有凭据，不打开浏览器、不连接 Server。显式 OAuth 来源经批准且启用后可申请 Login；省略 auth 的来源须先由真实连接遇到 401，显式 none 或手工 credential 不升级。来源批准、普通执行审批和工具权限分别处理。
+HTTP Source 详情提供“Authentication”（认证）。读取当前状态显示凭据后端与是否已有凭据，不打开浏览器、不连接 Server。显式 OAuth 来源启用后可申请 Login；省略 auth 的来源须先由真实连接遇到 401，显式 none 或手工 credential 不升级。工作区信任、普通执行审批和工具权限分别处理。
 
 Login、Refresh credentials、Clear local credentials、Revoke remote credentials 均先进入 Review，再独立 Enter 确认；Esc 放弃尚未提交的申请。Login 需要系统浏览器及可用的原生凭据后端；回到终端后核原结果。Refresh 只用已有材料，不重新注册或打开浏览器；失效时需另行 Login。Clear 仅清准确本地自有材料；远端不支持 Revoke 时凭据保留并明确提示。成功登录只证明凭据已保存，连接需另行申请，不重放旧工具。
 
@@ -120,7 +116,7 @@ Skills 作为按需知识使用；`/skills` 查看目录，CLI `--skill` 选择�
 
 ## 手工配置参考
 
-用户 MCP 文件位于 `~/.kite-code/mcp.json`，项目文件位于 `<工作区>/.kite-code/mcp.json`。Profile 仅保存内部数据与授权。选择规则见[模型与配置](../../../features/models-and-configuration.md#mcp-服务定义)。顶层 `mcpServers` 按 Server 名称保存配置。修改项目文件后仍需核实际来源批准，文件内容本身不是批准记录；同名项目声明即使不可用也遮蔽用户声明。
+用户 MCP 文件位于 `~/.kite-code/mcp.json`，项目文件位于 `<工作区>/.kite-code/mcp.json`。Profile 仅保存内部数据与授权。选择规则见[模型与配置](../../../features/models-and-configuration.md#mcp-服务定义)。顶层 `mcpServers` 按 Server 名称保存配置。项目声明继承当前工作区信任，同名项目声明即使不可用也遮蔽用户声明。
 
 | 字段 | 用途 |
 | --- | --- |
@@ -130,7 +126,7 @@ Skills 作为按需知识使用；`/skills` 查看目录，CLI `--skill` 选择�
 | `url`、`headers`、`headersFromEnv` | HTTP 需要地址。自定义请求头和环境变量映射仅全局可用。仅连接支持 2026-07-28 的服务 |
 | `auth.type` | none 关闭自动发现，oauth 支持 scopes 与 clientId。仅全局可用 bearer 的 tokenEnv、credential 的 credentialRef 和 OAuth 的 clientSecretRef |
 
-HTTP 省略认证时可在观察到当前准确来源的 401 后显式登录。非空 headersFromEnv 不与其他认证方式叠加。密钥和授权保存在当前 Profile。项目声明改变后需重新核对批准。通过主文件的 `agent.mcp` 选择来源，工具访问仍受权限和来源校验约束。详见[MCP 配置边界](../../../../active/mcp-config-management.md)。
+HTTP 省略认证时可在观察到当前准确来源的 401 后显式登录。非空 headersFromEnv 不与其他认证方式叠加。密钥和授权保存在当前 Profile。通过主文件的 `agent.mcp` 选择来源，工具访问仍受权限和来源校验约束。详见[MCP 配置边界](../../../../active/mcp-config-management.md)。
 
 ## 原目录展示与动态 prompt 命令
 

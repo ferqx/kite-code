@@ -15,7 +15,6 @@ export interface CapturedAsset {
     | 'config.jsonc'
     | 'skill-workflow.jsonc'
     | 'mcp.json'
-    | 'mcp-approvals.json'
     | 'mcp-auth-bindings.json'
     | 'desktop-private/data.sqlite'
     | 'ui/tui.json'
@@ -25,7 +24,6 @@ export interface CapturedAsset {
     | 'ui/file-recovery-intents.json'
     | 'ui/mcp-selection-intents.json'
     | 'ui/mcp-connection-intents.json'
-    | 'ui/mcp-source-approval-intents.json'
     | 'ui/mcp-reconnection-intents.json'
     | 'ui/mcp-source-mutation-intents.json';
   capturedAt: string;
@@ -62,7 +60,6 @@ export interface BackupManifest {
     configuration: CapturedAsset;
     skillWorkflowConfiguration: CapturedAsset;
     mcpConfiguration: CapturedAsset;
-    mcpApprovals: CapturedAsset;
     mcpAuthBindings: CapturedAsset;
     desktopUi: CapturedAsset & {
       format: typeof desktopPrivateFormat | null;
@@ -72,7 +69,6 @@ export interface BackupManifest {
     callerIntents: CapturedAsset & { format: { version: 1 } | null };
     mcpSourceMutationIntents: CapturedAsset & { format: { version: 1 } | null };
     mcpReconnectionIntents: CapturedAsset & { format: { version: 1 } | null };
-    mcpSourceApprovalIntents: CapturedAsset & { format: { version: 1 } | null };
     mcpConnectionIntents: CapturedAsset & { format: { version: 1 } | null };
     mcpSelectionIntents: CapturedAsset & { format: { version: 1 } | null };
     fileRecoveryIntents: CapturedAsset & { format: { version: 1 } | null };

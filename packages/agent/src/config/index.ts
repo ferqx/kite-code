@@ -36,7 +36,6 @@ export {
   deriveMcpSourceReadSet,
   type ManagedPluginMcpSource,
   type McpPrivateSourceEntry,
-  type McpSourceApproval,
   type McpSourceBinding,
   type McpSourceCredentialBinding,
   type McpSourceDecisionProof,

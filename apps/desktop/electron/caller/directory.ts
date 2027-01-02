@@ -258,6 +258,32 @@ export function selectScope(this: NativeCaller, sessionId: string) {
   return snapshot;
 }
 
+// Only the currently active project needs a prewarm request. Cancelling
+// this observation does not cancel any Service-owned connection.
+export async function warmWorkspaceMcp(caller: NativeCaller, storeId: string, workspaceId: string) {
+  if (caller.closed || caller.client.serverInfo?.storeId !== storeId) return;
+  const previous = caller.mcpWarmup;
+  if (
+    previous?.storeId === storeId &&
+    previous.workspaceId === workspaceId &&
+    previous.historyEpoch === caller.historyEpoch
+  )
+    return;
+  previous?.abort.abort();
+  caller.mcpWarmup = undefined;
+  if (isProjectlessWorkspace(workspaceId)) return;
+  const abort = new AbortController();
+  caller.mcpWarmup = { storeId, workspaceId, historyEpoch: caller.historyEpoch, abort };
+  try {
+    await caller.client.getPluginReadiness(workspaceId, storeId, {
+      warmOnly: true,
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3200)]),
+    });
+  } catch {
+    if (caller.mcpWarmup?.abort === abort) caller.mcpWarmup = undefined;
+  }
+}
+
 export function activateSelectedSession(
   this: NativeCaller,
   sessionId: string,
@@ -325,6 +351,18 @@ export function activateSelectedSession(
   // Current permissions still come from the Controller's fresh snapshot.
   const reading = this.controller.selectSession(sessionId);
   this.selectionActivation = { key, reading };
+  void reading.then(
+    (snapshot) => {
+      if (
+        this.selectionActivation?.key === key &&
+        !this.observationUnavailable &&
+        snapshot &&
+        !snapshot.workspaceUnavailable
+      )
+        void warmWorkspaceMcp(this, snapshot.view.storeId, snapshot.view.session.workspaceId);
+    },
+    () => {},
+  );
   return reading;
 }
 
@@ -672,6 +710,8 @@ export function releaseReads(
     this.userMcp.release();
     this.skills.release();
     this.agentPlugins?.release();
+    this.mcpWarmup?.abort.abort();
+    this.mcpWarmup = undefined;
     this.pluginDraftWorkspaceId = undefined;
     this.pluginDraftWorkspaceCheck = undefined;
     this.pluginDraftSelection++;

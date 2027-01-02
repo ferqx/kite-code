@@ -23,11 +23,10 @@ import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures
 import { createPermissionManagement } from '../../../service/src/permission-management';
 import { openMcpConnectionJournal } from '../../host/mcp-connection-journal';
 import { openMcpReconnectionJournal } from '../../host/mcp-reconnection-journal';
-import { openMcpSourceApprovalJournal } from '../../host/mcp-source-approval-journal';
 import { createTuiMcpPort } from '../../host/tui-mcp';
 import { createTuiMcpConnectionPort } from '../../host/tui-mcp-connection';
 import { createTuiMcpReconnectionPort } from '../../host/tui-mcp-reconnection';
-import { createTuiMcpSourceApprovalPort } from '../../host/tui-mcp-source-approval';
+import { createTuiMcpSourcePort } from '../../host/tui-mcp-sources';
 
 /** Runtime-only cross-owner test boundary: CLI rootDir stays exact; the original
  * qualified fixture retains the formal builder/initializer and isolated lifetime. */
@@ -123,7 +122,6 @@ export async function reconnectionHostFixture(ask = false, many = false) {
   });
   let connectionJournal = openMcpConnectionJournal(journalOptions());
   let reconnectionJournal = openMcpReconnectionJournal(journalOptions());
-  let sourceJournal = openMcpSourceApprovalJournal(journalOptions());
   let journalsHeld = true;
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
@@ -330,7 +328,7 @@ export async function reconnectionHostFixture(ask = false, many = false) {
   };
   const management = () => createTuiMcpPort(tracked, storeId);
   const connection = () => createTuiMcpConnectionPort(tracked, storeId, connectionJournal);
-  const sourcePort = () => createTuiMcpSourceApprovalPort(tracked, storeId, sourceJournal);
+  const sourcePort = () => createTuiMcpSourcePort(tracked, storeId);
   const port = () =>
     createTuiMcpReconnectionPort(
       tracked,
@@ -363,7 +361,6 @@ export async function reconnectionHostFixture(ask = false, many = false) {
     if (!journalsHeld) return;
     connectionJournal.close();
     reconnectionJournal.close();
-    sourceJournal.close();
     journalsHeld = false;
   }
   async function offline() {
@@ -450,7 +447,6 @@ export async function reconnectionHostFixture(ask = false, many = false) {
     if (!journalsHeld) {
       connectionJournal = openMcpConnectionJournal(journalOptions());
       reconnectionJournal = openMcpReconnectionJournal(journalOptions());
-      sourceJournal = openMcpSourceApprovalJournal(journalOptions());
       journalsHeld = true;
     }
     await start();

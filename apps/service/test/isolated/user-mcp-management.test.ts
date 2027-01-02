@@ -26,16 +26,17 @@ import { createMcpAdapter, createMcpLifecycle } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
-import { acquireFileLock } from '../../../../packages/agent/src/platform/locks';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userSettings } from '../../src/configuration-document';
 import type {
   UserMcpOperationResult,
   UserMcpSettingsOperation,
 } from '../../src/http/schema/user-mcp';
+import { McpConnectionManager } from '../../src/mcp-connection-manager';
 import {
   createMcpHttpTransportPort,
   createUserMcpHttpTransportPort,
+  createWorkspaceMcpHttpTransportPort,
 } from '../../src/mcp-http-port';
 import { createMcpSourceConfiguration } from '../../src/mcp-source-configuration';
 import { userMcpOAuthScope } from '../../src/user-mcp-credentials';
@@ -73,6 +74,7 @@ async function fixture(
     description: `${i} original`,
     inputSchema: { type: 'object' as const, properties: { value: { type: 'string' } } },
   }));
+  let now = Date.now();
   let browserCalls = 0,
     challenge: string | undefined;
   let holdBrowser = false;
@@ -155,7 +157,7 @@ async function fixture(
         client: request.headers.get('x-client'),
         key: request.headers.get('x-api-key'),
       });
-      if (rpc.method === 'tools/list' && hold) {
+      if (rpc.method === 'tools/list' && hold && url.pathname === '/mcp') {
         hold.entered = true;
         await hold.wait;
       }
@@ -264,8 +266,14 @@ async function fixture(
         }
       : {}),
   });
-  const create = () =>
+  let sourceReads = 0;
+  const create = (pool = new McpConnectionManager()) =>
     createUserMcpManagement({
+      manager: pool,
+      variables() {
+        sourceReads++;
+        return {};
+      },
       profile,
       runtime: () => runtime,
       credentialVault: vault,
@@ -277,6 +285,7 @@ async function fixture(
       },
       http: { allowLoopbackForTests: true },
       oauth: {
+        now: () => now,
         network: { allowLoopbackForTests: true },
         // Windows loopback discovery/registration needs more than the old 1s happy-path fixture.
         callbackTimeoutMs: process.platform === 'win32' ? 5000 : 1000,
@@ -303,7 +312,8 @@ async function fixture(
         },
       },
     });
-  let manager = create();
+  const pool = new McpConnectionManager();
+  let manager = create(pool);
   async function final(commandId: string): Promise<UserMcpOperationResult> {
     return until(async () => {
       const result = await manager.lookup({ ...identity, commandId });
@@ -333,6 +343,8 @@ async function fixture(
     credential,
     wire,
     environmentReads,
+    pool,
+    sourceReads: () => sourceReads,
     oauthWire,
     create,
     manager: () => manager,
@@ -348,6 +360,9 @@ async function fixture(
       const source = JSON.parse(readFileSync(path, 'utf8'));
       source.mcpServers.global.url = new URL('/mcp-next', peer.url).href;
       writeFileSync(path, JSON.stringify(source));
+    },
+    advanceOAuthClock() {
+      now += 3_600_000;
     },
     browserCalls: () => browserCalls,
     failHttp(status: number) {
@@ -385,6 +400,55 @@ async function fixture(
   };
 }
 
+test('one synchronous publication selection observes settings once, and a changed environment needs a new grant identity', async () => {
+  const env = { MCP_BEARER_TOKEN: 'synthetic-first' };
+  const f = await fixture('none', false, env);
+  try {
+    const url = (await f.manager().read(f.identity)).sources[0]!.address!;
+    for (const name of ['one', 'two']) {
+      const saved = await f.mutate('save-' + name, {
+        kind: 'add',
+        name,
+        entry: { type: 'http', url, bearerTokenEnv: 'MCP_BEARER_TOKEN' },
+      });
+      expect(saved.state).toBe('applied');
+    }
+    await until(async () =>
+      [...f.pool.users.values()].filter((x) => x.state === 'ready').length === 2 ? true : null,
+    );
+    const selection = new Map(
+      [...f.pool.users].map(([id, live]) => [
+        id,
+        {
+          rawEntryDigest: live.entry.server.rawEntryDigest,
+          configDigest: live.active.adapter.getCatalogue().configDigest,
+        },
+      ]),
+    );
+    const before = f.sourceReads();
+    const selected = f.manager().selected!(
+      f.expectedStoreId,
+      [...selection.keys()],
+      'owner',
+      selection,
+    );
+    expect(selected).toHaveLength(2);
+    expect(f.sourceReads() - before).toBe(1);
+    const { serverId, authorizationId } = selected[0]!;
+    expect(authorizationId).toBeTruthy();
+    expect((await f.mutate('same', { kind: 'reconnect', serverId })).state).toBe('applied');
+    expect(f.pool.users.get(serverId)!.active.authorizationId).toBe(authorizationId);
+    env.MCP_BEARER_TOKEN = 'synthetic-second';
+    const sent = f.wire.length;
+    expect((await f.mutate('stale', { kind: 'refresh', serverId })).state).toBe('failed');
+    expect(f.wire).toHaveLength(sent);
+    expect((await f.mutate('changed', { kind: 'reconnect', serverId })).state).toBe('applied');
+    expect(f.pool.users.get(serverId)!.active.authorizationId).not.toBe(authorizationId);
+  } finally {
+    await f.close();
+  }
+});
+
 test('custom HTTP headers and Bearer environment names reach the wire without persisting values', async () => {
   const f = await fixture('none', false, {
     MCP_BEARER_TOKEN: 'synthetic-env-bearer',
@@ -408,7 +472,8 @@ test('custom HTTP headers and Bearer environment names reach the wire without pe
       status: 'unknown',
       loginAllowed: false,
     });
-    expect(f.environmentReads).toEqual([]);
+    await until(async () => (f.wire.some((item) => item.method === 'tools/list') ? true : null));
+    expect(f.environmentReads).toContain('MCP_BEARER_TOKEN');
     const connected = await f.mutate('custom-http-connect', {
       kind: 'connect',
       serverId: source.id,
@@ -594,6 +659,7 @@ test('user owner initializes and reads full live metadata without any Session, W
       'server/discover',
       'tools/list',
       'tools/list',
+      'tools/list',
     ]);
     expect((await f.mutate('disconnect', { kind: 'disconnect', serverId })).state).toBe('applied');
     expect((await f.manager().read(f.identity)).sources[0]!.connection.state).toBe('disconnected');
@@ -608,63 +674,52 @@ test('user owner initializes and reads full live metadata without any Session, W
   }
 });
 
-test('global HostMutation writes and credential binding do not depend on project approval contents or locks', async () => {
+test('global HostMutation writes and credential binding do not require sessions', async () => {
   const f = await fixture('credential');
   try {
     const before = await f.manager().read(f.identity);
     const serverId = before.sources[0]!.id;
-    const approval = join(f.profile.profilePath, 'mcp-approvals.json');
-    writeFileSync(approval, '{ invalid project approval', { mode: 0o600 });
-    const originalApproval = readFileSync(approval);
-    const lock = acquireFileLock(`${approval}.lock`, 'exclusive');
-    try {
-      expect((await f.manager().read(f.identity)).readSet).toBe(before.readSet);
-      const added = await f.manager().mutate({
-        ...f.identity,
-        commandId: 'global-add-with-project-approval',
-        expectedReadSet: before.readSet!,
-        operation: {
-          kind: 'add',
-          name: 'new-user-source',
-          entry: { type: 'http', url: 'https://new-user.example.test/mcp' },
-        },
-      });
-      expect(added.state).toBe('applied');
-      expect(added.receipt.configuration).toBe('published');
-      const current = await f.manager().read(f.identity);
-      const addedId = current.sources.find((row) => row.name === 'new-user-source')!.id;
-      expect(
-        (
-          await f.mutate('global-remove-with-project-approval', {
-            kind: 'remove',
-            serverId: addedId,
-          })
-        ).state,
-      ).toBe('applied');
-      expect(
-        (
-          await f.mutate('global-bind-with-project-approval', {
-            kind: 'bind',
-            serverId,
-            expiresAt: Date.now() + 60000,
-          })
-        ).state,
-      ).toBe('applied');
-      expect((await f.manager().read(f.identity)).sources[0]!.authentication.status).toBe(
-        'present',
-      );
-      const record = await f.runtime.getHostMutation({
-        ...f.identity,
-        commandId: 'global-add-with-project-approval',
-      });
-      expect(record).toMatchObject({ kind: 'config.user.write', scope: 'user', state: 'applied' });
-      expect(readFileSync(approval)).toEqual(originalApproval);
-      expect(await f.store.listWorkspaces()).toEqual([]);
-      expect(await f.store.listSessions()).toEqual([]);
-      expect(f.wire).toEqual([]);
-    } finally {
-      lock.release();
-    }
+    expect((await f.manager().read(f.identity)).readSet).toBe(before.readSet);
+    const added = await f.manager().mutate({
+      ...f.identity,
+      commandId: 'global-add-without-session',
+      expectedReadSet: before.readSet!,
+      operation: {
+        kind: 'add',
+        name: 'new-user-source',
+        entry: { type: 'http', url: 'https://new-user.example.test/mcp' },
+      },
+    });
+    expect(added.state).toBe('applied');
+    expect(added.receipt.configuration).toBe('published');
+    const current = await f.manager().read(f.identity);
+    const addedId = current.sources.find((row) => row.name === 'new-user-source')!.id;
+    expect(
+      (
+        await f.mutate('global-remove-without-session', {
+          kind: 'remove',
+          serverId: addedId,
+        })
+      ).state,
+    ).toBe('applied');
+    expect(
+      (
+        await f.mutate('global-bind-without-session', {
+          kind: 'bind',
+          serverId,
+          expiresAt: Date.now() + 60000,
+        })
+      ).state,
+    ).toBe('applied');
+    expect((await f.manager().read(f.identity)).sources[0]!.authentication.status).toBe('present');
+    const record = await f.runtime.getHostMutation({
+      ...f.identity,
+      commandId: 'global-add-without-session',
+    });
+    expect(record).toMatchObject({ kind: 'config.user.write', scope: 'user', state: 'applied' });
+    expect(await f.store.listWorkspaces()).toEqual([]);
+    expect(await f.store.listSessions()).toEqual([]);
+    expect(f.wire).toEqual([]);
   } finally {
     await f.close();
   }
@@ -843,6 +898,84 @@ for (const damage of ['missing-source', 'invalid-mcp', 'invalid-user'] as const)
     }
   });
 
+test('disconnect withdraws the live publication before waiting for an earlier settings receipt', async () => {
+  const f = await fixture();
+  const finish = f.runtime.finishHostMutation.bind(f.runtime);
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    const view = await f.manager().read(f.identity);
+    const serverId = view.sources[0]!.id;
+    expect((await f.mutate('start', { kind: 'connect', serverId })).state).toBe('applied');
+    const live = f.pool.users.get(serverId)!;
+    f.runtime.finishHostMutation = async (request) => {
+      if (request.commandId === 'held-status') {
+        waiting.resolve();
+        await release.promise;
+      }
+      return finish(request);
+    };
+    const status = f.mutate('held-status', { kind: 'authStatus', serverId });
+    await waiting.promise;
+    const result = await f.manager().mutate({
+      ...f.identity,
+      commandId: 'stop',
+      expectedReadSet: view.readSet!,
+      operation: { kind: 'disconnect', serverId },
+    });
+    expect(result.state).toBe('pending');
+    expect(live.active.assertFresh).toThrow();
+    release.resolve();
+    await status;
+    expect((await f.final('stop')).state).toBe('applied');
+    expect(f.pool.users.size).toBe(0);
+  } finally {
+    release.resolve();
+    f.runtime.finishHostMutation = finish;
+    await f.close();
+  }
+});
+
+test('a held discovery cannot exclude an unrelated settings add and startup', async () => {
+  const f = await fixture();
+  const hold = f.hold();
+  try {
+    const view = await f.manager().read(f.identity);
+    const first = view.sources[0]!;
+    await f.manager().mutate({
+      ...f.identity,
+      commandId: 'opening',
+      expectedReadSet: view.readSet!,
+      operation: { kind: 'connect', serverId: first.id },
+    });
+    await until(async () => (hold.entered ? true : null));
+    const added = await f.mutate('independent-add', {
+      kind: 'add',
+      name: 'another',
+      entry: {
+        type: 'http',
+        url: new URL('/mcp-next', first.address!).href,
+        auth: { type: 'none' },
+      },
+    });
+    expect(added.state).toBe('applied');
+    await until(
+      async () =>
+        (await f.manager().read(f.identity)).sources.find(
+          (s) => s.name === 'another' && s.connection.state === 'ready',
+        ) ?? null,
+    );
+    expect((await f.manager().lookup({ ...f.identity, commandId: 'opening' })).state).toBe(
+      'pending',
+    );
+    hold.release();
+    expect((await f.final('opening')).state).toBe('applied');
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
 test('independent disconnect cancels and joins only the original held connection operation while its source is unavailable', async () => {
   const f = await fixture();
   try {
@@ -1004,15 +1137,38 @@ test('global OAuth login is explicit, read stays cold, and original refresh/clea
     expect(f.oauthWire).toHaveLength(readCount);
     expect((await f.mutate('connect', { kind: 'connect', serverId })).state).toBe('applied');
     expect(f.wire[0]!.authorization).toBe('Bearer synthetic-oauth-access');
+    const previous = (await f.manager().read(f.identity)).sources[0]!.connection.generation!;
+    const authority = f.pool.users.get(serverId)!.active.authorizationId;
+    expect(authority).toBeTruthy();
     expect((await f.mutate('refresh-auth', { kind: 'authRefresh', serverId })).state).toBe(
       'applied',
     );
+    await until(async () => {
+      const next = (await f.manager().read(f.identity)).sources[0]!.connection;
+      return next.state === 'ready' && next.generation !== previous ? true : null;
+    });
+    expect(f.wire.map((item) => item.method)).toEqual([
+      'server/discover',
+      'tools/list',
+      'server/discover',
+      'tools/list',
+    ]);
+    expect(
+      await f
+        .manager()
+        .tools({ ...f.identity, serverId, generation: previous })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'mcp_tools_snapshot_stale' });
     expect(f.browserCalls()).toBe(1);
+    expect(f.pool.users.get(serverId)!.active.authorizationId).toBe(authority);
     expect((await f.mutate('revoke', { kind: 'revoke', serverId })).receipt.revocation).toBe(
       'completed',
     );
     expect((await f.manager().read(f.identity)).sources[0]!.authentication.status).toBe('missing');
     expect(f.oauthWire).toContain('revoke');
+    expect((await f.mutate('new-login', { kind: 'login', serverId })).state).toBe('applied');
+    await until(async () => (f.pool.users.get(serverId)?.published ? true : null));
+    expect(f.pool.users.get(serverId)!.active.authorizationId).not.toBe(authority);
     expect(await f.store.listSessions()).toEqual([]);
     expect(await f.store.listWorkspaces()).toEqual([]);
     expect(
@@ -1124,6 +1280,31 @@ test('global HTTP transport rejects execution methods and mixed Session bindings
       },
     };
     const port = createUserMcpHttpTransportPort(transportOptions);
+    const workspace = createWorkspaceMcpHttpTransportPort(transportOptions);
+    const project = {
+      owner: 'workspace' as const,
+      workspaceId: 'project',
+      subjectId: 'owner',
+      originalStoreId: f.expectedStoreId,
+      serverId: server.id,
+      sourceDigest: 'a'.repeat(64),
+      scopeId: JSON.stringify(['workspace', f.expectedStoreId, 'project', 'owner', server.id]),
+      configDigest: binding.configDigest,
+      configuration,
+    };
+    const signal = new AbortController().signal;
+    for (const invalidTarget of [
+      binding,
+      { ...project, workspaceId: 'other' },
+      { ...project, sourceDigest: 'invalid' },
+    ]) {
+      expect(
+        await workspace.open(invalidTarget as typeof project, { signal }).catch((error) => error),
+      ).toMatchObject({ code: 'mcp_http_binding_invalid' });
+    }
+    expect(
+      await port.open(project as unknown as typeof binding, { signal }).catch((error) => error),
+    ).toMatchObject({ code: 'mcp_http_binding_invalid' });
     const invalid = await port
       .open({ ...binding, sessionId: 'fake' } as unknown as typeof binding, {
         signal: new AbortController().signal,
@@ -1169,6 +1350,23 @@ test('global HTTP transport rejects execution methods and mixed Session bindings
       expect(f.wire).toEqual([]);
     } finally {
       expect((await owned.stop()).status).toBe('stopped');
+    }
+    const projectOwner = await workspace.open(project, { signal });
+    try {
+      await projectOwner.transport.start();
+      expect(
+        await projectOwner.transport
+          .send({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: 'effect', arguments: {} },
+          })
+          .catch((error) => error),
+      ).toMatchObject({ code: 'mcp_settings_method_denied' });
+      expect(f.wire).toEqual([]);
+    } finally {
+      expect((await projectOwner.stop()).status).toBe('stopped');
     }
   } finally {
     await f.close();
@@ -1349,7 +1547,7 @@ test('global Remove checks OAuth availability before source publication and neve
 });
 
 for (const projectName of ['projectOnly', 'global'])
-  test(`user default toggles preserve approved ${projectName} project sources without selecting unapproved sources`, async () => {
+  test(`user default toggles preserve enabled ${projectName} project sources without selecting disabled sources`, async () => {
     const f = await fixture('none', true);
     try {
       f.allowAgent(true);
@@ -1364,9 +1562,10 @@ for (const projectName of ['projectOnly', 'global'])
               url: 'https://project.example.test/mcp',
               auth: { type: 'none' },
             },
-            unapproved: {
+            disabled: {
+              enabled: false,
               type: 'http',
-              url: 'https://project.example.test/unapproved',
+              url: 'https://project.example.test/disabled',
               auth: { type: 'none' },
             },
           },
@@ -1400,41 +1599,7 @@ for (const projectName of ['projectOnly', 'global'])
       const projectServer = source.entries.find(
         (entry) => entry.server.name === projectName,
       )!.server;
-      await f.runtime.submitCommand({
-        ...f.identity,
-        sessionId: 'review',
-        commandId: 'approve-toggle-project',
-        request: {
-          kind: 'extension.invoke',
-          extensionId: 'builtin.mcp.sources',
-          actionId: 'mcp.source.approve',
-          definitionVersion: '1',
-          input: {
-            serverId: projectServer.id,
-            expectedReadSet: source.readSet as unknown as Json,
-          },
-        },
-      });
-      const card = await until(
-        async () =>
-          (
-            await f.store.listInteractions({
-              expectedStoreId: f.expectedStoreId,
-              sessionId: 'review',
-              state: 'pending',
-            })
-          ).interactions[0] ?? null,
-      );
-      await f.runtime.answerInteraction({
-        ...f.identity,
-        commandId: 'answer-toggle-project',
-        presentationSessionId: card.presentationSessionId,
-        interactionId: card.id,
-        expectedRevision: card.revision,
-        answer: { kind: 'question', answers: { decision: 'approved' } },
-      });
-      await f.runtime.waitForCommand('approve-toggle-project', { timeoutMs: 5000 });
-      const command = (await f.runtime.getCommand('approve-toggle-project'))!,
+      const command = (await f.runtime.getCommand('create-toggle-session'))!,
         session = (await f.runtime.getSession('review'))!,
         savedWorkspace = (await f.runtime.getWorkspace('project'))!;
       const capture = () => f.sources!.capture({ command, session, workspace: savedWorkspace });
@@ -1467,9 +1632,9 @@ for (const projectName of ['projectOnly', 'global'])
           })
           .servers.map((server) => server.id),
       ).toEqual([userId]);
-      expect(
-        (await capture()).servers.find((server) => server.name === 'unapproved')!.admitted,
-      ).toBe(false);
+      expect((await capture()).servers.find((server) => server.name === 'disabled')!.admitted).toBe(
+        false,
+      );
       expect(readFileSync(f.path, 'utf8')).toBe(before);
       expect(
         (
@@ -1557,8 +1722,22 @@ test('custom HTTP declarations keep automatic, anonymous and OAuth policies sepa
       expect(source.authentication.policy).toBe(mode);
       expect(source.authentication.loginAllowed).toBe(mode === 'oauth');
     }
+    await until(async () =>
+      f.wire.filter((row) => row.method === 'tools/list').length === 2 ? true : null,
+    );
     expect(f.browserCalls()).toBe(0);
-    expect(f.wire).toEqual([]);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(2);
+    expect(f.wire.every((row) => row.authorization === null)).toBe(true);
+    await f.reopen();
+    await f.manager().start!(f.expectedStoreId);
+    const view = await f.manager().read(f.identity);
+    expect(
+      view.sources
+        .filter((s) => s.connection.state === 'ready')
+        .map((s) => s.name)
+        .sort(),
+    ).toEqual(['mode-auto', 'mode-none']);
+    expect(f.browserCalls()).toBe(0);
   } finally {
     await f.close();
   }
@@ -1610,3 +1789,102 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+test('cold restore requires a settings decision for the exact target and preserves manual disconnect', async () => {
+  const f = await fixture();
+  try {
+    const manager = f.manager();
+    const initial = (await manager.read(f.identity)).sources[0]!;
+    await manager.start!(f.expectedStoreId);
+    expect(f.wire).toEqual([]);
+    const add = await f.mutate('add-approved', {
+      kind: 'add',
+      name: 'approved',
+      entry: { type: 'http', url: initial.address!, auth: { type: 'none' } },
+    });
+    expect(add.state).toBe('applied');
+    const approved = await until(async () => {
+      const row = (await manager.read(f.identity)).sources.find((s) => s.name === 'approved');
+      return row?.connection.state === 'ready' ? row : null;
+    });
+    expect(f.wire.map((row) => row.method)).toEqual(['server/discover', 'tools/list']);
+    expect(await f.runtime.readUserMcpDecisions({ ...f.identity, subjectId: 'other' })).toEqual([]);
+    await f.reopen();
+    const next = f.manager();
+    await Promise.all([next.start!(f.expectedStoreId), next.start!(f.expectedStoreId)]);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(2);
+    const held = (await next.read(f.identity)).sources.find((row) => row.id === approved.id)!;
+    expect(held.connection.state).toBe('ready');
+    expect((await f.mutate('pause', { kind: 'disconnect', serverId: approved.id })).state).toBe(
+      'applied',
+    );
+    await next.start!(f.expectedStoreId);
+    await f.reopen();
+    await f.manager().start!(f.expectedStoreId);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(2);
+    expect((await f.mutate('resume', { kind: 'connect', serverId: approved.id })).state).toBe(
+      'applied',
+    );
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(3);
+    const config = JSON.parse(readFileSync(f.path, 'utf8'));
+    config.mcpServers.approved.url = initial.address! + '-next';
+    writeFileSync(f.path, JSON.stringify(config));
+    await f.reopen();
+    await f.manager().start!(f.expectedStoreId);
+    expect(f.wire.filter((row) => row.method === 'server/discover')).toHaveLength(3);
+    expect(
+      (await f.manager().read(f.identity)).sources.every(
+        (s) => s.connection.state === 'disconnected',
+      ),
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('implicit OAuth renewal retires private metadata before an old request can use the new token', async () => {
+  const f = await fixture('oauth');
+  try {
+    const serverId = (await f.manager().read(f.identity)).sources[0]!.id;
+    expect((await f.mutate('login', { kind: 'login', serverId })).state).toBe('applied');
+    expect((await f.mutate('connect', { kind: 'connect', serverId })).state).toBe('applied');
+    const generation = (await f.manager().read(f.identity)).sources[0]!.connection.generation!;
+    const original = f.pool.users.get(serverId)!.active;
+    f.advanceOAuthClock();
+    f.descriptors([
+      {
+        name: 'new-tool',
+        description: 'new private catalogue',
+        inputSchema: { type: 'object', properties: { value: { type: 'string' } } },
+      },
+    ]);
+    const refreshed = await f.mutate('refresh-old', { kind: 'refresh', serverId });
+    expect(refreshed.state).toBe('failed');
+    await until(async () => {
+      const next = (await f.manager().read(f.identity)).sources[0]!.connection;
+      return next.state === 'ready' && next.generation !== generation && next.toolCount === 1
+        ? true
+        : null;
+    });
+    expect(f.browserCalls()).toBe(1);
+    const renewed = f.pool.users.get(serverId)!.active;
+    expect(renewed.identity).not.toBe(original.identity);
+    expect(renewed.authorizationId).toBeTruthy();
+    expect(renewed.authorizationId).toBe(original.authorizationId);
+    expect(f.oauthWire.filter((x) => x === 'token')).toHaveLength(2);
+    expect(f.wire.map((item) => item.method)).toEqual([
+      'server/discover',
+      'tools/list',
+      'server/discover',
+      'tools/list',
+    ]);
+    expect(
+      await f
+        .manager()
+        .tools({ ...f.identity, serverId, generation })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'mcp_tools_snapshot_stale' });
+  } finally {
+    await f.close();
+  }
+});

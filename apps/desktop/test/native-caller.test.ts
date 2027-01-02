@@ -37,6 +37,48 @@ registerJournalTests();
 registerObservationTests();
 registerSubmissionTests();
 
+test('a stalled MCP prewarm never blocks selection, is shared within a workspace and is released on switch', async () => {
+  const connection = client();
+  const caller = new NativeCaller(connection, () => {});
+  const read = connection.getView.bind(connection);
+  connection.getView = async (id) => {
+    const view = await read(id);
+    return id === 'remote' ? { ...view, session: { ...view.session, workspaceId: 'other' } } : view;
+  };
+  const calls: { workspaceId: string; signal: AbortSignal }[] = [];
+  const pending = Promise.withResolvers<void>();
+  connection.getPluginReadiness = async (workspaceId, storeId, options) => {
+    if (!options?.warmOnly || options.refreshServerId || !options.signal)
+      throw Error('unexpected_read');
+    calls.push({ workspaceId, signal: options.signal });
+    await pending.promise;
+    return { workspaceId, storeId, readyServerIds: [] };
+  };
+  try {
+    await caller.invoke({
+      method: 'attach',
+      restoreSidebarSelection: { storeId: 'store', sessionId: 's' },
+    });
+    expect(calls.map((c) => c.workspaceId)).toEqual(['w']);
+    await caller.invoke({ method: 'select', generation: 1, sessionId: 'second' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.signal.aborted).toBeFalse();
+    await caller.invoke({ method: 'select', generation: 1, sessionId: 'remote' });
+    expect(calls.map((c) => c.workspaceId)).toEqual(['w', 'other']);
+    expect(calls[0]!.signal.aborted).toBeTrue();
+    expect(calls[1]!.signal.aborted).toBeFalse();
+    caller.historyEpoch++;
+    await caller.activateSelectedSession('remote');
+    expect(calls.map((c) => c.workspaceId)).toEqual(['w', 'other', 'other']);
+    expect(calls[1]!.signal.aborted).toBeTrue();
+    caller.detach();
+    expect(calls[2]!.signal.aborted).toBeTrue();
+  } finally {
+    pending.resolve();
+    await caller.close();
+  }
+});
+
 test('cold attach waits for the queued same-session refresh after approval invalidation during Git preparation', async () => {
   const connection = client();
   connection.serverInfo!.capabilities.push('session_state', 'session_reconciliation');

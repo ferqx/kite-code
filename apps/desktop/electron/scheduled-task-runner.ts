@@ -49,8 +49,6 @@ const requestDigest = (run: ScheduledTaskRun) =>
   createHash('sha256')
     .update(canonicalCallerCommandRequest(startRequest(run)))
     .digest('hex');
-const terminal = (run: Pick<ScheduledTaskRun, 'status'>) =>
-  ['completed', 'failed', 'cancelled'].includes(run.status);
 const errorCode = (error: unknown) =>
   error instanceof ClientError ? error.code : 'scheduled_outcome_unknown';
 const rejected = (error: unknown) =>
@@ -134,9 +132,16 @@ export class ScheduledTaskRunner {
     if (!storeId || this.client.serverInfo?.storeId !== storeId)
       throw new ClientError('store_identity_mismatch');
   }
-  private localTimeZone() {
-    return this.options.timeZone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  }
+  // Read the current host zone without allocating an ICU formatter every second.
+  // Older Node hosts lack Temporal. Never keep a cached default zone across ticks.
+  private readonly localTimeZone = () => {
+    const host = globalThis as typeof globalThis & { Temporal?: { Now: { timeZoneId(): string } } };
+    return (
+      this.options.timeZone?.() ??
+      host.Temporal?.Now.timeZoneId() ??
+      Intl.DateTimeFormat().resolvedOptions().timeZone
+    );
+  };
   private syncLocalClock() {
     const storeId = this.client.serverInfo?.storeId;
     if (storeId)
@@ -301,17 +306,16 @@ export class ScheduledTaskRunner {
     // Re-arm independently of network waits. Each task joins at most one
     // observation/claim, even when a later timer fires before an earlier GET.
     this.arm();
-    this.syncLocalClock();
-    const pending = new Map(
-      this.data
-        .scheduledTaskRuns()
-        .filter((run) => !terminal(run) && run.task.storeId === this.client.serverInfo?.storeId)
-        .map((run) => [run.taskId, run]),
+    const storeId = this.client.serverInfo?.storeId;
+    if (!storeId) return;
+    const { tasks, pending } = this.data.scheduledTaskCycle(
+      this.localTimeZone,
+      this.clock.now(),
+      storeId,
     );
     const checks: Promise<void>[] = [];
-    for (const task of this.data.scheduledTasks()) {
+    for (const task of tasks) {
       if (this.stopped) break;
-      if (task.storeId !== this.client.serverInfo?.storeId) continue;
       const key = JSON.stringify([task.storeId, task.id]);
       const existing = this.checking.get(key);
       if (existing) {
@@ -340,9 +344,16 @@ export class ScheduledTaskRunner {
     this.options.changed?.();
   }
   private update(run: ScheduledTaskRun, update: ScheduledTaskRunUpdate) {
-    const result = this.data.updateScheduledTaskRun(run.id, update, this.clock.now());
+    // Re-observe pending work every tick, but only persist actual changes.
+    if (
+      run.status === update.status &&
+      (update.serviceRunId === undefined || update.serviceRunId === run.serviceRunId) &&
+      (update.error === undefined || update.error === (run.error ?? null)) &&
+      update.settlementVersion === run.settlementVersion
+    )
+      return;
+    this.data.updateScheduledTaskRun(run.id, update, this.clock.now());
     this.changed();
-    return result;
   }
   private async checkTask(original: ScheduledTask, pending?: ScheduledTaskRun) {
     if (pending) await (this.active.get(pending.id) ?? this.observe(pending));
@@ -350,8 +361,11 @@ export class ScheduledTaskRunner {
     // Claims re-read the current task after every observation. The transaction
     // owns catch-up and non-overlap, including manual launches and unknown effects.
     if (original.storeId !== this.client.serverInfo?.storeId) return;
-    if (pending) this.syncLocalClock();
-    const task = pending ? this.data.scheduledTasks().find((t) => t.id === original.id) : original;
+    const task = pending
+      ? this.data
+          .scheduledTaskCycle(this.localTimeZone, this.clock.now(), original.storeId)
+          .tasks.find((t) => t.id === original.id)
+      : original;
     if (
       !task?.enabled ||
       task.nextRunAt === null ||
@@ -537,8 +551,7 @@ export class ScheduledTaskRunner {
           this.data.finish(run.createCommandId, 'created');
           const progress = worktreeProgress(row);
           if (progress) {
-            if (run.status !== progress.status || progress.error !== (run.error ?? null))
-              this.update(run, progress);
+            this.update(run, progress);
             return;
           }
         }

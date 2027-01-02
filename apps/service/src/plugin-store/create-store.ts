@@ -4,7 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import type { ManagedPluginMcpSource } from '@kite-ai/agent/config';
 import {
-  type ManagedPluginMcpApprovalProof,
+  type ManagedPluginMcpActivation,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
 import { appBinding } from '@kite-ai/plugins/releases';
@@ -606,7 +606,7 @@ export function createStore(
     },
     isRegistryStdioSource(
       workspaceId: string,
-      binding: ManagedPluginMcpApprovalProof,
+      binding: ManagedPluginMcpActivation,
       serverId: string,
     ) {
       assertWorkspace(workspaceId);
@@ -626,7 +626,7 @@ export function createStore(
     },
     prepareStdio(
       workspaceId: string,
-      binding: ManagedPluginMcpApprovalProof,
+      binding: ManagedPluginMcpActivation,
       serverId: string,
       signal = new AbortController().signal,
     ) {

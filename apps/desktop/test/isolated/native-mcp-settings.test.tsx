@@ -259,6 +259,70 @@ for (const mode of ['failed', 'rejected', 'pending'])
       expect(errors).toEqual([]);
     }));
 
+test('adding a custom service observes discovery and disconnect stays idle without reconnecting', async () =>
+  fixture(async ({ host, panel, calls, bridge, render }) => {
+    let state: 'connecting' | 'ready' | 'disconnected' = 'connecting';
+    let added = false;
+    const controlled = {
+      ...bridge,
+      async request(input: NativeUserMcpRequest) {
+        if (input.method === 'settings.userMcp.read') {
+          calls.push(input);
+          return {
+            ...facts,
+            observationId: calls.length,
+            sources: added
+              ? [
+                  {
+                    ...facts.sources[0]!,
+                    authentication: { policy: 'none', status: 'none', loginAllowed: false },
+                    connection:
+                      state === 'ready'
+                        ? facts.sources[0]!.connection
+                        : { state, generation: null, toolCount: null },
+                  },
+                ]
+              : [],
+          };
+        }
+        if (input.method === 'settings.userMcp.submit') {
+          if (input.operation.kind === 'add') added = true;
+          if (input.operation.kind === 'disconnect') state = 'disconnected';
+        }
+        return bridge.request(input);
+      },
+    } as NativeBridge;
+    await render({ bridge: controlled });
+    await act(async () => button(host, '添加自定义 MCP').click());
+    expect(panel.textContent).toContain('启用后自动连接');
+    expect(panel.textContent).toContain('自动审批会直接批准该来源的常规读写，无需 AI 审核');
+    await act(async () => {
+      type(panel, '名称', 'Knowledge');
+      type(panel, 'URL 或命令', 'https://example.com/mcp');
+    });
+    await act(async () => button(panel, '添加').click());
+    expect(panel.textContent).toBe('');
+    const row = button(host, '管理 Knowledge');
+    expect(host.textContent).toContain('连接中');
+    state = 'ready';
+    await act(async () => Bun.sleep(800));
+    expect(host.textContent).toContain('已连接');
+    expect(button(host, '管理 Knowledge')).toBe(row);
+    await act(async () => row.click());
+    await openMore(panel);
+    await act(async () => menuItem(panel, '断开连接').click());
+    expect(button(panel, '建立连接').disabled).toBe(false);
+    expect(panel.textContent).not.toContain('search');
+    const settled = calls.length;
+    await act(async () => Bun.sleep(800));
+    expect(calls).toHaveLength(settled);
+    expect(
+      calls
+        .filter((call) => call.method === 'settings.userMcp.submit')
+        .map((call) => call.operation.kind),
+    ).toEqual(['add', 'disconnect']);
+  }));
+
 test('STDIO form submits ordered arguments, explicit environment names and a working directory', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     await render();
@@ -718,6 +782,47 @@ test('a pending service change can still cancel its exact original through More 
     expect(calls.some((input) => input.method === 'settings.userMcp.submit')).toBe(false);
   }));
 
+test('retry after catalogue replacement reads the current generation without reconnecting', async () =>
+  fixture(async ({ host, panel, calls, render }) => {
+    let reads = 0;
+    const controlled = {
+      request: async (input: NativeUserMcpRequest) => {
+        calls.push(input);
+        if (input.method === 'settings.userMcp.read')
+          return ++reads === 1
+            ? facts
+            : {
+                ...facts,
+                observationId: 2,
+                sources: [
+                  {
+                    ...facts.sources[0],
+                    connection: { state: 'ready', generation: 3, toolCount: 1 },
+                  },
+                ],
+              };
+        if (input.method === 'settings.userMcp.tools') {
+          if (input.connectionGeneration !== 3) throw Error('mcp_tools_snapshot_stale');
+          const result = toolsResult(serverId, 'REPLACEMENT_TOOL');
+          if (result.kind === 'settings.userMcp.tools')
+            return { ...result, observationId: 2, page: { ...result.page, generation: 3 } };
+        }
+        throw Error('unexpected MCP operation');
+      },
+    } as unknown as NativeBridge;
+    await render({ bridge: controlled });
+    await act(async () => button(host, '管理 Knowledge').click());
+    expect(panel.textContent).toContain('未能加载工具');
+    await act(async () => button(panel, '重试').click());
+    expect(panel.textContent).toContain('REPLACEMENT_TOOL');
+    expect(calls.map((call) => call.method)).toEqual([
+      'settings.userMcp.read',
+      'settings.userMcp.tools',
+      'settings.userMcp.read',
+      'settings.userMcp.tools',
+    ]);
+  }));
+
 test('tool loading failure offers an explicit retry and schemas stay collapsed until requested', async () =>
   fixture(async ({ host, panel, bridge, calls, render }) => {
     let toolReads = 0;
@@ -958,13 +1063,15 @@ test('unknown originals require explicit lookup or cancel and never show interna
     expect(calls.some((c) => c.method === 'settings.userMcp.submit')).toBe(false);
   }));
 
-test('an automatic source resumes only the connection once after explicit browser login', async () =>
-  fixture(async ({ host, panel, calls, render }) => {
+test('Service owns discovery after browser login and the editor stops reading once ready', async () =>
+  fixture(async ({ host, panel, calls, bridge, render }) => {
     let challenge = false;
     let authenticated = false;
+    let ready = false;
     let currentOperation: NativeUserMcpSubmission['operation'] = { kind: 'connect', serverId };
     const controlled = {
       request: async (input: NativeUserMcpRequest) => {
+        if (input.method === 'settings.userMcp.tools') return bridge.request(input);
         calls.push(input);
         if (input.method === 'settings.userMcp.read')
           return {
@@ -977,23 +1084,18 @@ test('an automatic source resumes only the connection once after explicit browse
                   status: authenticated ? 'present' : 'missing',
                   loginAllowed: challenge,
                 },
-                connection: {
-                  state: challenge ? 'failed' : 'disconnected',
-                  generation: null,
-                  toolCount: null,
-                },
+                connection: ready
+                  ? facts.sources[0]!.connection
+                  : {
+                      state: authenticated ? 'connecting' : challenge ? 'failed' : 'disconnected',
+                      generation: null,
+                      toolCount: null,
+                    },
               },
             ],
           };
         if (input.method === 'settings.userMcp.submit') {
           currentOperation = input.operation;
-          if (authenticated && currentOperation.kind === 'connect')
-            return {
-              ...original,
-              commandId: 'resumed-connect',
-              operation: currentOperation,
-              phase: 'completed',
-            };
           return { ...original, operation: input.operation, phase: 'pending' };
         }
         if (input.method === 'settings.userMcp.lookup') {
@@ -1021,12 +1123,19 @@ test('an automatic source resumes only the connection once after explicit browse
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toContain('已登录');
     expect(panel.textContent).not.toContain('此服务需要登录');
-    expect(button(panel, '重试连接').disabled).toBe(false);
+    expect(button(panel, '连接中…').disabled).toBe(true);
+    ready = true;
+    await act(async () => Bun.sleep(800));
+    expect(panel.textContent).toContain('已连接');
+    expect(panel.textContent).toContain('search');
+    const settled = calls.length;
+    await act(async () => Bun.sleep(800));
+    expect(calls).toHaveLength(settled);
     expect(
       calls
         .filter((call) => call.method === 'settings.userMcp.submit')
         .map((call) => call.operation.kind),
-    ).toEqual(['connect', 'login', 'connect']);
+    ).toEqual(['connect', 'login']);
     expect(calls.filter((call) => call.method === 'settings.userMcp.lookup')).toHaveLength(2);
   }));
 

@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { removeRuntimeTemp } from '../jobs/launch-identity';
 import {
   connectLaunchdControl,
+  LaunchdStartupCancelled,
   removeLaunchdRegistration,
   startLaunchdSupervisor,
 } from '../platform/process/darwin-launchd-supervisor';
@@ -57,6 +58,7 @@ let start: Start | undefined,
   cancelling = false;
 let bridge: Awaited<ReturnType<typeof startLaunchdSupervisor>> | undefined;
 let bridgeStarting: Promise<void> | undefined;
+const bridgeStartup = new AbortController();
 let guardianSequence = 0;
 let serverEvidence: McpStdioProcessRecord | null = null;
 let serverExit: McpStdioProcessRecord['exit'] = null;
@@ -96,13 +98,14 @@ function stop(): Promise<void> {
   closing = (async () => {
     if (!launchdOwned) {
       if (bridgeStarting) {
+        if (purpose === 'mcp') bridgeStartup.abort();
         try {
           await bridgeStarting;
           bridge!.stop();
           await bridge!.finished;
         } catch {
-          await send({ type: 'terminal', groupStopped: false, server: null });
-          process.exit(125);
+          // run() owns the single terminal frame for startup and bridge failure.
+          return;
         }
       } else process.exit(0);
       return;
@@ -137,7 +140,9 @@ async function run() {
         frame: input as unknown as Record<string, unknown>,
         controlBase: input.controlBase,
         cancelled: () => cancelling || parentGone,
+        startSignal: bridgeStartup.signal,
         async onFrame(frame) {
+          if (frame.type === 'start_cancelled') throw Error('invalid_private_guardian_frame');
           if (frame.sequence !== guardianSequence + 1) throw Error('mcp_guardian_sequence_invalid');
           guardianSequence++;
           if (frame.type === 'ready') await send({ ...frame, broker: brokerIdentity });
@@ -157,7 +162,12 @@ async function run() {
       await bridgeStarting;
       await bridge!.finished;
       process.exit(0);
-    } catch {
+    } catch (error) {
+      if (purpose === 'mcp' && error instanceof LaunchdStartupCancelled) {
+        // The supervisor verified both an unsent start and registration removal.
+        await send({ type: 'start_cancelled', brokerPid: process.pid });
+        process.exit(0);
+      }
       await send({ type: 'terminal', groupStopped: false, server: null });
       process.exit(125);
     }

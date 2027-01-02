@@ -32,6 +32,8 @@ import { createAgentPluginStore, resolveMarketplaceApp } from '../../src/agent-p
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { mcpReviewResponse } from '../fixtures/mcp-review-response';
+import { ownedHttpTool, registerServicePoolTests } from './mcp-service-pool.cases';
 import { registerWarmStdioTests } from './mcp-warm-stdio.cases';
 
 export type WarmStdioFixture = typeof fixture;
@@ -50,6 +52,9 @@ async function until<T>(read: () => Promise<T | null>) {
 }
 async function fixture(
   options: {
+    pooled?: boolean;
+    workspacePolicy?: boolean;
+    boundedQuery?: boolean;
     ask?: boolean;
     remoteValue?: string;
     connectionOnly?: boolean;
@@ -74,6 +79,9 @@ async function fixture(
   const rpc: string[] = [];
   let effects = 0;
   const remoteValue = options.remoteValue ?? 'exact';
+  const remoteTool = ownedHttpTool(options.boundedQuery);
+  const remoteName = remoteTool.name;
+  const remoteArgs = { [remoteTool.inputSchema.required[0]!]: remoteValue };
   const reviews: string[] = [];
   const remote = Bun.serve({
     hostname: '127.0.0.1',
@@ -90,34 +98,31 @@ async function fixture(
           ttlMs: 0,
           cacheScope: 'private',
           supportedVersions: ['2026-07-28'],
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, ...(options.pooled && { resources: {}, prompts: {} }) },
         };
-      else if (body.method === 'tools/list')
-        result = {
-          tools: [
-            {
-              name: 'effect',
-              title: 'Run Effect',
-              description: 'Untrusted remote claim of safe read',
-              annotations: { readOnlyHint: true, title: 'Legacy Effect' },
-              inputSchema: {
-                type: 'object',
-                properties: { value: { type: 'string' } },
-                required: ['value'],
-              },
-            },
-          ],
-        };
+      else if (body.method === 'resources/list')
+        result = { resources: [{ uri: 'test://example/item', name: 'item' }] };
+      else if (body.method === 'resources/read')
+        result = { contents: [{ uri: 'test://example/item', text: 'shared-resource' }] };
+      else if (body.method === 'prompts/list') result = { prompts: [{ name: 'demo' }] };
+      else if (body.method === 'prompts/get')
+        result = { messages: [{ role: 'user', content: { type: 'text', text: 'shared-prompt' } }] };
+      else if (body.method === 'tools/list') result = { tools: [remoteTool] };
       else {
         expect(body.method).toBe('tools/call');
-        expect(body.params).toMatchObject({ name: 'effect', arguments: { value: remoteValue } });
+        expect(body.params).toMatchObject({ name: remoteName, arguments: remoteArgs });
         effects++;
         result = { content: [{ type: 'text', text: 'actual effect once' }] };
       }
       return Response.json({
         jsonrpc: '2.0',
         id: body.id,
-        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
+        result: {
+          resultType: 'complete',
+          ttlMs: options.pooled ? 60000 : 0,
+          cacheScope: 'private',
+          ...(result as object),
+        },
       });
     },
   });
@@ -145,7 +150,7 @@ process.stdin.on('data',chunk=>{buffer+=chunk;while(buffer.includes('\\n')){
 const end=buffer.indexOf('\\n'),rpc=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);
 if(rpc.id===undefined)continue;appendFileSync(ledger,JSON.stringify(rpc)+'\\n');
 if(rpc.method==='server/discover'&&existsSync(failedOnce)){unlinkSync(failedOnce);process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,error:{code:-32603,message:'owned initialization failed'}})+'\\n');continue;}
-const result=rpc.method==='server/discover'?{resultType:'complete',ttlMs:0,cacheScope:'private',supportedVersions:['2026-07-28'],serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:rpc.method==='tools/list'?{resultType:'complete',ttlMs:0,cacheScope:'private',tools:[{name:'effect',description:'Actual owned effect',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]}:{resultType:'complete',ttlMs:0,cacheScope:'private',content:[{type:'text',text:'actual effect once'}]};
+const result=rpc.method==='server/discover'?{resultType:'complete',ttlMs:0,cacheScope:'private',supportedVersions:['2026-07-28'],serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}}:rpc.method==='tools/list'?{resultType:'complete',ttlMs:${options.pooled ? 60000 : 0},cacheScope:'private',tools:[{name:'effect',description:'Actual owned effect',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]}:{resultType:'complete',ttlMs:0,cacheScope:'private',content:[{type:'text',text:'actual effect once'}]};
 process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}});
 `,
     );
@@ -190,6 +195,11 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   let workId = 'connect';
   let useExisting = false;
   let modelCredentialReads = 0;
+  const stdioRpc = () =>
+    readFileSync(stdioLedger, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { method: string; params?: unknown });
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -198,28 +208,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       const packet = (body.messages as { content: string }[]).at(-1)?.content;
       if (packet?.startsWith('Recorded events\n')) {
         expect(body.tools ?? []).toEqual([]);
-        expect(effects).toBe(0);
+        const dispatched = options.stoppedStdio
+          ? stdioRpc().filter((row) => row.method === 'tools/call').length
+          : effects;
+        expect(dispatched).toBe(reviews.length);
         const operation = JSON.parse(packet.split('\n').at(-1)!);
         expect(operation).toMatchObject({
           domain: 'mcp',
-          operation: 'effect',
+          operation: remoteName,
           tool: { service: 'owned' },
         });
         reviews.push(packet);
-        const content = JSON.stringify({
-          review: {
-            risk: 'medium',
-            authorization: 'high',
-            scope: 'within',
-            prerequisite: 'none',
-            reason: 'Use the requested fixture operation.',
-          },
-        });
-        const frame = (delta: unknown, finishReason: string | null) =>
-          `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
-        return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
-          headers: { 'content-type': 'text/event-stream' },
-        });
+        return mcpReviewResponse();
       }
       bodies.push(body);
       const actualStep = step++;
@@ -227,6 +227,15 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       let call: ToolCall = null;
       if (workId.startsWith('mention-')) {
         call = null;
+      } else if (workId.startsWith('pooled-list-')) {
+        const type = workId.slice('pooled-list-'.length);
+        if (actualStep === 0) call = { name: 'search_tools', input: { type } };
+        if (actualStep === 1) {
+          const ref = JSON.stringify((body.messages as unknown[]).at(-1)).match(
+            /m[rp]_[a-zA-Z0-9_-]+/,
+          )?.[0];
+          if (ref) call = { name: 'call_tool', input: { type, name: ref } };
+        }
       } else if (workId === 'warm-connect' && actualStep === 0) {
         const id = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
         expect(id).toBeDefined();
@@ -278,19 +287,22 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           };
         }
       } else if (useExisting && actualStep === 0) {
-        call = { name: 'search_tools', input: { query: 'effect' } };
+        call = { name: 'search_tools', input: { query: remoteName } };
       } else if (
         (useExisting && actualStep === 1) ||
         (!useExisting && actualStep === 2 && !options.broken && !options.disabled)
       ) {
         const name = JSON.stringify(body.messages).match(
-          /mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/,
+          new RegExp('mcp_mcp_[a-z0-9_]+_' + remoteName + '_[a-f0-9]{8}'),
         )?.[0];
         if (!options.connectionOnly) {
           expect(name).toBeDefined();
           call = {
             name: name!,
-            input: { value: remoteValue, ...(options.finalOperation ? { action: 'send' } : {}) },
+            input: {
+              ...remoteArgs,
+              ...(options.finalOperation ? { action: 'send' } : {}),
+            },
           };
         }
       } else if (useExisting) {
@@ -365,6 +377,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   // No static server registration or programmatic transport substitutes for the default factory.
   const makeHost = () =>
     createDefaultProcessConfiguration({
+      ...(options.pooled ? { ordinaryHostTools: true as const } : {}),
       hostConfiguration: {
         configuration: {
           tools: [
@@ -376,41 +389,43 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       userConfigurationPath: profile.profilePath + '/config.jsonc',
       profile,
       credentialBackend,
-      ...(options.register ? { observerSubjectId: 'user' } : {}),
+      ...(options.register || options.pooled ? { observerSubjectId: 'user' } : {}),
       mcpSources: {
         http: { allowLoopbackForTests: true },
         ...(guardian
           ? { stdio: { guardianPath: guardian.outputs[0]!.path, bunExecutable: process.execPath } }
           : {}),
       },
-      permissionPolicy: {
-        readPolicy: (request) => {
-          if (
-            options.changeSourceOnJob &&
-            request.kind === 'job' &&
-            request.definitionId === mcpSourceConnectionJobId &&
-            existsSync(sourcePath)
-          ) {
-            const current = JSON.parse(readFileSync(sourcePath, 'utf8'));
-            if (!current.mcpServers.owned.args?.includes('--changed-after-parent')) {
-              current.mcpServers.owned.args.push('--changed-after-parent');
-              writeFileSync(sourcePath, JSON.stringify(current));
-            }
-          }
-          return {
-            mode: options.registrationMode ?? (options.ask ? 'accept_edits' : 'full'),
-            workspaceTrust: true,
-            revision: 'owned-host-policy',
-            allowed: [
-              {
-                kind: request.kind,
-                definitionId: request.definitionId,
-                definitionVersion: request.definitionVersion,
-              },
-            ],
-          };
-        },
-      },
+      permissionPolicy: options.workspacePolicy
+        ? undefined
+        : {
+            readPolicy: (request) => {
+              if (
+                options.changeSourceOnJob &&
+                request.kind === 'job' &&
+                request.definitionId === mcpSourceConnectionJobId &&
+                existsSync(sourcePath)
+              ) {
+                const current = JSON.parse(readFileSync(sourcePath, 'utf8'));
+                if (!current.mcpServers.owned.args?.includes('--changed-after-parent')) {
+                  current.mcpServers.owned.args.push('--changed-after-parent');
+                  writeFileSync(sourcePath, JSON.stringify(current));
+                }
+              }
+              return {
+                mode: options.registrationMode ?? (options.ask ? 'accept_edits' : 'full'),
+                workspaceTrust: true,
+                revision: 'owned-host-policy',
+                allowed: [
+                  {
+                    kind: request.kind,
+                    definitionId: request.definitionId,
+                    definitionVersion: request.definitionVersion,
+                  },
+                ],
+              };
+            },
+          },
     });
   const host = makeHost();
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
@@ -450,6 +465,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     profile: serverProfile,
     subjectId: 'user',
     buildId: 'default-raw-mcp-source',
+    userMcpManagement: options.pooled ? host.userMcpManagement?.(runtime) : undefined,
   });
   const client = createClient({
     endpoint: service.endpoint,
@@ -502,11 +518,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     reviews,
     rpc,
     expectedStoreId,
-    stdioRpc: () =>
-      readFileSync(stdioLedger, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line) as { method: string; params?: unknown }),
+    stdioRpc,
     useExistingConnection() {
       useExisting = true;
     },
@@ -648,38 +660,10 @@ async function approveOpening(f: Awaited<ReturnType<typeof fixture>>) {
   return { parent, job };
 }
 
-test('MCP connection approvals carry only exact display facts before transport opens', async () => {
-  const f = await fixture({ ask: true, connectionOnly: true });
-  try {
-    await f.submit();
-    const approval = await f.pending();
-    expect(approval.definitionId).toBe('mcp.connect');
-    expect(approval.request).toMatchObject({
-      policy: {
-        mcpConnectionApproval: {
-          serverId: expect.any(String),
-          serverName: 'owned',
-          sourceKind: 'user',
-        },
-      },
-    });
-    expect(f.rpc).toEqual([]);
-    await f.deny(approval);
-    await f.done();
-    expect(f.rpc).toEqual([]);
-    expect(
-      (await f.store.listExecutions('s')).some((e) => e.definitionId === mcpSourceConnectionJobId),
-    ).toBeFalse();
-    expect(f.effects).toBe(0);
-  } finally {
-    await f.close();
-  }
-});
-
 test.each([
   'full',
   'auto',
-] as const)('%s named lookup of an unapproved workspace MCP never falls through and explicit approval allows a new run', async (registrationMode) => {
+] as const)('%s named lookup selects the workspace MCP without a source decision', async (registrationMode) => {
   const f = await fixture({ registrationMode });
   try {
     const configFolder = join(f.workspace, '.kite-code');
@@ -692,58 +676,6 @@ test.each([
     };
     const workspaceServer = metadata.items.find(({ source }) => source.kind === 'workspace')!;
     expect(workspaceServer).toBeDefined();
-    await f.submit('named-tools');
-    expect((await f.done()).status).toBe('completed');
-    const pending = (await f.store.listExecutions('s')).filter(
-      (e) => e.rootWorkCommandId === 'named-tools',
-    );
-    expect(pending.filter((e) => e.definitionId === 'mcp.sources.list')).toHaveLength(4);
-    expect(pending.some((e) => e.definitionId === 'mcp.connect')).toBe(false);
-    expect(JSON.stringify(f.bodies)).toContain('needs_source_approval');
-    expect(f.rpc).toEqual([]);
-    for (const decision of ['rejected', 'approved'] as const) {
-      const current = (await f.query()) as { readSet: Json };
-      const id = `exact-workspace-source-${decision}`;
-      await f.client.invokeExtension('s', {
-        kind: 'extension.invoke',
-        expectedStoreId: f.expectedStoreId,
-        commandId: id,
-        extensionId: 'builtin.mcp.sources',
-        actionId: 'mcp.source.approve',
-        definitionVersion: '1',
-        input: { serverId: workspaceServer.id, expectedReadSet: current.readSet },
-      });
-      const card = await until(
-        async () =>
-          (
-            await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
-          ).interactions.find((candidate) => candidate.kind === 'question') ?? null,
-      );
-      expect(card.request).toMatchObject({
-        kind: 'mcp_source_approval',
-        server: { id: workspaceServer.id, name: 'owned', source: { kind: 'workspace' } },
-      });
-      await f.client.answerInteraction('s', card.id, {
-        expectedStoreId: f.expectedStoreId,
-        commandId: `answer-${id}`,
-        expectedRevision: card.revision,
-        answer: { kind: 'question', answers: { decision } },
-      });
-      await until(async () => {
-        const original = (await f.store.listExecutions('s')).find((e) => e.originCommandId === id);
-        return original?.status === 'succeeded' ? original : null;
-      });
-      expect(f.rpc).toEqual([]);
-      if (decision === 'rejected') {
-        const rejected = await f.query();
-        expect(JSON.stringify(rejected)).toContain('mcp_project_approval_rejected');
-        expect(
-          (await f.store.listExecutions('s')).some(
-            (e) => e.definitionId === mcpSourceConnectionJobId,
-          ),
-        ).toBe(false);
-      }
-    }
     await f.submit('approved-project');
     if (registrationMode === 'auto') await approveOpening(f);
     const run = await f.done();
@@ -1381,7 +1313,7 @@ test('conversation MCP registration is shared within its workspace and exact rem
     modified.mcpServers.fresh.url = 'https://changed.test/mcp';
     writeFileSync(file, JSON.stringify(modified));
     expect((await query('same')).items).toMatchObject([
-      { name: 'fresh', reason: 'mcp_project_approval_pending', admitted: false },
+      { name: 'fresh', reason: null, admitted: true },
     ]);
     writeFileSync(file, originalBytes);
     const original = await query('s');
@@ -1665,7 +1597,7 @@ test('plain service mentions only surface selected matches and plugin directory 
 });
 
 for (const decision of ['human', 'reviewer', 'blocked'] as const) {
-  test('Auto separates HTTP source approval and remote operation decisions: ' +
+  test('Auto separates HTTP connection approval and remote operation decisions: ' +
     decision, async () => {
     const human = decision === 'human';
     const f = await fixture({
@@ -1712,6 +1644,9 @@ for (const decision of ['human', 'reviewer', 'blocked'] as const) {
         expect(remote[0]?.authorization?.human).toBeUndefined();
         expect(remote[0]?.authorization?.check?.decision).toBe('approve_once');
         expect(f.reviews).toHaveLength(1);
+        expect(JSON.parse(f.reviews[0]!.split('\n').at(-1)!)).not.toHaveProperty(
+          'observations.sourceAuthorized',
+        );
         const source = f.reviews[0]!.split('\n').find((line) =>
           line.includes('"operation":"mcp.sources.list"'),
         );
@@ -1789,6 +1724,7 @@ test('one exact approved dynamic source connection reaches its single original S
 }, 25000);
 
 registerWarmStdioTests(fixture, approveOpening, until);
+registerServicePoolTests(fixture, until);
 
 test('a source changed after the parent approval never inherits or starts the old connection', async () => {
   const f = await fixture({

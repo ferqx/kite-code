@@ -31,7 +31,7 @@ const finish = (reason: 'tool_calls' | 'stop'): ModelEvent => ({
 const endings = ['completed', 'cancelled', 'legacy-deadline', 'not-activated'] as const;
 for (const role of ['general', 'explore'] as const)
   for (const previous of role === 'general'
-    ? ([...endings, 'report', 'report-drift', 'report-approval'] as const)
+    ? ([...endings, 'report', 'report-drift', 'report-binding'] as const)
     : endings)
     test(
       role === 'general'
@@ -320,11 +320,11 @@ for (const role of ['general', 'explore'] as const)
           });
           await begin('first');
           await completeParent('first');
-          if (previous === 'report-drift' || previous === 'report-approval') {
+          if (previous === 'report-drift' || previous === 'report-binding') {
             await activated.promise;
-            if (previous === 'report-approval')
+            if (previous === 'report-binding')
               writeFileSync(
-                join(profile.profilePath, 'mcp-approvals.json'),
+                join(profile.profilePath, 'mcp-auth-bindings.json'),
                 JSON.stringify({ records: {} }),
                 { mode: 0o600 },
               );

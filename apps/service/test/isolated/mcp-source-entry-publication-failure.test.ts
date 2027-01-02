@@ -52,9 +52,7 @@ async function faultChild(root: string, packetPath: string) {
       paths.set(fd, path);
       if (
         path.startsWith(root) &&
-        ['/mcp.json.lock', '/mcp-approvals.json.lock', '/mcp-auth-bindings.json.lock'].some(
-          (suffix) => path.endsWith(suffix),
-        )
+        ['/mcp.json.lock', '/mcp-auth-bindings.json.lock'].some((suffix) => path.endsWith(suffix))
       )
         sourceLockFds.add(fd);
       return fd;

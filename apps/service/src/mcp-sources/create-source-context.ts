@@ -17,12 +17,12 @@ import {
   createMcpOAuthProvider,
   McpAdapterError,
   type McpOAuthVault,
-  type McpTransportConfiguration,
   mcpSourceConnectionJobId,
 } from '@kite-ai/agent/mcp';
 import type { WorkspaceRecord } from '@kite-ai/agent/storage';
 import type { PluginConnectionCheck } from '../agent-plugin-store';
 import { sourceAuthPolicy } from '../mcp-connection-manager';
+import { mcpLaunchTransport } from '../mcp-launch-configuration';
 import type { McpOAuthTarget } from '../mcp-oauth-actions';
 import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
@@ -47,6 +47,7 @@ import {
   object,
   type SourceEntry,
   seal,
+  sourceCredentialDigest,
 } from './shared';
 
 export function createSourceContext(options: McpSourceConfigurationOptions) {
@@ -159,22 +160,9 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
   function configuration(
     entry: ReturnType<typeof readMcpSources>['entries'][number],
     root: string,
-  ): McpTransportConfiguration | null {
-    const transport = entry.transport;
-    if (!transport) return null;
-    if (transport.type === 'http') return { type: 'http', url: String(transport.url) };
-    if (transport.type === 'stdio')
-      return {
-        type: 'stdio',
-        command: String(transport.command),
-        ...(typeof transport.commandTarget === 'string'
-          ? { commandTarget: transport.commandTarget }
-          : {}),
-        cwd: typeof transport.cwd === 'string' ? transport.cwd : root,
-        args: transport.args as string[],
-        env: transport.env as Record<string, string>,
-      };
-    return null;
+  ) {
+    const user = entry.server.source.kind === 'user' && options.observerSubjectId !== undefined;
+    return mcpLaunchTransport(entry, user ? profile.profilePath : root);
   }
   function observe(
     source: Pick<Awaited<ReturnType<typeof scope>>, 'root' | 'sourceScope' | 'sourceOptions'>,
@@ -184,19 +172,13 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       variables: options.variables?.() ?? {},
     });
     const decisions: Record<string, string> = {};
-    const approvals = object(state.approvals.value?.records);
     const servers = state.entries.map((entry) => {
       // Registry admission already fails closed for a missing declaration,
       // ambiguous shadow, unreadable required proof, or invalid credential.
       if (entry.binding && entry.server.admitted) {
         // Bind only this source's effective proof, including replacement and
         // revocation. No credential material enters the public source table.
-        decisions[entry.server.id] = hash([
-          entry.server.source.kind === 'workspace'
-            ? (approvals[hash(entry.binding)] ?? null)
-            : null,
-          entry.credentialBinding ?? entry.userCredentialBinding ?? null,
-        ]);
+        decisions[entry.server.id] = sourceCredentialDigest(entry);
       }
       const transport = configuration(entry, source.root);
       let server = {
@@ -407,8 +389,8 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       (app.sourceRevision !== entry.managedPlugin.revision || app.endpoint !== entry.transport?.url)
     )
       return;
-    // Only presentation evidence is shared. Each use still verifies the selected
-    // workspace source, and each transport still belongs to its opening execution.
+    // Presentation evidence does not grant access. The active owner verifies
+    // the installation and actual source separately at use.
     const slot = app
       ? hash(['bundled-app', source.sourceScope.storeId, entry.server.id])
       : hash([source.workspace.id, entry.server.id]);
@@ -453,7 +435,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     entry: ReturnType<typeof readMcpSources>['entries'][number],
     // Explicit account management is a full document transaction. Runtime
     // openings use the same selected-source check as the transport itself.
-    authority: McpSourceReadSet | ((signal: AbortSignal) => ReturnType<typeof observe>),
+    authority: McpSourceReadSet | ((signal: AbortSignal) => SourceEntry | undefined),
     owner: 'workspace' | 'user' = 'workspace',
   ): McpOAuthTarget & {
     ownedScope: OwnedCredentialScope;
@@ -524,11 +506,15 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
         hash({ root, dev: stat.dev, ino: stat.ino }) !== source.identity
       )
         throw new McpOAuthSessionError('mcp_oauth_scope_changed');
-      const current = typeof authority === 'function' ? authority(signal) : observe(source),
+      let actual: SourceEntry | undefined;
+      if (typeof authority === 'function') actual = authority(signal);
+      else {
+        const current = observe(source);
+        if (mcpCanonical(current.capture.readSet) !== mcpCanonical(authority))
+          throw new McpOAuthSessionError('mcp_oauth_scope_changed');
         actual = current.state.entries.find((value) => value.server.id === entry.server.id);
+      }
       if (
-        (typeof authority !== 'function' &&
-          mcpCanonical(current.capture.readSet) !== mcpCanonical(authority)) ||
         !actual ||
         mcpCanonical(actual.binding) !== mcpCanonical(entry.binding) ||
         oauthPolicy(actual) !== policy ||

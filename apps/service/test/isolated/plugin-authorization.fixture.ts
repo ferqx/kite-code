@@ -188,6 +188,7 @@ const remote = Bun.serve({
             }
           : method === 'tools/list'
             ? {
+                ttlMs: 60_000,
                 tools: [
                   { name: 'global_fixture', inputSchema: { type: 'object', properties: {} } },
                 ],
@@ -873,9 +874,21 @@ try {
   // Preview can refresh silently. A future account action must re-observe
   // the grant, even when the visible label still reads authorized.
   assert.equal(calls.filter((path) => path === '/token').length, 5);
-  const beforeRenew = await status();
+  const [original] = await connections.selected(expectedStoreId, [feishu.serverId]);
+  assert.ok(original);
   clock += 3_600_000;
   allowRefresh = true;
+  await assert.rejects(original.scope.snapshotTools());
+  await connected(feishu);
+  const [replacement] = await connections.selected(expectedStoreId, [feishu.serverId]);
+  assert.ok(replacement && replacement.identity !== original.identity);
+  assert.ok(original.authorizationId);
+  assert.equal(replacement.authorizationId, original.authorizationId);
+  assert.throws(original.assertFresh);
+  assert.equal(calls.filter((path) => path === '/token').length, 6);
+  assert.equal(wire.filter((m) => m === 'tools/call').length, 1);
+  const beforeRenew = await status();
+  clock += 3_600_000;
   catalogue = 'paged';
   const renewed = await request('tools');
   assert.ok(renewed?.kind === 'tools' && renewed.credentialRefreshed);
@@ -943,7 +956,7 @@ try {
     assert.equal((await callback()).status, 409);
     await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
-  assert.equal(calls.filter((path) => path === '/token').length, 6);
+  assert.equal(calls.filter((path) => path === '/token').length, 7);
   const memos = install('memos');
   const emptyMemos = await status(memos);
   assert.equal(emptyMemos.credentialPresent, false);

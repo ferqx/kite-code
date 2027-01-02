@@ -1,6 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
-import { isMcpSourceReview, questionDraftKey } from '@kite-ai/ui';
+import { isMcpCredentialBinding, questionDraftKey } from '@kite-ai/ui';
 import { displayText, useLanguage } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -674,7 +674,9 @@ export function useConversationInput(
       ? []
       : visibleInteractions?.filter(
           (card) =>
-            card.kind === 'plan_review' && card.state === 'pending' && !isMcpSourceReview(card),
+            card.kind === 'plan_review' &&
+            card.state === 'pending' &&
+            !isMcpCredentialBinding(card),
         ),
   );
   const pendingPlan = pendingPlanReviews.values().next().value;

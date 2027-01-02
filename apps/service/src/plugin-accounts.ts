@@ -13,6 +13,7 @@ import { acquireUserMcpOAuth } from './user-mcp-credentials';
 
 type Connection = {
   server: Parameters<typeof openProfileAppTransport>[0]['server'];
+  readonly authorizationId?: string;
   assertCurrent(): void;
 };
 type Binding = NonNullable<
@@ -117,6 +118,7 @@ export function createPluginAccounts({
           assertCurrent,
         );
         return {
+          authorizationId: pin.revision,
           server: {
             ...server,
             url: pin.endpoint ?? server.url,
@@ -239,13 +241,17 @@ export function createPluginAccounts({
           },
         };
       },
-      async connection(): Promise<Connection> {
+      async connection(onRotation?: () => void): Promise<Connection> {
         let revision: string | undefined;
+        let authorizationId: string | undefined;
         const check = () => {
           assertCurrent();
           if (revision && rejectedAppGrants.get(scope.ownerDigest) === revision) denied();
         };
         return {
+          get authorizationId() {
+            return authorizationId;
+          },
           assertCurrent: check,
           server: {
             ...server,
@@ -268,7 +274,12 @@ export function createPluginAccounts({
                   onRefreshRejected: (value) => rejectedAppGrants.set(scope.ownerDigest, value),
                 }).credential();
                 if (!grant) return denied();
+                if (revision && revision !== grant.tokenRevision) {
+                  onRotation?.();
+                  return denied();
+                }
                 revision = grant.tokenRevision;
+                authorizationId = grant.grantId;
                 return await provider.readAccessToken(grant.tokenRevision);
               } finally {
                 provider.cancel();

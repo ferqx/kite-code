@@ -434,3 +434,29 @@ test('only an exact transport HTTP401 negative RPC receipt qualifies a known fai
   );
   expect(foreign.outcome).toBe('outcome_unknown');
 });
+
+test('managed search reads published tools in order without joining a stalled refresh', async () => {
+  const pending = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const sources = Array.from({ length: 12 }, (_, index) => ({
+    serverId: 'id' + index,
+    label: 'source',
+    tools: [],
+    async assertFresh() {
+      order.push(this.serverId);
+    },
+    refresh() {
+      return pending.promise;
+    },
+  }));
+  try {
+    const result = await createMcpToolsSearchTool('store', 'session', sources).execute(
+      { query: 'tool' },
+      context(),
+    );
+    expect(result.outcome).toBe('succeeded');
+    expect(order).toEqual(sources.map((s) => s.serverId));
+  } finally {
+    pending.resolve();
+  }
+});

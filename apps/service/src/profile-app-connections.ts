@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { createMcpAdapter, McpAdapterError, type PluginCatalogueScope } from '@kite-ai/agent/mcp';
 import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
-import { authenticationPolicy, McpConnectionManager } from './mcp-connection-manager';
+import {
+  authenticationPolicy,
+  McpConnectionManager,
+  retryEndedMcp,
+  startMcp,
+} from './mcp-connection-manager';
 import { McpHttpPortError, openProfileAppTransport } from './mcp-http-port';
-import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
+import { hash, type McpSourceConfigurationOptions } from './mcp-sources/shared';
 import type { createPluginAccounts } from './plugin-accounts';
 import {
   profileAppCredentialUnverified,
@@ -13,16 +18,20 @@ import {
 type Accounts = ReturnType<typeof createPluginAccounts>;
 type Channel = Awaited<ReturnType<typeof openProfileAppTransport>>;
 type Adapter = ReturnType<typeof createMcpAdapter>;
-type Active = {
+export type Active = {
+  sourceAuthorized: true;
   serverId: string;
   label: string;
   adapter: Adapter;
   scope: ReturnType<Adapter['scope']>;
   assertFresh: () => void;
   identity: string;
+  authorizationId?: string;
 };
-type Slot = {
-  pluginId: string;
+export type McpPublicationSlot = {
+  workspaceId?: string;
+  rawEntryDigest?: string;
+  pluginId?: string;
   installation: string;
   controller: AbortController;
   opening: Promise<Active>;
@@ -30,32 +39,49 @@ type Slot = {
   channel?: Channel;
   adapter?: Adapter;
   closing?: Promise<void>;
+  replaceAfterClose?: () => void;
 };
 const unavailable = () => new McpAdapterError('mcp_plugin_catalogue_unavailable');
 
-// The Service owns one slot per installation/server. Nothing retained here
-// references a Session, Workspace, Run, client observation or caller signal.
+// App installations and workspace-qualified targets have independent lifetimes. Workspace identity never enters an app's global slot.
 export function createProfileAppConnections(
   options: McpSourceConfigurationOptions,
   accounts: Accounts,
 ) {
-  const slots = new McpConnectionManager<Slot>();
+  const manager = new McpConnectionManager();
+  const { publications: slots } = manager;
+  let userSources: import('./user-mcp-management').UserMcpManagementPort | undefined;
+
   let storeId: string | undefined;
   let closed = false;
 
-  function retire(id: string, slot: Slot) {
+  function retire(id: string, slot: McpPublicationSlot) {
     if (slot.closing) return slot.closing;
     slot.closing = slots.retire(id, slot, async () => {
-      await slot.opening.catch(() => undefined);
-      await slot.adapter?.close();
-      if (slot.channel && (await slot.channel.stop()).status === 'unknown') throw unavailable();
+      // A late open can still hand us a channel. Once attached, stop it even
+      // if discovery is still pending or the adapter fails to close.
+      if (!slot.channel) await slot.opening.catch(() => undefined);
+      const [stop, close] = await Promise.allSettled([
+        slot.channel?.stop(),
+        slot.adapter?.close(),
+        slot.opening,
+      ]);
+      if (
+        stop.status === 'rejected' ||
+        stop.value?.status === 'unknown' ||
+        close.status === 'rejected'
+      )
+        throw unavailable();
     });
+    // Keep one continuation per closing owner, not one per activation.
+    void slot.closing.then(() => slot.replaceAfterClose?.()).catch(() => {});
     return slot.closing;
   }
 
-  async function open(id: string, label: string, slot: Slot): Promise<Active> {
+  async function open(id: string, label: string, slot: McpPublicationSlot): Promise<Active> {
     const signal = slot.controller.signal;
     const { pluginId, installation } = slot;
+    if (!pluginId) throw unavailable();
     const binding = options.pluginAccountBinding?.(pluginId, id);
     if (!storeId || !binding || installation !== binding.installation) throw unavailable();
     const originalStoreId = storeId;
@@ -88,7 +114,15 @@ export function createProfileAppConnections(
       authenticationPolicy(config) === 'auto' &&
       !status.credentialPresent;
     if (!anonymous && (!status.credentialPresent || status.requiresLogin)) throw unavailable();
-    const connection = anonymous ? account.anonymous() : await account.connection();
+    const connection = anonymous
+      ? account.anonymous()
+      : await account.connection(() => {
+          // A silent renewal changes the private catalogue. Never replay the old request.
+          if (!slot.active || slot.closing || slots.get(id) !== slot) return;
+          void retire(id, slot)
+            .then(() => ensure(id))
+            .catch(() => {});
+        });
     const assertFresh = () => {
       verify();
       connection.assertCurrent();
@@ -109,6 +143,7 @@ export function createProfileAppConnections(
     const adapter = createMcpAdapter({
       id,
       transport: { type: 'http', url: binding.endpoint },
+      shared: true,
       pluginDiscovery: true,
       assertFresh,
       admitToolCall: async () => assertFresh(),
@@ -174,7 +209,21 @@ export function createProfileAppConnections(
       if (!protectedMethods.size) throw profileAppCredentialUnverified();
     }
     recordCompletion(pluginId, id, installation);
-    return { serverId: id, label, adapter, scope, identity, assertFresh };
+    const authorizationId = hash([
+      account.identity,
+      binding.endpoint,
+      connection.authorizationId ?? null,
+    ]);
+    return {
+      sourceAuthorized: true,
+      serverId: id,
+      label,
+      adapter,
+      scope,
+      identity,
+      authorizationId,
+      assertFresh,
+    };
   }
   function recordCompletion(pluginId: string, id: string, installation: string) {
     try {
@@ -194,7 +243,7 @@ export function createProfileAppConnections(
         if (!old.active) return old.opening;
         try {
           old.active.assertFresh();
-          if (old.active.adapter.getCatalogue().available) return old.active;
+          if (old.active.adapter.isConnected()) return old.active;
         } catch {
           /* Retire a replaced credential before allowing another opening. */
         }
@@ -203,24 +252,199 @@ export function createProfileAppConnections(
       return ensure(id);
     }
     if (!app || !binding) throw unavailable();
-    const slot: Slot = {
+    const controller = new AbortController();
+    const slot: McpPublicationSlot = {
       pluginId: app.pluginId,
       installation: binding.installation,
-      controller: new AbortController(),
-      opening: Promise.resolve().then(() => open(id, app.name, slot)),
+      controller,
+      opening: startMcp(controller.signal, () => open(id, app.name, slot)),
     };
     slots.publish(id, slot);
     void slot.opening
       .then(
         (active) => {
-          slot.active = active;
+          if (!controller.signal.aborted) slot.active = active;
         },
         () => retire(id, slot),
       )
       .catch(() => {});
     return slot.opening;
   }
+  let publications:
+    | ReturnType<typeof import('./mcp-sources/workspace-publications').workspacePublications>
+    | undefined;
+  type Activation = {
+    sessionId: string;
+    subjectId: string;
+    storeId: string;
+    failures: Map<string, { digest: string; retryAt: number }>;
+  };
+  const workspaces = new Map<string, Activation>();
+  let permissions:
+    | Pick<import('./permission-management').PermissionManagementPort, 'readTrust'>
+    | undefined;
+
+  const workspaceKey = (id: string, workspaceId: string, subject: string, server: string) =>
+    JSON.stringify(['workspace', id, workspaceId, subject, server]);
+
+  async function deactivateWorkspace(workspaceId: string) {
+    workspaces.delete(workspaceId);
+    await Promise.all(
+      [...slots]
+        .filter(([, slot]) => slot.workspaceId === workspaceId)
+        .map(([key, slot]) => retire(key, slot)),
+    );
+  }
+  async function activateWorkspace(
+    workspaceId: string,
+    sessionId: string,
+    subjectId: string,
+    id: string,
+    trigger?: { recoveringKey?: string; refreshServerId?: string },
+  ) {
+    if (
+      closed ||
+      !publications ||
+      !userSources?.selected ||
+      subjectId !== options.observerSubjectId ||
+      (storeId && storeId !== id)
+    )
+      return;
+    const failures: Activation['failures'] = workspaces.get(workspaceId)?.failures ?? new Map();
+    const activation = { sessionId, subjectId, storeId: id, failures };
+    workspaces.set(workspaceId, activation);
+    const current = () => !closed && workspaces.get(workspaceId) === activation;
+    if (permissions) {
+      const trusted = await permissions
+        .readTrust({ workspaceOnly: true, workspaceId, subjectId, expectedStoreId: id })
+        .then(
+          (state) => state.trusted,
+          () => false,
+        );
+      if (!current()) return;
+      if (!trusted) return deactivateWorkspace(workspaceId);
+    }
+    const targets = await publications(workspaceId, sessionId, subjectId, id).catch(() => []);
+    if (!current()) return;
+    const desired = new Map(targets.map((target) => [target.binding.scopeId, target]));
+    for (const [key, failure] of failures) {
+      if (
+        desired.get(key)?.binding.sourceDigest !== failure.digest ||
+        performance.now() >= failure.retryAt
+      )
+        failures.delete(key);
+    }
+    for (const [key, slot] of slots) {
+      if (slot.workspaceId !== workspaceId) continue;
+      slot.replaceAfterClose = undefined;
+      if (!slot.closing && desired.get(key)?.binding.sourceDigest === slot.installation) {
+        try {
+          slot.active?.assertFresh();
+          if (!slot.active || slot.active.adapter.isConnected()) {
+            desired.delete(key);
+            continue;
+          }
+        } catch {
+          /* A changed credential withdraws only the exact old generation. */
+        }
+      }
+      if (!slot.closing) void retire(key, slot).catch(() => {});
+    }
+    // A replacement waits for its own transport only. Failed cleanup keeps its owner.
+    for (const [key, target] of desired) {
+      const prior = slots.get(key);
+      if (prior?.closing) prior.replaceAfterClose = start;
+      else start();
+      function start() {
+        if (!current() || slots.has(key)) return;
+        if (target.pluginId && trigger?.refreshServerId === target.binding.serverId)
+          failures.delete(key);
+        if (failures.has(key)) return;
+        // An unchanged broken declaration must not respawn on every model turn.
+        // No retry timer: a later activation or explicit refresh can try again.
+        function failed() {
+          if (!controller.signal.aborted)
+            failures.set(key, {
+              digest: target.binding.sourceDigest,
+              retryAt: performance.now() + 60_000,
+            });
+          return retire(key, slot);
+        }
+        const controller = new AbortController();
+        let readyAt: number;
+        const recover = async () => {
+          await retire(key, slot);
+          const work = workspaces.get(workspaceId);
+          if (work)
+            await activateWorkspace(workspaceId, work.sessionId, work.subjectId, work.storeId, {
+              recoveringKey: key,
+            });
+        };
+        const ended = (proof?: { supervision: 'ended' | 'unknown' }) => {
+          if (controller.signal.aborted) return;
+          if (slot.active && proof?.supervision === 'ended') {
+            // Withdraw immediately, but retain the slot through backoff so
+            // deactivation or a changed source can cancel the pending start.
+            slot.active = undefined;
+            if (retryEndedMcp(controller.signal, key === trigger?.recoveringKey, readyAt, recover))
+              return;
+          }
+          void failed().catch(() => {});
+        };
+        const slot: McpPublicationSlot = {
+          workspaceId,
+          rawEntryDigest: target.rawEntryDigest,
+          pluginId: target.pluginId,
+          installation: target.binding.sourceDigest,
+          controller,
+          opening: startMcp(controller.signal, () =>
+            target.open(
+              controller.signal,
+              (adapter) => {
+                slot.adapter = adapter;
+              },
+              (channel) => {
+                slot.channel = channel;
+                void channel.stopped.then(ended, () => ended());
+              },
+            ),
+          ),
+        };
+        slots.publish(key, slot);
+        void slot.opening
+          .then((active) => {
+            readyAt = performance.now();
+            if (!controller.signal.aborted) slot.active = active;
+          }, failed)
+          .catch(() => {});
+      }
+    }
+  }
   return {
+    manager,
+    bindWorkspaceTrust(port: NonNullable<typeof permissions>) {
+      permissions = port;
+    },
+    bindWorkspaceSources(read: NonNullable<typeof publications>) {
+      publications = read;
+    },
+    activateWorkspace,
+    deactivateWorkspace,
+    async refreshWorkspaceSource(workspaceId: string, serverId: string) {
+      const work = workspaces.get(workspaceId);
+      if (!work) return;
+      const key = workspaceKey(work.storeId, workspaceId, work.subjectId, serverId);
+      work.failures.delete(key);
+      const existing = slots.get(key);
+      if (existing) await retire(key, existing);
+      if (workspaces.get(workspaceId) === work)
+        await activateWorkspace(workspaceId, work.sessionId, work.subjectId, work.storeId);
+    },
+    bindUserSources(port: import('./user-mcp-management').UserMcpManagementPort) {
+      userSources = port;
+      return port;
+    },
+    managesUserSources: () => !!userSources?.selected,
     async start(id: string) {
       if (closed || (storeId && storeId !== id)) throw unavailable();
       storeId = id;
@@ -228,17 +452,26 @@ export function createProfileAppConnections(
       await Promise.allSettled(apps.map((app) => ensure(app.serverId, apps)));
     },
     async reconcile(pluginId: string) {
+      await Promise.allSettled(
+        [...workspaces].map(([workspaceId, work]) =>
+          activateWorkspace(workspaceId, work.sessionId, work.subjectId, work.storeId),
+        ),
+      );
+      // An explicit plugin change confirms only that plugin's shutdown.
+      const cleanup: Promise<void>[] = [];
       for (const [id, slot] of slots) {
-        if (
-          slot.pluginId === pluginId &&
+        if (slot.pluginId !== pluginId) continue;
+        if (slot.closing) cleanup.push(slot.closing);
+        else if (
+          !slot.workspaceId &&
           options.pluginAccountBinding?.(pluginId, id)?.installation !== slot.installation
         )
-          await retire(id, slot);
+          cleanup.push(retire(id, slot));
       }
       const apps = options.profileApps?.() ?? [];
       for (const app of apps)
-        if (app.pluginId === pluginId && !slots.has(app.serverId))
-          void ensure(app.serverId, apps).catch(() => {});
+        if (app.pluginId === pluginId) void ensure(app.serverId, apps).catch(() => {});
+      await Promise.all(cleanup);
     },
     async changed(id: string, signal?: AbortSignal) {
       const slot = slots.get(id);
@@ -264,10 +497,13 @@ export function createProfileAppConnections(
       const slot = slots.get(id);
       if (slot) await retire(id, slot);
     },
-    ready(expectedStoreId: string, pluginId: string, id: string) {
-      const slot = slots.get(id);
+    ready(expectedStoreId: string, pluginId: string, id: string, workspaceId?: string) {
+      const slot =
+        workspaceId && options.observerSubjectId
+          ? slots.get(workspaceKey(expectedStoreId, workspaceId, options.observerSubjectId, id))
+          : slots.get(id);
       if (
-        storeId !== expectedStoreId ||
+        (!workspaceId && storeId !== expectedStoreId) ||
         slot?.pluginId !== pluginId ||
         !slot.active ||
         slot.closing
@@ -276,7 +512,7 @@ export function createProfileAppConnections(
       try {
         slot.active.assertFresh();
         if (!slot.active.adapter.getCatalogue().available) return false;
-        recordCompletion(pluginId, id, slot.installation);
+        if (!workspaceId) recordCompletion(pluginId, id, slot.installation);
         return true;
       } catch {
         return false;
@@ -344,30 +580,83 @@ export function createProfileAppConnections(
       ids: readonly string[],
       installed?: ReadonlyMap<string, string>,
       mode: 'observe' | 'warm' | 'wait' = 'wait',
+      subjectId?: string,
+      selectedSources?: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string }>,
+      workspaceId?: string,
+      sessionId?: string,
     ) {
-      if (!storeId || expectedStoreId !== storeId || closed || !ids.length) return [];
-      // Only explicit connection consumers wait. Step assembly may schedule
-      // prewarming, while revalidation and display are strictly observational.
-      if (mode !== 'observe') {
+      if (
+        closed ||
+        (subjectId && options.observerSubjectId && subjectId !== options.observerSubjectId)
+      )
+        return [];
+      if (mode !== 'observe' && workspaceId && sessionId && subjectId)
+        void activateWorkspace(workspaceId, sessionId, subjectId, expectedStoreId).catch(() => {});
+      const users =
+        subjectId && selectedSources
+          ? (userSources?.selected?.(expectedStoreId, ids, subjectId, selectedSources) ?? [])
+          : [];
+      if (workspaceId && subjectId) {
+        for (const id of ids) {
+          const slot = slots.get(workspaceKey(expectedStoreId, workspaceId, subjectId, id));
+          if (
+            slot?.active &&
+            !slot.closing &&
+            (!selectedSources || selectedSources.get(id)?.rawEntryDigest === slot.rawEntryDigest)
+          )
+            users.push(slot.active);
+        }
+      }
+      const appIds =
+        !storeId || expectedStoreId !== storeId
+          ? []
+          : installed
+            ? ids.filter((id) => installed.has(id))
+            : ids;
+      // Managed sessions consume client publications. Only an independent
+      // host without a settings owner still prewarms from a model step.
+      if (appIds.length && (mode === 'wait' || (mode === 'warm' && !userSources?.selected))) {
         let apps: readonly App[];
         try {
           apps = options.profileApps?.() ?? [];
         } catch {
-          return [];
+          apps = [];
         }
-        const opening = Promise.allSettled(ids.map((id) => ensure(id, apps)));
+        const opening = Promise.allSettled(appIds.map((id) => ensure(id, apps)));
         if (mode === 'wait') await opening;
       }
-      return ids.flatMap((id) => {
-        const slot = slots.get(id);
-        if (!slot?.active || slot.closing || (installed && installed.get(id) !== slot.installation))
-          return [];
-        return [slot.active];
-      });
+      return users.concat(
+        appIds.flatMap((id) => {
+          const slot = slots.get(id);
+          if (
+            !slot?.active ||
+            slot.closing ||
+            (installed && installed.get(id) !== slot.installation)
+          )
+            return [];
+          return [slot.active];
+        }),
+      );
     },
     async catalogue(input: PluginCatalogueScope, signal: AbortSignal) {
-      const slot = slots.get(input.serverId);
-      if (input.expectedStoreId !== storeId || !slot?.active || slot.pluginId !== input.pluginId)
+      const slot =
+        slots.get(input.serverId) ??
+        (options.observerSubjectId
+          ? slots.get(
+              workspaceKey(
+                input.expectedStoreId,
+                input.workspaceId,
+                options.observerSubjectId,
+                input.serverId,
+              ),
+            )
+          : undefined);
+      if (
+        input.expectedStoreId !== storeId ||
+        !slot?.active ||
+        slot.closing ||
+        slot.pluginId !== input.pluginId
+      )
         throw unavailable();
       const { adapter, identity, assertFresh } = slot.active;
       const check = () => {
@@ -375,12 +664,15 @@ export function createProfileAppConnections(
         assertFresh();
       };
       check();
+      if (input.query.operation === 'tools' && !input.query.snapshot)
+        await slot.active.scope.currentTools(signal);
       const result = await adapter.readPluginCatalogue(input.query, identity, signal, check);
       check();
       return result;
     },
     async close() {
       closed = true;
+      workspaces.clear();
       await Promise.all([...slots].map(([id, slot]) => retire(id, slot)));
     },
   };

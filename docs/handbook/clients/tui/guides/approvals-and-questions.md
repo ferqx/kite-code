@@ -50,7 +50,7 @@ Ctrl+A 只对当前卡片明确要求的全文附件生效。普通问卷没有�
 
 复杂问题的原 JSON 输入使用同样的编辑窗口和折叠粘贴。方向键及 Home/End 移动光标，Shift+Enter 换行，Enter 才提交完整 JSON 值；空输入或无法解析的 JSON 不发送答案。切换卡片或会话保留各自草稿，原卡 revision 改变后从空草稿重新核对。
 
-项目 MCP 来源的准确 Source Question 提供 approved、rejected、cancel 三个明确决定。初始不选答案，上下选择后 Enter 回答；空 Enter 不发送 Answer，Esc 清尚未提交的选择，Ctrl+C 关闭面板，均不代替 cancel 决定。此前独立 Review 确认和普通 Action 许可不预答这个问题；保存回答后还须原发布证明才能显示来源决定已保存，详见[项目来源与原决定](mcp-and-skills.md#项目来源与原决定)。其他问题继续按各自面板提示回答。
+项目 MCP 和 Skill 继承[工作区信任](mcp-and-skills.md#项目来源与工作区信任)。账号登录、凭据绑定和工具操作仍各自按需确认。
 
 ## 方案审核
 

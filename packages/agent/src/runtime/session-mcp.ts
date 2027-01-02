@@ -409,6 +409,9 @@ export function decodeMcp(
   )
     return reject('source_not_found');
   const target = input.server_id ?? (eligible.length === 1 ? record(eligible[0]).id : undefined);
+  const managed = eligible.some(
+    (item) => record(item).id === target && record(item).clientManaged === true,
+  );
   if (type === 'resource' || type === 'prompt') {
     const list = type === 'resource' ? 'mcp.resources.list' : 'mcp.prompts.list';
     if (!valid(list)) return reject('tool_not_available');
@@ -417,6 +420,14 @@ export function decodeMcp(
         ? route(list, { connection_ref: input.connection_ref })
         : reject();
     if (!keys('server_id', 'query') || typeof target !== 'string') return reject();
+    if (managed) {
+      const fact = Array.isArray(catalogue.cached)
+        ? catalogue.cached.map(record).find((row) => row.serverId === target)
+        : undefined;
+      return typeof fact?.profileReadRef === 'string'
+        ? route(list, { connection_ref: fact.profileReadRef })
+        : reject('tool_not_available');
+    }
     return route('mcp.connect', { server_id: target });
   }
   if (
@@ -434,6 +445,7 @@ export function decodeMcp(
   if (
     input.cursor !== undefined ||
     typeof target !== 'string' ||
+    managed ||
     !Array.isArray(catalogue.cached) ||
     catalogue.cached.some((item) => record(item).serverId === target) ||
     !valid('mcp.connect')

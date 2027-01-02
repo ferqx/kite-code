@@ -16,8 +16,9 @@ const settings = JSON.parse(
 const log = (name: string, value: unknown) =>
   appendFileSync(join(settings.root, name), `${JSON.stringify(value)}\n`);
 await runServiceProcess({
-  configure(startup) {
-    return createDefaultProcessConfiguration({
+  configure(startup, { subjectId }) {
+    const configured = createDefaultProcessConfiguration({
+      observerSubjectId: subjectId,
       userConfigurationPath: selectProfile(startup.profile).profilePath + '/config.jsonc',
       profile: selectProfile(startup.profile),
       hostConfiguration: startup.hostConfiguration,
@@ -65,5 +66,8 @@ await runServiceProcess({
         },
       },
     });
+    // Produce a real legacy Session/Job receipt first. Every subsequent launch
+    // uses the configured Service owner, including its startup reconciliation.
+    return settings.phase === 'warm' ? { ...configured, userMcpManagement: undefined } : configured;
   },
 });

@@ -38,7 +38,6 @@ type Change =
   | 'binding'
   | 'bad-output'
   | 'before-target-change'
-  | 'invalid-approval'
   | 'invalid-binding'
   | 'before-wire';
 
@@ -295,8 +294,6 @@ async function settleOwnedCall(change: Change) {
     else if (change === 'target' || change === 'before-target-change')
       write({ [name]: { ...declaration, timeout: 5000 } });
     else if (change === 'unreadable') writeFileSync(file, '{');
-    else if (change === 'invalid-approval')
-      writeFileSync(join(profile.profilePath, 'mcp-approvals.json'), '{', { mode: 0o600 });
     else if (change === 'invalid-binding')
       writeFileSync(join(profile.profilePath, 'mcp-auth-bindings.json'), '{', { mode: 0o600 });
     else if (change === 'binding')
@@ -357,7 +354,6 @@ test.each([
   'unrelated',
   'binding',
   'invalid-binding',
-  'invalid-approval',
   'before-wire',
 ] as const)('published User STDIO Tool confirms its one original reply after %s, without rebinding the Run', async (change) => {
   const { tool, continuation } = await settleOwnedCall(change);

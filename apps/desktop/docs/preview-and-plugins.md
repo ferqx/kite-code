@@ -196,6 +196,8 @@ Obsidian、Memos、思源笔记、Joplin、Zotero、语雀和腾讯文档使用[
 
 MCP 列表和搜索只展示手动连接和自定义插件的 MCP。应用插件按目录身份排除，Google Workspace 连接按[共享定义](../../../packages/plugins/src/google-workspace.ts)中的保留名称与 HTTP 地址共同识别。仅同名或仅同地址的手动项仍可管理。
 
+自定义 MCP 添加、启用或连接前，在原入口说明自动连接和自动审批对常规读写的影响。登录完成后由 Service 继续发现，页面不补发连接操作。[自定义连接页](../src/native-mcp-settings.tsx)只在当前列表或详情有正在连接的来源时跟进状态，切到其他编辑器不刷新其工具目录。就绪、失败、手动断开后停止跟进。实际操作回执和结果未知仍沿原命令核对。[设置页回归](../test/isolated/native-mcp-settings.test.tsx)
+
 设置列表行只提供启停开关。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
 Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包内 MCP、个人技能和包内技能的写入回执。观察了待保存状态、搜索保留、迟到的技能列表读取、总开关重新启用后的组件偏好，以及重启到同一配置的第二个工作区后的读回。[设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
@@ -238,6 +240,8 @@ Registry PyPI 的 MCP 详情在缺少 Python 时显示固定分发及「准备 P
 
 Windows 隔离 Electron 用本机测试 npm 包验证了安装后待配置、缺项反馈、保存、重开读回、取消清除、确认清除和重新填写。审批前一直未启动程序。来源、连接 Action 和连接 Job 分别获准后，Windows guardian 通过真实 npm 从隔离缓存启动测试包。包核对了完整参数顺序，完成初始化并读回工具目录，业务工具调用和页面错误为零，原会话草稿保留。退出后读回原连接 Job 已取消，残留进程为零。夹具以专用入口启用 npm 离线模式，启动仍沿配对 Service 的原 guardian。首次使用 267 字符的启动目录时，Windows 无法返回等价短路径，未能启动。使用 250 字符目录的独立复验通过。[配置界面回归](../test/isolated/native-plugins-settings-dom.test.tsx) · [Windows 启动边界](../../service/README.md#agent-plugins-受管来源)
 
+**旧版 Windows 验证记录**。以下实测保留当时的交互次序。当前版本已移除逐来源确认，工作区与插件的接入规则见[工作区信任](../../../docs/active/mcp-project-approval.md)。
+
 Windows 隔离 Electron 另用受控 npm 包核对应用环境配置。缺项提示聚焦到字段，敏感输入遮罩，提交后重开只显示已保存状态。来源确认与两级连接审批期间保留会话和草稿，批准前没有 npm 或应用启动。采用随开发制品生成的固定启动器和真实 npm，夹具从隔离缓存离线取得包。依赖准备没有收到用户环境，最终应用取得完整配置后才完成初始化和读取工具目录。取消清除保留当前配置，确认清除后不再提供连接入口，也没有新增请求。原进程直到退出时才停止，随后核对原 Job 已取消、安装目录已回收。重开的详情、命令预览、诊断和持久执行记录中未出现测试值。实窗使用临时 Vault，系统凭据库由独立回归验证。[配置界面回归](../test/isolated/native-plugins-settings-dom.test.tsx) · [Service 负责文档](../../service/README.md#agent-plugins-受管来源)
 
 同一 Windows 实窗在 Electron 启动环境配置 npm 镜像，配对 Service 解析后在启动预览及真实 npm 的两步依赖准备中使用唯一的受控 HTTPS 镜像。离线夹具未向 npm 传入原镜像环境变量。两项镜像配置进入配对 Service 的边界另有真实子进程回归。[配对进程回归](../../service/test/isolated/paired-proxy.test.ts)
@@ -249,8 +253,6 @@ Windows 隔离 Electron 实窗核对了先打开再取消版本确认，期间�
 Windows 隔离 Electron 以受控 TLS 和合成凭据验证安装、遮罩输入、保存等待和切换插件丢弃草稿。来源确认进入当前原会话，先呈现普通操作审批，再出现一张来源确认卡，期间没有远端请求。连接收到原回执后即显示「返回会话」，确认原连接审批后才观察到初始化和读取工具目录。两次都保留原会话中的非空输入草稿。所有上游请求准确携带所选的 API Key 标头，未发出业务工具调用。取消清除保留已保存状态，确认清除并重开详情后显示缺少凭据，连接未自动重试。最终复验页面错误为零，实窗使用进程内凭据库。Windows 原生凭据库读写与清除另有验证。[Service 负责文档](../../service/README.md#agent-plugins-受管来源)
 
 Windows 实窗补验了完整的远程业务调用。独立批准来源、连接操作和连接 Job 后，受控 HTTPS 服务完成初始化与工具发现。原业务审批卡出现时仍无 `tools/call`。点「允许调用」后准确发出一次请求，暂缓远端回复时窗口保持原轮次且未出现最终回复。释放该回复后，Core 保存原审批与工具结果，本机模型替身收到相同工具结果，原窗口显示最终回复。使用正常 Windows Renderer 和 Main，配对 Service 仅以隔离测试方式信任本机证书并使用合成凭据。公网端点仍待连接和业务验收。[Service 运行证据](../../service/README.md#agent-plugins-受管来源)
-
-来源确认卡未答复时正常关闭应用，原 Job 可以结算为 `service_shutdown`。旧版重开仍将该操作标为未知。新版以原 Command、Job 和同次未答复的 Question 证明没有发布来源许可时，既有结果读取返回已取消。受控 Windows 旧记录经当前 Main 和配对 Service 的同一只读路径核验，只有四次本地 GET，原数据库和桌面回执字节保持。另在新隔离 Windows Profile 从原卡等待正常退出，再从原设置重开。界面自动核对同一申请，显示「操作已取消」并恢复「确认来源」按钮。两个窗口均正常退出，Core 仅有原来源命令，没有新答复、来源许可写入或模型执行。[Main 回归](../test/isolated/native-mcp-main.test.ts) · [Service 历史证据](../../service/README.md#项目来源决定的有限历史事实)
 
 Windows 隔离 Electron 另安装声明两项 Cloudflare Access 服务令牌标头的测试插件。仅填一项时提示补齐，原输入仍在，端点请求为零。填齐后一次保存并清空两项输入，切换到旧 Bearer 插件再返回仍保留正确的保存状态。工作区来源确认和连接分开批准，原会话草稿保留。实际 HTTPS 初始化及读目录共四次请求，均携带准确的两项合成标头，业务工具调用为零。取消清除保留原凭据，确认清除并重开详情后显示缺少凭据且连接不可用，端点计数保持为四。页面错误与退出后的残留进程为零。实窗使用隔离测试凭据库，Windows 原生大凭据组另按 Service 证据核验。[设置回归](../test/isolated/native-plugins-settings-dom.test.tsx) · [Service 负责文档](../../service/README.md#agent-plugins-受管来源)
 
@@ -268,27 +270,25 @@ Windows 隔离 Electron 使用同一受控 TLS 端点验证在线插件 1.0.0 �
 
 Windows 隔离 Electron 窗口使用 Hyperframes 固定提交的真实 GitHub 归档（约 343 MB）验证首次安装、已注册状态、在用文件的删除提示、释放后重试和原入口重装。重装期间实际切换 MCP 和插件标签，约 50 秒的安装过程中 Main 的 20 毫秒心跳最长间隔为 35 毫秒。同一包在 Main 内同步处理的对照重装出现约 43 秒的心跳间隔。受管 STDIO 回归另验证了真实连接进程占用工作目录时保留原注册。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [STDIO 回归](../../service/test/isolated/mcp-source-configuration.test.ts)
 
-直接添加的 GitHub 插件只向系统浏览器传递规范的公开仓库链接。检查更新沿登记的仓库与版本引用进行。内置应用按同一 ID 核对随当前 Kite 提供的最新稳定版本。服务地址或认证方式改变时拒绝直接更新。版本确认显示已安装版本和目标版本。回退只认原注册的上一份快照。通过快照 revision 解析回退版本号，避免跨版本升级后选错目标。GitHub 安装记录缺少版本引用时，拒绝检查更新并保留原版本。取消检查、检查失败和切换受阻均保留现有安装。更新后重新投影能力和连接状态。本次主动连接新版服务遇到明确的运行错误时，管理详情也从错误旁提供恢复确认。授权提示、旧失败回执和未结算操作都不触发回退。[多版本隔离回归](../test/plugin-release-lifecycle.fixture.ts) · [升级与回退界面](../test/isolated/native-plugins-settings-dom/marketplace.cases.tsx)
+直接添加的 GitHub 插件只向系统浏览器传递规范的公开仓库链接。检查更新沿登记的仓库与版本引用进行。内置应用按同一 ID 核对随当前 Kite 提供的最新稳定版本。服务地址或认证方式改变时拒绝直接更新。版本确认显示已安装版本和目标版本。回退只认原注册的上一份快照。通过快照 revision 解析回退版本号，避免跨版本升级后选错目标。GitHub 安装记录缺少版本引用时，拒绝检查更新并保留原版本。取消检查、检查失败和切换受阻均保留现有安装。更新后重新投影能力和连接状态。普通插件沿菜单进行版本回退。内置应用本次主动连接新版服务遇到明确的运行错误时，管理详情也从错误旁提供恢复确认。授权提示、旧失败回执和未结算操作都不触发回退。[多版本隔离回归](../test/plugin-release-lifecycle.fixture.ts) · [升级与回退界面](../test/isolated/native-plugins-settings-dom/marketplace.cases.tsx)
 
-检查更新时，[Main](../electron/native-agent-plugins.ts)用已登记的 MCP 和核实后的候选配置比较可用入口。Registry 的本地启动配置按同一可信镜像设置比较。Renderer 在原确认页展示来源变化，以及 MCP 的新增、移除、传输切换、配置或凭据要求变化。MCP 变化摘要仅含组件名、前后传输类型和凭据要求变化标记。原注册在用户确认后才切换，新版连接仍需工作区来源批准。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [确认页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
+检查更新时，[Main](../electron/native-agent-plugins.ts)用已登记的 MCP 和核实后的候选配置比较可用入口。Registry 的本地启动配置按同一可信镜像设置比较。Renderer 在原确认页展示来源变化，以及 MCP 的新增、移除、传输切换、配置或凭据要求变化。MCP 变化摘要仅含组件名、前后传输类型和凭据要求变化标记。原注册在用户确认后才切换，新版连接按工作区信任和新配置核验。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [确认页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
-主插件页 MCP 标签只在关联当前 Store、会话和工作区时显示尚未允许的工作区自定义来源。界面发送一次性不透明句柄，Main 从同一目录读集验证原来源，再走既有来源审查命令；不向 Renderer 暴露配置正文或认证材料，不开放通用设置写入。会话内来源确认和后续连接／工具审批独立，拒绝不启动服务，页面切换不重放请求。[Main／Service 回归](../test/isolated/native-mcp-main.test.ts) · [插件页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
+主插件页的[工作区 MCP 目录](../src/native-workspace-mcp-sources.tsx)仅展示项目服务。读取失败可重试，读取不提交来源审批，也不改变其他连接记录。
 
-来源卡的答复直接写入 Service。来源审查和其他受管 MCP 操作共用同一 Store 的写入范围。[Main](../electron/mcp-settings.ts)重新读取工作区目录时，按私有日志中的原主体、会话和命令核对该范围内未结算的操作，包括其他服务已发出的连接。核实已结束后才提供新审查入口，不重新连接。仍待答复的原卡继续由原会话处理。无法核实时，[插件页](../src/native-workspace-mcp-sources.tsx)保留重新读取入口，不提交新操作。冷启动时本地终态只用于定位原操作，发起新审查前仍核实原回执、当前选择和目录观察。[连接回执丢失与来源审查回归](../test/isolated/native-mcp-main.test.ts)
-
-[包内 MCP 控件](../src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 核对已安装插件的来源，详情以「连接 MCP」发起连接及显示回执。已有明确来源拒绝时，同一入口可在原会话重新询问。插件提供的远程 MCP 允许登录时，点击「登录 MCP」或连接返回需要登录、重新认证后显示[登录确认框](../src/native-mcp-login-dialog.tsx)。应用账号的直接登录仍沿原流程处理。确认框内服务名称完整换行，内容可独立滚动，操作区保留在下方，失败提示位于按钮上方。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](../test/isolated/native-agent-plugins.test.ts) · [设置 DOM](../test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../../docs/handbook/clients/desktop/README.md#插件)。
+[包内 MCP 控件](../src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 在当前工作区激活已授权且启用的插件组件。详情显示实际就绪状态，未就绪时可刷新 MCP 状态。主进程不再接受普通插件的会话连接操作。插件提供的远程 MCP 允许登录时，点击「登录 MCP」显示[登录确认框](../src/native-mcp-login-dialog.tsx)。应用账号的直接登录仍沿原流程处理。确认框内服务名称完整换行，内容可独立滚动，操作区保留在下方，失败提示位于按钮上方。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。旧连接待决仍可「返回会话」或核对原操作。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](../test/isolated/native-agent-plugins.test.ts) · [设置 DOM](../test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../../docs/handbook/clients/desktop/README.md#插件)。
 
 冷重开只加载本机原操作索引。用户明确发起一个仍获当前作用域授权的受管 MCP 操作时，[Main](../electron/mcp-settings.ts)可读回同一 Store 及主体的历史回执，包括其他会话中本机索引标记为已结算的原操作。每项均以原命令、执行和结果证明重新核对。真正待决的操作、错身份以及无法确认的读回仍阻止新提交。旧操作不重发，新操作沿当前会话和原审批流程。[冷读回归](../test/isolated/native-mcp-main.test.ts)
 
-Windows 开发实窗使用此前复现阻塞的同一隔离 Profile 冷重开。五条已结算的原回执和两个旧连接 Job 保持。启动过程中没有新的 MCP 命令、协议请求或模型调用。用户显式连接并完成独立审批后，才产生一条新命令并启动新的准确 Job。原回执仍逐字节一致，应用正常退出时确认新 Job 已取消、所属 Windows 进程树停止。[真实 Main 与 Service 回归](../test/isolated/native-mcp-main.test.ts)
+旧版 Windows 开发实窗使用此前复现阻塞的同一隔离 Profile 冷重开。五条已结算的原回执和两个旧连接 Job 保持。启动过程中没有新的 MCP 命令、协议请求或模型调用。用户显式连接并完成独立审批后，才产生一条新命令并启动新的准确 Job。原回执仍逐字节一致，应用正常退出时确认新 Job 已取消、所属 Windows 进程树停止。[真实 Main 与 Service 回归](../test/isolated/native-mcp-main.test.ts)
 
-再次冷开同一隔离 Profile，沿原已批准来源主动连接并分别完成操作与 Job 审批。实窗确认保留数据并移除插件，依次观察到已安装且 Job 运行、仍已安装且原 Job 已取消、注册撤下且 Job 保持取消。原 Windows 句柄确认所属进程停止，页面的已安装行消失。运行数据、同工作区其他插件记录和手动配置保留，应用正常退出。其他进程并存时的回收隔离另由实际配对 Service 验证。[Service 运行证据](../../service/README.md#agent-plugins-受管来源)
+旧版再次冷开同一隔离 Profile，沿原已批准来源主动连接并分别完成操作与 Job 审批。实窗确认保留数据并移除插件，依次观察到已安装且 Job 运行、仍已安装且原 Job 已取消、注册撤下且 Job 保持取消。原 Windows 句柄确认所属进程停止，页面的已安装行消失。运行数据、同工作区其他插件记录和手动配置保留，应用正常退出。其他进程并存时的回收隔离另由实际配对 Service 验证。[Service 运行证据](../../service/README.md#agent-plugins-受管来源)
 
 同一隔离 Profile 对另一个原已批准的插件验证了停用及重新启用。实窗先观察到原 Job 结束，再看到插件处于停用状态。重新启用保留原数据并显示「确认来源」，期间没有新的进程或连接 Job。被移除插件仍处于未安装状态，已保留的数据与手动配置未变，应用正常退出。
 
 另一次隔离实窗切回目标会话并提交来源问卷时，显示「无法确认审批答复，请核对原提交」。原问卷在退出前仍待应答，Native 日志与 Core 均没有新的答复记录。归档可核对原问卷身份和答复格式，尚未定位点击时的前置拒绝。原问卷随后随隔离应用退出取消。
 
-会话切换或刷新期间，Main 可以保留上一次卡片供阅读，当前答复仍须使用新观察的原卡。Native 在工作区、权限或会话观察暂不可用时保留来源确认卡并停用按钮，实际点击还复核 generation、会话与观察周期。明确的范围过期提示用户等待同步。原答复获确认后，同一张卡保持禁用，后续读取失败时用户仍可等待状态刷新。[Native 状态回归](../test/isolated/native-read-ownership-dom.test.tsx) · [来源卡回归](../../../packages/ui/test/mcp-source-review.test.tsx)
+[凭据绑定](../../../packages/ui/test/mcp-credential-binding.test.tsx)使用原请求身份。重新观察会话前，保留表单并停用提交。普通操作审批由统一审批卡处理。
 
 最终 Windows 开发实窗沿普通配对与设置入口复验了从持有连接的会话切到目标会话再答复的过程。原卡待审批，随后获准并退出会话待办。Native 私有回执和 Core 各核到同一条成功答复，确认后按钮持续禁用至卡片移除。目标来源出现连接入口，目标 MCP 启动与模型请求均为零，原会话回执保持。应用正常退出并核对所属测试进程全部关闭。该轮原实窗按正常构建运行。原失败归档仍缺少 Main 的准确前置错误码。
 

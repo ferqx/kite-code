@@ -65,12 +65,6 @@ export default {
   'checkConfiguration': 'Check configuration',
   'enable0': 'Enable {0}',
   'workspaceMcpSources': 'Workspace MCP',
-  'workspaceMcpReviewSource': 'Review source',
-  'workspaceMcpReviewSourceNamed': 'Review the source of {0}',
-  'workspaceMcpReviewRequestFailed':
-    'The source review request for {0} is unconfirmed. Reload MCP.',
-  'workspaceMcpReviewInOtherChat':
-    'A source review is pending in another chat. Resolve it there, then reload MCP.',
   'approvalSourcePersonal': 'Personal configuration',
   'approvalSourceWorkspace': 'Workspace configuration',
   'approvalSourceBuiltIn': 'Built-in connection',
@@ -93,13 +87,13 @@ export default {
   'cleanUpConnection': 'Clean up connection',
   'enableService': 'Enable service',
   'finishSigningInInYourBrowser': 'Finish signing in in your browser.',
-  'enableThisServiceToConnect': 'Enable this service to connect.',
+  'mcpAutomaticUse':
+    'Enabled services connect automatically. Auto approves routine calls from this trusted source without AI review. Required confirmations still apply.',
   'checkAndCorrectConnectionSettingsThen': 'Check and correct connection settings, then refresh.',
   'credentialExpiry': 'Credential expiry',
   'expires': 'Expires',
   'cancel': 'Cancel',
   'save': 'Save',
-  'connectToSeeAvailableTools': 'Connect to see available tools.',
   'cancelAdding': 'Cancel adding',
   'adding': 'Adding…',
   'add': 'Add',
@@ -108,8 +102,7 @@ export default {
   'appConnectionUnavailable': 'App connection unavailable.',
   'enableThisAppToConnect': 'Enable this app to connect.',
   'cannotReadAccountReopenPlugin': 'Cannot read account. Reopen plugin.',
-  'openAChatToConnectA': 'Open a chat to connect a local STDIO service.',
-  'openAChatToConnectAn': 'Open a chat to connect an external service.',
+  'openChatForMcpStatus': 'Open a chat in the project to check the service status.',
   'configurePluginMCP': 'Configure plugin MCP',
   'selectMCPService': 'Select MCP service',
   'mcpStatusUnavailable': 'MCP status unavailable.',
@@ -418,7 +411,7 @@ export default {
   'tokenRejectedCheckTokenAndPermissions': 'Token rejected. Check token and permissions.',
   'cancellationUnknownCloseAndCheckOriginal':
     'Couldn’t confirm cancellation. Close this dialog and check the original request.',
-  'signedInWithoutConnectingCloseAnd': 'Signed in without connecting. Close and check status.',
+  'signInFinishedCheckConnection': 'Sign-in completed. Close this dialog to check the connection.',
   'authorizationChangedRetry': 'Authorization changed. Retry.',
   'mcpSigninChangedCheckSettings': 'MCP sign-in changed. Check settings.',
   'resultUnknownCheckOriginalAction': 'Couldn’t confirm the result. Check the original request.',
@@ -426,5 +419,4 @@ export default {
     'Couldn’t confirm sign-in. Close this dialog and check the original request.',
   'authorizationUnknownRefreshConnectionStatus':
     'Couldn’t confirm authorization. Refresh the connection status.',
-  'signedInMCPUnavailableInThis': 'Signed in. MCP unavailable in this chat. Check settings.',
 };

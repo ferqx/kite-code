@@ -542,8 +542,8 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
             (entry) => entry.name === 'shared' && entry.source.kind === 'workspace',
           );
           expect(projectEntry).toMatchObject({
-            admitted: false,
-            reason: 'mcp_project_approval_pending',
+            admitted: true,
+            reason: null,
           });
           return Response.json({ commandId: value.commandId, executionId: value.executionId });
         } else if (path === '/remove-review' || path === '/remove-confirm') {

@@ -594,6 +594,13 @@ export function clearPermissionGrants(
   return this.options.store.clearPermissionGrants(input);
 }
 
+export function readUserMcpDecisions(
+  this: AgentRuntime,
+  input: Parameters<Store['readUserMcpDecisions']>[0],
+) {
+  return this.options.store.readUserMcpDecisions(input);
+}
+
 export function getHostMutation(
   this: AgentRuntime,
   input: Parameters<Store['getHostMutation']>[0],

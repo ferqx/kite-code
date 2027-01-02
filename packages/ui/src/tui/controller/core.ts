@@ -13,7 +13,6 @@ import type { TuiMcpOutcome } from '../mcp';
 import type { TuiMcpAuthOutcome } from '../mcp-auth';
 import type { TuiMcpConnectionOutcome } from '../mcp-connection';
 import type { TuiMcpReconnectionOutcome } from '../mcp-reconnection';
-import type { TuiMcpSourceApprovalOutcome } from '../mcp-source';
 import type { TuiMcpSourceMutationOutcome } from '../mcp-source-mutation';
 import type { TuiModelOutcome } from '../models';
 import type { TuiReadDomain } from '../observation';
@@ -136,9 +135,7 @@ export class TuiController {
   mcpAuthView = 0;
   mcpAuthOutcomes = new Map<string, TuiMcpAuthOutcome>();
   mcpSourceRead?: AbortController;
-  mcpSourceLookupRead?: AbortController;
   mcpSourceBusy = false;
-  mcpSourceIntents = new Map<string, TuiMcpSourceApprovalOutcome>();
   permissionRead?: AbortController;
   permissionRefreshRead?: AbortController;
   permissionFactsGeneration = 0;
@@ -915,10 +912,6 @@ export class TuiController {
     return mcpConnectionsOps.lookupMcpSourceMutation.call(this);
   }
 
-  restoreMcpSources() {
-    return mcpConnectionsOps.restoreMcpSources.call(this);
-  }
-
   openMcpSources() {
     return mcpConnectionsOps.openMcpSources.call(this);
   }
@@ -952,28 +945,6 @@ export class TuiController {
 
   closeMcpSources() {
     return mcpSourcesOps.closeMcpSources.call(this);
-  }
-
-  selectMcpSourceOriginal(...args: Parameters<typeof mcpSourcesOps.selectMcpSourceOriginal>) {
-    return mcpSourcesOps.selectMcpSourceOriginal.call(this, ...args);
-  }
-
-  requestMcpSourceApprovalFromDirectory(
-    ...args: Parameters<typeof mcpSourcesOps.requestMcpSourceApprovalFromDirectory>
-  ) {
-    return mcpSourcesOps.requestMcpSourceApprovalFromDirectory.call(this, ...args);
-  }
-
-  requestMcpSourceApproval(...args: Parameters<typeof mcpSourcesOps.requestMcpSourceApproval>) {
-    return mcpSourcesOps.requestMcpSourceApproval.call(this, ...args);
-  }
-
-  lookupMcpSourceApproval() {
-    return mcpSourcesOps.lookupMcpSourceApproval.call(this);
-  }
-
-  finishMcpDirectorySource(...args: Parameters<typeof mcpSourcesOps.finishMcpDirectorySource>) {
-    return mcpSourcesOps.finishMcpDirectorySource.call(this, ...args);
   }
 
   openMcpTools(...args: Parameters<typeof mcpSourcesOps.openMcpTools>) {

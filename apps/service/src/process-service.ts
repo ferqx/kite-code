@@ -564,6 +564,7 @@ export async function assembleProcessService(
         readyPluginMcp,
         skillCatalogue,
         ...(desktopPair ? { userSkillEnablement: skillCatalogue?.setUserEnabled } : {}),
+        pluginAuthorization,
         userMcpManagement: userMcpOwner,
         googleWorkspace:
           desktopPair && runtime && userMcpOwner
@@ -575,7 +576,6 @@ export async function assembleProcessService(
               registryPackageConfiguration,
               registryPython,
               pluginCatalogue,
-              pluginAuthorization,
             }
           : {}),
         ...(marketplaceStore

@@ -5,6 +5,7 @@ import {
   createPermissionPolicy,
   createUntrustedMcpTool,
 } from '../../../src/permissions';
+import { intersectPermissionPolicies } from '../../../src/permissions/inheritance';
 import { mcpQueryEvidence } from '../../../src/permissions/mcp-evidence';
 import { mcpQueryOffer, mcpSessionOffer } from '../../../src/permissions/mcp-session';
 import type { Json } from '../../../src/storage';
@@ -31,13 +32,85 @@ const tool = (name = 'lookup', destructiveHint = false): CapabilityDescription =
     },
   }),
 });
-test('Auto preserves host risk and requires the matching effect proof for a direct read', async () => {
+
+test('Auto policy trust binds one MCP decision and cannot override another policy', async () => {
+  const registered = tool();
+  const risk = actionRisk('mcp', 'lookup', {}, ['scope_change']);
+  const request = {
+    ...registered,
+    sessionId: 's',
+    runId: 'r',
+    executionId: 'e',
+    signal: new AbortController().signal,
+    input: { query: 'alpha' },
+  };
+  const policy = (changes: Partial<CapabilityDescription> = {}, workspaceTrust = true) =>
+    createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'auto',
+        revision: 'policy',
+        workspaceTrust,
+        allowed: [registered],
+      }),
+      describeCapability: () => ({
+        ...registered,
+        actionRisk: risk,
+        mcpEffectProof: risk.effect,
+        policyTrust: 'mcp_user_authorization',
+        ...changes,
+      }),
+    });
+  const trusted = policy();
+  const approved = await trusted.authorize(request);
+  expect(approved.allowed).toBeTrue();
+  expect(approved.snapshot?.data).toMatchObject({
+    policyTrust: 'mcp_user_authorization',
+    policyTrustFingerprint: risk.fingerprint,
+    capability: { mcpEffectProof: risk.effect },
+  });
+  expect(approved.snapshot?.data).not.toHaveProperty('mcpQueryReview');
+  expect(approved.snapshot?.data).not.toHaveProperty('capability.actionRiskFingerprint');
+  const previous = await policy({ mcpGrantRegistration: 'e'.repeat(64) }).authorize(request);
+  const renewed = await policy({ mcpGrantRegistration: 'f'.repeat(64) }).authorize(request);
+  expect(renewed.revision).not.toBe(previous.revision);
+  const revoked = policy({ policyTrust: undefined });
+  expect((await revoked.authorize(request)).revision).not.toBe(approved.revision);
+  for (const other of [
+    revoked,
+    policy({ autoReview: 'check' }),
+    policy({ mcpEffectProof: 'd'.repeat(64) }),
+  ]) {
+    for (const pair of [
+      [trusted, other],
+      [other, trusted],
+    ] as const) {
+      const decision = await intersectPermissionPolicies(pair[0], pair[1]).authorize(request);
+      expect(decision.allowed).toBeFalse();
+      expect(decision.actionRisk).toEqual(risk);
+    }
+  }
+  for (const blocked of [
+    policy({}, false),
+    policy({ hardAllowed: false }),
+    policy({ requiresApproval: true }),
+  ]) {
+    const decision = await blocked.authorize(request);
+    expect(decision.allowed).toBeFalse();
+    expect(decision.snapshot?.data).not.toHaveProperty('policyTrust');
+    expect(
+      (await intersectPermissionPolicies(trusted, blocked).authorize(request)).allowed,
+    ).toBeFalse();
+  }
+});
+
+test('Auto retains MCP review even for low-risk queries with matching effect proof', async () => {
   const registered = tool();
   const input = { query: 'alpha' };
   const risk = (options?: Parameters<typeof actionRisk>[4]) =>
     actionRisk('mcp', 'lookup', {}, ['scope_change'], options);
   const proof = risk().effect;
   for (const assessment of [
+    { actionRisk: risk(), mcpEffectProof: proof },
     { actionRisk: risk({ floor: 'high' }), mcpEffectProof: proof },
     { actionRisk: risk({ explicit: true }), mcpEffectProof: proof },
     { actionRisk: risk() },
@@ -97,6 +170,50 @@ test('MCP grants pin the registration, definition and operation without storing 
       grant.scopeDigest,
     );
 });
+test('bounded manual grants survive verified reconnects while dispatch and Auto retain live registration', async () => {
+  const input = { projectId: 'one', query: 'alpha' };
+  const identity = {
+    kind: 'tool' as const,
+    definitionId: tool().definitionId,
+    definitionVersion: tool().definitionVersion,
+  };
+  const first = { ...tool(), mcpGrantRegistration: '1'.repeat(64) };
+  const next = { ...first, mcpRegistration: '2'.repeat(64) };
+  const decide = (description: CapabilityDescription) =>
+    createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'accept_edits',
+        revision: 'policy',
+        workspaceTrust: true,
+        allowed: [identity],
+      }),
+      describeCapability: () => description,
+    }).authorize({
+      ...identity,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 'e',
+      signal: new AbortController().signal,
+      input,
+    });
+  const initial = await decide(first);
+  const reconnected = await decide(next);
+  expect(initial.grantOffers).toHaveLength(1);
+  expect(reconnected.grantOffers).toEqual(initial.grantOffers);
+  expect(reconnected.revision).not.toBe(initial.revision);
+  expect(mcpQueryOffer(first, input)).not.toEqual(mcpQueryOffer(next, input));
+  const grant = mcpSessionOffer(first, input)!;
+  expect(mcpSessionOffer(next, { ...input, query: 'beta' })).toEqual(grant);
+  expect(mcpSessionOffer(next, { ...input, projectId: 'two' })).not.toEqual(grant);
+  for (const changed of [
+    { mcpGrantRegistration: '3'.repeat(64) },
+    { mcpGrantRegistration: undefined },
+    { definitionVersion: '4'.repeat(64) },
+  ])
+    expect(mcpSessionOffer({ ...next, ...changed }, input)).not.toEqual(grant);
+  expect(mcpSessionOffer({ ...next, mcpRegistration: undefined }, input)).toBeUndefined();
+});
+
 test('missing registrations, destructive operations and arbitrary execution never offer a session grant', () => {
   for (const entry of [
     tool('deleteItem'),

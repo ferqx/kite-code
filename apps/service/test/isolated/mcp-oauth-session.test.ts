@@ -329,7 +329,7 @@ test('actual SDK DCR/PKCE accepts only exact callback; cold vault resumes and pr
     expect(material.state).toBeUndefined();
     const first = await session.credential();
     expect(first?.tokenRevision).toMatch(/^[a-f0-9-]{36}$/);
-    expect(Object.keys(first!).sort()).toEqual(['expiresAt', 'tokenRevision']);
+    expect(Object.keys(first!).sort()).toEqual(['expiresAt', 'grantId', 'tokenRevision']);
     const registrations = f.requests.filter((x) => x.path === '/register').length;
     const cold = createMcpOAuthSession({
       ...v.options,
@@ -342,6 +342,7 @@ test('actual SDK DCR/PKCE accepts only exact callback; cold vault resumes and pr
     v.advance();
     const refreshed = await cold.credential();
     expect(refreshed?.tokenRevision).not.toBe(first?.tokenRevision);
+    expect(refreshed?.grantId).toBe(first?.grantId);
     expect(refreshed?.expiresAt).toBe(117000);
     expect(v.opened()).toBe(1);
     expect(f.requests.filter((x) => x.path === '/register')).toHaveLength(registrations);
@@ -459,7 +460,11 @@ test('cold SDK v1 grants survive rejected reauthorization and rotate once withou
   });
   const session = createMcpOAuthSession(v.options);
   try {
-    expect(await session.credential()).toEqual({ expiresAt: 61000, tokenRevision });
+    expect(await session.credential()).toEqual({
+      expiresAt: 61000,
+      tokenRevision,
+      grantId: tokenRevision,
+    });
     expect(f.requests).toHaveLength(0);
     const reauth = createMcpOAuthSession({
       ...v.options,

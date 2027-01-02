@@ -8,7 +8,7 @@ import type {
 } from '@kite-ai/ui/tui';
 import { parseMcpConnectionIntent } from './mcp-connection-intents';
 import { mcpCanonical, mcpSha } from './mcp-selection-intents';
-import { parseMcpSourceReadSet } from './mcp-source-approval-intents';
+import { parseMcpSourceReadSet } from './mcp-source-read-set';
 
 export type McpReconnectionRecord = {
   intent: TuiMcpReconnectionIntent;

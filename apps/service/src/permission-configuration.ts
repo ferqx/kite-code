@@ -247,6 +247,8 @@ export function createDefaultPermissionConfiguration(options: {
       allowModeChanges: true,
       clearSiteGrants: browser.clearSiteGrants,
     });
+    if (!options.externalPermissionAuthority)
+      mcpSources.pluginAuthorization.connections.bindWorkspaceTrust(managed);
     return managed;
   };
   const isShellCapability = (entry: CapabilityIdentity) =>
@@ -1373,7 +1375,7 @@ export function createDefaultPermissionConfiguration(options: {
             browserTarget: browser.reviewTarget,
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
-            inheritedSource: selectedMcp.reviewScope(request),
+            ...selectedMcp.reviewScope(request),
             catalogueTarget: await selectedMcp.reviewCatalogueTarget(
               request,
               command.originStoreId,
@@ -1495,13 +1497,15 @@ export function createDefaultPermissionConfiguration(options: {
         }
         let admissionInput = request.input;
         try {
-          admissionInput = await mcpModelInputHint(request, {
-            readExecution: async (id) => {
-              const runtime = options.readRuntime();
-              if (!runtime) throw new AgentError('execution_scope_unavailable');
-              return runtime.getExecution(id);
-            },
-          });
+          admissionInput =
+            selectedMcp.profileReadHint(request) ??
+            (await mcpModelInputHint(request, {
+              readExecution: async (id) => {
+                const runtime = options.readRuntime();
+                if (!runtime) throw new AgentError('execution_scope_unavailable');
+                return runtime.getExecution(id);
+              },
+            }));
         } catch (error) {
           request.signal.throwIfAborted();
           return {

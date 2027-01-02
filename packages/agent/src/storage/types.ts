@@ -85,6 +85,14 @@ export interface OwnerRef {
   instanceId: string;
   generation: string;
 }
+export interface ToolDispatchCheck {
+  executionId: string;
+  sessionId: string;
+  runId: string | null;
+  definitionId: string;
+  definitionVersion: string;
+  inputDigest: string;
+}
 export interface CompressionRecord {
   originSessionId: string;
   originCompressionId: string;

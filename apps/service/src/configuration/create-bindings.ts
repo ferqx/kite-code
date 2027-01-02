@@ -454,6 +454,40 @@ export function createBindings(
   const webTools = new Map((web.extension.tools ?? []).map((tool) => [tool.id, tool]));
   let automaticWeb = web;
   const mcpManagement = createMcpManagement({
+    async publishedTools({ storeId, workspaceId }, registry) {
+      const counts = new Map<string, number>();
+      const owner = mcpSources.pluginAuthorization.connections;
+      if (!owner.managesUserSources() || !options.observerSubjectId) return counts;
+      const sources = new Map(
+        registry.servers
+          .filter((s) => s.admitted && s.source.kind !== 'programmatic')
+          .map((s) => [s.id, { rawEntryDigest: s.source.revision, configDigest: s.configDigest }]),
+      );
+      if (!sources.size) return counts;
+      const active = await owner.selected(
+        storeId,
+        [...sources.keys()],
+        mcpSources.clientApps(workspaceId),
+        'observe',
+        options.observerSubjectId,
+        sources,
+        workspaceId,
+      );
+      for (const app of active) {
+        try {
+          app.assertFresh();
+          const metadata = app.adapter.getToolsMetadata();
+          if (
+            metadata.available &&
+            metadata.configDigest === sources.get(app.serverId)?.configDigest
+          )
+            counts.set(app.serverId, metadata.tools.length);
+        } catch {
+          // An obsolete publication provides no display facts.
+        }
+      }
+      return counts;
+    },
     userConfigurationPath: userConfiguration.path,
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');

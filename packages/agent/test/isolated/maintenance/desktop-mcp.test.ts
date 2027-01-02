@@ -82,13 +82,7 @@ const actions: [string, string, Record<string, unknown>][] = [
     'mcp.reconnect',
     { serverId, key: 'new', target, replacement: { kind: 'static', expectedConfigDigest: hash } },
   ],
-  ...[
-    'mcp.source.approve',
-    'mcp.auth.login',
-    'mcp.auth.refresh',
-    'mcp.auth.clear',
-    'mcp.auth.revoke',
-  ].map(
+  ...['mcp.auth.login', 'mcp.auth.refresh', 'mcp.auth.clear', 'mcp.auth.revoke'].map(
     (action) =>
       ['builtin.mcp.sources', action, { serverId, expectedReadSet: reads }] as [
         string,
@@ -184,8 +178,8 @@ function dbRows(records: unknown[]) {
     );
   return db;
 }
-test('frozen Native MCP grammar admits all twelve original actions and preserves a carrier distinct from initial connection Command', () => {
-  expect(actions).toHaveLength(12);
+test('frozen Native MCP grammar admits all eleven supported actions and preserves a carrier distinct from initial connection Command', () => {
+  expect(actions).toHaveLength(11);
   const values = actions.map((_, i) => record(i));
   const db = dbRows(values);
   try {
@@ -487,7 +481,7 @@ try {
     expect(await owner('read')).toEqual(produced);
     const full = await owner('capacity');
     expect(full.capacity?.rejected).toBeNull();
-    expect(full.capacity?.count).toBe(14);
+    expect(full.capacity?.count).toBe(original.length + 1);
     expect(full.capacity?.bytes).toBeGreaterThan(16777216);
     const added = full.records.find((row) => row.request.commandId === 'additional-command')!;
     expect(added).toBeDefined();

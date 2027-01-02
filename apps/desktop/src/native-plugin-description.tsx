@@ -36,7 +36,7 @@ export function PluginDescription({
         <p className="plugin-settings-description">{facts.manifest.description}</p>
       )}
       {preview && !updatePreview && facts.mcp.some(({ available }) => available) && (
-        <p>{settingsCopy('afterAddingConnectMCPInPlugin')}</p>
+        <p>{settingsCopy('mcpAutomaticUse')}</p>
       )}
       {unavailable.length > 0 && (
         <p className="plugin-settings-detail-note">

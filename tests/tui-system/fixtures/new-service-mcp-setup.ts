@@ -2,13 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type ServerInfo, type SessionView } from '@kite-ai/client';
 import { decodeTuiMcpSnapshot } from '@kite-ai/ui/tui';
 import { decodeMcpConnectionFact } from '../../../apps/cli/host/tui-mcp-connection';
-import { decodeMcpSourcePage } from '../../../apps/cli/host/tui-mcp-source-approval';
+import { decodeMcpSourcePage } from '../../../apps/cli/host/tui-mcp-sources';
 
 /** Original fixture starts configured providers. Setup uses the actual public connect/approval path. */
-export function installOriginalMcpSetup(options?: {
-  skipInitialSetup?: boolean;
-  sourceApprovalPermission?: boolean;
-}) {
+export function installOriginalMcpSetup(options?: { skipInitialSetup?: boolean }) {
   const actualFetch = globalThis.fetch;
   let prepared = false;
   let info: ServerInfo | undefined;
@@ -28,8 +25,7 @@ export function installOriginalMcpSetup(options?: {
       if (
         request.kind === 'extension.invoke' &&
         request.extensionId === 'builtin.mcp.sources' &&
-        (request.actionId === 'mcp.auth.login' ||
-          (options?.sourceApprovalPermission && request.actionId === 'mcp.source.approve'))
+        request.actionId === 'mcp.auth.login'
       ) {
         const sessionId = url.pathname.split('/')[3]!;
         const deadline = Date.now() + 5000;
@@ -229,7 +225,6 @@ export function installOriginalMcpSetup(options?: {
                   card.sessionId !== view.session.id
                 )
                   continue;
-                const request = card.request as Record<string, unknown>;
                 const answer =
                   card.kind === 'approval'
                     ? {
@@ -237,12 +232,7 @@ export function installOriginalMcpSetup(options?: {
                         decision: 'approve' as const,
                         optionId: 'once' as const,
                       }
-                    : card.kind === 'question' &&
-                        request.kind === 'mcp_source_approval' &&
-                        request.executionId === executionId &&
-                        request.originalStoreId === view.storeId
-                      ? { kind: 'question' as const, answers: { decision: 'approved' } }
-                      : undefined;
+                    : undefined;
                 if (!answer) continue;
                 await client.answerInteraction(
                   view.session.id,
@@ -262,7 +252,7 @@ export function installOriginalMcpSetup(options?: {
           }
           throw Error('fixture_mcp_action_unsettled');
         };
-        let sources = decodeMcpSourcePage(
+        const sources = decodeMcpSourcePage(
           await client.queryExtension(
             view.session.id,
             'builtin.mcp.sources',
@@ -272,22 +262,7 @@ export function installOriginalMcpSetup(options?: {
           ),
         );
         for (const source of sources.items) {
-          if (!source.enabled || !source.transport) continue;
-          if (!source.admitted && sources.readSet) {
-            await submit('builtin.mcp.sources', 'mcp.source.approve', {
-              serverId: source.id,
-              expectedReadSet: JSON.parse(JSON.stringify(sources.readSet)),
-            });
-            sources = decodeMcpSourcePage(
-              await client.queryExtension(
-                view.session.id,
-                'builtin.mcp.sources',
-                'mcp.sources',
-                { limit: 25 },
-                { signal: owned.signal },
-              ),
-            );
-          }
+          if (!source.admitted || !source.enabled || !source.transport) continue;
           let directory = decodeTuiMcpSnapshot(
             await client.queryExtension(
               view.session.id,

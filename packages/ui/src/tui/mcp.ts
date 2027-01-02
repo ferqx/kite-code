@@ -11,7 +11,7 @@ import type {
 } from '@kite-ai/client';
 import type { TuiMcpConnectionPort } from './mcp-connection';
 import type { TuiMcpReconnectionPort } from './mcp-reconnection';
-import type { TuiMcpSourceApprovalPort, TuiMcpSourceSnapshot } from './mcp-source';
+import type { TuiMcpSourcePort, TuiMcpSourceSnapshot } from './mcp-source';
 import type { TuiMcpSourceMutationPort } from './mcp-source-mutation';
 
 export type TuiMcpReadSet = {
@@ -100,6 +100,8 @@ export interface TuiMcpReadDirectory {
   readonly nextAfterKey: string | null;
 }
 export interface TuiMcpPort {
+  /** Settings own user and project transports. Session operations remain readable as history. */
+  readonly serviceManaged?: boolean;
   readDirectory?(
     sessionId: string,
     family: 'resources' | 'prompts',
@@ -108,7 +110,7 @@ export interface TuiMcpPort {
   ): Promise<TuiMcpReadDirectory>;
   connection?: TuiMcpConnectionPort;
   reconnection?: TuiMcpReconnectionPort;
-  source?: TuiMcpSourceApprovalPort;
+  source?: TuiMcpSourcePort;
   sourceMutation?: TuiMcpSourceMutationPort;
   readToolsSnapshots?(
     sessionId: string,

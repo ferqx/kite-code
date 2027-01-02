@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { Semaphore } from '../execution/resources';
 import { createOwnedWorker, ownedWorkerAssets } from '../platform/process/owned-worker';
 import { McpAdapterError } from './errors';
 
@@ -36,7 +37,14 @@ export function mcpSchemaWorkerAssets() {
 }
 
 /** One scope/catalogue's pure compiler. Retirement rejects every queued request before joining its original Worker. */
-export function createMcpSchemaValidation(schemas: readonly SchemaPair[], timeout: number) {
+export function createMcpSchemaValidation(
+  schemas: readonly SchemaPair[],
+  timeout: number,
+  shared = false,
+) {
+  // A synchronous validator can only be interrupted by terminating its Worker.
+  // Keep other consumers outside that Worker until the active validation settles.
+  const slot = shared ? new Semaphore(1) : undefined;
   let current: State | undefined;
   let starting: Startup | undefined;
   let closed = false;
@@ -228,8 +236,23 @@ export function createMcpSchemaValidation(schemas: readonly SchemaPair[], timeou
     },
     async validate(kind: 'input' | 'output', index: number, value: unknown, signal: AbortSignal) {
       const deadline = performance.now() + timeout;
-      const state = await ready(signal, deadline);
-      return send(state, { kind, index, value }, signal, deadline);
+      let release = slot?.tryAcquire();
+      if (slot && !release) {
+        const waiting = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+        try {
+          release = await slot.acquire(waiting);
+        } catch {
+          throw new McpAdapterError(
+            signal.aborted ? 'mcp_cancelled_before_call' : 'mcp_admission_rejected',
+          );
+        }
+      }
+      try {
+        const state = await ready(signal, deadline);
+        return await send(state, { kind, index, value }, signal, deadline);
+      } finally {
+        release?.();
+      }
     },
     close() {
       closed = true;

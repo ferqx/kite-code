@@ -7,15 +7,15 @@
 
 ## 来源与优先级
 
-可见 Source Review、有限原决定读取、跨 Session 未确认冲突与离线 v10 资产已接入，当前合同见[项目来源决定与历史读取](#项目来源决定与历史读取)；本片源码外键盘和当前完整默认已验收，取舍与有限资格见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
+项目服务继承[工作区信任](mcp-project-approval.md)。
 
 全局来源位于用户主配置旁的 `~/.kite-code/mcp.json`，所有 Profile 共享文件与修改锁。项目来源为 `.kite-code/mcp.json`。两级主文件中的 agent.mcp 按[资源选择规则](../../packages/agent/src/config/resource-selection.ts)取交集。限定来源只确定候选，当前 Store、Profile、工作区的认证与准入仍独立复核。Profile 备份不覆盖共享声明。
 
-[自定义来源的运行时选择](../../apps/service/src/mcp-sources/create-selection.ts)按实际服务复核声明、规范化传输、物理来源、选中状态、批准与凭据绑定。项目来源须先确认声明。进入同一[连接审批](../../apps/service/src/permission-configuration.ts)后，准确匹配的用户级和项目级 stdio 启动都能承接同一次批准，远程业务调用另行授权。建立和维持普通连接不依赖其他服务的文件修订。无法读取项目批准或凭据记录时，依赖该记录的服务不可用。无凭据的用户级 stdio 仍核对其声明和项目同名遮蔽。修改配置、显式替换连接、缺少逐项证明的历史记录仍保留完整读集校验。
+[自定义来源的运行时选择](../../apps/service/src/mcp-sources/create-selection.ts)按实际服务复核声明、规范化传输、物理来源、选中状态、工作区信任与凭据绑定。进入同一[连接审批](../../apps/service/src/permission-configuration.ts)后，准确匹配的用户级和项目级 stdio 启动都能承接同一次批准，远程业务调用另行授权。建立和维持普通连接不依赖其他服务的文件修订。无法读取凭据记录时，依赖该记录的服务不可用。无凭据的用户级 stdio 仍核对其声明和项目同名遮蔽。修改配置、显式替换连接、缺少逐项证明的历史记录仍保留完整读集校验。
 
-新正式/default/CI已使用通用Service。trusted programmatic registry 提供 `mcp.servers` Query、`mcp.server.select` 普通 Action，以及准确原 live connection 的 `mcp.catalogue.refresh`；六字段 read-set 和实际 Workspace identity 进入文件锁/HostMutation复核，不由通用patch注册原始Server。默认用户来源是选定Profile/mcp.json，项目来源是canonical Workspace/.kite-code/mcp.json；同名项目声明即使disabled/invalid/pending/rejected仍遮蔽用户来源，不读旧全局home或转换旧数据。raw原文留宿主私人源，目录只保安全ID/transport/source/digest/status；批准来源、绑定凭据和实际连接分别是普通Action/Job，不授Tool权限。当前实现与实际三段Ask、漂移前零vault/RPC、默认源码外stdio及nested source child证据归[Service owner](../../apps/service/README.md)、[MCP owner](../../packages/agent/src/mcp/README.md)和[scoped提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)。OAuth/续期与四个普通认证Action已接入同一Vault，原申请及owned清理合同见[认证边界](mcp-authentication.md)。公开child冷恢复、系统浏览器/OAuth PTY及完整平台资格仍按实际证据核验。
+新正式/default/CI已使用通用Service。trusted programmatic registry 提供 `mcp.servers` Query、`mcp.server.select` 普通 Action，以及准确原 live connection 的 `mcp.catalogue.refresh`；六字段 read-set 和实际 Workspace identity 进入文件锁/HostMutation复核，不由通用patch注册原始Server。默认用户来源是选定Profile/mcp.json，项目来源是canonical Workspace/.kite-code/mcp.json；同名项目声明即使disabled/invalid/pending/rejected仍遮蔽用户来源，不读旧全局home或转换旧数据。raw原文留宿主私人源，目录只保安全ID/transport/source/digest/status；绑定凭据和实际连接分别是普通Action/Job，不授Tool权限。当前实现与实际三段Ask、漂移前零vault/RPC、默认源码外stdio及nested source child证据归[Service owner](../../apps/service/README.md)、[MCP owner](../../packages/agent/src/mcp/README.md)和[scoped提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)。OAuth/续期与四个普通认证Action已接入同一Vault，原申请及owned清理合同见[认证边界](mcp-authentication.md)。公开child冷恢复、系统浏览器/OAuth PTY及完整平台资格仍按实际证据核验。
 
-Windows 的项目来源发布在 host 明确选择的普通 Workspace scope 内通过原生 `writeScopeFile` 新建私有临时文件，持有原父 HANDLE，复核叶子 private ACL、单链接及路径身份并 Flush；不要求或修改工作区目录的私有 ACL。Profile 声明、批准／认证元数据和凭据继续采用私有父目录政策，工作区内容不因此成为授权。完整写入边界与反例归[配置 owner](../../packages/agent/src/config/README.md)和[Windows 路径 owner](../../packages/agent/src/platform/windows-path-security.README.md)。
+Windows 的项目来源发布在 host 明确选择的普通 Workspace scope 内通过原生 `writeScopeFile` 新建私有临时文件，持有原父 HANDLE，复核叶子 private ACL、单链接及路径身份并 Flush；不要求或修改工作区目录的私有 ACL。Profile 声明、认证元数据和凭据继续采用私有父目录政策，工作区内容不因此成为授权。完整写入边界与反例归[配置 owner](../../packages/agent/src/config/README.md)和[Windows 路径 owner](../../packages/agent/src/platform/windows-path-security.README.md)。
 
 ## 当前 TUI 的有限选择
 
@@ -29,7 +29,9 @@ CLI host 现在独立持久保存 `ui/mcp-selection-intents.json@1`。成功 dur
 
 ## 当前显式连接与原申请
 
-Native 用户级自定义表单现通过独立 HostMutation Add 保存结构化 STDIO 参数／非秘密环境值／命名环境传递／工作目录，以及 HTTP 非秘密标头／命名 Bearer 和标头变量。命令名只在保存时解析为准确可执行程序，Windows 传输后端继续只收绝对 `.exe`，不增加 Shell fallback。新标头和宿主环境引用仅限用户来源，项目条目明确拒绝；普通 Session Source Add 工具的 basic 输入、原定义版本与项目批准合同保持。完整字段、秘密隔离、持久校验与实际平台证据归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
+[用户设置来源决定](../../packages/agent/src/storage/sqlite/host-mutations-README.md#用户-mcp-启动依据)绑定原 Store、主体、服务与实际来源摘要。Service 每次启动只恢复当前主体确认过、仍启用且与当前目标匹配的用户来源。Agent 写入的声明、手改文件、旧版缺少目标证明的回执与单独的配置选择均不足以启动。手动断开在重启后持续生效，明确重新连接或启用后恢复。用户决定不扩展到项目来源或其他主体。见[冷启动和断开回归](../../apps/service/test/isolated/user-mcp-management.test.ts)。
+
+Native 用户级自定义表单现通过独立 HostMutation Add 保存结构化 STDIO 参数／非秘密环境值／命名环境传递／工作目录，以及 HTTP 非秘密标头／命名 Bearer 和标头变量。命令名只在保存时解析为准确可执行程序，Windows 传输后端继续只收绝对 `.exe`，不增加 Shell fallback。新标头和宿主环境引用仅限用户来源，项目条目明确拒绝；普通 Session Source Add 工具的 basic 输入、原定义版本与工作区信任规则保持。完整字段、秘密隔离、持久校验与实际平台证据归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
 新面板的可见Request connection经独立确认，只申请普通 `builtin.mcp/mcp.connect@1`；准确selected/admitted/available来源与完整Workspace目录在Host复核，来源捕获与实际connection Job仍沿Service普通许可和最后派发检查。accepted不等ready，warm可复用原Job；原ready、当前live/currentGeneration和created/reused独立。有限只读 `mcp.connection@1` 核原Action/Job/parent/ref/inputDigest，完整envelope≤16KiB，不输出transport、凭据或定义正文。holder unavailable时generation为null，原ready不变。
 
@@ -39,11 +41,7 @@ Native 用户级自定义表单现通过独立 HostMutation Add 保存结构化 
 
 ## 项目来源决定与历史读取
 
-安全 Source 目录独立于32项管理目录的 selection/admitted 条件。当前有效项目 source binding 与 transport 才允许 Review；默认 Auto 对无 Run 的 `builtin.mcp.sources/mcp.source.approve@1` 保留注册、工作区信任与写入边界，省去通用写入确认。自定义审批策略保持独立。保存前仍要求准确原 Source Question 的显式 approved/rejected/cancel。确认页不预答，空 Enter 零 Answer。取消决定保存原八字段证明而不 begin mutation；批准/拒绝必须由真实 applied HostMutation 和原 Question/结果共同证明，不能从 Command.applied 或单独 mutation 推断 saved。
-
-Process host 只解析一次真实 subject，并同时交给配置 factory 和 `startService`；自定义 configure 收到冻结的第二参数。这个 observer 不来自 startup JSON、Query 或 JSONC。有限 GET-only `mcp.source.result@1` 只读原 Store/S/Command/Execution/Interaction/HostMutation，从原 readSet 和 Session.workspaceId 重建持久 scope，不读当前 Source、凭据、transport 或物理 Workspace。缺 observer、主体不符、部分发布、未知 finish 和任何不完整证明保持 unknown，不能释放新申请冲突；普通许可明确零 adapter 的失败/持久取消与 Source Question cancel 分别核证，不能互相补造证明。完整闭合 Query 和证明合同归[Service owner](../../apps/service/README.md#项目来源决定的有限历史事实)。
-
-CLI 新提交核当前完整 Workspace、physical identity 与完整同版本 Source 分页。独立 `ui/mcp-source-approval-intents.json@1` 私有 durable prepare 才赋予当前首次 POST 权；冲突域为 Store+Workspace+Server，不含 Session 或 source fingerprint。128条/16MiB不淘汰unknown；冷记录或重复只原GET，错Store/subject在任何HTTP前拒绝，历史不依赖当前物理目录。条件 backup v10保持旧v2–v9白名单及原bytes，恢复新Store不retag、不恢复热权利。当前事实分别归[CLI](../../apps/cli/README.md#tui-mcp-项目来源决定与原申请)、[TUI](../../packages/ui/src/tui/README.md#mcp-项目来源与原决定申请)和[maintenance](../../packages/agent/src/maintenance/README.md#mcp-来源决定申请的独立离线资产)；它们不完成认证、强制重连、增删或三平台发行。
+默认服务不读取旧的项目来源决定。项目来源目录为只读，按工作区信任和启用状态自动接入。
 
 ## 强制重连的来源、发布与恢复边界
 
@@ -63,7 +61,7 @@ CLI 新提交核当前完整 Workspace、physical identity 与完整同版本 So
 
 [Service owner](../../apps/service/README.md#来源条目增删与原文件回执)从实际 Session/Workspace/Store、原 C/subject/requestDigest、真实 root-work E/definition/input/dispatch 和准确 HostMutation scope 证明 producer。历史 `mcp.source.mutation.result@1 {commandId}`只读原持久 SQL，saved 须完整 finalization、原 result binding、applied Mutation 与准确 leaf old/new ETag、marker/raw digest 全部一致；phase、C applied 或当前文件单独不证明发布。历史 Query ≤16KiB、actions/artifactRefs 空，零当前 Source/physical Workspace 文件、Vault、transport、Model 或补写。
 
-[Caller Source 文件边界](../../apps/cli/host/mcp-source-journal-files.ts)在同一 `tui_private` 短锁内核来源修改与批准的实际 Source identity 依赖。同源文件 unknown 跨 Session 阻挡，user 跨 Workspace；坏 sibling、跨 journal 重复原 C 或满额均零新 POST，不淘汰记录。独立 mutation journal 只有当前首次完整 durable prepare 才有一次 POST 权，cold/duplicate 仅查原 C；选择零 GET，明确 Check 才查，foreign Store/subject 在原 HTTP 前拒绝。selection 介质和 ordinary/forced transport unknown guard 继续各自保护效果，raw edit 不停止或重绑旧连接。
+[Caller Source 文件边界](../../apps/cli/host/mcp-source-journal-files.ts)只管理来源配置变更的原申请。新请求先持久化，结果未知时保留原标识，不自动重发。
 
 条件 [backup v12](../../packages/agent/src/maintenance/README.md#mcp-来源条目变更申请的独立离线资产)保完整原 bytes、subject、Store/S/请求摘要/phase，新 Store 不改标、不授热权利；旧 v2–v11 的准确白名单不扩大。产品操作归[来源条目增删](../handbook/clients/tui/guides/mcp-and-skills.md#来源条目增删与原申请)，源码外真实键盘、物理 POST/GET 丢回复、当前统一与完整默认的准确输入和限制归[进度](../plans/unified-agent-refactor-v1-progress.md)。
 
@@ -71,7 +69,7 @@ CLI 新提交核当前完整 Workspace、physical identity 与完整同版本 So
 
 ## 当前 OAuth 配置与普通认证
 
-[认证owner](mcp-authentication.md)使用同一个CredentialVault的owned域：显式oauth只携有限profile/scopes/clientId/opaque clientSecretRef，省略HTTP auth的auto资格只来自当前进程同域真实401；none/manual不升级。认证metadata与原始来源留host private，列表与历史不公开URL/secret/body。项目批准、普通Auth Action许可、实际连接Job和Tool权限分开。恢复/提前refresh只消费已存材料，不打开callback/browser或DCR，401不自动重放。
+[认证owner](mcp-authentication.md)使用同一个CredentialVault的owned域：显式oauth只携有限profile/scopes/clientId/opaque clientSecretRef，省略HTTP auth的auto资格只来自当前进程同域真实401；none/manual不升级。认证metadata与原始来源留host private，列表与历史不公开URL/secret/body。工作区信任、普通Auth Action许可、实际连接Job和Tool权限分开。恢复/提前refresh只消费已存材料，不打开callback/browser或DCR，401不自动重放。
 
 四个Auth Action输入闭合serverId/full expectedReadSet，原C/E即持久意图与效果回执；status只当前安全presence，result只原SQL证明。TUI复用caller-intents资产，Review/独立Confirm、cold选择零GET、明确Check原查询、显式execution.cancel，成功后连接另行申请。只在实际caller文件含Auth时选v13，旧v2–v12及其他独立Source journal不扩大；恢复保原身份与字节，不恢复热POST权。
 
@@ -85,6 +83,6 @@ CLI 新提交核当前完整 Workspace、physical identity 与完整同版本 So
 
 ## Profile MCP 原配置恢复
 
-全局 `~/.kite-code/mcp.json` 独立于 Profile 备份，恢复单个 Profile 不读写全局声明。旧 Profile 内遗留的同名文件只作为私有历史资产保留，不再加载。离线 maintenance 以 closed v16收集实际 Profile `mcp.json`／`mcp-approvals.json`／`mcp-auth-bindings.json` 三 raw资产，至少一个 present才创建，旧 v2–v15不扩大。完整原文／缺失／proof与旧 Profile沿[maintenance owner](../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产)保存，项目文件／Vault／locks排除。
+Profile 备份保留历史 `mcp.json` 和 `mcp-auth-bindings.json` 的原字节，不备份全局配置或工作区文件。恢复后按当前工作区信任和凭据身份核实可用性。
 
-恢复的新 Store和 physical Profile继续现有完整 binding scope核验，无认证用户来源按原信任规则可用，项目和 credential旧决定不匹配；当前普通 Action／Question追加新记录，旧 proof保持原 Store／Session／Interaction。冷 source GET不连接、查 Vault或重放。源码外 installed CLI→默认 Service A/B/B-cold的实际范围与 credential transport未派发限制归 owner和[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07profile-mcp-配置备份恢复)。此新资产不扩大普通 caller grammar或把原申请升级为当前权限。
+恢复的新 Store和 physical Profile继续现有完整 binding scope核验，无认证用户来源保留配置并按当前 Store 的有效用户决定确定启动资格，项目和 credential旧决定不匹配；当前普通 Action／Question追加新记录，旧 proof保持原 Store／Session／Interaction。冷 source GET不连接、查 Vault或重放。源码外 installed CLI→默认 Service A/B/B-cold的实际范围与 credential transport未派发限制归 owner和[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07profile-mcp-配置备份恢复)。此新资产不扩大普通 caller grammar或把原申请升级为当前权限。

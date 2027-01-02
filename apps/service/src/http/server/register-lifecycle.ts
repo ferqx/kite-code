@@ -387,12 +387,19 @@ export function registerLifecycle(
       return context.json(startupWorktreeReceiptSchema.parse(await startupWorktree(input)));
     });
   }
-  if (options.desktopPaired && options.pluginAuthorization) {
-    const authorization = options.pluginAuthorization;
+  if (options.pluginAuthorization || options.userMcpManagement?.start) {
     void runtime
       .getMetadata()
-      .then((meta) => authorization.connections.start(meta.storeId))
+      .then((meta) =>
+        Promise.allSettled([
+          options.pluginAuthorization?.connections.start(meta.storeId),
+          options.userMcpManagement?.start?.(meta.storeId),
+        ]),
+      )
       .catch(() => {});
+  }
+  if (options.desktopPaired && options.pluginAuthorization) {
+    const authorization = options.pluginAuthorization;
     app.post(pluginAuthorizationPath, async (context) => {
       context.header('cache-control', 'no-store');
       context.header('x-content-type-options', 'nosniff');
@@ -737,7 +744,11 @@ export function registerLifecycle(
   });
   app.get('/v1/workspaces/:id/plugin-readiness', async (context) => {
     context.header('cache-control', 'no-store');
-    const { storeId } = sessionExportQuery(context.req.queries(), PluginReadinessQuerySchema);
+    const { storeId, warmOnly, refreshServerId } = sessionExportQuery(
+      context.req.queries(),
+      PluginReadinessQuerySchema,
+    );
+    if (warmOnly && refreshServerId) throw new HttpFailure('invalid_request', 400);
     const workspaceId = context.req.param('id');
     if (!schemas.Workspace.shape.id.safeParse(workspaceId).success)
       throw new HttpFailure('invalid_request', 400);
@@ -756,7 +767,13 @@ export function registerLifecycle(
       });
     if (!(await readTrust()).trusted) throw new HttpFailure('workspace_untrusted', 403);
     const readyServerIds = await options
-      .readyPluginMcp(storeId, workspace, context.req.raw.signal)
+      .readyPluginMcp(
+        storeId,
+        workspace,
+        context.req.raw.signal,
+        refreshServerId,
+        warmOnly === 'true',
+      )
       .catch(() => {
         throw new HttpFailure('plugin_readiness_unavailable', 503);
       });

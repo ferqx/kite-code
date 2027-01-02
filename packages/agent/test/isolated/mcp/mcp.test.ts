@@ -3,11 +3,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createFixedModel } from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { InMemoryTransport } from '@modelcontextprotocol/client';
 import type { ToolContext } from '../../../src/extensions';
 import { defineExtension } from '../../../src/extensions';
-import { createMcpAdapter } from '../../../src/mcp';
+import {
+  createMcpAdapter,
+  createMcpLifecycle,
+  McpCredentialUnavailableBeforeRequest,
+} from '../../../src/mcp';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 
@@ -265,7 +269,7 @@ test('MCP oversized stdio frames fail locally; ordinary no-MCP Runtime still com
   }
 });
 
-test('MCP ToolDefinition is executed by actual UnifiedExecution with durable provenance and host permission', async () => {
+test('shared STDIO tools retain per-session execution and permissions without idle command polling', async () => {
   const f = setup();
   let runtime: ReturnType<typeof createRuntime> | undefined;
   try {
@@ -273,13 +277,39 @@ test('MCP ToolDefinition is executed by actual UnifiedExecution with durable pro
     const tools = await scope.snapshotTools();
     const tool = tools[0]!;
     const store = await openSqliteStore({ dataRoot: join(f.root, 'data'), profile: 'local' });
-    const model = createFixedModel([
-      [
-        { type: 'tool_call', id: 'call', name: tool.model!.name, arguments: '{"value":"local"}' },
-        { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 0, outputTokens: 0 } },
-      ],
-      [{ type: 'finish', reason: 'stop', usage: { inputTokens: 0, outputTokens: 0 } }],
-    ]);
+    const sessionIds = ['a', 'b'];
+    const model = createFixedModel(
+      sessionIds.flatMap<ModelEvent[]>((id) => [
+        [
+          {
+            type: 'tool_call',
+            id: `call-${id}`,
+            name: tool.model!.name,
+            arguments: JSON.stringify({ value: id }),
+          },
+          {
+            type: 'finish',
+            reason: 'tool_calls',
+            usage: { inputTokens: 0, outputTokens: 0 },
+          },
+        ],
+        [
+          {
+            type: 'finish',
+            reason: 'stop',
+            usage: { inputTokens: 0, outputTokens: 0 },
+          },
+        ],
+      ]),
+    );
+    const list = store.listAcceptedCommands.bind(store);
+    let polls = 0;
+    store.listAcceptedCommands = (...args) => {
+      const [, limit, owner, purpose] = args;
+      // Exclude job reports, recovery and the owner pump's batch reads.
+      if (limit === 1 && !owner && !purpose) polls++;
+      return list(...args);
+    };
     let authorizations = 0;
     runtime = createRuntime({
       store,
@@ -299,36 +329,48 @@ test('MCP ToolDefinition is executed by actual UnifiedExecution with durable pro
       rootUri: pathToFileURL(f.root).href,
       name: 'local',
     });
-    await store.createSession({
-      expectedStoreId: info.storeId,
-      commandId: 'session',
-      sessionId: 's',
-      workspaceId: 'w',
-      subjectId: 'owner',
-      title: 'local',
-    });
-    await runtime.submitCommand({
-      expectedStoreId: info.storeId,
-      commandId: 'run',
-      sessionId: 's',
-      subjectId: 'owner',
-      request: { kind: 'run.start', content: 'explicit tool' },
-    });
-    await runtime.waitForCommand('run');
-    const view = await runtime.getView('s');
-    const execution = view.executions.find((value) => value.kind === 'tool')!;
-    expect(execution).toMatchObject({
-      status: 'succeeded',
-      definitionId: tool.id,
-      definitionVersion: tool.version,
-    });
-    expect(execution.originCommandId).toBe('run');
-    expect(authorizations).toBeGreaterThan(0);
+    for (const sessionId of sessionIds) {
+      const identity = { expectedStoreId: info.storeId, sessionId, subjectId: 'owner' };
+      const before = authorizations;
+      await store.createSession({
+        ...identity,
+        commandId: `session-${sessionId}`,
+        workspaceId: 'w',
+        title: 'local',
+      });
+      const commandId = `run-${sessionId}`;
+      await runtime.submitCommand({
+        ...identity,
+        commandId,
+        request: { kind: 'run.start', content: 'explicit tool' },
+      });
+      await runtime.waitForCommand(commandId);
+      const view = await runtime.getView(sessionId);
+      expect(view.executions.filter((value) => value.kind === 'tool')).toMatchObject([
+        {
+          sessionId,
+          status: 'succeeded',
+          definitionId: tool.id,
+          definitionVersion: tool.version,
+          originCommandId: commandId,
+        },
+      ]);
+      expect(view.executions.some((value) => value.kind === 'job')).toBeFalse();
+      expect(authorizations).toBeGreaterThan(before);
+      // The adapter scope remains open while the final empty poll releases this Session.
+      await until(() => !runtime!.getLifecycleState().busy);
+    }
+    expect(polls).toBeGreaterThanOrEqual(sessionIds.length);
+    const settled = polls;
+    await Bun.sleep(550);
+    expect(polls).toBe(settled);
+    const wire = readFileSync(f.ledger, 'utf8').trim().split('\n');
+    expect(wire.filter((line) => line === 'connect')).toHaveLength(1);
     expect(
-      readFileSync(f.ledger, 'utf8')
-        .split('\n')
-        .filter((line) => line.startsWith('effect:')),
-    ).toHaveLength(1);
+      wire
+        .filter((line) => line.startsWith('effect:'))
+        .map((line) => JSON.parse(line.slice('effect:'.length)).arguments.value),
+    ).toEqual(sessionIds);
     await scope.release();
   } finally {
     await runtime?.close();
@@ -454,6 +496,54 @@ test('MCP queues excess calls, cancels a waiter before dispatch and releases cap
     expect((await second).outcome).toBe('succeeded');
     const ledger = readFileSync(f.ledger, 'utf8');
     expect(ledger).not.toContain('cancelled');
+    expect(ledger.match(/effect:/g)).toHaveLength(2);
+    await scope.release();
+  } finally {
+    await f.close();
+  }
+});
+
+test('a queued consumer loses authorization without cancelling a peer sharing its slot', async () => {
+  const f = setup(true, { maxInFlight: 1 });
+  try {
+    const scope = f.adapter.scope('shared');
+    const [tool] = await scope.snapshotTools();
+    const first = tool!.execute({ value: 'first' }, context());
+    await until(() => readFileSync(f.ledger, 'utf8').includes('effect:'));
+    let revoked = false;
+    const checks: unknown[] = [];
+    const pending = tool!.execute(
+      { value: 'revoked' },
+      {
+        ...context(),
+        async verifyDispatch(args) {
+          checks.push(args);
+          if (revoked) throw new Error('permission_grant_changed');
+        },
+      },
+    );
+    const peer = tool!.execute(
+      { value: 'peer' },
+      {
+        ...context(),
+        async verifyDispatch(args) {
+          checks.push(args);
+        },
+      },
+    );
+    await Bun.sleep(15);
+    expect(checks).toEqual([]);
+    revoked = true;
+    writeFileSync(f.gate, 'release');
+    expect((await first).outcome).toBe('succeeded');
+    expect(await pending).toMatchObject({
+      outcome: 'failed',
+      details: { adapterAttempted: false },
+    });
+    expect((await peer).outcome).toBe('succeeded');
+    expect(checks).toEqual([{ value: 'revoked' }, { value: 'peer' }]);
+    const ledger = readFileSync(f.ledger, 'utf8');
+    expect(ledger).not.toContain('revoked');
     expect(ledger.match(/effect:/g)).toHaveLength(2);
     await scope.release();
   } finally {
@@ -696,3 +786,255 @@ test('admission waits retain a single original schema-valid bounded argument sna
     await f.close();
   }
 }, 10000);
+
+test('shared catalogue honors list_changed and the shortest page TTL only on access', async () => {
+  const [client, server] = InMemoryTransport.createLinkedPair();
+  let subscription: string | number | undefined;
+  let lists = 0,
+    calls = 0;
+  let ttl = 60000;
+  let fail = false;
+  let hold = false;
+  let listed = Promise.withResolvers<void>();
+  let resume = Promise.withResolvers<void>();
+  let description = 'first';
+  const subscriptionKey = 'io.modelcontextprotocol/subscriptionId';
+  server.onmessage = async (message) => {
+    if (!('method' in message) || !('id' in message)) return;
+    let result: Record<string, unknown>;
+    if (message.method === 'server/discover') {
+      result = {
+        supportedVersions: ['2026-07-28'],
+        capabilities: { tools: { listChanged: true } },
+        serverInfo: { name: 'fixture', version: '1' },
+      };
+    } else if (message.method === 'subscriptions/listen') {
+      subscription = message.id!;
+      void server.send({
+        jsonrpc: '2.0',
+        method: 'notifications/subscriptions/acknowledged',
+        params: {
+          _meta: { [subscriptionKey]: subscription },
+          notifications: { toolsListChanged: true },
+        },
+      });
+      return;
+    } else if (message.method === 'tools/list') {
+      lists++;
+      if (hold) {
+        listed.resolve();
+        await resume.promise;
+      }
+      if (fail) {
+        void server.send({
+          jsonrpc: '2.0',
+          id: message.id!,
+          error: { code: -32603, message: 'unavailable' },
+        });
+        return;
+      }
+      result = message.params?.cursor
+        ? { tools: [], ttlMs: ttl }
+        : { tools: [{ ...descriptor, description }], nextCursor: 'next' };
+    } else {
+      calls++;
+      result = { content: [], structuredContent: { version: 'old' } };
+    }
+    void server.send({
+      jsonrpc: '2.0',
+      id: message.id!,
+      result: { resultType: 'complete', ttlMs: 60000, cacheScope: 'private', ...result },
+    });
+  };
+  await server.start();
+  const adapter = createMcpAdapter({
+    id: 'fixture',
+    shared: true,
+    transport: { type: 'http', url: 'http://protocol-only.invalid/mcp' },
+    createTransport: async () => client,
+  });
+  try {
+    const scope = adapter.scope('manager');
+    await expect(scope.currentTools()).rejects.toMatchObject({ code: 'mcp_catalogue_stale' });
+    const [old] = await scope.snapshotTools();
+    expect(subscription).toBeDefined();
+    const originalDefinitions = adapter.getCatalogue().definitions;
+    expect(Object.isFrozen(originalDefinitions)).toBeTrue();
+    expect(adapter.getCatalogue().definitions).toBe(originalDefinitions);
+    expect((await scope.currentTools())[0]).toBe(old);
+    expect(lists).toBe(2);
+    await server.send({
+      jsonrpc: '2.0',
+      method: 'notifications/tools/list_changed',
+      params: { _meta: { [subscriptionKey]: subscription! } },
+    });
+    await until(() => !adapter.getCatalogue().available);
+    expect(adapter.isConnected()).toBe(true);
+    expect(scope.getCachedTools()).toHaveLength(0);
+    expect(lists).toBe(2);
+    description = 'second';
+    ttl = 0;
+    const [a, b] = await Promise.all([scope.currentTools(), scope.currentTools()]);
+    expect(a[0]).toBe(b[0]);
+    expect(a[0]!.description).toContain('second');
+    expect(lists).toBe(4);
+    expect((await old!.execute({ value: 'stale' }, context())).outcome).toBe('failed');
+    expect(calls).toBe(0);
+    expect(lists).toBe(4);
+    expect((await a[0]!.execute({ value: 'ok' }, context())).outcome).toBe('succeeded');
+    expect(calls).toBe(1);
+    expect(lists).toBe(6);
+    description = 'third';
+    expect((await a[0]!.execute({ value: 'changed' }, context())).outcome).toBe('failed');
+    expect(calls).toBe(1);
+    expect(lists).toBe(8);
+    const [changed] = scope.getCachedTools();
+    expect(changed!.description).toContain('third');
+    fail = true;
+    expect((await changed!.execute({ value: 'failed' }, context())).outcome).toBe('failed');
+    expect(calls).toBe(1);
+    expect(adapter.getCatalogue().available).toBe(false);
+    fail = false;
+    const [recovered] = await scope.currentTools();
+    expect(recovered!.description).toContain('third');
+    expect(calls).toBe(1);
+    hold = true;
+    const stop = new AbortController();
+    const waiting = recovered!.execute({ value: 'cancel' }, context(stop.signal));
+    await listed.promise;
+    const peer = scope.currentTools();
+    stop.abort();
+    expect((await waiting).outcome).toBe('cancelled');
+    resume.resolve();
+    expect((await peer)[0]).toBe(recovered);
+    expect(calls).toBe(1);
+    const send = client.send.bind(client);
+    client.send = async (message, options) => {
+      if ('method' in message && message.method === 'tools/call')
+        throw new McpCredentialUnavailableBeforeRequest();
+      return send(message, options);
+    };
+    expect(await recovered!.execute({ value: 'credential-rotated' }, context())).toMatchObject({
+      outcome: 'failed',
+      content: 'mcp_http_credential_unavailable',
+      details: { adapterAttempted: false },
+    });
+    expect(calls).toBe(1);
+    client.send = send;
+    const lifecycle = createMcpLifecycle({ servers: [] });
+    try {
+      const search = async () => {
+        const step = await lifecycle.readStepCapabilities({
+          command: { originStoreId: 'store' },
+          run: { id: 'run' },
+          session: { id: 'session' },
+          selectedServerIds: ['fixture'],
+          selectedSources: new Map([
+            [
+              'fixture',
+              {
+                configDigest: adapter.getCatalogue().configDigest,
+                rawEntryDigest: 'fixture',
+              },
+            ],
+          ]),
+          profileApps: [
+            {
+              identity: 'resident',
+              serverId: 'fixture',
+              label: 'Fixture',
+              scope,
+              adapter,
+              assertFresh() {},
+              sourceAuthorized: true,
+            },
+          ],
+        });
+        const tool = step.extensions
+          .flatMap((e) => e.tools ?? [])
+          .find((t) => t.id === 'mcp.tools.search');
+        expect(tool).toBeDefined();
+        return (serverId: string) =>
+          tool!.execute({ serverId }, {
+            ...context(),
+            sessionId: 'session',
+            runId: 'run',
+            executionId: 'search',
+            getExecution: async () => ({
+              kind: 'tool',
+              originStoreId: 'store',
+              sessionId: 'session',
+              runId: 'run',
+              definitionVersion: '1',
+              definitionId: 'mcp.tools.search',
+            }),
+          } as unknown as ToolContext);
+      };
+      const baseline = lists;
+      const query = await search();
+      description = 'updated-on-search';
+      await query('unrelated');
+      expect(lists).toBe(baseline);
+      listed = Promise.withResolvers<void>();
+      resume = Promise.withResolvers<void>();
+      const result = query('fixture');
+      await listed.promise;
+      // The old step remains frozen while tools/list is deliberately blocked.
+      expect((await result).content).toContain('third');
+      const peers = await Promise.all(Array.from({ length: 12 }, () => query('fixture')));
+      expect(peers.every((peer) => peer.content.includes('third'))).toBeTrue();
+      expect(lists).toBe(baseline + 1);
+      resume.resolve();
+      await until(() => scope.getCachedTools()[0]?.description.includes(description) === true);
+      expect(lists).toBe(baseline + 2);
+      expect((await recovered!.execute({ value: 'old' }, context())).outcome).toBe('failed');
+      adapter.invalidateCatalogue();
+      // An obsolete step cannot refresh the next generation of the catalogue.
+      expect((await query('fixture')).outcome).toBe('failed');
+      expect(lists).toBe(baseline + 2);
+      const invalidated = await search();
+      expect(lists).toBe(baseline + 2);
+      description = 'republished';
+      expect((await invalidated('fixture')).content).not.toContain('updated-on-search');
+      await until(() => scope.getCachedTools()[0]?.description.includes(description) === true);
+      expect(lists).toBe(baseline + 4);
+      expect(adapter.getCatalogue().definitions).not.toBe(originalDefinitions);
+      ttl = 500;
+      const [forced, peer] = await Promise.all([
+        scope.currentTools(undefined, true),
+        scope.currentTools(),
+      ]);
+      expect(lists).toBe(baseline + 6);
+      expect(forced[0]).toBe(peer[0]);
+      const admission = await forced[0]!.execute(
+        { value: 'waiting' },
+        {
+          ...context(),
+          async verifyDispatch() {
+            await Bun.sleep(520);
+          },
+        },
+      );
+      expect(admission).toMatchObject({
+        outcome: 'failed',
+        content: 'mcp_catalogue_stale',
+        details: { adapterAttempted: false },
+      });
+      expect(lists).toBe(baseline + 6);
+      expect(calls).toBe(1);
+      listed = Promise.withResolvers<void>();
+      resume = Promise.withResolvers<void>();
+      const pendingPage = scope.currentTools();
+      await listed.promise;
+      adapter.invalidateCatalogue();
+      resume.resolve();
+      await expect(pendingPage).rejects.toMatchObject({ code: 'mcp_catalogue_stale' });
+      expect(lists).toBe(baseline + 7);
+    } finally {
+      await lifecycle.close();
+    }
+  } finally {
+    await adapter.close();
+    await server.close();
+  }
+});

@@ -17,7 +17,6 @@ const names = [
   'mcp-selection-intents.json',
   'mcp-connection-intents.json',
   'mcp-reconnection-intents.json',
-  'mcp-source-approval-intents.json',
   'mcp-source-mutation-intents.json',
 ] as const;
 export type WindowsTuiPrivateFilename = (typeof names)[number];

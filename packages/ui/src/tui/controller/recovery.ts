@@ -271,7 +271,6 @@ export function closePanel(this: TuiController) {
   this.mcpReconnectionRead?.abort();
   this.mcpAuthRead?.abort();
   this.mcpSourceRead?.abort();
-  this.mcpSourceLookupRead?.abort();
   this.permissionRead?.abort();
   this.contextRead?.abort();
   this.managementRead?.abort();
@@ -286,7 +285,6 @@ export function closePanel(this: TuiController) {
     mcpAuthOpen: false,
     mcpAuthReading: false,
     mcpSourceOpen: false,
-    mcpSourceReading: false,
   });
 }
 

@@ -141,6 +141,25 @@ async function open(f: ReturnType<typeof fixture>) {
   await f.controller.select('a');
   await f.controller.openMcp();
 }
+test('service-managed sources keep old receipts readable without offering another session connection', async () => {
+  const f = fixture([{ intent: original('prior'), phase: 'outcome_unknown' }]);
+  Object.assign(f.port.mcp!, { serviceManaged: true });
+  await open(f);
+  const ui = render(<TuiSession testDiagnostics controller={f.controller} />);
+  try {
+    await tick();
+    ui.stdin.write('\r');
+    await tick();
+    expect(ui.lastFrame()).toContain('The client manages this connection');
+    expect(ui.lastFrame()).not.toContain('Request connection');
+    expect(ui.lastFrame()).toContain('Original connection:');
+    await f.controller.requestMcpConnection('server');
+    expect(f.counts()).toEqual({ minted: 0, business: 0 });
+  } finally {
+    ui.unmount();
+    f.controller.dispose();
+  }
+});
 test('Ink Request connection has a distinct confirmation, mints once, passes original observation, and accepted remains pending', async () => {
   const f = fixture();
   await open(f);

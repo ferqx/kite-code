@@ -27,12 +27,11 @@ import {
   parseMcpIntent,
 } from './mcp-selection-intents';
 import type { McpSelectionJournal } from './mcp-selection-journal';
-import type { McpSourceApprovalJournal } from './mcp-source-approval-journal';
 import type { McpSourceMutationJournal } from './mcp-source-mutation-journal';
 import { createTuiMcpConnectionPort } from './tui-mcp-connection';
 import { createTuiMcpReconnectionPort } from './tui-mcp-reconnection';
-import { createTuiMcpSourceApprovalPort } from './tui-mcp-source-approval';
 import { createTuiMcpSourceMutationPort } from './tui-mcp-source-mutation';
+import { createTuiMcpSourcePort } from './tui-mcp-sources';
 
 const obj = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -71,7 +70,6 @@ export function createTuiMcpPort(
   storeId: string,
   journal?: McpSelectionJournal,
   connectionJournal?: McpConnectionJournal,
-  sourceJournal?: McpSourceApprovalJournal,
   reconnectionJournal?: McpReconnectionJournal,
   sourceMutationJournal?: McpSourceMutationJournal,
 ): TuiMcpPort {
@@ -250,15 +248,17 @@ export function createTuiMcpPort(
         listAllWorkspaces: client.listAllWorkspaces.bind(client),
       }
     : undefined;
-  const source =
-    sourceJournal && fullClient
-      ? createTuiMcpSourceApprovalPort(fullClient, storeId, sourceJournal)
-      : undefined;
+  const source = fullClient ? createTuiMcpSourcePort(fullClient, storeId) : undefined;
   const connection =
     connectionJournal && fullClient
       ? createTuiMcpConnectionPort(fullClient, storeId, connectionJournal)
       : undefined;
+  const serviceManaged = () =>
+    client.serverInfo?.capabilities?.includes('user_mcp_settings') === true;
   return {
+    get serviceManaged() {
+      return serviceManaged();
+    },
     ...(source ? { source } : {}),
     ...(source && fullClient && sourceMutationJournal
       ? {
@@ -410,6 +410,9 @@ export function createTuiMcpPort(
       if (facts.storeId !== storeId || facts.sessionId !== sessionId)
         throw Error('mcp_directory_scope_mismatch');
       let liveServerIds: string[] | undefined;
+      const managed = serviceManaged();
+      const sessionConnections =
+        !managed || facts.items.some((s) => s.source.kind === 'programmatic');
       const details: Record<string, NonNullable<TuiMcpSnapshot['details']>[string]> = {};
       const payloadOf = (response: unknown, extension: string, type: string) => {
         if (!Array.isArray(response) || response.length !== 1) throw Error('mcp_metadata_invalid');
@@ -428,85 +431,92 @@ export function createTuiMcpPort(
         if (!payload || !Array.isArray(payload.items)) throw Error('mcp_metadata_invalid');
         return payload;
       };
-      try {
-        const selected = new Set<string>(),
-          keys = new Set<string>();
-        let afterKey: string | undefined;
-        for (let pages = 0; ; pages++) {
-          toolsAdmission(sessionId, signal);
-          if (pages >= 1024) throw Error('mcp_catalogue_incomplete');
-          const payload = payloadOf(
-            await client.queryExtension(
-              sessionId,
+      if (sessionConnections)
+        try {
+          const selected = new Set<string>(),
+            keys = new Set<string>();
+          let afterKey: string | undefined;
+          for (let pages = 0; ; pages++) {
+            toolsAdmission(sessionId, signal);
+            if (pages >= 1024) throw Error('mcp_catalogue_incomplete');
+            const payload = payloadOf(
+              await client.queryExtension(
+                sessionId,
+                'builtin.mcp',
+                'mcp.catalogue',
+                { limit: 100, ...(afterKey ? { afterKey } : {}) },
+                { signal },
+              ),
               'builtin.mcp',
-              'mcp.catalogue',
-              { limit: 100, ...(afterKey ? { afterKey } : {}) },
-              { signal },
-            ),
-            'builtin.mcp',
-            'builtin.mcp.catalogue',
-          );
-          toolsAdmission(sessionId, signal);
-          const items = payload.items as unknown[];
-          if (
-            items.length > 100 ||
-            !(
-              payload.nextAfterKey === null ||
-              (typeof payload.nextAfterKey === 'string' &&
-                payload.nextAfterKey.length > 0 &&
-                payload.nextAfterKey.length <= 256)
-            )
-          )
-            throw Error('mcp_catalogue_incomplete');
-          let previous = afterKey ?? '';
-          for (const item of items) {
-            const row = obj(item),
-              record = obj(row?.record),
-              current = obj(row?.currentCatalogue),
-              ref = obj(record?.operationRef);
+              'builtin.mcp.catalogue',
+            );
+            toolsAdmission(sessionId, signal);
+            const items = payload.items as unknown[];
             if (
-              !row ||
-              typeof row.key !== 'string' ||
-              row.key.length > 256 ||
-              row.key <= previous ||
-              keys.has(row.key)
-            )
-              throw Error('mcp_catalogue_incomplete');
-            previous = row.key;
-            keys.add(row.key);
-            if (row.live !== true) continue;
-            if (
-              row.originStoreId !== storeId ||
-              record?.originalStoreId !== storeId ||
-              typeof record.serverId !== 'string' ||
-              current?.serverId !== record.serverId ||
-              current.available !== true ||
-              current.configDigest !== record.configDigest ||
-              !Number.isSafeInteger(current.generation) ||
-              ref?.originStoreId !== storeId ||
-              ref.sessionId !== sessionId ||
-              ref.extensionId !== 'builtin.mcp' ||
-              typeof ref.executionId !== 'string'
-            )
-              throw Error('mcp_catalogue_scope_mismatch');
-            if (
-              !facts.items.some(
-                (server) =>
-                  server.id === record.serverId && server.configDigest === current.configDigest,
+              items.length > 100 ||
+              !(
+                payload.nextAfterKey === null ||
+                (typeof payload.nextAfterKey === 'string' &&
+                  payload.nextAfterKey.length > 0 &&
+                  payload.nextAfterKey.length <= 256)
               )
             )
-              continue;
-            selected.add(record.serverId);
+              throw Error('mcp_catalogue_incomplete');
+            let previous = afterKey ?? '';
+            for (const item of items) {
+              const row = obj(item),
+                record = obj(row?.record),
+                current = obj(row?.currentCatalogue),
+                ref = obj(record?.operationRef);
+              if (
+                !row ||
+                typeof row.key !== 'string' ||
+                row.key.length > 256 ||
+                row.key <= previous ||
+                keys.has(row.key)
+              )
+                throw Error('mcp_catalogue_incomplete');
+              previous = row.key;
+              keys.add(row.key);
+              if (row.live !== true) continue;
+              if (
+                row.originStoreId !== storeId ||
+                record?.originalStoreId !== storeId ||
+                typeof record.serverId !== 'string' ||
+                current?.serverId !== record.serverId ||
+                current.available !== true ||
+                current.configDigest !== record.configDigest ||
+                !Number.isSafeInteger(current.generation) ||
+                ref?.originStoreId !== storeId ||
+                ref.sessionId !== sessionId ||
+                ref.extensionId !== 'builtin.mcp' ||
+                typeof ref.executionId !== 'string'
+              )
+                throw Error('mcp_catalogue_scope_mismatch');
+              if (
+                !facts.items.some(
+                  (server) =>
+                    server.id === record.serverId && server.configDigest === current.configDigest,
+                )
+              )
+                continue;
+              if (
+                !managed ||
+                facts.items.some(
+                  (s) => s.id === record.serverId && s.source.kind === 'programmatic',
+                )
+              )
+                selected.add(record.serverId);
+            }
+            if (payload.nextAfterKey === null) break;
+            if (!items.length || payload.nextAfterKey !== previous)
+              throw Error('mcp_catalogue_incomplete');
+            afterKey = payload.nextAfterKey as string;
           }
-          if (payload.nextAfterKey === null) break;
-          if (!items.length || payload.nextAfterKey !== previous)
-            throw Error('mcp_catalogue_incomplete');
-          afterKey = payload.nextAfterKey as string;
+          liveServerIds = [...selected];
+        } catch {
+          signal.throwIfAborted();
         }
-        liveServerIds = [...selected];
-      } catch {
-        signal.throwIfAborted();
-      }
       try {
         const payload = payloadOf(
           await client.queryExtension(
@@ -542,64 +552,92 @@ export function createTuiMcpPort(
             throw Error('mcp_metadata_invalid');
           seen.add(server.id);
         }
-        for (const item of payload.items as { serverId: string; path: string | null }[])
-          details[item.serverId] = { configurationPath: item.path };
-      } catch {
-        signal.throwIfAborted();
-      }
-      try {
-        const payload = payloadOf(
-          await client.queryExtension(
-            sessionId,
-            'builtin.mcp',
-            'mcp.server.status',
-            {},
-            { signal },
-          ),
-          'builtin.mcp',
-          'builtin.mcp.server.status',
-        );
-        if (payload.storeId !== storeId || payload.sessionId !== sessionId)
-          throw Error('mcp_metadata_scope_mismatch');
-        const seen = new Set<string>(),
-          additions: typeof details = {};
-        for (const item of payload.items as unknown[]) {
-          const row = obj(item),
-            server = facts.items.find(
-              (server) => server.id === row?.serverId && server.configDigest === row?.configDigest,
+        for (const item of payload.items as {
+          serverId: string;
+          path: string | null;
+          publishedToolCount?: number;
+        }[]) {
+          const count = item.publishedToolCount;
+          const live =
+            managed &&
+            count !== undefined &&
+            Number.isSafeInteger(count) &&
+            count >= 0 &&
+            facts.items.some(
+              (s) => s.id === item.serverId && s.source.kind !== 'programmatic' && s.available,
             );
-          if (!server) continue;
-          if (
-            !row ||
-            seen.has(server.id) ||
-            typeof row.executionId !== 'string' ||
-            !['connecting', 'connected', 'failed', 'stopping', 'disconnected', 'unknown'].includes(
-              String(row.status),
-            ) ||
-            !(
-              row.reason === null ||
-              (typeof row.reason === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(row.reason))
-            ) ||
-            ['toolCount', 'resourceCount', 'promptCount'].some(
-              (key) =>
-                row[key] !== null && (!Number.isSafeInteger(row[key]) || Number(row[key]) < 0),
-            )
-          )
-            throw Error('mcp_metadata_invalid');
-          seen.add(server.id);
-          additions[server.id] = {
-            status: row.status as NonNullable<TuiMcpSnapshot['details']>[string]['status'],
-            reason: row.reason as string | null,
-            toolCount: row.toolCount as number | null,
-            resourceCount: row.resourceCount as number | null,
-            promptCount: row.promptCount as number | null,
+          details[item.serverId] = {
+            configurationPath: item.path,
+            ...(live && { status: 'connected', toolCount: count }),
           };
+          if (live) {
+            liveServerIds ??= [];
+            liveServerIds.push(item.serverId);
+          }
         }
-        for (const [id, value] of Object.entries(additions))
-          details[id] = { ...details[id], ...value };
       } catch {
         signal.throwIfAborted();
       }
+      if (sessionConnections)
+        try {
+          const payload = payloadOf(
+            await client.queryExtension(
+              sessionId,
+              'builtin.mcp',
+              'mcp.server.status',
+              {},
+              { signal },
+            ),
+            'builtin.mcp',
+            'builtin.mcp.server.status',
+          );
+          if (payload.storeId !== storeId || payload.sessionId !== sessionId)
+            throw Error('mcp_metadata_scope_mismatch');
+          const seen = new Set<string>(),
+            additions: typeof details = {};
+          for (const item of payload.items as unknown[]) {
+            const row = obj(item),
+              server = facts.items.find(
+                (server) =>
+                  server.id === row?.serverId && server.configDigest === row?.configDigest,
+              );
+            if (!server || (managed && server.source.kind !== 'programmatic')) continue;
+            if (
+              !row ||
+              seen.has(server.id) ||
+              typeof row.executionId !== 'string' ||
+              ![
+                'connecting',
+                'connected',
+                'failed',
+                'stopping',
+                'disconnected',
+                'unknown',
+              ].includes(String(row.status)) ||
+              !(
+                row.reason === null ||
+                (typeof row.reason === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(row.reason))
+              ) ||
+              ['toolCount', 'resourceCount', 'promptCount'].some(
+                (key) =>
+                  row[key] !== null && (!Number.isSafeInteger(row[key]) || Number(row[key]) < 0),
+              )
+            )
+              throw Error('mcp_metadata_invalid');
+            seen.add(server.id);
+            additions[server.id] = {
+              status: row.status as NonNullable<TuiMcpSnapshot['details']>[string]['status'],
+              reason: row.reason as string | null,
+              toolCount: row.toolCount as number | null,
+              resourceCount: row.resourceCount as number | null,
+              promptCount: row.promptCount as number | null,
+            };
+          }
+          for (const [id, value] of Object.entries(additions))
+            details[id] = { ...details[id], ...value };
+        } catch {
+          signal.throwIfAborted();
+        }
       toolsAdmission(sessionId, signal);
       if (source) {
         try {

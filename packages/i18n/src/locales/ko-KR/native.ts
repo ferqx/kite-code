@@ -253,7 +253,6 @@ export default {
   'previousConnectionStoppedNewConnection': '기존 연결 종료 확인, 새 연결 ',
   'online': '온라인',
   'offline': '오프라인',
-  'originalSourceDecisionSaved': '원래 소스 결정 저장됨: ',
   'originalSourceAdditionSaved': '원래 소스 추가 저장됨',
   'originalSourceRemovalSaved': '원래 소스 삭제 저장됨',
   'credentialCleanup': ' · 자격 증명 정리: ',

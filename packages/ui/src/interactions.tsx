@@ -11,7 +11,7 @@ import { currentLanguage, useTranslation } from './desktop/i18n';
 
 import { Button } from './desktop/ui';
 import { ActionInputForm } from './index';
-import { isMcpSourceReview, McpSourceReview } from './mcp-source-review';
+import { isMcpCredentialBinding, McpCredentialBinding } from './mcp-credential-binding';
 import { type PlanReviewAttachment, type PlanReviewDraft, PlanReviewPanel } from './plan-review';
 import { desktopAskUserForm, type QuestionForm, questionForm } from './question';
 import { type QuestionAnswerDraft, Questionnaire, questionDraftKey } from './questionnaire';
@@ -40,7 +40,7 @@ type InteractionCardProps = {
   /** The native plan card omits the diagnostic identity disclosure. */
   inlinePlanReview?: boolean;
   planAnswerPaused?: boolean;
-  sourceReviewAnswerPaused?: boolean;
+  credentialBindingAnswerPaused?: boolean;
   planDocumentTarget?: HTMLElement | null;
   planDocument?: { content?: string; expanded?: boolean };
   onPlanDocumentChange?: (document: { content?: string; expanded?: boolean }) => void;
@@ -68,7 +68,7 @@ function PlainInteractionCard({
   completeContent,
   inlinePlanReview,
   planAnswerPaused,
-  sourceReviewAnswerPaused,
+  credentialBindingAnswerPaused,
   planDocumentTarget,
   planDocument,
   onPlanDocumentChange,
@@ -82,8 +82,8 @@ function PlainInteractionCard({
   const localize = translator(currentLanguage(), 'interaction');
 
   const disabled = !onAnswer || interaction.state !== 'pending' || submission !== undefined;
-  const mcpSourceReview = isMcpSourceReview(interaction);
-  if (interaction.kind === 'plan_review' && !mcpSourceReview)
+  const mcpCredentialBinding = isMcpCredentialBinding(interaction);
+  if (interaction.kind === 'plan_review' && !mcpCredentialBinding)
     return (
       <PlanReviewPanel
         interaction={interaction}
@@ -102,7 +102,7 @@ function PlainInteractionCard({
         <InteractionMaterials interaction={interaction} />
       </PlanReviewPanel>
     );
-  if (interaction.kind === 'approval' && !mcpSourceReview && renderApproval)
+  if (interaction.kind === 'approval' && !mcpCredentialBinding && renderApproval)
     return renderApproval({
       interaction,
       disabled,
@@ -124,7 +124,9 @@ function PlainInteractionCard({
   return (
     <article
       className={structuredQuestion ? 'answer-interaction question-interaction' : undefined}
-      data-answer-interaction={interaction.kind === 'question' && !mcpSourceReview ? '' : undefined}
+      data-answer-interaction={
+        interaction.kind === 'question' && !mcpCredentialBinding ? '' : undefined
+      }
       aria-label={
         structuredQuestion ? localize('followUpQuestions') : `${interaction.kind} ${interaction.id}`
       }
@@ -154,7 +156,7 @@ function PlainInteractionCard({
           })}
         </p>
       )}
-      {interaction.kind === 'approval' && !mcpSourceReview && (
+      {interaction.kind === 'approval' && !mcpCredentialBinding && (
         <div className="actions">
           {approvalOptions.map((option) => (
             <div key={option.optionId}>
@@ -191,11 +193,11 @@ function PlainInteractionCard({
           </Button>
         </div>
       )}
-      {mcpSourceReview ? (
-        <McpSourceReview
+      {mcpCredentialBinding ? (
+        <McpCredentialBinding
           key={`${interaction.id}/${interaction.revision}`}
           interaction={interaction}
-          disabled={disabled || !!sourceReviewAnswerPaused}
+          disabled={disabled || !!credentialBindingAnswerPaused}
           onAnswer={onAnswer}
         />
       ) : (
@@ -394,8 +396,9 @@ function AttachmentInteractionCard(props: Parameters<typeof InteractionCard>[0])
   const compact =
     props.compactApproval &&
     props.interaction.kind === 'approval' &&
-    !isMcpSourceReview(props.interaction);
-  const plan = props.interaction.kind === 'plan_review' && !isMcpSourceReview(props.interaction);
+    !isMcpCredentialBinding(props.interaction);
+  const plan =
+    props.interaction.kind === 'plan_review' && !isMcpCredentialBinding(props.interaction);
   // The existing loader validates identity, length, digest and UTF-8 before proof is published.
   // Only the compact approval presentation reads automatically; other forms keep their reader.
   useEffect(() => {

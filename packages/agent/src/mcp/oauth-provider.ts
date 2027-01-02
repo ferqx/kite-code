@@ -44,6 +44,7 @@ interface Material {
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   tokenRevision?: string;
+  grantId?: string;
   issuedAt?: number;
   expiresAt?: number | null;
   discoveryState?: OAuthDiscoveryState;
@@ -151,6 +152,7 @@ function material(value: string, ownerDigest: string): Material {
       'clientInformation',
       'tokens',
       'tokenRevision',
+      'grantId',
       'issuedAt',
       'expiresAt',
       'discoveryState',
@@ -158,6 +160,11 @@ function material(value: string, ownerDigest: string): Material {
     if (v.version !== 1 || v.kind !== 'mcp.oauth' || v.ownerDigest !== ownerDigest)
       fail('mcp_oauth_material_invalid');
     const tokens = v.tokens === undefined ? undefined : token(v.tokens);
+    if (
+      v.grantId !== undefined &&
+      (!tokens || typeof v.grantId !== 'string' || !tokenRevisionPattern.test(v.grantId))
+    )
+      fail('mcp_oauth_material_invalid');
     if (
       tokens &&
       (typeof v.tokenRevision !== 'string' || !tokenRevisionPattern.test(v.tokenRevision))
@@ -194,6 +201,7 @@ function material(value: string, ownerDigest: string): Material {
         : {
             tokens,
             tokenRevision: String(v.tokenRevision),
+            ...(typeof v.grantId === 'string' && { grantId: v.grantId }),
             issuedAt: Number(v.issuedAt),
             expiresAt: v.expiresAt === null ? null : Number(v.expiresAt),
           }),
@@ -358,7 +366,14 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
         present: value.tokens !== undefined,
         expiresAt: value.expiresAt ?? null,
         tokenRevision: value.tokenRevision ?? null,
+        grantId: value.grantId ?? value.tokenRevision ?? null,
       };
+    },
+    async readRefreshGrant() {
+      const { tokens, tokenRevision } = await read();
+      return tokens?.refresh_token && tokenRevision
+        ? { tokenRevision, refreshToken: tokens.refresh_token, scope: tokens.scope }
+        : undefined;
     },
     async readAccessToken(expectedTokenRevision: string): Promise<string | null> {
       if (
@@ -378,6 +393,7 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
         | {
             discoveryState: OAuthDiscoveryState;
             clientInformation?: OAuthClientInformationMixed;
+            refreshOf?: string;
           },
     ) {
       // The SDK's optional issuer context is not a new registration. Kite's
@@ -404,9 +420,23 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
         fail('mcp_oauth_material_invalid');
       const tokenRevision = randomUUID();
       return update((v) => {
+        // Only a verified refresh of this exact grant may carry its session choices.
+        // Ordinary saves (including another login) always start a new grant.
+        const { grantId, ...prior } = v;
+        let retained: string | undefined;
+        if (login?.refreshOf !== undefined) {
+          if (login.refreshOf !== v.tokenRevision || !v.tokens?.refresh_token)
+            fail('mcp_oauth_scope_changed');
+          const scopes = (s?: string) => s?.split(' ').sort().join(' ');
+          if (captured.scope === undefined && v.tokens.scope !== undefined)
+            captured.scope = v.tokens.scope;
+          if (scopes(captured.scope) === scopes(v.tokens.scope))
+            retained = grantId ?? v.tokenRevision;
+        }
         verifier = undefined;
         return {
-          ...v,
+          ...prior,
+          ...(retained && { grantId: retained }),
           ...(loginDiscovery && { discoveryState: loginDiscovery }),
           ...(registeredClient && { clientInformation: registeredClient }),
           tokens: captured,
@@ -484,6 +514,7 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
         else if (kind === 'tokens') {
           delete next.tokens;
           delete next.tokenRevision;
+          delete next.grantId;
           delete next.issuedAt;
           delete next.expiresAt;
         } else if (kind === 'discovery') delete next.discoveryState;
@@ -507,7 +538,11 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
       present: boolean;
       expiresAt: number | null;
       tokenRevision: string | null;
+      grantId: string | null;
     }>;
+    readRefreshGrant(): Promise<
+      { tokenRevision: string; refreshToken: string; scope: string | undefined } | undefined
+    >;
     readAccessToken(expectedTokenRevision: string): Promise<string | null>;
   };
   const abort = () => provider.cancel();

@@ -8,8 +8,6 @@ import {
   privateDirectory,
   temporaryDirectory,
 } from '../../../tests/fixtures/test-filesystem';
-import { createMcpSourceApprovalRecord } from '../host/mcp-source-approval-intents';
-import { openMcpSourceApprovalJournal } from '../host/mcp-source-approval-journal';
 import { assertMcpSourceJournalAvailable } from '../host/mcp-source-journal-files';
 import {
   createMcpSourceMutationRecord,
@@ -114,49 +112,21 @@ test('durable source identities conflict across S/W, foreign Store and genuinely
     ),
   ).not.toThrow();
 });
-test('real private publication, closed cross-journal conflict, terminal monotonicity and corrupt sibling fail closed', () => {
+test('real private publication, terminal monotonicity and fresh mutation', () => {
   const root = temporaryDirectory('kite-source-mutation-journal-'),
     access = acquireProfileAccess({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(access.profilePath);
   const input = { access, acquireWriteLock: () => acquireProfileDataLock(access, 'tui_private') };
-  const m = openMcpSourceMutationJournal(input),
-    p = openMcpSourceApprovalJournal(input);
+  const m = openMcpSourceMutationJournal(input);
   try {
     const r = createMcpSourceMutationRecord(make(), 'subject');
     expect(m.prepare(r)).toBe(true);
     expect(m.prepare(r)).toBe(false);
-    const approve = createMcpSourceApprovalRecord(
-      {
-        sessionId: 'other',
-        workspaceId: 'elsewhere',
-        workspaceIdentity: 'other-physical',
-        request: {
-          expectedStoreId: 'store',
-          commandId: 'approve',
-          kind: 'extension.invoke',
-          extensionId: 'builtin.mcp.sources',
-          actionId: 'mcp.source.approve',
-          definitionVersion: '1',
-          input: { serverId: `mcp-${sha}`, expectedReadSet: make().request.input.expectedReadSet },
-        },
-      },
-      'subject',
-    );
-    expect(() => p.prepare(approve)).toThrow();
     m.record(r, 'saved');
     expect(() => m.record(r, 'outcome_unknown')).toThrow();
-    expect(p.prepare(approve)).toBe(true);
-    expect(() => m.prepare(createMcpSourceMutationRecord(make('new'), 'subject'))).toThrow();
-    p.record(approve, 'saved');
-    writeFileSync(
-      join(access.profilePath, 'ui/mcp-source-approval-intents.json'),
-      '{"version":1,"records":[],"extra":true}',
-      { mode: 0o600 },
-    );
-    expect(() => m.prepare(createMcpSourceMutationRecord(make('corrupt'), 'subject'))).toThrow();
+    expect(m.prepare(createMcpSourceMutationRecord(make('new'), 'subject'))).toBeTrue();
   } finally {
     m.close();
-    p.close();
     access.lock.release();
     rmSync(root, { recursive: true, force: true });
   }

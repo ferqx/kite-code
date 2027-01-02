@@ -59,6 +59,8 @@ if (!process.stdin.isTTY) {
       if (!permissions) throw Error('owned_reconnection_default_permissions_unavailable');
       return {
         ...configuration,
+        // This fixture exercises session-owned connections, not the Service pool.
+        userMcpManagement: () => undefined,
         permissions: {
           ...permissions,
           async authorize(request: Parameters<typeof permissions.authorize>[0]) {

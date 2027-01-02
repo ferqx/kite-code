@@ -4,8 +4,8 @@ import { createSourceContext } from './mcp-sources/create-source-context';
 import { createSourceEntries } from './mcp-sources/create-source-entries';
 
 /** Late host composition: sources, vault and transport remain lazy. */
-export function createMcpSourceConfiguration(...args: Parameters<typeof createSourceContext>) {
-  const sourceContext = createSourceContext(...args);
+export function createMcpSourceConfiguration(options: Parameters<typeof createSourceContext>[0]) {
+  const sourceContext = createSourceContext(options);
   const selectionContext = createSelection(sourceContext);
   const resolver = createResolver(sourceContext, selectionContext);
   return createSourceEntries(sourceContext, selectionContext, resolver);

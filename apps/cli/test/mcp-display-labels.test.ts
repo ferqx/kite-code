@@ -12,10 +12,9 @@ import {
 import type { McpConnectionRecord } from '../host/mcp-connection-intents';
 import type { McpConnectionJournal } from '../host/mcp-connection-journal';
 import { mcpCanonical, mcpSha } from '../host/mcp-selection-intents';
-import type { McpSourceApprovalJournal } from '../host/mcp-source-approval-journal';
 import { createTuiMcpPort } from '../host/tui-mcp';
 
-function fixture() {
+function fixture(managed = false) {
   const temporary = mkdtempSync(join(tmpdir(), 'kite-mcp-labels-'));
   const root = realpathSync(temporary),
     stat = lstatSync(root),
@@ -119,7 +118,11 @@ function fixture() {
       },
     ] as QueryResponse;
   const client = {
-    serverInfo: { storeId: 'store', subjectId: 'subject' },
+    serverInfo: {
+      storeId: 'store',
+      subjectId: 'subject',
+      capabilities: managed ? ['user_mcp_settings'] : [],
+    },
     queryExtension: async (
       _session: string,
       extension: string,
@@ -140,7 +143,16 @@ function fixture() {
           workspaceIdentity: facts.workspaceIdentity,
           workspacePath: facts.workspacePath,
           readSet: facts.readSet,
-          items: [],
+          items: managed
+            ? [
+                {
+                  serverId: id,
+                  configDigest: sourceItem.configDigest,
+                  path: null,
+                  publishedToolCount: 3,
+                },
+              ]
+            : [],
         });
       if (extension === 'builtin.mcp' && query === 'mcp.server.status')
         return envelope('builtin.mcp', 'builtin.mcp.server.status', {
@@ -173,26 +185,10 @@ function fixture() {
     getHostMutation: forbidden,
     readArtifact: forbidden,
   } as unknown as Parameters<typeof createTuiMcpPort>[0];
-  const journal: McpSourceApprovalJournal = {
-    prepare: () => {
-      effects++;
-      throw Error('unexpected_journal_write');
-    },
-    record: () => {
-      effects++;
-      throw Error('unexpected_journal_write');
-    },
-    list: () => {
-      effects++;
-      throw Error('unexpected_journal_read');
-    },
-    close: () => {},
-  };
-  const port = createTuiMcpPort(client, 'store', undefined, undefined, journal);
+  const port = createTuiMcpPort(client, 'store');
   return {
     facts,
     client,
-    journal,
     sourceSnapshot,
     name,
     id,
@@ -334,7 +330,7 @@ test('read-only labels and details are excluded from connection CAS, while a rea
     posts.push({ sessionId, request: structuredClone(request) });
     throw Error('deliberate_lost_response');
   };
-  const port = createTuiMcpPort(f.client, 'store', undefined, journal, f.journal);
+  const port = createTuiMcpPort(f.client, 'store', undefined, journal);
   const intent = (commandId: string): TuiMcpConnectionIntent => ({
     sessionId: 'a',
     workspaceId: f.facts.workspaceId,
@@ -372,6 +368,24 @@ test('read-only labels and details are excluded from connection CAS, while a rea
     expect(posts).toHaveLength(1);
     expect(records).toHaveLength(1);
     expect(f.queries.filter(({ query }) => query === 'mcp.servers')).toHaveLength(3);
+    expect(f.effects()).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test('managed MCP details use the exact published tool count without reading session Jobs', async () => {
+  const f = fixture(true);
+  try {
+    const actual = await f.port.read('a', new AbortController().signal);
+    expect(f.port.serviceManaged).toBeTrue();
+    expect(actual.details?.[f.id]).toMatchObject({ status: 'connected', toolCount: 3 });
+    expect(actual.liveServerIds).toEqual([f.id]);
+    expect(f.queries.map((q) => q.query)).toEqual([
+      'mcp.servers',
+      'mcp.server.locations',
+      'mcp.sources',
+    ]);
     expect(f.effects()).toBe(0);
   } finally {
     f.close();

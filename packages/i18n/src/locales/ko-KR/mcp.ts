@@ -62,12 +62,6 @@ export default {
   'checkConfiguration': '설정 확인 필요',
   'enable0': '{0} 활성화',
   'workspaceMcpSources': '작업 공간 MCP',
-  'workspaceMcpReviewSource': '소스 검토',
-  'workspaceMcpReviewSourceNamed': '{0}의 소스 검토',
-  'workspaceMcpReviewRequestFailed':
-    '{0}의 소스 검토 요청을 확인하지 못했습니다. MCP를 다시 불러오세요.',
-  'workspaceMcpReviewInOtherChat':
-    '다른 채팅에서 소스 검토가 대기 중입니다. 원래 채팅에서 처리한 후 MCP를 다시 불러오세요.',
   'approvalSourcePersonal': '개인 설정',
   'approvalSourceWorkspace': '작업 공간 설정',
   'approvalSourceBuiltIn': '기본 제공 연결',
@@ -90,13 +84,13 @@ export default {
   'cleanUpConnection': '연결 정리',
   'enableService': '서비스 활성화',
   'finishSigningInInYourBrowser': '외부 브라우저에서 로그인을 완료하세요.',
-  'enableThisServiceToConnect': '서비스를 활성화하면 연결할 수 있습니다.',
+  'mcpAutomaticUse':
+    '활성화하면 자동으로 연결됩니다. 자동 승인 모드에서는 이 출처의 일반 읽기와 쓰기를 AI 검토 없이 승인합니다. 필요한 사용자 확인은 유지됩니다.',
   'checkAndCorrectConnectionSettingsThen': '연결 설정을 수정하고 새로고침하세요.',
   'credentialExpiry': '자격 증명 만료',
   'expires': '만료일',
   'cancel': '취소',
   'save': '저장',
-  'connectToSeeAvailableTools': '연결하면 도구를 볼 수 있습니다.',
   'cancelAdding': '추가 취소',
   'adding': '추가 중…',
   'add': '추가',
@@ -105,8 +99,7 @@ export default {
   'appConnectionUnavailable': '앱 연결 불가.',
   'enableThisAppToConnect': '앱을 활성화한 후 연결하세요.',
   'cannotReadAccountReopenPlugin': '계정 읽기 실패. 플러그인을 다시 여세요.',
-  'openAChatToConnectA': '채팅을 열어 로컬 STDIO 서비스에 연결하세요.',
-  'openAChatToConnectAn': '채팅을 열어 외부 서비스에 연결하세요.',
+  'openChatForMcpStatus': '서비스 상태를 확인하려면 프로젝트에서 채팅을 여세요.',
   'configurePluginMCP': '플러그인 MCP 설정',
   'selectMCPService': 'MCP 서비스 선택',
   'mcpStatusUnavailable': 'MCP 상태 확인 불가.',
@@ -391,7 +384,7 @@ export default {
   'tokenRejectedCheckTokenAndPermissions': '토큰 거부. 토큰과 권한 확인 필요.',
   'cancellationUnknownCloseAndCheckOriginal':
     '취소 여부를 확인할 수 없습니다. 창을 닫고 원래 작업을 확인하세요.',
-  'signedInWithoutConnectingCloseAnd': '로그인됨, 연결 안 됨. 닫고 상태 확인 필요.',
+  'signInFinishedCheckConnection': '로그인이 완료되었습니다. 닫고 연결 상태를 확인하세요.',
   'authorizationChangedRetry': '승인 상태 변경됨. 재시도하세요.',
   'mcpSigninChangedCheckSettings': 'MCP 로그인 변경됨. 설정 확인 필요.',
   'resultUnknownCheckOriginalAction': '결과를 확인할 수 없습니다. 원래 작업을 확인하세요.',
@@ -399,5 +392,4 @@ export default {
     '로그인 결과를 확인할 수 없습니다. 창을 닫고 원래 작업을 확인하세요.',
   'authorizationUnknownRefreshConnectionStatus':
     '승인 결과를 확인할 수 없습니다. 연결 상태를 새로고침하세요.',
-  'signedInMCPUnavailableInThis': '로그인됨. 현재 채팅에서 연결 불가. 설정 확인 필요.',
 };

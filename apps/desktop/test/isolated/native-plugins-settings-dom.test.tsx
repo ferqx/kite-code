@@ -44,7 +44,7 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       expect(button('连接 MCP')).toBeUndefined();
       expect(button('登录 MCP')).toBeUndefined();
       await render('workspace-a', 'session-b');
-      expect(button('连接 MCP')).toBeDefined();
+      expect(button('连接 MCP')).toBeUndefined();
       await press(button('登录 MCP'));
       const login = button('在外部浏览器登录').closest('[role="dialog"]')!;
       expect(login.classList.contains('compact-dialog')).toBe(true);
@@ -119,6 +119,48 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
           kind: 'settings.plugins.mcp.submission',
           submission: { commandId: 'login-command', phase: 'completed', operation: 'login' },
         };
+      return undefined;
+    },
+    [remotePlugin],
+  );
+});
+
+test('managed MCP sign-in observes the Service slot without submitting a Session connection', async () => {
+  let loggedIn = false;
+  await settingsFixture(
+    async ({ render, send, button, doc }) => {
+      await render('workspace-a', 'session-a');
+      await press(button('应用'));
+      await press(settingsTab(doc, 'MCP'));
+      await press(button('管理 Docs（来自 modern-web-guidance）'));
+      await press(button('登录 MCP'));
+      await press(button('在外部浏览器登录'));
+      expect(button('连接 MCP')).toBeUndefined();
+      expect(doc.querySelector('.plugin-settings-mcp-controls [role="status"]')?.textContent).toBe(
+        '已连接',
+      );
+      expect(send.filter((row) => row.method === 'settings.plugins.mcp.submit')).toEqual([
+        expect.objectContaining({ operation: 'login' }),
+      ]);
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.mcp.read')
+        return {
+          ...mcpFacts,
+          admitted: true,
+          reason: undefined,
+          canConnect: true,
+          ready: loggedIn,
+          loginAllowed: !loggedIn,
+          credentialPresent: loggedIn,
+        };
+      if (input.method === 'settings.plugins.mcp.submit') {
+        loggedIn = true;
+        return {
+          kind: 'settings.plugins.mcp.submission',
+          submission: { commandId: 'login', phase: 'completed', operation: 'login' },
+        };
+      }
       return undefined;
     },
     [remotePlugin],
@@ -209,7 +251,8 @@ test('same-name markets expose their exact origin without changing standalone en
         serverId: 'fork-server',
         sessionId: 'session-a',
       });
-      expect(button('连接 MCP')).toBeDefined();
+      expect(button('连接 MCP')).toBeUndefined();
+      expect(button('刷新 MCP 状态')).toBeDefined();
       const editor = doc.querySelector('.plugin-page-editor')!;
       expect(editor.textContent).toContain('example-fork/modern-web-guidance');
       expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBe(false);
@@ -1091,45 +1134,29 @@ test('The plugin page keeps Profile-wide components separate from the selected w
   );
 });
 
-test('workspace MCP asks for review only from the scoped row and returns to the original session', () => {
-  const reviewId = '2417dc7a-d827-44d6-83db-c7e245b23825';
+test('workspace MCP is read-only, retries failed reads and never requests source trust', () => {
+  let reads = 0;
   return settingsFixture(
-    async ({ render, doc, send, button, closes }) => {
+    async ({ render, doc, button, closes }) => {
       await render('a', 'session-a');
       await press(settingsTab(doc, 'MCP'));
+      expect(doc.body.textContent).toContain('无法读取 MCP 配置');
+      await press(button('重试读取 MCP'));
       expect(doc.querySelector('[aria-label="工作区 MCP"]')?.textContent).toContain('owned');
-      expect(send.some((r) => r.method === 'settings.workspaceMcp.review')).toBe(false);
-      await press(button('审查 owned 的来源'));
-      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toEqual([
-        {
-          method: 'settings.workspaceMcp.review',
-          expectedStoreId: 'store',
-          generation: 1,
-          sessionId: 'session-a',
-          workspaceId: 'a',
-          reviewId,
-        },
-      ]);
-      expect(closes()).toBe(1);
-      await render('b', 'session-b');
       expect(button('审查 owned 的来源')).toBeUndefined();
+      expect(closes()).toBe(0);
+      await render('b', 'session-b');
+      expect(doc.querySelector('[aria-label="工作区 MCP"]')).toBeNull();
     },
     async (request) => {
-      if (request.method === 'settings.workspaceMcp.read') {
-        const { method: _method, ...directoryScope } = request;
-        return {
-          kind: 'settings.workspaceMcp.directory',
-          directoryScope,
-          sources:
-            request.workspaceId === 'a'
-              ? [{ name: 'owned', state: 'needs_approval', reviewId }]
-              : [],
-        };
-      }
-      if (request.method === 'settings.workspaceMcp.review') {
-        return { kind: 'settings.workspaceMcp.reviewRequested' };
-      }
-      return undefined;
+      if (request.method !== 'settings.workspaceMcp.read') return undefined;
+      if (++reads === 1) throw Error('directory_unavailable');
+      const { method: _method, ...directoryScope } = request;
+      return {
+        kind: 'settings.workspaceMcp.directory',
+        directoryScope,
+        sources: request.workspaceId === 'a' ? [{ name: 'owned', state: 'configured' }] : [],
+      };
     },
   );
 });
@@ -1659,65 +1686,6 @@ test('a failed app handshake stops the timer, keeps input and retries on the cor
           state: 'installed',
           plugin: { ...staged, account: 'authorized', installationComplete: true },
         };
-      return undefined;
-    },
-  );
-});
-
-test('workspace review recovery only reloads the directory until a fresh review is chosen', () => {
-  let reads = 0;
-  return settingsFixture(
-    async ({ render, doc, send, button, closes }) => {
-      await render('a', 'session-a');
-      await press(settingsTab(doc, 'MCP'));
-      expect(doc.body.textContent).toContain('无法读取 MCP 配置');
-      await press(button('重试读取 MCP'));
-      expect(doc.body.textContent).toContain('另一会话有待处理的来源审查');
-      expect(button('返回会话')).toBeUndefined();
-      await press(button('重试读取 MCP'));
-      expect(doc.body.textContent).toContain('操作结果待确认');
-      expect(button('审查 second 的来源')).toBeUndefined();
-      await press(button('重试读取 MCP'));
-      expect(doc.body.textContent).not.toContain('操作结果待确认');
-      expect(button('返回会话')).toBeDefined();
-      expect(button('审查 second 的来源')).toBeUndefined();
-      await press(button('重试读取 MCP'));
-      expect(button('返回会话')).toBeUndefined();
-      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toHaveLength(0);
-      await press(button('审查 second 的来源'));
-      expect(closes()).toBe(1);
-      expect(send.filter((r) => r.method === 'settings.workspaceMcp.review')).toEqual([
-        {
-          method: 'settings.workspaceMcp.review',
-          expectedStoreId: 'store',
-          generation: 1,
-          sessionId: 'session-a',
-          workspaceId: 'a',
-          reviewId: '253ee853-40d4-49d5-a38b-944505eabaef',
-        },
-      ]);
-    },
-    async (request) => {
-      if (request.method === 'settings.workspaceMcp.read') {
-        const { method: _method, ...directoryScope } = request;
-        reads++;
-        if (reads === 1) throw Error('directory_unavailable');
-        const reviewStatus = (['other_session', 'unknown', 'pending'] as const)[reads - 2];
-        return {
-          kind: 'settings.workspaceMcp.directory',
-          directoryScope,
-          ...(reviewStatus ? { reviewStatus } : {}),
-          sources: [
-            {
-              name: 'second',
-              state: 'needs_approval',
-              ...(reads === 5 ? { reviewId: '253ee853-40d4-49d5-a38b-944505eabaef' } : {}),
-            },
-          ],
-        };
-      }
-      if (request.method === 'settings.workspaceMcp.review')
-        return { kind: 'settings.workspaceMcp.reviewRequested' };
       return undefined;
     },
   );

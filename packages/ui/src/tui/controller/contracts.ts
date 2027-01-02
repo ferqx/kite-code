@@ -31,11 +31,7 @@ import type { TuiMcpAuthOutcome, TuiMcpAuthPort, TuiMcpAuthStatus } from '../mcp
 import type { TuiMcpConnectionOutcome } from '../mcp-connection';
 import type { TuiMcpPromptCommand } from '../mcp-prompts';
 import type { TuiMcpReconnectionObservation, TuiMcpReconnectionOutcome } from '../mcp-reconnection';
-import type {
-  TuiMcpSourceSnapshot as MutationSnapshot,
-  TuiMcpSourceApprovalOutcome,
-  TuiMcpSourceSnapshot,
-} from '../mcp-source';
+import type { TuiMcpSourceSnapshot as MutationSnapshot, TuiMcpSourceSnapshot } from '../mcp-source';
 import type { TuiMcpSourceMutationOutcome } from '../mcp-source-mutation';
 import type { TuiMcpToolsState } from '../mcp-tools';
 import type { TuiModelOutcome, TuiModelPort } from '../models';
@@ -332,7 +328,6 @@ export interface TuiState {
   sessionModelId?: string;
   modelOutcome?: TuiModelOutcome;
   mcpDetailServerId?: string;
-  mcpSourceEntry?: 'directory';
   mcp?: { facts?: TuiMcpSnapshot; read: 'reading' | 'ready' | 'failed' };
   mcpOutcome?: TuiMcpOutcome;
   mcpSaved?: readonly TuiMcpOutcome[];
@@ -366,10 +361,6 @@ export interface TuiState {
   mcpAuthError?: string;
   mcpSourceOpen?: boolean;
   mcpSource?: { facts?: TuiMcpSourceSnapshot; read: 'reading' | 'ready' | 'failed' };
-  mcpSourceOutcome?: TuiMcpSourceApprovalOutcome;
-  mcpSourceSaved?: readonly TuiMcpSourceApprovalOutcome[];
-  mcpSourceUnavailable?: string;
-  mcpSourceReading?: boolean;
   permissions?: TuiPermissionSnapshot;
   permissionOutcome?: TuiPermissionOutcome;
   chooserRequested?: boolean;

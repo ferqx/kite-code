@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -15,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ManagedPluginMcpSource,
-  type McpSourceApproval,
   type McpSourceCredentialBinding,
   type McpSourceOptions,
   managedPluginMcpServerId,
@@ -119,12 +117,18 @@ const proof = {
   requestDigest: 'a'.repeat(64),
   recordedAt: 100,
 };
-function approve(options: McpSourceOptions, decision: 'approved' | 'rejected' = 'approved') {
+const ref = 'credential:00000000-0000-0000-0000-000000000001';
+const boundSource = { ...source, auth: { type: 'credential', credentialRef: ref } };
+function bindCredential(options: McpSourceOptions) {
   const state = readMcpSources(options);
-  const value: McpSourceApproval = {
+  const value: McpSourceCredentialBinding = {
     ...state.entries[0]!.binding!,
-    kind: 'mcp_source_approval',
-    decision,
+    kind: 'mcp_credential_binding',
+    authProfile: 'default',
+    purpose: 'mcp.http',
+    vaultRef: 'credential:00000000-0000-0000-0000-000000000001',
+    expiresAt: 200,
+    revoked: false,
     proof,
   };
   return writeMcpSourceMetadata({
@@ -162,7 +166,7 @@ test('no sources creates no files/locks, registry is safe and private captures i
   }
 });
 
-test('global user observations exclude project approvals while Session observations retain them', () => {
+test('global user observations exclude project declarations', () => {
   const f = fixture();
   try {
     f.put(f.user, { mcpServers: { local: source } });
@@ -180,28 +184,14 @@ test('global user observations exclude project approvals while Session observati
     };
     const original = readMcpSources(options);
     const session = readMcpSources(f.options);
-    const path = join(f.options.profilePath, 'mcp-approvals.json');
-    f.put(path, { records: {}, unrelated: 'project-approval-body' });
-    expect(readMcpSources(options).readSet).toEqual(original.readSet);
-    expect(readMcpSources(f.options).readSet).not.toEqual(session.readSet);
-    writeFileSync(path, '{ invalid project approval', { mode: 0o600 });
-    const invalid = readMcpSources(options);
-    expect(invalid.readSet).toEqual(original.readSet);
-    expect(invalid.readSet.approvalEtag).toBeNull();
-    expect(invalid.registry.errors.approval).toBeNull();
-    expect(invalid.registry.servers.map((server) => server.name)).toEqual(['local']);
-    expect(invalid.registry.servers[0]!.admitted).toBe(true);
-    expect(readMcpSources(f.options).registry.errors.approval).toBe('mcp_approval_unavailable');
-    rmSync(path);
-    recordReparseEntry(f.project, path);
-    expect(readMcpSources(options).readSet).toEqual(original.readSet);
-    expect(readMcpSources(f.options).approvals.error).toBe('mcp_source_path_unsafe');
+    expect(original.entries).toHaveLength(1);
+    expect(session.entries).toHaveLength(2);
   } finally {
     f.close();
   }
 });
 
-test('every project entry shadows user; approval does not connect and preserves comments/unknown', () => {
+test('project declarations shadow user and valid entries are admitted', () => {
   const f = fixture();
   try {
     f.put(f.user, { mcpServers: { local: source } });
@@ -210,18 +200,8 @@ test('every project entry shadows user; approval does not connect and preserves 
       const state = readMcpSources(f.options);
       expect(state.registry.servers).toHaveLength(2);
       expect(state.registry.servers[0]!.source.kind).toBe('workspace');
-      expect(state.registry.servers[0]!.admitted).toBe(false);
+      expect(state.registry.servers[0]!.admitted).toBe(raw === source);
     }
-    const path = join(f.options.profilePath, 'mcp-approvals.json');
-    writeFileSync(path, '{ // keep-comment\n "unknown": {"x":1}, "records": {} }');
-    approve(f.options, 'rejected');
-    expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_rejected',
-    );
-    approve(f.options);
-    expect(readMcpSources(f.options).registry.servers[0]!.admitted).toBe(true);
-    expect(readFileSync(path, 'utf8')).toContain('keep-comment');
-    expect(readMcpSources(f.options).approvals.value).toMatchObject({ unknown: { x: 1 } });
     expect(readFileSync(f.project, 'utf8')).toContain('example.test');
   } finally {
     f.close();
@@ -302,50 +282,6 @@ test('variable supply is explicit: no ambient/default/empty substitution, no inh
   } finally {
     if (old === undefined) delete process.env.KITE_MCP_SOURCE_TEST;
     else process.env.KITE_MCP_SOURCE_TEST = old;
-    f.close();
-  }
-});
-
-test('persistent approval reuses same Workspace in next Session; changed source/Store/root invalidates', () => {
-  const f = fixture();
-  try {
-    f.put(f.project, { mcpServers: { local: source } });
-    approve(f.options);
-    const state = readMcpSources(f.options);
-    const next = readMcpSources({
-      ...f.options,
-      scope: { ...f.options.scope, sessionId: 'session-b' },
-    });
-    expect(next.registry.servers[0]!.admitted).toBe(true);
-    expect(next.entries[0]!.binding).toEqual(state.entries[0]!.binding);
-    expect(next.registry.revision).not.toBe(state.registry.revision);
-    expect(next.approvals.value).toMatchObject({
-      records: { [Object.keys(next.approvals.value!.records as object)[0]!]: { proof } },
-    });
-    expect(
-      readMcpSources({ ...f.options, scope: { ...f.options.scope, storeId: 'new-store' } }).registry
-        .servers[0]!.reason,
-    ).toBe('mcp_project_approval_pending');
-    f.put(f.project, { mcpServers: { local: { ...source, name: 'Changed' } } });
-    expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-    const moved = join(f.base, 'moved');
-    mkdirSync(moved);
-    mkdirSync(join(moved, '.kite-code'));
-    f.put(join(moved, '.kite-code', 'mcp.json'), { mcpServers: { local: source } });
-    expect(readMcpSources({ ...f.options, workspacePath: moved }).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-    f.put(f.project, { mcpServers: { local: source } });
-    expect(readMcpSources(f.options).registry.servers[0]!.admitted).toBe(true);
-    renameSync(f.options.workspacePath!, join(f.base, 'old-workspace'));
-    mkdirSync(f.options.workspacePath!);
-    f.put(f.project, { mcpServers: { local: source } });
-    expect(readMcpSources(f.options).registry.servers[0]!.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-  } finally {
     f.close();
   }
 });
@@ -433,15 +369,19 @@ test('auth refs are not grants; exact opaque Bearer binding, expiry/revocation, 
   }
 });
 
-test('source/approval CAS and actual OS locks reject drift without metadata publication', () => {
+test('source/binding CAS and actual OS locks reject drift without metadata publication', () => {
   const f = fixture();
   try {
-    f.put(f.project, { mcpServers: { local: source } });
+    f.put(f.user, { mcpServers: { local: boundSource } });
     let state = readMcpSources(f.options);
-    const value: McpSourceApproval = {
+    const value: McpSourceCredentialBinding = {
       ...state.entries[0]!.binding!,
-      kind: 'mcp_source_approval',
-      decision: 'approved',
+      kind: 'mcp_credential_binding',
+      authProfile: 'default',
+      purpose: 'mcp.http',
+      vaultRef: 'credential:00000000-0000-0000-0000-000000000001',
+      expiresAt: 200,
+      revoked: false,
       proof,
     };
     expect(() =>
@@ -452,8 +392,8 @@ test('source/approval CAS and actual OS locks reject drift without metadata publ
         validateDecision: () => false,
       }),
     ).toThrow('mcp_source_decision_invalid');
-    expect(existsSync(join(f.options.profilePath, 'mcp-approvals.json'))).toBe(false);
-    const lock = acquireFileLock(`${f.project}.lock`, 'exclusive');
+    expect(existsSync(join(f.options.profilePath, 'mcp-auth-bindings.json'))).toBe(false);
+    const lock = acquireFileLock(`${f.user}.lock`, 'exclusive');
     try {
       expect(() =>
         writeMcpSourceMetadata({
@@ -475,14 +415,14 @@ test('source/approval CAS and actual OS locks reject drift without metadata publ
         expectedReadSet: state.readSet,
         validateDecision: () => {
           if (++calls === 3)
-            f.put(f.project, {
-              mcpServers: { local: { ...source, url: 'https://changed.test/' } },
+            f.put(f.user, {
+              mcpServers: { local: { ...boundSource, url: 'https://changed.test/' } },
             });
           return true;
         },
       }),
     ).toThrow('mcp_source_conflict');
-    expect(existsSync(join(f.options.profilePath, 'mcp-approvals.json'))).toBe(false);
+    expect(existsSync(join(f.options.profilePath, 'mcp-auth-bindings.json'))).toBe(false);
     expect(readMcpSources(f.options).registry.servers[0]!.admitted).toBe(false);
   } finally {
     f.close();
@@ -492,12 +432,16 @@ test('source/approval CAS and actual OS locks reject drift without metadata publ
 test('exact metadata proof schema, wrong original scope and canonical lock set are checked', () => {
   const f = fixture();
   try {
-    f.put(f.project, { mcpServers: { local: source } });
+    f.put(f.user, { mcpServers: { local: boundSource } });
     const state = readMcpSources(f.options);
-    const value: McpSourceApproval = {
+    const value: McpSourceCredentialBinding = {
       ...state.entries[0]!.binding!,
-      kind: 'mcp_source_approval',
-      decision: 'approved',
+      kind: 'mcp_credential_binding',
+      authProfile: 'default',
+      purpose: 'mcp.http',
+      vaultRef: 'credential:00000000-0000-0000-0000-000000000001',
+      expiresAt: 200,
+      revoked: false,
       proof,
     };
     expect(() =>
@@ -531,13 +475,13 @@ test('exact metadata proof schema, wrong original scope and canonical lock set a
       expectedReadSet: state.readSet,
       validateDecision: () => {
         if (++validations >= 2)
-          for (const path of [f.user, f.project, state.approvals.path, state.bindings.path])
+          for (const path of [f.user, f.project, state.bindings.path])
             expect(() => acquireFileLock(`${path}.lock`, 'exclusive')).toThrow('Lock is busy.');
         return true;
       },
     });
     expect(validations).toBe(3);
-    expectPrivateMode(state.approvals.path, 0o600);
+    expectPrivateMode(state.bindings.path, 0o600);
   } finally {
     f.close();
   }
@@ -555,7 +499,7 @@ test('duplicate keys, invalid UTF8, hardlinks and directory redirection are loca
         .update(Buffer.from([0xff]))
         .digest('hex'),
     );
-    f.put(f.user, { mcpServers: { local: source } });
+    f.put(f.user, { mcpServers: { local: boundSource } });
     linkSync(f.user, join(f.base, 'hardlink'));
     expect(readMcpSources(f.options).registry.errors.user).toBe('mcp_source_path_unsafe');
     rmSync(join(f.base, 'hardlink'));
@@ -570,12 +514,16 @@ test('duplicate keys, invalid UTF8, hardlinks and directory redirection are loca
 test('publication receipt fault is unknown with original published proof and no automatic retry', () => {
   const f = fixture();
   try {
-    f.put(f.project, { mcpServers: { local: source } });
+    f.put(f.user, { mcpServers: { local: boundSource } });
     const state = readMcpSources(f.options);
-    const value: McpSourceApproval = {
+    const value: McpSourceCredentialBinding = {
       ...state.entries[0]!.binding!,
-      kind: 'mcp_source_approval',
-      decision: 'approved',
+      kind: 'mcp_credential_binding',
+      authProfile: 'default',
+      purpose: 'mcp.http',
+      vaultRef: 'credential:00000000-0000-0000-0000-000000000001',
+      expiresAt: 200,
+      revoked: false,
       proof,
     };
     let calls = 0;
@@ -594,8 +542,8 @@ test('publication receipt fault is unknown with original published proof and no 
     const after = readMcpSources(f.options);
     expect(calls).toBe(1);
     expect(after.registry.servers[0]!.admitted).toBe(true);
-    expect(after.approvals.value).toMatchObject({
-      records: { [Object.keys(after.approvals.value!.records as object)[0]!]: value },
+    expect(after.bindings.value).toMatchObject({
+      records: { [Object.keys(after.bindings.value!.records as object)[0]!]: value },
     });
     expect(() =>
       writeMcpSourceMetadata({
@@ -610,20 +558,24 @@ test('publication receipt fault is unknown with original published proof and no 
   }
 });
 
-test('final publication checks user, approval, auth metadata and trusted variable drift separately', () => {
-  for (const changed of ['user', 'approval', 'binding', 'variables'] as const) {
+test('final publication checks workspace, auth metadata and trusted variable drift separately', () => {
+  for (const changed of ['workspace', 'binding', 'variables'] as const) {
     const f = fixture();
     try {
       const variables = { HOST: 'example.test' };
       const options = { ...f.options, variables };
-      f.put(f.project, {
-        mcpServers: { local: { ...source, url: `https://${reference('HOST')}/mcp` } },
+      f.put(f.user, {
+        mcpServers: { local: { ...boundSource, url: `https://${reference('HOST')}/mcp` } },
       });
       const state = readMcpSources(options);
-      const value: McpSourceApproval = {
+      const value: McpSourceCredentialBinding = {
         ...state.entries[0]!.binding!,
-        kind: 'mcp_source_approval',
-        decision: 'approved',
+        kind: 'mcp_credential_binding',
+        authProfile: 'default',
+        purpose: 'mcp.http',
+        vaultRef: 'credential:00000000-0000-0000-0000-000000000001',
+        expiresAt: 200,
+        revoked: false,
         proof,
       };
       let calls = 0;
@@ -636,14 +588,9 @@ test('final publication checks user, approval, auth metadata and trusted variabl
             if (++calls === 3) {
               if (changed === 'variables') variables.HOST = 'new.test';
               else
-                f.put(
-                  changed === 'user'
-                    ? f.user
-                    : changed === 'approval'
-                      ? state.approvals.path
-                      : state.bindings.path,
-                  { unknown: 'external-edit' },
-                );
+                f.put(changed === 'workspace' ? f.project : state.bindings.path, {
+                  unknown: 'external-edit',
+                });
             }
             return true;
           },
@@ -651,7 +598,7 @@ test('final publication checks user, approval, auth metadata and trusted variabl
       ).toThrow('mcp_source_conflict');
       const current = readMcpSources(options);
       expect(current.registry.servers[0]!.admitted).toBe(false);
-      expect(current.approvals.value?.records).toBeUndefined();
+      expect(current.bindings.value?.records).toBeUndefined();
     } finally {
       f.close();
     }
@@ -681,7 +628,7 @@ test('a separate real process holds source OS lock; two publishers share exact C
   const f = fixture();
   const children: ReturnType<typeof Bun.spawn>[] = [];
   try {
-    f.put(f.project, { mcpServers: { local: source } });
+    f.put(f.user, { mcpServers: { local: boundSource } });
     const locksModule = new URL('../../../src/platform/locks.ts', import.meta.url).href;
     const sourcesModule = new URL('../../../src/config/mcp-sources.ts', import.meta.url).href;
     const holder = Bun.spawn(
@@ -690,7 +637,7 @@ test('a separate real process holds source OS lock; two publishers share exact C
         '--eval',
         `
       import { acquireFileLock } from ${JSON.stringify(locksModule)};
-      const lock = acquireFileLock(${JSON.stringify(`${f.project}.lock`)}, 'exclusive');
+      const lock = acquireFileLock(${JSON.stringify(`${f.user}.lock`)}, 'exclusive');
       await Bun.write(Bun.stdout, 'locked\\n');
       await new Response(Bun.stdin.stream()).text();
       lock.release();
@@ -702,8 +649,8 @@ test('a separate real process holds source OS lock; two publishers share exact C
     const ready = holder.stdout.getReader();
     expect(new TextDecoder().decode((await ready.read()).value)).toBe('locked\n');
     ready.releaseLock();
-    expect(() => approve(f.options)).toThrow('mcp_source_busy');
-    expect(existsSync(join(f.options.profilePath, 'mcp-approvals.json'))).toBe(false);
+    expect(() => bindCredential(f.options)).toThrow('mcp_source_busy');
+    expect(existsSync(join(f.options.profilePath, 'mcp-auth-bindings.json'))).toBe(false);
     holder.stdin.end();
     expect(await holder.exited).toBe(0);
     const start = join(f.base, 'start');
@@ -712,7 +659,7 @@ test('a separate real process holds source OS lock; two publishers share exact C
       import { readMcpSources, writeMcpSourceMetadata } from ${JSON.stringify(sourcesModule)};
       const options = ${JSON.stringify({ ...f.options, now: undefined })};
       const state = readMcpSources(options);
-      const value = { ...state.entries[0].binding, kind:'mcp_source_approval', decision:'approved', proof:${JSON.stringify(proof)} };
+      const value = { ...state.entries[0].binding, kind:'mcp_credential_binding',authProfile:'default',purpose:'mcp.http',vaultRef:'credential:00000000-0000-0000-0000-000000000001',expiresAt:200,revoked:false, proof:${JSON.stringify(proof)} };
       await Bun.write(Bun.stdout, 'ready\\n');
       while (!existsSync(${JSON.stringify(start)})) await Bun.sleep(1);
       try { writeMcpSourceMetadata({ ...options, expectedReadSet:state.readSet, value, validateDecision:()=>true }); console.log('published'); }
@@ -754,7 +701,7 @@ test('a separate real process holds source OS lock; two publishers share exact C
   }
 });
 
-test('managed installation admits MCP while honoring exact workspace decisions', () => {
+test('managed installation admits MCP while tracking activation revisions', () => {
   const f = fixture();
   const pluginId = `plugin-${'3'.repeat(64)}`;
   const activation = (n: number) =>
@@ -806,16 +753,6 @@ test('managed installation admits MCP while honoring exact workspace decisions',
         },
       }).entries.map((row) => row.server.id),
     ).toEqual([state.entries[0]!.server.id]);
-    for (const decision of ['rejected', 'approved'] as const) {
-      writeMcpSourceMetadata({
-        ...options,
-        expectedReadSet: readMcpSources(options).readSet,
-        value: { ...entry.binding!, kind: 'mcp_source_approval', decision, proof },
-        validateDecision: () => true,
-      });
-      expect(get()!.server.admitted).toBe(decision === 'approved');
-    }
-    const before = readMcpSources(options);
     managed = [{ ...managed[0]!, revision: activation(2) }];
     expect(get()!.server).toMatchObject({
       id,
@@ -823,14 +760,6 @@ test('managed installation admits MCP while honoring exact workspace decisions',
       reason: null,
     });
     expect(get()!.server.rawEntryDigest).not.toEqual(entry.server.rawEntryDigest);
-    expect(() =>
-      writeMcpSourceMetadata({
-        ...options,
-        expectedReadSet: before.readSet,
-        value: { ...entry.binding!, kind: 'mcp_source_approval', decision: 'approved', proof },
-        validateDecision: () => true,
-      }),
-    ).toThrow('mcp_source_conflict');
     managed = [];
     expect(get()).toBeUndefined();
     expect(readMcpSources(options).readSet).toEqual(readMcpSources(f.options).readSet);

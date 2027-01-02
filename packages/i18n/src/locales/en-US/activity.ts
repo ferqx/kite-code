@@ -357,7 +357,6 @@ export default {
   'completeAuthorizationForInYourDefaultBrowser':
     'Complete authorization for {0} in your default browser.',
   'reauthorizeInExternalBrowser': 'Reauthorize in external browser',
-  'confirmSource': 'Confirm source',
   'reconnect': 'Reconnect {0}',
   'readConnectionStatus': 'Read connection status',
   'editAppConnection': 'Edit connection',

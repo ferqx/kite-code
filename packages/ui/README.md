@@ -2,7 +2,9 @@
 
 桌面 Markdown 在已有文件根下识别具有完整工作区绝对路径的 `sandbox:` 链接。其他虚拟目标只显示文本。点击使用原有文件操作，由宿主检查访问资格。
 
-[终端审批](src/tui/approval-panel.tsx)从当前交互的宿主策略显示 MCP 服务和操作名，新连接卡只提交「允许连接」对应的原会话选项，查询保留独立审批。桌面[审批卡](src/desktop/Approval.tsx)对连接使用同一主按钮，不显示单次或后续执行菜单。远端参数里的命令、路径和自报名称不作为审批摘要。
+[终端审批](src/tui/approval-panel.tsx)从当前交互的宿主策略显示 MCP 服务和操作名，独立宿主的连接卡只提交「允许连接」对应的原会话选项，查询保留独立审批。桌面[审批卡](src/desktop/Approval.tsx)对连接使用同一主按钮，不显示单次或后续执行菜单。远端参数里的命令、路径和自报名称不作为审批摘要。
+
+受管项目来源继承工作区信任。工作区 MCP 目录不提供来源审查，账号凭据仍需独立绑定。
 
 新执行按[权限契约](../../docs/active/authorization.md)处理。默认 Auto 会审核危险 Shell Job 和已接入的非 Shell 风险操作。等待、拒绝和执行结果归属原操作。普通操作沿用本地权限。Shell 审批卡按宿主策略展示已核实的额外输出路径、工作树创建目标和网络范围。原 Job 经核实在派发前被本人拒绝时，命令行只显示一次拒绝结果。需要本人决定时仍显示原单次权限卡。旧模型审批状态仅供历史回放。快速模型的用途不再包含审批。
 
@@ -973,9 +975,9 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 开发 TUI 的 `/rewind` 现在通过有限 `TuiFileRecoveryPort` 读取实际 Files 恢复点、预览与原两 leg，支持仅会话/仅代码/两者；它不持 profile、文件或热 POST permit。普通审批、已确认 Code 后的明确 Fork 继续、unknown 原 GET 与关闭/切会话的迟到隔离见 [TUI owner](src/tui/README.md)。实际编译 PTY、强杀与丢回执证据归 [CLI host owner](../../apps/cli/README.md#files-三范围恢复-caller)，不据此宣称正式旧入口、Native 或所有平台已完成切换。
 
 
-[MCP Source Review](src/mcp-source-review.tsx)只接受准确来源批准或既有opaque Ref binding的问题：闭合原schema/choices/read-set与安全身份，提交准确decision。普通来源与凭据继续显示原请求；Agent Plugins 管理的来源仅展示名称和简短决定，当前问题的 Workspace 根、包身份、启用代次及来源摘要验证完成前禁用按钮，不显示底层 JSON。非法或未来Source request保只读，不退化为任意JSON答复；同定义产生的普通approval仍保独立Approve once，不能因definitionId被误当Source question。[实际DOM测试](test/mcp-source-review.test.tsx)核Source答复和普通审批分离；正式Native窗口与Main再次核原答案的证据归[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)。
+[凭据绑定](src/mcp-credential-binding.tsx)只处理准确的凭据问题，核对来源、读取集、凭据摘要与有效期。普通审批仍使用统一审批卡。
 
-来源确认保留原卡片，接受宿主的暂时禁用状态。答复成功后，同一 ID 和 revision 的按钮保持禁用，直到宿主显示新的结果。会话状态过期与答复结果不明仍通过原卡片给出各自的提示。[状态回归](test/mcp-source-review.test.tsx)
+凭据绑定保留原卡片，接受宿主的暂时禁用状态。答复成功后，同一 ID 和 revision 的按钮保持禁用，直到宿主显示新的结果。会话状态过期与答复结果不明仍通过原卡片给出各自的提示。[状态回归](test/mcp-credential-binding.test.tsx)
 
 
 [completeRunReplies](src/run-reply-copy.ts)是两个正式宿主共用的纯回复资格与正文投影；宿主交准确原 Run、完整已读 Message 和当前 verified full-content callback。它以准确 completed／inactive 及完整最终回复核资格；Web 使用 `copyScope=run` 按严格 Decimal64 顺序合并同 Session／同 Run 的未封存助手正文，以空行连接。Native 显式 `copyScope=final` 保桌面手册只复制完整最终回复、不含同轮工具前说明的合同。两者均不加入 Tool 参数、结果、reasoning、其他 Run 或子消息；各自复制范围内非零 body-backed 段均须由宿主当前 reader 提供完整正文，缺失／不完整／未来格式不拿预览补齐。该 leaf 没有 I/O、cache、剪贴板或新 authority；[纯契约](test/run-reply-copy.test.ts)与两个宿主的实际消费分别证明选择和读取边界。

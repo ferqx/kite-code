@@ -24,7 +24,7 @@ import { serviceBundledDependencies } from '../../../service/bundled-dependencie
 import type { CLIServiceArtifact } from '../../host';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
 import { decodeMcpAuthFact } from '../../host/tui-mcp-auth';
-import { decodeMcpSourcePage } from '../../host/tui-mcp-source-approval';
+import { decodeMcpSourcePage } from '../../host/tui-mcp-sources';
 import { installedDependency, verifyBuiltDependency } from '../fixtures/built-dependency-proof';
 import { managementActionWire } from '../fixtures/tui-activation-wire';
 

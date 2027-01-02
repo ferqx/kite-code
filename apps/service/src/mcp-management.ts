@@ -51,6 +51,10 @@ export function createMcpManagement(options: {
   profile: ProfileSelection;
   explicit: () => JsonObject;
   registry: (scope: McpManagementScope) => McpRegistry;
+  publishedTools?: (
+    scope: McpManagementScope,
+    registry: McpRegistry,
+  ) => Promise<ReadonlyMap<string, number>>;
   /** Host-managed Workspace activation may supply an implicit selection, never an approval. */
   managedPluginMcpIds?: (scope: Readonly<McpManagementScope>) => ReadonlySet<string>;
 }) {
@@ -293,6 +297,7 @@ export function createMcpManagement(options: {
         async execute(_input, context) {
           const source = await sources(context),
             state = readMcpSelection(source);
+          const published = await options.publishedTools?.(source.scope, state.registry);
           return [
             {
               extensionId: mcpManagementExtensionId,
@@ -312,6 +317,9 @@ export function createMcpManagement(options: {
                   return {
                     serverId: server.id,
                     configDigest: server.configDigest,
+                    ...(published?.has(server.id) && {
+                      publishedToolCount: published.get(server.id)!,
+                    }),
                     path:
                       path &&
                       createHash('sha256').update(mcpCanonical(path)).digest('hex') ===

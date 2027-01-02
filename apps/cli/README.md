@@ -2,6 +2,8 @@
 
 [配对命令行宿主](host/index.ts)在关闭服务前，沿[原命令的执行记录](src/index.ts)检查同一 Store、会话和根任务的子任务及自动完成报告。原轮完成后继续处理这些子任务的审批，自动报告轮结束后按原关联读取最后的模型回答。独立 Shell 和 MCP 连接不参与等待。共享服务的退出和一般 SDK 命令观察保持各自语义。见[回归](test/ordinary-command.test.ts)。
 
+默认 Service 声明 `user_mcp_settings` 时，[终端 MCP 入口](host/tui-mcp.ts)从已核实的当前来源与配置展示受管目录数量。全部来源受管时省去旧会话连接分页和状态查询。原申请仍可查回，程序注册来源仍可使用独立会话连接。见[只读状态测试](test/mcp-display-labels.test.ts)。
+
 [标准输入审批](src/stdio-interactions.ts)只接受当前交互提供并通过绑定校验的选项。approve 表示单次，只有唯一的后续选项时才提示 approve future，提交仍使用原 ID。网站和应用分别用 `approve site` 和 `approve app`，也可用 `deny`。这两类卡不接受裸 `approve`。恢复旧网站卡时只接受原单站选项，旧全站选项不能再提交。交互终端优先显示可核实的操作和目标。无法简化的特殊确认及管道保留原始结构化详情。空行或 EOF 保持等待。无法核对 MCP 目标时可拒绝或保持等待，不提示批准。见[授权回归](test/stdio-grants.test.ts)。
 
 新执行按[权限契约](../../docs/active/authorization.md)处理。默认 Auto 会审核危险 Shell Job 和已接入的非 Shell 风险操作。等待、拒绝和执行结果归属原操作。普通操作沿用本地权限。交互式命令行对会话级 MCP 连接显示「允许连接」，输入 `approve connection` 或 `deny`。工具调用独立审批。旧模型审批状态仅供历史回放。快速模型的用途不再包含审批。
@@ -46,7 +48,7 @@ EOF 夹具保留真实管道关闭，Windows 由测试子进程通过 IPC 触发
 
 MCP 终端隔离测试通过 [Bun 构建夹具](test/fixtures/mcp-bun-bundle.ts)匹配测试宿主的 Bun 入口和 SQLite 驱动。macOS 测试包使用仓库锁定并核验的 SQLite 构建，避免依赖宿主包管理器版本。该路径只验证测试宿主，正式 Electron 制品需独立验证。
 
-Source 审批 Host、完整安全分页和跨 Session 原申请 journal 已接入；新申请与历史读取的当前边界见[Source owner](#tui-mcp-项目来源决定与原申请)。同 Store 与错 Store 源码外键盘及当前完整默认图已通过，本片取舍和有限资格见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
+项目来源见[只读目录](#tui-mcp-项目来源目录)。
 
 新 `@kite-ai/cli` 的业务调用依赖 Client；宿主离线维护直接调用 Agent maintenance leaf。根 `agent` / `tui` / `prod:tui` 已固定选择新 Terminal 候选，开发入口仍显式使用 development profile。旧源码不参与正式/default/CI 调度；能力保真与三平台资格按手册和当前进度分别核对。
 
@@ -206,7 +208,7 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 ## 开发 CLI 离线维护
 
-当前安装版 Terminal、Native 组合候选与开发 CLI 使用同一离线维护入口。当前清单为 v21，桌面私有库只接受 DB15。MCP 配置、审批记录和认证绑定沿各自的原字节合同采集。Profile 恢复后，原记录保留出处，项目批准与凭据绑定按当前 Store 核实。 [维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db15-与-manifest-v21)
+当前安装版 Terminal、Native 组合候选与开发 CLI 使用同一离线维护入口。当前清单为 v21，桌面私有库只接受 DB15。MCP 配置和认证绑定沿各自的原字节合同采集。Profile 恢复后，原记录保留出处，凭据绑定按当前 Store 核实。 [维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db15-与-manifest-v21)
 
 [源码外安装恢复](../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)已实际执行正式 builder→install→删除原 candidate→CLI create/inspect/restore→默认 Service A/B/B-cold。公开 Client 保原决定和 C/E、重新回答当前两份 Question并显式启动/停止 stdio；冷读取 GET-only／cursor保持、Provider0、项目原文和旧目录保留、准确 owned退出与卸载保 Profile。credential transport 未派发，不作为 OS Vault／OAuth 或三平台资格。
 
@@ -232,7 +234,7 @@ backup/restore/reconcile/GC 复用 Agent 外置 profile-use exclusive OS 锁；b
 
 ## Windows TUI 私有持久化
 
-Windows x64 的正式 TUI 现通过 [固定私有文件 host](host/windows-tui-private-files.ts)读写原九份 `ui/*.json`：caller、recovery、draft、Files recovery、MCP selection／connection／reconnection／source approval／source mutation。各 journal 与两个跨 journal reader 继续拥有原完整 codec、请求身份、容量和冲突规则；Windows 分支先于 POSIX uid／mode／fsync 分支选择原生端口，不修改格式或用户按键。本页九份私有记录相关的 owner／mode、exclusive 0600、文件及目录 fsync 细节描述 POSIX 实现；Windows 的实际权限和发布屏障以本节及 [platform owner](../../packages/agent/src/platform/windows-path-security.README.md#tui-私有记录端口)为准。
+Windows x64 的正式 TUI 现通过 [固定私有文件 host](host/windows-tui-private-files.ts)读写八份 `ui/*.json`：caller、recovery、draft、Files recovery、MCP selection／connection／reconnection／source mutation。各 journal 与两个跨 journal reader 继续拥有原完整 codec、请求身份、容量和冲突规则；Windows 分支先于 POSIX uid／mode／fsync 分支选择原生端口，不修改格式或用户按键。本页九份私有记录相关的 owner／mode、exclusive 0600、文件及目录 fsync 细节描述 POSIX 实现；Windows 的实际权限和发布屏障以本节及 [platform owner](../../packages/agent/src/platform/windows-path-security.README.md#tui-私有记录端口)为准。
 
 原生读取 pin 原文件和祖先 HANDLE，以当前 SID 私有 DACL、普通单链接、完整 EOF／size／身份复核代替 POSIX 位；八份文件保原 16 MiB，recovery 读上限仍为 262144 字节。写入使用原 `tui_private` EX、私有 CREATE_NEW temporary、完整短写／Flush、同步 owner recheck、原字节 SHA／etag CAS、同卷 write-through move 和完整读回。已确认未发布时只撤销本次核准的原 temporary，不按路径递归删除；创建或关闭未知不推定已清理，也不自动重试。最后一次复核与 move 不构成对不合作编辑器的原子 CAS，Windows 不声称目录 fsync 或断电持久性。
 
@@ -474,25 +476,9 @@ accepted Command保持pending；配置已保存须原subject/Store/Command kind/
 
 完整[配置与清屏](test/isolated/tui-mcp-pty.test.ts)和[冷配置恢复](test/isolated/tui-mcp-cold-pty.test.ts)现分别用[选择驱动](test/fixtures/tui-mcp-selection-driver.ts)及[冷驱动](test/fixtures/tui-mcp-cold-driver.ts)，两段内嵌Python退役、两个实际Service helper字节不改。配置例保原waiting_interaction／Command／Card revision、历史与另一Session私有草稿；MCP修改先accepted等待原Run完成，再接受独立Job Ask，只有一个原配置POST及一次实际文件效果。Esc／refresh／保存工具快照子 reader 的 Ctrl+C／clear／草稿 clear 不取消第二原待决 Run 或删完整历史；MCP 根面板的 Ctrl+C 仍请求取消原整轮，原完整终端字节及清屏后的原action字节窗口保持。cold例保两次真实enable／disable、原HostMutation／journal，再在实际空目录选择第二原ID零GET、明确Check只查原Command／Execution／Mutation、冷全部POST0及RPC／credential／admit0。系统tmpdir／Windows junction和USERPROFILE适配三端；POSIX真实getpgid核原PGID=PID，Windows记录持有PTY的实际process-tree ownership，不能伪造PGID或以强杀当normal。原10／12／6＋3／故障5／180秒不改；macOS完整文件分别1pass／23expects／10.50秒、1pass／44expects／10.66秒，正常Ctrl+Q／EOF及所属PID退出保持。共享异步parser替代POSIX select／read-burst，不称运输资源实现逐字节等价；Win/Linux和fault cleanup仍需真实资格。
 
-## TUI MCP 项目来源决定与原申请
+## TUI MCP 项目来源目录
 
-[Source Host](host/tui-mcp-source-approval.ts)只用公开 Client 查询 `mcp.sources@1`、提交普通 `builtin.mcp.sources/mcp.source.approve@1` 和读取 `mcp.source.result@1`，通过可选 `TuiMcpPort.source` 接入共享 TUI。当前目录核真实 serverInfo Store/subject、Session 未删、完整 `listAllWorkspaces` 和 canonical root/dev/ino；来源每页25项、完整 envelope64KiB、累计8192项/16MiB。所有页的完整六字段 Source readSet、registryRevision、errors 必须相等，ID严格递增、cursor前进；失败不交付部分complete。正常errors为准确四文件键对象，unavailable为非空有限代码数组，不改变backend合同。Source ID沿原名称生成，不能从invalid安全显示名反推。
-
-新申请重新完整读取并核对原observed及 `input.expectedReadSet`；项目transport/source binding有效且workspace read error为空才prepare，不要求admitted/enabled。Source readSet与管理readSet不互换：scopeDigest、user、workspace、approvalEtag、bindingEtag、variablesDigest及各文件的identity/etag/error完整保存，error沿string|null，无新增单字段长度合同；整体仍有预算。当前源码通过准确keycount与membership核闭合对象，拒绝带逗号的替代键。
-
-[意图codec](host/mcp-source-approval-intents.ts)及[journal](host/mcp-source-approval-journal.ts)独立持有 `ui/mcp-source-approval-intents.json@1`。闭合intent保存原S/W/full workspaceIdentity和完整request；record另保subject、完整bodySHA、去expectedStoreId/commandId的Core requestSHA及phase。只在成功私有durable prepare后本次调用首次POST；重复或冷记录只原GET。同Store+Workspace+Server的submitting/pending/unknown跨Session和fingerprint阻止新申请；128条/16MiB不淘汰unknown，saved/failed/cancelled不降级。原Profile-use lease、短data lock、no-follow/private/owner/single-link、held stat、etag CAS、exclusive temp/fsync/rename/目录sync和重读保持。临时文件删除失败仍进入独立finally释放短写锁，该异常故障位置尚未注入资格。
-
-历史list只恢复原意图为unknown、零HTTP；显式lookup或duplicate核原subject/Store/完整journal identity后才GET原Command和有限Query，不读取当前物理Workspace/source，不补POST。结果再次匹配原Command digest/status/receipt Execution、原Execution inputDigest/definition/Store/S、八字段proof、确定性mutation ID/subject及实际终态。Command.applied、journal终态或部分mutation均不能单独证明saved；跨读窗口不一致保unknown，下次准确原GET确认。
-
-[真实Host](test/isolated/tui-mcp-source-approval-host.test.ts)当前7项817断言与[journal](test/mcp-source-approval-journal.test.ts)5项44断言通过，固定28个当前owner文件、原runner4/isolated max1/no-orphans与parent umask022；实际103来源/102 Workspace、原approved/rejected/cancel、scope/source漂移零POST、跨Session冲突、wrong subject零GET、同Store冷移走物理W、公开v10 A→B后list/lookup/duplicate所有HTTP0。真实发布完成后relay物理断POST回执，冷原GET再断socket仍unknown，随后duplicate只GET确认同原proof/mutation且总POST1；Model/vault/MCP RPC均0。有限页budget另用真实public scope/row模板的合成328页核8192正/8193负，不冒称8193真实producer及时资格；先前真实8193来源20s测试超时、原runner106.892s排空的红日志保留。字段别名、64KiB/16KiB envelope和坏原proof等反例分别核所述范围。 初次POST后的Command GET与有限Query可能跨状态变化，不能强求立即pending；fixture只提交一次，再在既有8s预算内明确GET同一原ID等待准确pending，不改生产unknown守卫。
-
-[源码外当前80×24 PTY](test/isolated/tui-mcp-source-approval-pty.test.ts)实际1项280断言通过，原runner排空16.249s。公开terminal builder/verifier与真实Root Git生成独立candidate；父进程在首DB/Worker前通过Artifact SH、锁内重验与公开引擎选择装载同candidate实际SQLite3.51.3，Service依赖按实际owner解析核验。真实键盘分别完成approved/rejected/cancel的独立Review、普通审批和原Source Question，初始空Enter未增加Answer；暖窗准确3个Source Action POST、3个普通approval Answer及3个Source Question Answer。先移除source文件，再移动物理Workspace，两次冷窗各逐一选择三个原ID，选择零结果GET，明确Check后每项恰1个原Command GET及原Query；两窗UI POST均0，原proof/Execution/mutation保持。随后公开v10 create/inspect/restore生成B，真实B终端显示A的三个原Store/Command/Session，明确Check全部保持unknown且原Command/result lookup HTTP0、POST0；正常B目录启动GET允许，fixture确认original_store_mismatch，公开fact不伪造额外reason。四窗journal4977原字节及SHA保持，Model/凭据/MCP RPC/Run均0。
-
-首个冷原决定本来已选中，只在核准原Command/Store/Session明细后沿用同步完整帧；后两项等待实际明细切换。明确Check已证明的同一unknown明细可沿用无变化帧，不当作新server receipt。观察器的wire记录POST attempt早于受理提交，准确404/command_not_found仅在原10s内继续GET同ID，其他错误立即失败，不重POST。原10/12/6+3/180s与全部业务断言保持。四个TUI正常Ctrl+Q，seed与四窗共五份所属Service退出收据匹配，ownedroot及parentHOME删除。之前的重选、父引擎未选择、原只读维护创建副文件和观察窗口红证据分别保留，不回推未观测的精确因果。本轮未测Store change cursor、异常清理fault、Screen emulator、中文或Linux/Windows；cursor合同由上面的真实Host另核。当前正常Root/八workspace构建与类型检查通过，观察器修正后的CLI类型检查再通过；第27轮534文件/432唯一主任务完整默认实际exit0、734.039s排空，准确冻结和其余未验证范围见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。
-
-2026-10-07的完整回归另保留一次Source Question Enter发生在Loading帧且没有答案POST的真实失败。当前fixture先核原Question ID/Session静态历史，再在空Enter、选择和一次正式Enter前核最新完整footer的当前Session、准确选择与非Loading；Ink静态历史不要求每次footer刷新重印。原期限、三个独立决定及零重发断言保持，生产输入不改。修正后原完整文件1pass/281assert、14.472s、五份所属Service正常退出；原红、初版错误观察及完整冷/foreign证据归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-native-安装生命周期)。
-
-同一[Source批准完整文件](test/isolated/tui-mcp-source-approval-pty.test.ts)现用[共享Bun驱动](test/fixtures/tui-mcp-source-approval-driver.ts)，移除内嵌Python／POSIX PTY依赖。原approved／rejected／cancel、独立Review／Confirm／普通Ask／Source Question、空Enter零答案、cold removed／missing／foreign四窗完整行为保持；90个原Bun expect及55次原control顺序保全。空Enter沿已核原Question的Idle／none画面继续观察，原控制另核同ID仍pending且零答案，任何新画面覆盖；它不是新server receipt。首次移植的超时及异常Service收尾未确认保留，不由正常绿推定fault cleanup。实际macOS1pass／281expects／17.77秒，四次Ctrl+Q／EOF／exit0及五Service收尾确认，公开当前backup v16保5109原journal字节／SHA和原Store身份；上面的v10是较早资格范围。原10／12／6＋3／180秒不改，原build没有另设60秒窗口。系统tmpdir、Windows junction／USERPROFILE及失败私有IPC／真实树清理接线完成，nonMac按公共审查身份核准确builtin engine，全部原manifest绑定保持；Win/Linux、系统Vault和异常清理资格仍按实际门禁。
+[Source Host](host/tui-mcp-sources.ts)通过公开 Client 分页读取工作区与来源，检查完整性及版本一致性。目录不保存独立的来源决定。配置修改和认证分别使用原有操作与回执。见[分页测试](test/isolated/tui-mcp-sources-host.test.ts)和[终端测试](test/isolated/tui-mcp-sources-pty.test.ts)。
 
 ## TUI MCP 显式连接与原申请
 
@@ -542,7 +528,7 @@ saved 必须同时核准确原 Command/subject/requestDigest、原 E 的 definit
 
 [codec/journal 测试](test/mcp-source-mutation.test.ts)、[有限 Host 反例](test/tui-mcp-source-mutation.test.ts)、[真实默认 Service 恢复测试](test/isolated/tui-mcp-source-mutation-recovery.test.ts)分别覆盖本地冲突/容量、closed 原事实和物理 socket 丢 POST/首 GET 回复。恢复测试实际 Add/Remove 各只有一个 POST，冷 caller 明确 lookup 得到原 saved 后 duplicate 仍仅 GET，游标、来源字节与唯一 Mutation 保持；Remove 读取 52 个来源的三页及 101 个 Workspace，目标不在首页。它证明同进程 caller/journal/Profile lease 冷重开，不声明 SIGKILL。
 
-[源码外 80×24 PTY](test/isolated/tui-mcp-source-mutation-pty.test.ts)沿真实 public terminal builder、Git、完整 candidate 和首 DB 前 selected SQLite 3.51.3，逐键 Add、Remove、Review/Confirm 与独立普通审批。移除 project 前明确显示 user fallback；新 project 保存仍 pending 独立来源批准。Source 与 physical Workspace 移除后的原选择零 GET、明确 Check 两原 GET、POST 0；公开 v12 create/inspect/restore 至新 Store 后保原 journal bytes/IDs，明确查回零原 HTTP。准确冻结、原失败、最新复验、正常退出和当前完整默认由[总体进度](../../docs/plans/unified-agent-refactor-v1-progress.md)记录。source-entry saved只证明声明发布，当前可选credentialCleanup单独表示owned本地清理；真实OS浏览器、OAuth PTY、持续Soak与三平台仍按各实际证据核验。
+[源码外 80×24 PTY](test/isolated/tui-mcp-source-mutation-pty.test.ts)沿真实 public terminal builder、Git、完整 candidate 和首 DB 前 selected SQLite 3.51.3，逐键 Add、Remove、Review/Confirm 与独立普通审批。移除 project 前明确显示 user fallback；新 project 保存后继承工作区信任。Source 与 physical Workspace 移除后的原选择零 GET、明确 Check 两原 GET、POST 0；公开 v12 create/inspect/restore 至新 Store 后保原 journal bytes/IDs，明确查回零原 HTTP。准确冻结、原失败、最新复验、正常退出和当前完整默认由[总体进度](../../docs/plans/unified-agent-refactor-v1-progress.md)记录。source-entry saved只证明声明发布，当前可选credentialCleanup单独表示owned本地清理；真实OS浏览器、OAuth PTY、持续Soak与三平台仍按各实际证据核验。
 
 ## TUI MCP HTTP 认证与原申请
 

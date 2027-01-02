@@ -33,7 +33,6 @@ afterAll(() => qualified?.close());
 
 const files = [
   ['mcpConfiguration', 'mcp.json'],
-  ['mcpApprovals', 'mcp-approvals.json'],
   ['mcpAuthBindings', 'mcp-auth-bindings.json'],
 ] as const;
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -67,14 +66,11 @@ function databaseFiles(path: string) {
   });
 }
 
-test('public offline backup and new-Store restore preserve all three raw MCP files and original absence of Vault/locks', async () => {
+test('public offline backup and new-Store restore preserve both raw MCP files and original absence of Vault/locks', async () => {
   const f = await fixture();
   try {
     const originals = [
       Buffer.from('\ufeff// 原完整声明\r\n{"mcpServers":{"原名":{"unknown":"原文🔐"}},\r\n'),
-      Buffer.from(
-        '// old source decisions\n{"version":1,"records":{"original":{"storeId":"A"}},"unknown":true}\n',
-      ),
       Buffer.concat([
         Buffer.from(
           '{"credentialRef":"credential:01234567-1234-1234-1234-012345678901","originalStore":"A"}\n',
@@ -218,7 +214,7 @@ test('closed manifests and physical trees reject new MCP fields in old versions,
 test('MCP raw assets retain private regular-file guards and cancellation never publishes a ready backup', async () => {
   for (const [path, kind] of [
     ['mcp.json', 'symlink'],
-    ['mcp-approvals.json', 'hardlink'],
+    ['mcp.json', 'hardlink'],
     ['mcp-auth-bindings.json', 'permissions'],
     ['mcp.json', 'cancel'],
   ] as const) {

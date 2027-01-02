@@ -252,7 +252,6 @@ export default {
   'previousConnectionStoppedNewConnection': 'Previous connection stopped, new connection ',
   'online': 'online',
   'offline': 'offline',
-  'originalSourceDecisionSaved': 'Original source decision saved: ',
   'originalSourceAdditionSaved': 'Original source addition saved',
   'originalSourceRemovalSaved': 'Original source removal saved',
   'credentialCleanup': ' · Credential cleanup: ',

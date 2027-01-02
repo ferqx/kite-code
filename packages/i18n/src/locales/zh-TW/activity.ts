@@ -334,7 +334,6 @@ export default {
   'completingAuthorizationFor': '正在完成 {0} 授權…',
   'completeAuthorizationForInYourDefaultBrowser': '請在系統預設瀏覽器中完成 {0} 授權。',
   'reauthorizeInExternalBrowser': '在外部瀏覽器重新授權',
-  'confirmSource': '確認來源',
   'reconnect': '重新連線 {0}',
   'readConnectionStatus': '讀取連線狀態',
   'editAppConnection': '編輯連線',

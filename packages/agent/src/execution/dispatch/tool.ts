@@ -8,7 +8,7 @@ import type {
   ToolResult,
 } from '../../extensions';
 import { type FileEditBatchPlan, fileEditBatchPlans } from '../../file-edit-batch-plan';
-import { canonicalJson } from '../../json';
+import { canonicalJson, semanticDigest } from '../../json';
 import { modelToolArgumentError } from '../../model-tools';
 import { grantDigest } from '../../permission-grants';
 import { searchArgumentError } from '../../runtime/tool-discovery';
@@ -625,6 +625,27 @@ export async function performTool(
       await (async () => {
         const toolContext: ToolContext = {
           ...context,
+          ...((mcpLabel(definition) ||
+            [
+              'mcp.resources.list',
+              'mcp.resources.read',
+              'mcp.prompts.list',
+              'mcp.prompts.get',
+            ].includes(definition.id)) && {
+            verifyDispatch: async (args: Json) => {
+              await scope.checkFreshness?.();
+              await this.options.store.verifyDispatchedTool({
+                expectedStoreId: work.originStoreId,
+                owner: scope.owner,
+                executionId,
+                sessionId: work.sessionId,
+                runId: work.runId,
+                definitionId: definition.id,
+                definitionVersion: definition.version,
+                inputDigest: await semanticDigest(args),
+              });
+            },
+          }),
           ...('run' in scope && scope.decisionBatch ? { decisionBatch: scope.decisionBatch } : {}),
           ...('run' in scope && scope.fileCaptureGroup
             ? { fileCaptureGroup: scope.fileCaptureGroup }

@@ -11,7 +11,6 @@ export function parseNativeMcpOperation(value: unknown): NativeMcpOperation {
   const keys = {
     select: ['kind', 'serverId', 'enabled', 'scope'],
     connect: ['kind', 'serverId'],
-    approve: ['kind', 'serverId'],
     refresh: ['kind', 'serverId', 'commandId'],
     reconnect: ['kind', 'serverId', 'commandId'],
     bind: ['kind', 'serverId', 'expiresAt'],

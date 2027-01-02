@@ -966,6 +966,9 @@ test('user MCP intents and receipts remain closed and cannot gain Workspace or c
     const invalidReceipts: Json[] = [
       { ...complete, token: 'secret' },
       { ...complete, credentialBindingDigest: 'not-a-digest' },
+      { ...complete, sourceDecision: { serverId, digest: 'not-a-digest' } },
+      { ...complete, sourceDecision: { serverId, digest: readSet, scope: 'other' } },
+      { ...complete, sourceDecision: { serverId: `mcp-${readSet}`, digest: readSet } },
       { ...complete, connection: { ...complete.connection, sessionId: 'hidden' } },
       { ...complete, authentication: { ...complete.authentication, credentialRef: 'secret' } },
     ];
@@ -981,6 +984,31 @@ test('user MCP intents and receipts remain closed and cannot gain Workspace or c
     });
     expect(applied.state).toBe('applied');
     expect(applied.receipt).toEqual(complete);
+    const { expectedStoreId, subjectId } = original;
+    const decisions = () => f.store.readUserMcpDecisions({ expectedStoreId, subjectId });
+    expect(await decisions()).toEqual([]); // Pre-pool connection receipt lacks exact target evidence.
+    const approve = { ...original, commandId: 'approve-exact' };
+    await f.store.beginHostMutation(approve);
+    const approved = await f.store.finishHostMutation({
+      ...approve,
+      state: 'applied',
+      receipt: { ...complete, sourceDecision: { serverId, digest: readSet } },
+    });
+    expect(await decisions()).toEqual([approved]);
+    const stop = {
+      ...original,
+      commandId: 'stop-exact',
+      safeRequest: {
+        ...original.safeRequest,
+        mcpSettings: { ...marker, operation: { kind: 'disconnect', serverId } },
+      },
+    };
+    await f.store.beginHostMutation(stop);
+    expect(await decisions()).toEqual([]);
+    await rejected(
+      f.store.finishHostMutation({ ...stop, state: 'applied', receipt: approved.receipt }),
+      'invalid_host_mutation',
+    );
     expect(f.db.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 0 });
   } finally {
     await f.close();

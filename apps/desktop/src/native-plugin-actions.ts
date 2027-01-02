@@ -75,8 +75,12 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
       throw Error('plugin_mcp_scope_changed');
     return value;
   }
-  async function readSession(): Promise<Facts> {
-    const value = await bridge.request({ method: 'settings.plugins.mcp.read', ...session() });
+  async function readSession(refresh = false): Promise<Facts> {
+    const value = await bridge.request({
+      method: 'settings.plugins.mcp.read',
+      ...session(),
+      ...(refresh && { refresh: true as const }),
+    });
     if (
       !value ||
       !('kind' in value) ||
@@ -91,8 +95,8 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
       throw Error('plugin_mcp_scope_changed');
     return value;
   }
-  async function read(skipSession = false): Promise<Facts> {
-    if (!app) return readSession();
+  async function read(skipSession = false, refresh = false): Promise<Facts> {
+    if (!app) return readSession(refresh);
     const { observationId, credentialPresent, requiresLogin, submission, anonymousReady } =
       accountStatus(await bridge.request({ ...account, operation: 'status' }));
     const usable = (credentialPresent || !!anonymousReady) && !requiresLogin;

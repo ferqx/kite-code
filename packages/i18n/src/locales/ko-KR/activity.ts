@@ -355,7 +355,6 @@ export default {
   'completingAuthorizationFor': '{0} 인증 완료 중…',
   'completeAuthorizationForInYourDefaultBrowser': '기본 브라우저에서 {0} 인증을 완료하세요.',
   'reauthorizeInExternalBrowser': '외부 브라우저에서 재인증',
-  'confirmSource': '출처 확인',
   'reconnect': '{0} 다시 연결',
   'readConnectionStatus': '연결 상태 읽기',
   'editAppConnection': '연결 편집',

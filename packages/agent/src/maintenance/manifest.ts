@@ -113,11 +113,9 @@ function verifyAssetGrammar(value: unknown) {
     fileRecoveryIntents: 'ui/file-recovery-intents.json',
     mcpSelectionIntents: 'ui/mcp-selection-intents.json',
     mcpConnectionIntents: 'ui/mcp-connection-intents.json',
-    mcpSourceApprovalIntents: 'ui/mcp-source-approval-intents.json',
     mcpReconnectionIntents: 'ui/mcp-reconnection-intents.json',
     mcpSourceMutationIntents: 'ui/mcp-source-mutation-intents.json',
     mcpConfiguration: 'mcp.json',
-    mcpApprovals: 'mcp-approvals.json',
     mcpAuthBindings: 'mcp-auth-bindings.json',
   };
   const assets = object(value, [

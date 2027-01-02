@@ -8,7 +8,6 @@ import type {
   McpSourceEntryPreview,
   McpSourceItem,
   McpSourceMutationResult,
-  McpSourceResult,
   McpToolsPage,
   McpToolsSnapshot,
 } from '@kite-ai/client';
@@ -16,7 +15,7 @@ import type {
 /** Renderer requests contain finite edits, never a raw command, read-set or credential. */
 export type NativeMcpOperation =
   | { kind: 'select'; serverId: string; enabled: boolean; scope: 'user' | 'workspace' }
-  | { kind: 'connect' | 'approve'; serverId: string }
+  | { kind: 'connect'; serverId: string }
   | { kind: 'refresh' | 'reconnect'; serverId: string; commandId: string }
   | { kind: 'bind'; serverId: string; expiresAt: number }
   | { kind: 'login' | 'authRefresh' | 'clear' | 'revoke'; serverId: string }
@@ -52,12 +51,7 @@ export type NativeMcpSubmission = {
   executionId?: string;
   error?: string;
   summary?: string;
-  fact?:
-    | McpConnectionFact
-    | McpReconnectionFact
-    | McpSourceResult
-    | McpSourceMutationResult
-    | McpAuthResult;
+  fact?: McpConnectionFact | McpReconnectionFact | McpSourceMutationResult | McpAuthResult;
 };
 
 export type NativeMcpFacts = {
@@ -120,7 +114,6 @@ export type NativeMcpDescriptorChunk = {
 
 export type NativeMcpRequest =
   | NativeWorkspaceMcpRequest
-  | NativeWorkspaceMcpReviewRequest
   | { method: 'settings.mcp.read' | 'settings.mcp.close'; generation: number }
   | { method: 'settings.mcp.sources'; generation: number; observationId: number; afterId: string }
   | {
@@ -178,26 +171,16 @@ export type NativeWorkspaceMcpRequest = {
   workspaceId: string;
   sessionId: string;
 };
-export type NativeWorkspaceMcpReviewRequest = Omit<NativeWorkspaceMcpRequest, 'method'> & {
-  method: 'settings.workspaceMcp.review';
-  reviewId: string;
-};
-export type NativeWorkspaceMcpReview = {
-  kind: 'settings.workspaceMcp.reviewRequested';
-};
 export type NativeWorkspaceMcpDirectory = {
   directoryScope: Omit<NativeWorkspaceMcpRequest, 'method'>;
   kind: 'settings.workspaceMcp.directory';
-  reviewStatus?: 'pending' | 'other_session' | 'unknown';
   sources: readonly {
     name: string;
-    state: 'configured' | 'needs_approval' | 'disabled' | 'unavailable';
-    reviewId?: string;
+    state: 'configured' | 'disabled' | 'unavailable';
   }[];
 };
 export type NativeMcpResult =
   | NativeWorkspaceMcpDirectory
-  | NativeWorkspaceMcpReview
   | NativeMcpFacts
   | NativeMcpSources
   | NativeMcpSnapshots

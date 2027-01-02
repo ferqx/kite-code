@@ -179,25 +179,16 @@ export default {
   'implementPlan': 'Implement plan',
   'feedbackOptional': 'Feedback (optional)',
   'submitReview': 'Submit review',
-  'waitForChatSyncAndRetryWhen': 'Wait for chat sync and retry when review is available.',
-  'waitForTheCurrentSessionAndSource':
-    'Wait for the current session and source review to become available, then try again.',
+  'waitForSessionAndBinding':
+    'Wait for the current session and credential binding to become available, then try again.',
   'approvalUnconfirmedCheckOriginalSubmission':
     'Could not confirm the approval response. Check the original submission.',
-  'sourceReviewUnavailableCheckOriginalSubmission':
-    'Source Review answer unavailable; check the original submission.',
-  'cannotVerifyThisMCPSourceRequest': 'Cannot verify this MCP source request.',
-  'exactMCPSourceReviewUnavailableCannotAnswer':
-    'Exact MCP Source Review unavailable. Original request cannot be answered.',
-  'mcpSourceReview': 'MCP Source Review',
-  'allowMCP': 'Allow MCP “',
-  'asASourceForThisWorkspace': '” as a source for this workspace?',
-  'whenConnectedKiteStartsThePluginS':
-    'When connected, Kite starts the plugin’s local process with your system user permissions. Tool calls still need separate approval.',
-  'allowingThisSourceDoesNotConnectOr':
-    'Allowing this source does not connect or authorize tool calls.',
+  'credentialBindingUnavailableCheckOriginalSubmission':
+    'Credential binding answer unavailable; check the original submission.',
+  'exactMCPCredentialBindingUnavailableCannotAnswer':
+    'Exact MCP Credential binding unavailable. Original request cannot be answered.',
+  'mcpCredentialBinding': 'MCP Credential binding',
   'reviewThisSourceFingerprintThisDoesNot':
     'Review this exact source fingerprint. This decision does not connect or grant Tool permission.',
-  'allowSource': 'Allow source',
   'cancel': 'Cancel',
 };

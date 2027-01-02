@@ -1,7 +1,8 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { JsonObject } from '@kite-ai/agent/config';
+import type { JsonObject, McpPrivateSourceEntry } from '@kite-ai/agent/config';
+import type { McpTransportConfiguration } from '@kite-ai/agent/mcp';
 import { type McpSourceEntry, validateMcpSourceEntry } from '@kite-ai/agent/mcp-entry';
 
 export type McpEnvironmentReader = (name: string) => string | undefined;
@@ -100,6 +101,7 @@ const systemNames =
 export function mcpStdioEnvironment(
   transport: JsonObject,
   read: McpEnvironmentReader = readMcpHostEnvironment,
+  record?: (values: Record<string, string>) => void,
 ) {
   const explicit = (transport.envPassthrough ?? []) as string[];
   const folded = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
@@ -131,6 +133,7 @@ export function mcpStdioEnvironment(
         env[pathName] = [dirname(transport.command), env[pathName] ?? '']
           .filter(Boolean)
           .join(delimiter);
+      record?.(env);
       return env;
     },
   };
@@ -139,6 +142,7 @@ export function mcpStdioEnvironment(
 export function mcpHttpHeaders(
   transport: JsonObject,
   read: McpEnvironmentReader = readMcpHostEnvironment,
+  verify?: (headers: Record<string, string>) => void,
 ) {
   return {
     headers: (transport.headers ?? {}) as Record<string, string>,
@@ -158,7 +162,30 @@ export function mcpHttpHeaders(
         headers[name] = required(variable as string);
       if (typeof transport.bearerTokenEnv === 'string')
         headers.Authorization = `Bearer ${required(transport.bearerTokenEnv)}`;
+      verify?.(headers);
       return headers;
     },
   };
+}
+
+// Share the exact field order used by the adapter configuration digest.
+export function mcpLaunchTransport(
+  entry: McpPrivateSourceEntry,
+  root: string,
+): McpTransportConfiguration | null {
+  const transport = entry.transport;
+  if (!transport) return null;
+  if (transport.type === 'http') return { type: 'http', url: String(transport.url) };
+  if (transport.type === 'stdio')
+    return {
+      type: 'stdio',
+      command: String(transport.command),
+      ...(typeof transport.commandTarget === 'string'
+        ? { commandTarget: transport.commandTarget }
+        : {}),
+      cwd: typeof transport.cwd === 'string' ? transport.cwd : root,
+      args: transport.args as string[],
+      env: transport.env as Record<string, string>,
+    };
+  return null;
 }

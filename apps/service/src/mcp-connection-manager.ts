@@ -3,12 +3,31 @@ import { createMcpOAuthProvider } from '@kite-ai/agent/mcp';
 import type { McpConnectionConfig } from '@kite-ai/plugins/releases';
 import type { McpOAuthSessionOptions } from './mcp-oauth-session';
 
+// Only a confirmed, formerly ready transport gets one delayed recovery. A
+// short-lived replacement must not create a loop. Never retry an operation.
+export function retryEndedMcp(
+  signal: AbortSignal,
+  recovering: boolean,
+  readyAt: number,
+  restore: () => Promise<void>,
+) {
+  if (signal.aborted || (recovering && performance.now() - readyAt < 60_000)) return false;
+  const timer = setTimeout(() => void restore().catch(() => {}), 1000);
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  return true;
+}
+
+// Publish the owner before starting any transport. No peer holds a startup permit.
+export function startMcp<T>(signal: AbortSignal, start: () => Promise<T>) {
+  return Promise.resolve().then(() => {
+    signal.throwIfAborted();
+    return start();
+  });
+}
+
 // A manager belongs to exactly one authority. Never share a slot across profiles,
 // app installations or user settings, even when their URLs are identical.
-export class McpConnectionManager<T extends { controller: AbortController }> extends Map<
-  string,
-  T
-> {
+export class McpConnectionSlots<T extends { controller: AbortController }> extends Map<string, T> {
   private closing = new WeakMap<T, Promise<void>>();
   publish(id: string, slot: T) {
     if (this.has(id)) throw Error('mcp_connection_busy');
@@ -39,6 +58,15 @@ export class McpConnectionManager<T extends { controller: AbortController }> ext
     return done;
   }
 }
+// One owner per Service. User commands and installed/workspace publications
+// have disjoint evidence, so each target has exactly one typed slot.
+export class McpConnectionManager {
+  readonly users = new McpConnectionSlots<import('./user-mcp-management').UserMcpConnection>();
+  readonly publications = new McpConnectionSlots<
+    import('./profile-app-connections').McpPublicationSlot
+  >();
+}
+
 export function authenticationPolicy(config: McpConnectionConfig) {
   switch (config.authentication) {
     case 'auto':

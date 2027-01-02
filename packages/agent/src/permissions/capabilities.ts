@@ -311,7 +311,6 @@ export function createMcpSourceCapabilityDescription(options: {
     if (
       request.kind === 'job' &&
       [
-        `${options.extensionId}/mcp.source.approve`,
         `${options.extensionId}/mcp.credential.bind`,
         `${options.extensionId}/mcp.source.add`,
         `${options.extensionId}/mcp.source.remove`,
@@ -323,10 +322,6 @@ export function createMcpSourceCapabilityDescription(options: {
         definitionId: request.definitionId,
         definitionVersion: '1',
         revision: 'builtin.mcp.sources:1',
-        // The source action asks its own bound question before it can save a decision.
-        ...(request.definitionId === `${options.extensionId}/mcp.source.approve`
-          ? { autoReview: 'none' as const }
-          : {}),
         effects: request.definitionId.endsWith('/mcp.source.remove')
           ? ['workspace_write', 'external']
           : ['workspace_write'],

@@ -21,11 +21,9 @@ function manifest() {
     ['fileRecoveryIntents', 'ui/file-recovery-intents.json', true],
     ['mcpSelectionIntents', 'ui/mcp-selection-intents.json', true],
     ['mcpConnectionIntents', 'ui/mcp-connection-intents.json', true],
-    ['mcpSourceApprovalIntents', 'ui/mcp-source-approval-intents.json', true],
     ['mcpReconnectionIntents', 'ui/mcp-reconnection-intents.json', true],
     ['mcpSourceMutationIntents', 'ui/mcp-source-mutation-intents.json', true],
     ['mcpConfiguration', 'mcp.json', false],
-    ['mcpApprovals', 'mcp-approvals.json', false],
     ['mcpAuthBindings', 'mcp-auth-bindings.json', false],
   ] as const)
     assets[key] = {

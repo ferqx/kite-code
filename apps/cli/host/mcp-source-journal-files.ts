@@ -3,11 +3,12 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { join } from 'node:path';
 import { assertProfileAccess, type ProfileAccess } from '@kite-ai/agent/profile-access';
 import { mcpCanonical } from './mcp-selection-intents';
-import type { McpSourceApprovalRecord } from './mcp-source-approval-intents';
-import type { McpSourceMutationRecord } from './mcp-source-mutation-intents';
+import {
+  type McpSourceMutationRecord,
+  parseMcpSourceMutationRecord,
+} from './mcp-source-mutation-intents';
 import { readWindowsTuiPrivateFile } from './windows-tui-private-files';
 
-type SourceRecord = McpSourceApprovalRecord | McpSourceMutationRecord;
 const present = (path: string) => {
   try {
     lstatSync(path);
@@ -17,13 +18,11 @@ const present = (path: string) => {
     throw error;
   }
 };
-/** Read only. Callers acquire the common data lock before cross-journal prepare checks. */
-export function readMcpSourceJournal<T extends SourceRecord>(
+export function readMcpSourceJournal(
   access: ProfileAccess,
-  filename: 'mcp-source-approval-intents.json' | 'mcp-source-mutation-intents.json',
-  parseRecord: (value: unknown) => T,
   unavailable: () => Error,
-): { records: T[]; etag: string | null } {
+): { records: McpSourceMutationRecord[]; etag: string | null } {
+  const filename = 'mcp-source-mutation-intents.json';
   assertProfileAccess(access);
   const decode = (bytes: Uint8Array) => {
     const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -41,7 +40,7 @@ export function readMcpSourceJournal<T extends SourceRecord>(
       throw unavailable();
     const ids = new Set<string>();
     const records = doc.records.map((raw) => {
-      const record = parseRecord(raw);
+      const record = parseMcpSourceMutationRecord(raw);
       if (ids.has(record.intent.request.commandId)) throw unavailable();
       ids.add(record.intent.request.commandId);
       return record;
@@ -50,7 +49,7 @@ export function readMcpSourceJournal<T extends SourceRecord>(
   };
   if (process.platform === 'win32') {
     const bytes = readWindowsTuiPrivateFile(access, filename);
-    return bytes === null ? { records: [] as T[], etag: null } : decode(bytes);
+    return bytes === null ? { records: [], etag: null } : decode(bytes);
   }
   const parent = join(access.profilePath, 'ui'),
     path = join(parent, filename);
@@ -109,28 +108,21 @@ export function readMcpSourceJournal<T extends SourceRecord>(
 
 /** Compare durable original source identities, never current catalogue or Session scopeDigest. */
 export function assertMcpSourceJournalAvailable(
-  rows: readonly SourceRecord[],
-  candidate: SourceRecord,
+  rows: readonly McpSourceMutationRecord[],
+  candidate: McpSourceMutationRecord,
   conflict: () => Error,
 ) {
-  if (rows.some((row) => row.intent.request.commandId === candidate.intent.request.commandId))
-    throw conflict();
-  const identities = (record: SourceRecord) => {
-    const input = record.intent.request.input,
-      read = input.expectedReadSet;
-    if ('scope' in input)
-      return [input.scope === 'user' ? read.user.identity : read.workspace?.identity].filter(
-        Boolean,
-      );
-    return [read.user.identity, read.workspace?.identity].filter(Boolean);
+  const identity = (record: McpSourceMutationRecord) => {
+    const { scope, expectedReadSet } = record.intent.request.input;
+    return mcpCanonical(expectedReadSet[scope]!.identity);
   };
-  const targets = identities(candidate).map(mcpCanonical);
+  const target = identity(candidate);
   if (
     rows.some(
       (row) =>
         row.intent.request.expectedStoreId === candidate.intent.request.expectedStoreId &&
         ['submitting', 'pending', 'outcome_unknown'].includes(row.phase) &&
-        identities(row).some((identity) => targets.includes(mcpCanonical(identity))),
+        identity(row) === target,
     )
   )
     throw conflict();

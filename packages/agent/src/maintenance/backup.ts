@@ -121,7 +121,6 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
           ...(manifest.assets.configuration.present ? ['config.jsonc'] : []),
           ...(manifest.assets.skillWorkflowConfiguration.present ? ['skill-workflow.jsonc'] : []),
           ...(manifest.assets.mcpConfiguration.present ? ['mcp.json'] : []),
-          ...(manifest.assets.mcpApprovals.present ? ['mcp-approvals.json'] : []),
           ...(manifest.assets.mcpAuthBindings.present ? ['mcp-auth-bindings.json'] : []),
           ...(manifest.assets.desktopUi.present ? ['desktop-private'] : []),
           ...(manifest.assets.tuiUi.present ||
@@ -131,7 +130,6 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
           manifest.assets.fileRecoveryIntents.present ||
           manifest.assets.mcpSelectionIntents.present ||
           manifest.assets.mcpConnectionIntents.present ||
-          manifest.assets.mcpSourceApprovalIntents.present ||
           manifest.assets.mcpReconnectionIntents.present ||
           manifest.assets.mcpSourceMutationIntents.present
             ? ['ui']
@@ -161,9 +159,6 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
                       ...(manifest.assets.mcpReconnectionIntents.present ||
                       manifest.assets.mcpSourceMutationIntents.present
                         ? ['mcp-reconnection-intents.json']
-                        : []),
-                      ...(manifest.assets.mcpSourceApprovalIntents.present
-                        ? ['mcp-source-approval-intents.json']
                         : []),
                       ...(manifest.assets.mcpConnectionIntents.present
                         ? ['mcp-connection-intents.json']

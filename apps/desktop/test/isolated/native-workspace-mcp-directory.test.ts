@@ -90,7 +90,7 @@ function fixture(hold?: () => Promise<void>) {
       await hold?.();
       return page([
         source('personal', user),
-        source('created', project, 'mcp_project_approval_pending'),
+        source('created', project),
         source('bundled', plugin),
         source('enabled', project),
       ]);
@@ -126,7 +126,7 @@ test('Main exposes only selected custom workspace names and configuration status
       workspaceId: 'workspace',
     },
     sources: [
-      { name: 'created', state: 'needs_approval' },
+      { name: 'created', state: 'configured' },
       { name: 'enabled', state: 'configured' },
     ],
   });

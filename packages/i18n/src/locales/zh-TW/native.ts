@@ -238,7 +238,6 @@ export default {
   'previousConnectionStoppedNewConnection': '舊連線已停止，新連線',
   'online': '線上',
   'offline': '離線',
-  'originalSourceDecisionSaved': '原來源決定已儲存：',
   'originalSourceAdditionSaved': '原來源新增已儲存',
   'originalSourceRemovalSaved': '原來源刪除已儲存',
   'credentialCleanup': '；認證清理：',

@@ -238,7 +238,6 @@ export default {
   'previousConnectionStoppedNewConnection': '旧连接停止已确认；新连接',
   'online': '在线',
   'offline': '离线',
-  'originalSourceDecisionSaved': '原来源决定已保存：',
   'originalSourceAdditionSaved': '原来源添加已保存',
   'originalSourceRemovalSaved': '原来源删除已保存',
   'credentialCleanup': '；凭据清理：',

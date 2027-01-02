@@ -288,7 +288,14 @@ test('failed group reads keep the exact scheduled occurrence unknown and never r
       throw Error('unavailable');
     };
     await runner.tick();
-    expect(runner.list().runs[0]!.status).toBe('unknown');
+    const unknown = runner.list().runs[0]!;
+    expect(unknown.status).toBe('unknown');
+    const writes = () => f.db.query('SELECT total_changes() AS n').get();
+    const before = writes();
+    f.advance(1000);
+    await runner.tick();
+    expect(writes()).toEqual(before);
+    expect(runner.list().runs[0]!.updatedAt).toBe(unknown.updatedAt);
     f.advance(60000);
     await runner.tick();
     await expect(runner.runNow('task')).rejects.toThrow('scheduled_task_not_started');

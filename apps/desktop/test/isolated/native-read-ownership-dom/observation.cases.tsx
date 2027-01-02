@@ -1,8 +1,4 @@
 import { expect, test } from 'bun:test';
-import {
-  managedPluginMcpServerId,
-  managedPluginMcpSourcePathDigest,
-} from '@kite-ai/agent/mcp-entry';
 import type { Interaction } from '@kite-ai/client';
 import { act } from 'react';
 import { nativeDraftProof } from '../../../electron/caller-journal';
@@ -22,15 +18,13 @@ import { promptValue, setPromptText } from '../../native-page-dom.fixture';
 import { deferred, fixture, until } from './fixture';
 
 export function registerObservationTests() {
-  test('a retained managed source review waits for fresh Session admission before its exact answer', async () => {
+  test('a retained credential binding waits for fresh Session admission before its exact answer', async () => {
     const sha = 'a'.repeat(64);
     const name = 'owned-target-mcp';
-    const pluginId = `plugin-${'b'.repeat(64)}`;
-    const revision = `${'c'.repeat(40)}:${sha}:00000000-0000-4000-8000-000000000001`;
     const identities = { kind: 'workspace', pathDigest: sha, rootIdentity: sha };
-    const decisions = ['approved', 'rejected', 'cancel'];
+    const decisions = ['bind', 'revoke', 'cancel'];
     const card: Interaction = {
-      id: 'original-source-review',
+      id: 'original-binding',
       sessionId: 'a',
       presentationSessionId: 'a',
       ancestry: ['a'],
@@ -39,7 +33,7 @@ export function registerObservationTests() {
       executionId: 'source-execution',
       runId: null,
       attempt: 1,
-      definitionId: 'builtin.mcp.sources/mcp.source.approve',
+      definitionId: 'builtin.mcp.sources/mcp.credential.bind',
       definitionVersion: '1',
       inputDigest: sha,
       policyRevision: 'information-1',
@@ -49,20 +43,17 @@ export function registerObservationTests() {
       acceptedDecisionRevision: null,
       answer: null,
       request: {
-        kind: 'mcp_source_approval',
+        kind: 'mcp_credential_binding',
         executionId: 'source-execution',
         originalStoreId: 'store',
         sessionId: 'a',
         server: {
-          id: managedPluginMcpServerId(pluginId, name),
+          id: 'mcp-' + sha,
           name,
-          source: {
-            ...identities,
-            pathDigest: managedPluginMcpSourcePathDigest(pluginId, revision),
-          },
+          source: { ...identities, kind: 'user' },
           rawEntryDigest: sha,
           transportDigest: sha,
-          transport: 'stdio',
+          transport: 'http',
           enabled: true,
           admitted: false,
           reason: null,
@@ -76,14 +67,10 @@ export function registerObservationTests() {
           variablesDigest: sha,
         },
         choices: decisions,
-        schema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['decision'],
-          properties: { decision: { type: 'string', enum: decisions } },
-        },
-        managedPlugin: { pluginId, revision },
-        instruction: 'Authorize the exact source',
+        authProfileDigest: sha,
+        credentialReferenceDigest: sha,
+        expiresAt: 2000000000000,
+        instruction: 'Bind credential',
       },
     };
     let view: () => NativeState | undefined = () => undefined;
@@ -132,10 +119,10 @@ export function registerObservationTests() {
         },
       };
     };
-    const review = () => f.dom.window.document.querySelector('section[aria-label="MCP 来源审阅"]');
+    const review = () => f.dom.window.document.querySelector('section[aria-label="MCP 凭据绑定"]');
     const allow = () =>
       [...(review()?.querySelectorAll('button') ?? [])].find(
-        (button) => button.textContent === '允许来源',
+        (button) => button.textContent === 'bind',
       );
     const requests = () => f.calls.filter((request) => request.method === 'interaction.answer');
     try {
@@ -182,7 +169,7 @@ export function registerObservationTests() {
           generation: 1,
           interactionId: card.id,
           revision: card.revision,
-          answer: { kind: 'question', answers: { decision: 'approved' } },
+          answer: { kind: 'question', answers: { decision: 'bind' } },
         },
       ]);
     } finally {

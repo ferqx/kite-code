@@ -56,6 +56,8 @@ type Context = {
     | undefined;
   names: { serverName: string; toolName: string } | null;
   inheritedSource?: string;
+  /** Verified by the host for the selected, ready Manager publication. */
+  sourceAuthorized?: boolean;
   catalogueResource?: Record<string, Json>;
   catalogueTarget?: Record<string, Json>;
   command: unknown;
@@ -986,6 +988,15 @@ export function routeToolAction(
         .join(' · ');
       return confirm(selectors);
     }
+    // Only a verified tools/call can use source trust. Keep the classified effect for dispatch.
+    if (
+      mode === 'auto' &&
+      context.names &&
+      context.sourceAuthorized &&
+      description.autoReview !== 'check' &&
+      !risk.incomplete
+    )
+      return { ...classified, policyTrust: 'mcp_user_authorization' };
   }
   if (
     risk.domain === 'files' &&

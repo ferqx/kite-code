@@ -551,16 +551,16 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     const provider = makeProvider(new URL('http://127.0.0.1/oauth/callback'));
     const network = createMcpOAuthNetwork({ ...options.network, signal, assertFresh });
     try {
-      const tokens = await provider.tokens();
+      const tokens = await provider.readRefreshGrant();
       assertFresh();
-      if (!tokens?.refresh_token) throw new McpOAuthGrantRejected();
+      if (!tokens) throw new McpOAuthGrantRejected();
       await options.onPhase?.('refreshing');
       const discovered = await discover(provider, network);
       if (discovered.issuerChanged) throw new McpOAuthGrantRejected();
       const next = await refreshAuthorization(discovered.authorizationServerUrl, {
         metadata: discovered.authorizationServerMetadata,
         clientInformation: await client(provider),
-        refreshToken: tokens.refresh_token,
+        refreshToken: tokens.refreshToken,
         resource: discovered.resource,
         fetchFn: network.fetch,
       });
@@ -573,6 +573,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fail('mcp_oauth_material_invalid');
       await provider.saveTokens(exactScope ? { ...next, scope: exactScope } : next, {
         discoveryState: discovered.discoveryState,
+        refreshOf: tokens.tokenRevision,
       });
     } catch (error) {
       if (error instanceof McpOAuthSessionError) throw error;
@@ -594,7 +595,11 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     }
   }
 
-  async function credential(): Promise<{ tokenRevision: string; expiresAt: number | null } | null> {
+  async function credential(): Promise<{
+    grantId: string;
+    tokenRevision: string;
+    expiresAt: number | null;
+  } | null> {
     await available();
     const provider = makeProvider(new URL('http://127.0.0.1/oauth/callback'));
     try {
@@ -615,8 +620,12 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       assertFresh();
       if (!tokens?.access_token || tokens.token_type.toLowerCase() !== 'bearer')
         return fail('mcp_oauth_reauth_required');
-      if (!current.tokenRevision) return fail('mcp_oauth_reauth_required');
-      return { tokenRevision: current.tokenRevision, expiresAt: current.expiresAt };
+      if (!current.tokenRevision || !current.grantId) return fail('mcp_oauth_reauth_required');
+      return {
+        grantId: current.grantId,
+        tokenRevision: current.tokenRevision,
+        expiresAt: current.expiresAt,
+      };
     } finally {
       provider.cancel();
     }

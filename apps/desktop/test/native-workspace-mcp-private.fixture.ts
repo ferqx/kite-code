@@ -46,7 +46,7 @@ try {
     workspaceId: row.workspaceId,
   });
   assert.equal(directory.sources[0]?.state, 'configured');
-  assert.ok(directory.sources[1]?.reviewId);
+  assert.equal('reviewId' in directory.sources[1]!, false);
   main.release();
 } finally {
   client.disposeNetwork();
@@ -54,7 +54,7 @@ try {
 }
 const reopened = await open();
 try {
-  assert.deepEqual(reopened.data.mcps(), [{ ...row, phase: 'completed' }]);
+  assert.deepEqual(reopened.data.mcps(), [row]);
 } finally {
   reopened.close();
 }

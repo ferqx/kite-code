@@ -175,21 +175,14 @@ export default {
   'implementPlan': '計画を実施',
   'feedbackOptional': '意見（任意）',
   'submitReview': 'レビュー送信',
-  'waitForChatSyncAndRetryWhen': '同期後に再試行してください。',
-  'waitForTheCurrentSessionAndSource':
-    '現在のチャットとソース審査が利用可能になったら再試行してください。',
+  'waitForSessionAndBinding': '現在のチャットとソース審査が利用可能になったら再試行してください。',
   'approvalUnconfirmedCheckOriginalSubmission': '承認未確認。元の送信を確認してください。',
-  'sourceReviewUnavailableCheckOriginalSubmission': 'ソース審査不可。元の送信を確認してください。',
-  'cannotVerifyThisMCPSourceRequest': 'MCP ソース要求を確認できません。',
-  'exactMCPSourceReviewUnavailableCannotAnswer': 'MCP ソース審査不可。元の要求に回答できません。',
-  'mcpSourceReview': 'MCP ソース審査',
-  'allowMCP': 'MCP「',
-  'asASourceForThisWorkspace': '」をこのワークスペースのソースとして許可しますか？',
-  'whenConnectedKiteStartsThePluginS':
-    '接続時、Kite は現在のユーザー権限でプラグイン指定のローカルプロセスを起動します。ツール呼び出しには別途承認が必要です。',
-  'allowingThisSourceDoesNotConnectOr': 'ソース許可だけでは接続もツール承認も行いません。',
+  'credentialBindingUnavailableCheckOriginalSubmission':
+    'ソース審査不可。元の送信を確認してください。',
+  'exactMCPCredentialBindingUnavailableCannotAnswer':
+    'MCP ソース審査不可。元の要求に回答できません。',
+  'mcpCredentialBinding': 'MCP 認証情報の紐付け',
   'reviewThisSourceFingerprintThisDoesNot':
     'このソースの指紋を確認してください。接続やツール許可は行いません。',
-  'allowSource': 'ソースを許可',
   'cancel': 'キャンセル',
 };

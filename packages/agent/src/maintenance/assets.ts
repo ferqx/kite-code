@@ -37,7 +37,6 @@ import {
 import { verifyMcpConnectionIntentsDocument } from './mcp-connection-intents';
 import { verifyMcpReconnectionIntentsDocument } from './mcp-reconnection-intents';
 import { verifyMcpSelectionIntentsDocument } from './mcp-selection-intents';
-import { verifyMcpSourceApprovalIntentsDocument } from './mcp-source-approval-intents';
 import { verifyMcpSourceMutationIntentsDocument } from './mcp-source-mutation-intents';
 import { createMaintenanceDatabase, openPrivateDatabase } from './sqlite';
 import { verifyTuiDocument } from './tui';
@@ -385,8 +384,6 @@ export async function captureAssets(
       if (path === 'ui/file-recovery-intents.json') verifyFileRecoveryIntentsDocument(original);
       if (path === 'ui/mcp-selection-intents.json') verifyMcpSelectionIntentsDocument(original);
       if (path === 'ui/mcp-connection-intents.json') verifyMcpConnectionIntentsDocument(original);
-      if (path === 'ui/mcp-source-approval-intents.json')
-        verifyMcpSourceApprovalIntentsDocument(original);
       if (path === 'ui/mcp-reconnection-intents.json')
         verifyMcpReconnectionIntentsDocument(original);
       const asset = {
@@ -439,17 +436,14 @@ export async function captureAssets(
   const fileRecoveryIntents = await capture('ui/file-recovery-intents.json', false);
   const mcpSourceMutationIntents = await capture('ui/mcp-source-mutation-intents.json', false);
   const mcpReconnectionIntents = await capture('ui/mcp-reconnection-intents.json', false);
-  const mcpSourceApprovalIntents = await capture('ui/mcp-source-approval-intents.json', false);
   const mcpConnectionIntents = await capture('ui/mcp-connection-intents.json', false);
   const mcpSelectionIntents = await capture('ui/mcp-selection-intents.json', false);
   const mcpConfiguration = await capture('mcp.json', false);
-  const mcpApprovals = await capture('mcp-approvals.json', false);
   const mcpAuthBindings = await capture('mcp-auth-bindings.json', false);
   return {
     configuration: await capture('config.jsonc', false),
     skillWorkflowConfiguration: await capture('skill-workflow.jsonc', false),
     mcpConfiguration,
-    mcpApprovals,
     mcpAuthBindings,
     desktopUi: {
       ...desktopUi,
@@ -474,10 +468,6 @@ export async function captureAssets(
       ...mcpReconnectionIntents,
       format: mcpReconnectionIntents.present ? { version: 1 } : null,
     },
-    mcpSourceApprovalIntents: {
-      ...mcpSourceApprovalIntents,
-      format: mcpSourceApprovalIntents.present ? { version: 1 } : null,
-    },
     mcpConnectionIntents: {
       ...mcpConnectionIntents,
       format: mcpConnectionIntents.present ? { version: 1 } : null,
@@ -496,7 +486,6 @@ export function verifyAssets(
     assets.configuration,
     assets.skillWorkflowConfiguration,
     assets.mcpConfiguration,
-    assets.mcpApprovals,
     assets.mcpAuthBindings,
     assets.desktopUi,
     assets.tuiUi,
@@ -506,7 +495,6 @@ export function verifyAssets(
     assets.fileRecoveryIntents,
     assets.mcpSelectionIntents,
     assets.mcpConnectionIntents,
-    assets.mcpSourceApprovalIntents,
     assets.mcpReconnectionIntents,
     assets.mcpSourceMutationIntents,
   ]) {
@@ -583,14 +571,6 @@ export function verifyAssets(
     )
       throw new MaintenanceError('backup_asset_mismatch');
   }
-  if (assets.mcpSourceApprovalIntents.present) {
-    verifyMcpSourceApprovalIntentsDocument(join(directory, assets.mcpSourceApprovalIntents.path));
-    if (
-      canonicalJson(fingerprint(join(directory, assets.mcpSourceApprovalIntents.path), signal)) !==
-      canonicalJson(assets.mcpSourceApprovalIntents.proof)
-    )
-      throw new MaintenanceError('backup_asset_mismatch');
-  }
   if (assets.mcpConnectionIntents.present) {
     verifyMcpConnectionIntentsDocument(join(directory, assets.mcpConnectionIntents.path));
     if (
@@ -616,7 +596,6 @@ export function verifyAssets(
     !assets.fileRecoveryIntents.present &&
     !assets.mcpSelectionIntents.present &&
     !assets.mcpConnectionIntents.present &&
-    !assets.mcpSourceApprovalIntents.present &&
     !assets.mcpReconnectionIntents.present &&
     !assets.mcpSourceMutationIntents.present
   )
@@ -635,7 +614,6 @@ export async function restoreAssets(
     assets.configuration,
     assets.skillWorkflowConfiguration,
     assets.mcpConfiguration,
-    assets.mcpApprovals,
     assets.mcpAuthBindings,
     assets.desktopUi,
     assets.tuiUi,
@@ -645,7 +623,6 @@ export async function restoreAssets(
     assets.fileRecoveryIntents,
     assets.mcpSelectionIntents,
     assets.mcpConnectionIntents,
-    assets.mcpSourceApprovalIntents,
     assets.mcpReconnectionIntents,
     assets.mcpSourceMutationIntents,
   ])

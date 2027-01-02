@@ -8,7 +8,7 @@ import { nativeReadDeadline } from '../../src/native-read-deadline';
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
-import { readSidebarSearchDirectory } from './directory';
+import { readSidebarSearchDirectory, warmWorkspaceMcp } from './directory';
 import { invokeMessages, withReferenceSpans } from './messages';
 import { projectSkill } from './project-skill';
 import { listProjectSkills } from './project-skills';
@@ -52,10 +52,12 @@ async function joinSelectionRefresh(
 async function readyPluginServers(
   caller: NativeCaller,
   scope: { generation: number; expectedStoreId: string; workspaceId: string; sessionId?: string },
+  refreshServerId?: string,
 ) {
   const result = await caller.client
     .getPluginReadiness(scope.workspaceId, scope.expectedStoreId, {
       signal: AbortSignal.timeout(3200),
+      ...(refreshServerId && { refreshServerId }),
     })
     .catch(() => undefined);
   if (
@@ -115,7 +117,11 @@ export async function invokeSettings(
         request.method === 'settings.plugins.mcp.read' &&
         result.kind === 'settings.plugins.mcp'
       ) {
-        const ready = await readyPluginServers(this, request);
+        const ready = await readyPluginServers(
+          this,
+          request,
+          request.refresh ? request.serverId : undefined,
+        );
         if (ready) return { ...result, ready: result.admitted && ready.has(result.serverId) };
       }
       if (
@@ -307,8 +313,6 @@ export async function invokeSettings(
       );
     case 'settings.workspaceMcp.read':
       return this.mcp.workspaceDirectory(request);
-    case 'settings.workspaceMcp.review':
-      return this.mcp.workspaceReview(request);
     case 'settings.mcp.read':
       result = await this.mcp.read();
       break;
@@ -681,8 +685,10 @@ export async function invokeSettings(
             branchSelection === this.pluginDraftSelection &&
             generation === this.generation &&
             storeId === this.client.serverInfo?.storeId
-          )
+          ) {
             this.pluginDraftWorkspaceId = request.workspaceId;
+            if (storeId) void warmWorkspaceMcp(this, storeId, request.workspaceId);
+          }
           workspaceCheck.resolve();
         });
       } finally {

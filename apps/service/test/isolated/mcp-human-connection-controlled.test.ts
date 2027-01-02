@@ -134,7 +134,7 @@ async function checkSource(origin: 'workspace' | 'user') {
       'deny',
       'drift',
       'sibling',
-      'approval',
+      'binding',
       'unreadable',
       'legacy',
     ] as const) {
@@ -273,28 +273,7 @@ async function checkSource(origin: 'workspace' | 'user') {
                         .optionId,
                     },
           });
-        expect(page.items[0]!.admitted).toBe(origin === 'user');
-        if (origin === 'workspace') {
-          await runtime.submitCommand({
-            ...scope,
-            commandId: 'admission',
-            request: {
-              kind: 'extension.invoke',
-              extensionId: 'builtin.mcp.sources',
-              actionId: 'mcp.source.approve',
-              definitionVersion: '1',
-              input: { serverId, expectedReadSet: page.readSet },
-            },
-          });
-          const sourceQuestion = await until(pending);
-          expect(sourceQuestion.kind).toBe('question');
-          await answer(sourceQuestion, 'approved');
-          await until(async () =>
-            (await store.listExecutions('s')).find(
-              (e) => e.originCommandId === 'admission' && e.status === 'succeeded',
-            ),
-          );
-        }
+        expect(page.items[0]!.admitted).toBe(true);
         await initializeLivePermissionFixture({
           ...scope,
           runtime,
@@ -360,13 +339,11 @@ async function checkSource(origin: 'workspace' | 'user') {
         if (scenario === 'drift') replaceBeforeJob = () => writeDeclaration(['changed']);
         if (scenario === 'sibling') writeDeclaration([], true);
         if (scenario === 'unreadable')
-          writeFileSync(join(profile.profilePath, 'mcp-approvals.json'), '{', { mode: 0o600 });
-        if (scenario === 'approval') {
-          const approvals = join(profile.profilePath, 'mcp-approvals.json');
-          const content = existsSync(approvals)
-            ? readFileSync(approvals, 'utf8')
-            : '{"records":{}}';
-          writeFileSync(approvals, content + '\n', { mode: 0o600 });
+          writeFileSync(join(profile.profilePath, 'mcp-auth-bindings.json'), '{', { mode: 0o600 });
+        if (scenario === 'binding') {
+          const bindings = join(profile.profilePath, 'mcp-auth-bindings.json');
+          const content = existsSync(bindings) ? readFileSync(bindings, 'utf8') : '{"records":{}}';
+          writeFileSync(bindings, content + '\n', { mode: 0o600 });
         }
         await answer(card, scenario === 'deny' ? 'deny' : 'approve').catch((error) => {
           if (scenario !== 'drift') throw error;
@@ -393,8 +370,8 @@ async function checkSource(origin: 'workspace' | 'user') {
         const permitted =
           scenario === 'approve' ||
           scenario === 'sibling' ||
-          scenario === 'approval' ||
-          (scenario === 'unreadable' && origin === 'user');
+          scenario === 'binding' ||
+          scenario === 'unreadable';
         expect(transportCalls).toHaveLength(permitted ? 1 : 0);
         const sameRun = (await store.listExecutions('s')).filter(
           (e) => e.rootWorkCommandId === work.originCommandId,
@@ -447,9 +424,7 @@ async function checkSource(origin: 'workspace' | 'user') {
           await answer(separate, 'deny');
           await until(async () =>
             (await store.getView(nextScope.sessionId)).runs.find(
-              (row) =>
-                row.originCommandId === 'different-run' &&
-                ['completed', 'failed'].includes(row.status),
+              (row) => row.originCommandId === 'different-run' && row.status === 'cancelled',
             ),
           );
           expect(

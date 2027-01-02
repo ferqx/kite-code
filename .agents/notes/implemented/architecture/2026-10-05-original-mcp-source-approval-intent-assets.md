@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+独立来源审批、历史查询和离线申请资产已由[工作区信任与连接池](2027-01-02-service-mcp-lifetime.md)取代。下文保留原设计取舍，配置变更与凭据绑定仍各自核验原请求。
+
 安全Source目录与Review确认独立于连接目录，只提交普通Source approve@1。准确原Question默认无答案，用户明确选择approved、rejected或cancel；cancel保存原八字段proof并证明零发布。Process可信observer一次解析，与真实Service主体相同，不来自启动JSON、配置、Query或Question。GET-only有限历史Query在Service核原Command、实际receipt Execution、Interaction、HostMutation、原持久scope及final receipt；缺observer、partial或错proof保unknown，不读当前Source或physical Workspace。普通Action在Source adapter前拒绝或持久取消时，只使用准确原零adapter结果及不存在mutation的独立证明，不虚构Source Question。
 
 CLI完整来源读取要求同版本六字段readSet、registryRevision及errors，所有ID/cursor有序；每页25项、64KiB envelope、完整8192项/16MiB是caller预算，不改变registry每文件1MiB合同。新申请重新核当前Store/subject/Session、完整Workspace及canonical root/dev/ino、来源binding与原观察；历史只核保存身份与原GET，不依赖当前物理目录。

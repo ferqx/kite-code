@@ -285,8 +285,6 @@ function mcpChanges(
 
 const pluginOperation = (actionId: string): NativePluginMcpOperation | undefined => {
   switch (actionId) {
-    case 'mcp.source.approve':
-      return 'approve';
     case 'mcp.connect':
       return 'connect';
     case 'mcp.auth.login':
@@ -1028,12 +1026,7 @@ export class NativeAgentPlugins {
       (!component.registryCredential || registryStatus?.credentialPresent === true);
     const loginAllowed = facts.canWrite && auth?.status.loginAllowed === true;
     const allow = new Set<NativePluginMcpOperation>();
-    if (
-      facts.canWrite &&
-      (reason === 'mcp_project_approval_pending' || reason === 'mcp_project_approval_rejected')
-    )
-      allow.add('approve');
-    if (canConnect) allow.add('connect');
+    if (application && canConnect) allow.add('connect');
     if (loginAllowed) allow.add('login');
     const canClearAuthorization =
       application &&

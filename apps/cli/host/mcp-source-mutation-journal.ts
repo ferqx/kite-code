@@ -12,7 +12,6 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type { FileLock, ProfileAccess } from '@kite-ai/agent/profile-access';
-import { parseMcpSourceApprovalRecord } from './mcp-source-approval-intents';
 import { assertMcpSourceJournalAvailable, readMcpSourceJournal } from './mcp-source-journal-files';
 import {
   type McpSourceMutationRecord,
@@ -68,12 +67,7 @@ export function openMcpSourceMutationJournal(input: {
   let closed = false;
   const read = () => {
     if (closed) throw unavailable();
-    return readMcpSourceJournal(
-      input.access,
-      'mcp-source-mutation-intents.json',
-      parseMcpSourceMutationRecord,
-      unavailable,
-    );
+    return readMcpSourceJournal(input.access, unavailable);
   };
   const mutate = <T>(
     change: (rows: McpSourceMutationRecord[]) => { result: T; changed: boolean },
@@ -179,16 +173,6 @@ export function openMcpSourceMutationJournal(input: {
           if (rows.length >= 128) throw Error('mcp_source_mutation_intent_limit');
           assertMcpSourceJournalAvailable(rows, record, () =>
             Error('mcp_source_mutation_original_outcome_required'),
-          );
-          assertMcpSourceJournalAvailable(
-            readMcpSourceJournal(
-              input.access,
-              'mcp-source-approval-intents.json',
-              parseMcpSourceApprovalRecord,
-              unavailable,
-            ).records,
-            record,
-            () => Error('mcp_source_mutation_original_outcome_required'),
           );
           rows.push({ ...record, phase: 'submitting' });
           return { result: true, changed: true };

@@ -429,8 +429,6 @@ export async function select(
     mcpAuthError: undefined,
     mcpSourceOpen: same ? this.value.mcpSourceOpen : false,
     mcpSource: same ? this.value.mcpSource : undefined,
-    mcpSourceOutcome: same ? this.value.mcpSourceOutcome : undefined,
-    mcpSourceReading: false,
     permissions: same ? this.value.permissions : undefined,
     permissionOutcome: same ? this.value.permissionOutcome : undefined,
     status: same ? this.value.status : undefined,
@@ -880,7 +878,6 @@ export function applySnapshot(
     this.mcpMutationFactsRead?.abort();
     this.mcpAuthRead?.abort();
     this.mcpSourceRead?.abort();
-    this.mcpSourceLookupRead?.abort();
     this.publish({
       mcpReconnection: undefined,
       mcpReconnectionObservation: undefined,
@@ -892,8 +889,6 @@ export function applySnapshot(
       mcpMutationFactsReading: false,
       mcpMutationReading: false,
       mcpSource: undefined,
-      mcpSourceOutcome: undefined,
-      mcpSourceReading: false,
       mcpTools: undefined,
       mcpConnection: undefined,
       mcpConnectionReading: false,
