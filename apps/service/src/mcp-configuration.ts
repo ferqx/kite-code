@@ -863,8 +863,10 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         // A previously bound read contract remains a separate ceiling. The
         // transport and catalogue registration always identify the actual actor.
         const permitted = (local.dynamic.has(exact) ? local : view).constrained.get(exact);
-        if (value?.mcpRegistration && permitted?.matches(request.input))
-          return { ...value, mcpReadScope: permitted.revision };
+        if (value?.mcpRegistration && permitted)
+          return permitted.matches(request.input)
+            ? { ...value, mcpReadScope: permitted.revision }
+            : { ...value, autoReview: 'check' as const };
         return value;
       },
     };

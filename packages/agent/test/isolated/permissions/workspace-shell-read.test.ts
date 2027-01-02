@@ -115,12 +115,21 @@ test.skipIf(process.platform === 'win32')(
           { ...ctx, cwd },
           (await policy.classify(cmd, undefined, cwd)).readExpression,
         );
+      const gitReads =
+        'GIT_OPTIONAL_LOCKS=0 git status --short --branch; GIT_OPTIONAL_LOCKS=0 git log -5 --oneline --decorate';
+      if (process.platform === 'darwin') expect(await plan(gitReads)).toContain('--git-dir=.git');
       execFileSync('git', ['init', '-q'], { cwd: root });
+      expect(await plan(gitReads)).toContain('--no-optional-locks');
+      expect(await plan('GIT_DIR=../outside git status')).toBeUndefined();
       for (const file of ['AGENTS.md', 'a.txt', 'b.txt', 'a b.txt', '.env', 'private', 'key.pem'])
         writeFileSync(join(root, file), 'marker\n');
       writeFileSync(join(tmp, 'outside'), 'external');
       symlinkSync(join(tmp, 'outside'), join(root, 'link'));
       for (const cmd of [
+        "awk 'NR >= 1 && NR <= 2 {print $0}' a.txt",
+        "awk 'END { print NR }' a.txt",
+        "find . -maxdepth 3 -type f \\( -iname 'a*' -o -iname 'b*' \\) -print | sort",
+        `awk 'BEGIN { n=0 } !/^row [0-9]$/ { printf "%d:%s\\n", NR, $0; n++ } END { printf "errors=%d rows=%d\\n", n, NR }' a.txt`,
         'pwd && cat AGENTS.md',
         'cat "a b.txt"',
         'cat a.txt b.txt | head -100',
@@ -162,6 +171,12 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
           env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
         });
       expect(run(verified!)).toBe(run(report));
+      const countMatches = String.raw`awk 'BEGIN { found=0 } /^mark/ { printf "line %d: %s\n", NR, $0; found++ } END { printf "%d of %d\n", found, NR }' a.txt b.txt`;
+      expect(run((await plan(countMatches))!)).toBe('line 1: marker\nline 2: marker\n2 of 2\n');
+      expect(
+        await plan(countMatches.replace('found++', 'found++; print > "copy"')),
+      ).toBeUndefined();
+      expect(await plan(countMatches.replace('a.txt b.txt', 'a.txt link'))).toBeUndefined();
       const read = createReadPlanner(ctx);
       const discard = async (src: string) =>
         read(src, await policy.classify(src), root, {
@@ -196,6 +211,12 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
         execFileSync(shell, ['-c', command!], { cwd: root, encoding: 'utf8', env: { PATH: root } }),
       ).toBe(root + '\nmarker\nmarker\n');
       for (const cmd of [
+        "awk '{print > out}' a.txt",
+        "awk '{system($0)}' a.txt",
+        "awk '{print}' link",
+        "awk '{print}' -f a.txt",
+        "awk '{print}' ../outside",
+        "awk '{print}' x=1",
         'grep ../outside -e marker',
         'grep link -e marker',
         'grep a.txt -e ../outside',

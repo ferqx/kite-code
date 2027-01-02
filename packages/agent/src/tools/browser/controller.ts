@@ -1127,6 +1127,9 @@ export function createBrowserController(options: {
       elements,
       ...(frames.length ? { frames } : {}),
       snapshot: data.snapshot.slice(0, 65536),
+      ...(data.textComplete === true && data.snapshot.length <= 65536
+        ? { textComplete: true }
+        : {}),
       truncated:
         data.truncated === true ||
         data.snapshot.length > 65536 ||

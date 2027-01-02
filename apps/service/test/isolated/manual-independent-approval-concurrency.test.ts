@@ -726,7 +726,18 @@ test('an exact external read holds its card while trusted Shell and workspace re
     release = true;
     await done;
     expect(independent, JSON.stringify(observation)).toBe(true);
-    expect(JSON.stringify(f.requests)).toContain('LANE_COMPLETE');
+    expect(f.requests).toHaveLength(1);
+    const reads = (await f.store.listExecutions('s')).filter(
+      (r) => r.definitionId === 'files.read',
+    );
+    expect(reads).toHaveLength(2);
+    expect(reads.filter((r) => r.status === 'succeeded').map((r) => r.result)).toEqual([
+      expect.objectContaining({ content: expect.stringContaining('LANE_COMPLETE') }),
+    ]);
+    expect(JSON.stringify(reads)).not.toContain('NEVER_SENT');
+    await f.run('followup', 'Explain the previous reads.');
+    expect(f.requests).toHaveLength(2);
+    expect(JSON.stringify(f.requests[1])).toContain('LANE_COMPLETE');
     expect(JSON.stringify(f.requests)).not.toContain('NEVER_SENT');
   } finally {
     await f.close();
@@ -735,6 +746,7 @@ test('an exact external read holds its card while trusted Shell and workspace re
 
 test('a full pending window defers the next original without rejecting or dispatching it', async () => {
   const ids = new Set<string>();
+  const full = Promise.withResolvers<InteractionRecord>();
   const f = await fixture({
     mode: 'accept_edits',
     program: (_body, step, _actor, paths) =>
@@ -745,14 +757,28 @@ test('a full pending window defers the next original without rejecting or dispat
             input: { path: join(paths.root, 'outside-' + index + '.txt') },
           })),
     batchAnswer(card) {
+      if (ids.has(card.id)) return 'hold';
       ids.add(card.id);
-      return ids.size < 64 ? 'hold' : 'deny';
+      if (ids.size === 64) full.resolve(card);
+      return ids.size === 65 ? 'deny' : 'hold';
     },
   });
   try {
     for (let i = 0; i < 65; i++)
       writeFileSync(join(f.root, 'outside-' + i + '.txt'), 'DO_NOT_READ');
-    await f.run();
+    const run = f.run();
+    const card = await Promise.race([full.promise, run]);
+    if (!card) throw Error('Run ended before the approval window filled');
+    expect(ids.size).toBe(64);
+    // Release a single slot. A refusal would cancel the entire run.
+    await f.runtime.cancelExecution({
+      expectedStoreId: f.storeId,
+      subjectId: 'owner',
+      sessionId: 's',
+      commandId: 'release-slot',
+      executionId: card.executionId!,
+    });
+    await run;
     const reads = (await f.store.listExecutions('s')).filter(
       (row) => row.definitionId === 'files.read',
     );

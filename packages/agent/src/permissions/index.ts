@@ -705,7 +705,26 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           policy.mode === 'auto'
             ? mcpQueryOffer(description, request.input)
             : mcpSessionOffer(description, request.input);
-        description = { ...description, grantOffers: offer ? [offer] : [] };
+        // A direct read must retain the host's denial key for this exact effect.
+        const risk = description.actionRisk;
+        if (
+          policy.mode === 'auto' &&
+          offer &&
+          risk?.domain === 'mcp' &&
+          risk.floor === 'low' &&
+          !risk.explicit &&
+          !risk.incomplete &&
+          description.mcpEffectProof === risk.effect &&
+          description.autoReview !== 'check' &&
+          !description.mcpReadScope
+        )
+          description = {
+            ...description,
+            actionRisk: undefined,
+            autoReview: 'none',
+            grantOffers: [],
+          };
+        else description = { ...description, grantOffers: offer ? [offer] : [] };
       }
       if (
         description?.searchProvider &&

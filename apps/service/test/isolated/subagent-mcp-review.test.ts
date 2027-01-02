@@ -18,10 +18,12 @@ const isRemote = (id: string) => /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(id);
 const expected = {
   // An unreviewed spawn supplies no prior approval for a different MCP caller.
   same: [2, 0, 2],
+  'outside-read-binding': [2, 0, 2],
   different: [2, 0, 2],
   clear: [2, 0, 2],
   deny: [0, 1, 0],
   unproven: [2, 0, 2],
+  'declared-read-only': [0, 0, 2],
   reject: [1, 0, 0],
   reviewer: [2, 0, 2],
   registration: [1, 0, 1],
@@ -58,6 +60,9 @@ async function exercise(kind: Kind) {
   const childConnected = () => wire.filter((m) => m === 'server/discover').length > 1;
   const changedInput = kind.startsWith('new-input');
   const denied = kind.endsWith('deny');
+  // Compare the same anonymous service with and without the read-only declaration.
+  // Other cases retain the host's separate, argument-bound read contract.
+  const bound = kind !== 'unproven' && kind !== 'declared-read-only';
   const remote = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -78,7 +83,7 @@ async function exercise(kind: Kind) {
             {
               name: 'lookup',
               description: 'Read one record',
-              annotations: { readOnlyHint: true, openWorldHint: false },
+              annotations: { readOnlyHint: kind !== 'unproven', openWorldHint: false },
               inputSchema: {
                 type: 'object',
                 properties: { query: { type: 'string' } },
@@ -247,13 +252,16 @@ async function exercise(kind: Kind) {
         allowLoopbackForTests: true,
         isIsolatedEndpoint: (url) => url === remote.url.href,
         readBindings: (_id, url) =>
-          kind !== 'unproven' &&
+          bound &&
           !(kind.startsWith('unregistered-') && childConnected()) &&
           url === remote.url.href
             ? [
                 {
                   tool: 'lookup',
-                  inputs: [{ query: 'exact' }, { query: 'second' }],
+                  inputs:
+                    kind === 'outside-read-binding'
+                      ? [{ query: 'second' }]
+                      : [{ query: 'exact' }, { query: 'second' }],
                   revision:
                     kind.startsWith('registration') && childConnected()
                       ? 'different-registry'
@@ -345,7 +353,7 @@ async function exercise(kind: Kind) {
     });
     const deadline = Date.now() + 30000;
     const answered = new Set<string>();
-    for (;;) {
+    approvals: for (;;) {
       const pending = (
         await runtime.listInteractions({ ...base, state: 'pending' })
       ).interactions.filter((c) => !answered.has(c.id));
@@ -370,6 +378,21 @@ async function exercise(kind: Kind) {
                     .optionId,
                 },
         });
+        if (remoteCall && denied) {
+          await runtime.waitForCommand('work');
+          const executions = await store.listExecutions('parent');
+          expect(executions.some((e) => e.childSessionId)).toBeFalse();
+          expect(executions.find((e) => e.id === card.executionId)).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false },
+          });
+          expect(await store.getRun(card.runId!)).toMatchObject({
+            status: 'cancelled',
+            reason: 'approval_denied',
+          });
+          expect(counts).toEqual({ parent: 2, child: 0, reads: 0 });
+          break approvals;
+        }
       }
       const carriers = (await store.listExecutions('parent')).filter((e) => e.childSessionId);
       if (
@@ -387,7 +410,7 @@ async function exercise(kind: Kind) {
       .flat()
       .filter((e) => isRemote(e.definitionId));
     const [votes, prompts, calls] = expected[kind];
-    expect(reads).toHaveLength(2);
+    expect(reads).toHaveLength(denied ? 1 : 2);
     expect(cards.filter(isRemote)).toHaveLength(prompts);
     const evidence = JSON.stringify({ reviews, wire, results: reads.map((r) => r.result) });
     expect(
@@ -405,12 +428,18 @@ async function exercise(kind: Kind) {
             { query: changedInput ? 'second' : 'exact' },
           ],
     );
-    if (kind === 'same') {
-      expect(actors).toEqual(['root_agent', 'child_agent']);
+    if (kind === 'same' || kind === 'outside-read-binding' || kind === 'declared-read-only') {
       expect(new Set(reads.map((row) => row.sessionId)).size).toBe(2);
-      for (const read of reads) {
-        expect(read.authorization?.check?.decision).toBe('approve_once');
-        expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
+      if (kind !== 'declared-read-only') {
+        expect(actors).toEqual(['root_agent', 'child_agent']);
+        for (const read of reads) {
+          expect(read.authorization?.check?.decision).toBe('approve_once');
+          expect(read.authorization?.check?.reason).not.toBe('mcp_query_evidence_reused');
+        }
+      } else {
+        expect(reviews).toEqual([]);
+        expect(cards).toEqual(['mcp.connect']);
+        for (const read of reads) expect(read.authorization).toEqual({ dispatched: true });
       }
       expect(reads.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
       expect(

@@ -998,6 +998,7 @@ function shellJob(
             ...state.pendingTerminal,
             details: {
               ...(state.pendingTerminal.details as Record<string, Json>),
+              ...(confined?.prepareView ? { projectCopy: true } : {}),
               ...(evidence
                 ? { ownedProcesses: evidence as unknown as Json }
                 : { ownedProcessesUnavailable: 'shell_owned_process_evidence_unavailable' }),

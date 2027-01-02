@@ -921,7 +921,7 @@ test('a range never removes a custom checker independently required human approv
 
 test('task approval survives another operation of the same work, ends with the Run and cannot authorize a later request', async () => {
   const f = await fixture(
-    [call('read'), call('read'), call('changed'), [finish], call('read'), [finish]],
+    [call('read'), call('read'), call('changed'), call('read')],
     undefined,
     ['fixture.command'],
     false,

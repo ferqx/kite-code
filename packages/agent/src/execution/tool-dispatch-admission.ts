@@ -405,7 +405,13 @@ export function createToolDispatchBatch(
     }
     const parallel = reads?.has(id) ? Promise.withResolvers<void>() : undefined;
     const priorRead = readTail ?? before;
-    readTail = parallel ? Promise.all([priorRead, parallel.promise]).then(() => {}) : undefined;
+    // A connection owns its server slot. Only a verified independent read may
+    // skip that slot, and it must still observe earlier read dependencies.
+    readTail = parallel
+      ? Promise.all([priorRead, parallel.promise]).then(() => {})
+      : slot !== undefined
+        ? priorRead
+        : undefined;
     if (parallel) releases.push(parallel.resolve);
     let released = false;
     let readAuthorized = false;

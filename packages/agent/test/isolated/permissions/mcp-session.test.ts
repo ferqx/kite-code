@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { type CapabilityDescription, createUntrustedMcpTool } from '../../../src/permissions';
+import {
+  actionRisk,
+  type CapabilityDescription,
+  createPermissionPolicy,
+  createUntrustedMcpTool,
+} from '../../../src/permissions';
 import { mcpQueryEvidence } from '../../../src/permissions/mcp-evidence';
 import { mcpQueryOffer, mcpSessionOffer } from '../../../src/permissions/mcp-session';
 import type { Json } from '../../../src/storage';
@@ -26,6 +31,39 @@ const tool = (name = 'lookup', destructiveHint = false): CapabilityDescription =
     },
   }),
 });
+test('Auto preserves host risk and requires the matching effect proof for a direct read', async () => {
+  const registered = tool();
+  const input = { query: 'alpha' };
+  const risk = (options?: Parameters<typeof actionRisk>[4]) =>
+    actionRisk('mcp', 'lookup', {}, ['scope_change'], options);
+  const proof = risk().effect;
+  for (const assessment of [
+    { actionRisk: risk({ floor: 'high' }), mcpEffectProof: proof },
+    { actionRisk: risk({ explicit: true }), mcpEffectProof: proof },
+    { actionRisk: risk() },
+    { actionRisk: risk(), mcpEffectProof: 'd'.repeat(64) },
+  ]) {
+    const decision = await createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'auto',
+        revision: 'policy',
+        workspaceTrust: true,
+        allowed: [registered],
+      }),
+      describeCapability: () => ({ ...registered, ...assessment }),
+    }).authorize({
+      ...registered,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 'e',
+      signal: new AbortController().signal,
+      input,
+    });
+    expect(decision.allowed).toBeFalse();
+    expect(decision.actionRisk).toEqual(assessment.actionRisk);
+  }
+});
+
 test('MCP grants pin the registration, definition and operation without storing private arguments', () => {
   const input = { projectId: 'private-project', query: 'alpha' };
   // Generic operations and private search terms cannot acquire a reusable permission.

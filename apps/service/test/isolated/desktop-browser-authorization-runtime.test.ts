@@ -453,7 +453,10 @@ async function runScenario(options: Scenario) {
       options.failCreation ||
       options.existingFailure;
     if (!rejected) {
-      await until(() => controller.view('session')?.state === 'agent');
+      const deniedNavigation = options.siteChoice === 'deny-navigation';
+      await until(
+        () => controller.view('session')?.state === (deniedNavigation ? 'closed' : 'agent'),
+      );
       expect(prepares).toBe(1);
       expect(commits).toBe(1);
       expect(starts).toBe(1);
@@ -465,19 +468,28 @@ async function runScenario(options: Scenario) {
           expect(navigation).toHaveLength(7);
           expect(navigation.every((e) => e.status === 'succeeded')).toBe(true);
         }
-        if (options.siteChoice === 'deny-navigation') {
+        if (deniedNavigation) {
           const navigation = executions.filter((e) => e.definitionId === 'browser.navigate');
           expect(navigation).toHaveLength(1);
-          expect(navigation[0]?.authorization?.dispatched).not.toBe(true);
+          expect(navigation[0]).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false, human: { decision: 'deny' } },
+          });
+          expect((await store.getView('session')).runs[0]).toMatchObject({
+            status: 'cancelled',
+            reason: 'approval_denied',
+          });
+          expect(model.requests).toHaveLength(1);
         }
         expect(executions.find((e) => e.definitionId === 'browser.execute')?.status).toBe(
-          options.siteChoice === 'deny-navigation' ? 'failed' : 'succeeded',
+          deniedNavigation ? 'cancelled' : 'succeeded',
         );
       }
       const open = executions.find((execution) => execution.definitionId === 'browser.open')!;
       const job = executions.find((execution) => execution.definitionId === 'browser.session')!;
       expect(open.authorization?.dispatched).toBe(true);
       expect(job.parentExecutionId).toBe(open.id);
+      if (deniedNavigation) expect(job.status).toBe('cancelled');
       expect(acquired).toEqual({ grantId: String(proposal!.requestId), grantExecutionId: open.id });
       const record = (
         await store.listExtensionRecords({

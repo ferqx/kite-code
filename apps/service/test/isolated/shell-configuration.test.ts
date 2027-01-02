@@ -952,7 +952,7 @@ nativeTest(
       expect(existsSync(effect)).toBe(false);
 
       await f.approve('shell.execute', 'approve-tool');
-      const accepted = await originalShellSettlement(f, 'work');
+      const accepted = await originalShellSettlement(f, 'work', 'completed');
       expectParentShellDispatch(accepted, workspaceOutsideScope);
       expect(accepted.cards.map((row) => row.id)).toEqual([card.id]);
       expect(accepted.cards[0]).toMatchObject({
@@ -983,7 +983,7 @@ nativeTest(
         expectedRevision: again.revision,
         answer: { kind: 'approval', decision: 'deny' },
       });
-      const denied = await originalShellSettlement(f, 'grant-once-repeat');
+      const denied = await originalShellSettlement(f, 'grant-once-repeat', 'approval_denied');
       expect(denied.cards.map((row) => row.id)).toEqual([again.id]);
       expect(denied.tool).toMatchObject({
         status: 'failed',
@@ -1096,7 +1096,7 @@ nativeTest(
         expectedRevision: tool.revision,
         answer: { kind: 'approval', decision: 'approve', optionId },
       });
-      const accepted = await originalShellSettlement(f, 'grant-first');
+      const accepted = await originalShellSettlement(f, 'grant-first', 'completed');
       expectParentShellDispatch(accepted, workspaceOutsideScope);
       expect(accepted.cards.map((row) => row.id)).toEqual([tool.id]);
       expect(accepted.cards[0]).toMatchObject({
@@ -1127,7 +1127,7 @@ nativeTest(
       expect(f.a.requests).toHaveLength(beforeProvider);
       f.a.description('Inspect workspace state again');
       await f.submit('grant-second');
-      const repeated = await originalShellSettlement(f, 'grant-second');
+      const repeated = await originalShellSettlement(f, 'grant-second', 'completed');
       expectParentShellDispatch(repeated, workspaceOutsideScope);
       expect(repeated.cards).toHaveLength(0);
       expect(repeated.tool.id).not.toBe(accepted.tool.id);
@@ -1175,7 +1175,7 @@ nativeTest(
           expectedRevision: changed.revision,
           answer: { kind: 'approval', decision: 'deny' },
         });
-        const denied = await originalShellSettlement(f, id);
+        const denied = await originalShellSettlement(f, id, 'approval_denied');
         expect(denied.cards.map((row) => row.id)).toEqual([changed.id]);
         expect(denied.tool).toMatchObject({
           status: 'failed',
@@ -1592,7 +1592,7 @@ nativeTest(
       });
       expect(existsSync(outside)).toBe(false);
       await approveOriginal('outside');
-      const outsideWork = await originalShellSettlement(f, 'grant-outside');
+      const outsideWork = await originalShellSettlement(f, 'grant-outside', 'completed');
       expectParentShellDispatch(outsideWork, workspaceOutsideScope);
       expect(outsideWork.cards.map((row) => row.definitionId)).toEqual(['shell.execute']);
       expect(readFileSync(outside, 'utf8')).toBe('granted');
@@ -1621,7 +1621,7 @@ nativeTest(
 
       await f.submit('grant-network');
       await approveOriginal('network');
-      const networkWork = await originalShellSettlement(f, 'grant-network');
+      const networkWork = await originalShellSettlement(f, 'grant-network', 'completed');
       expectParentShellDispatch(networkWork, {
         filesystem: 'workspace_write',
         network: 'internet',

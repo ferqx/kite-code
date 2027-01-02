@@ -261,6 +261,18 @@ test('desktop Markdown file links use the current host callback, revoke and rest
     expect(host.textContent).toBe('New file');
     await click();
     expect(calls.at(-1)).toBe('new-body:src/new.ts');
+    await act(async () =>
+      root.render(
+        <MessageContent
+          text="[Book](sandbox:/D:/Project%20A/result.xlsx) [Other](sandbox:/E:/Project%20A/result.xlsx)"
+          fileRootUri="file:///D:/Project%20A"
+          openFile={(path) => calls.push(path)}
+        />,
+      ),
+    );
+    expect(host.querySelectorAll('button.file-link')).toHaveLength(1);
+    await click();
+    expect(calls.at(-1)).toBe('D:/Project A/result.xlsx');
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

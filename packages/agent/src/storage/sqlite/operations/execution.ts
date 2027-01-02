@@ -17,7 +17,7 @@ import { assertCurrentExecutionPurpose } from '../child-operations';
 import { learnAtSettlement, readCalibration } from '../context-calibration';
 import { readHistoricallyConfirmedImageMembers } from '../historical-image-members';
 import { verifyHostControlReads } from '../host-control-dispatch';
-import { closeUndispatchedApproval } from '../interaction-operations';
+import { closeUndispatchedApproval, savedApprovalDenial } from '../interaction-operations';
 import { finishJobDelivery } from '../job-operations';
 import { registerJobReport } from '../job-report-operations';
 import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
@@ -121,6 +121,18 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
         let status = input.status;
         let result = input.result;
         let message = input.message;
+        if (
+          execution.kind === 'job' &&
+          status === 'cancelled' &&
+          savedApprovalDenial(this, execution)
+        ) {
+          status = 'failed';
+          result = {
+            ...(result as Record<string, Json>),
+            outcome: status,
+            content: 'approval_denied',
+          };
+        }
         if (isImageObservation(parse(execution.decision_source_json))) {
           message = undefined;
           if (status === 'succeeded') {

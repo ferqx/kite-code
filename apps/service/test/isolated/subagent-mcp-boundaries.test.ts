@@ -352,12 +352,17 @@ async function exercise(kind: Kind) {
         expect(wire).toEqual([]);
         observed = true;
         if (kind === 'cancel-owner') {
+          expect(pending.map((card) => card.definitionId)).toEqual(['mcp.connect']);
           await runtime.cancelCommand({
             ...base,
             commandId: 'stop-parent',
             targetCommandId: 'work',
           });
           await runtime.waitForCommand('work', { timeoutMs: 10000 });
+          expect((await runtime.listInteractions(base)).interactions).toMatchObject([
+            { id: pending[0]!.id, definitionId: 'mcp.connect', state: 'cancelled' },
+          ]);
+          expect(answered.size).toBe(0);
           expect(wire).toEqual([]);
           expect(
             (await store.listExecutions('parent')).some(
@@ -434,6 +439,22 @@ async function exercise(kind: Kind) {
               ? { kind: 'approval', decision: 'deny' }
               : { kind: 'approval', decision: 'approve', optionId: selected?.optionId ?? 'once' },
         });
+        if (kind === 'deny-connection') {
+          await runtime.waitForCommand('work');
+          const executions = await store.listExecutions('parent');
+          expect(executions.some((e) => e.childSessionId)).toBeFalse();
+          expect(executions.find((e) => e.id === card.executionId)).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false },
+          });
+          expect(await store.getRun(card.runId!)).toMatchObject({
+            status: 'cancelled',
+            reason: 'approval_denied',
+          });
+          expect(cards).toEqual(['mcp.connect']);
+          expect(wire).toEqual([]);
+          return;
+        }
         if (remoteCall && selected) break;
       }
       const carriers = (await store.listExecutions('parent')).filter((e) => e.childSessionId);
@@ -451,7 +472,7 @@ async function exercise(kind: Kind) {
     const reads = (await Promise.all(sessions.map((id) => store.listExecutions(id))))
       .flat()
       .filter((e) => isRemote(e.definitionId));
-    if (kind === 'deny-connection' || kind === 'pending-deny') {
+    if (kind === 'pending-deny') {
       expect(sessions).toHaveLength(total);
       expect(cards).toEqual(['mcp.connect']);
       expect(reads).toHaveLength(0);

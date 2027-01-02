@@ -97,9 +97,14 @@ export interface NativeBrowserTransport {
     },
     signal: AbortSignal,
   ): BrowserInputCompletion;
-  dialogs?(
-    signal: AbortSignal,
-  ): Promise<{ dialogRef: string; type: 'alert' | 'confirm' | 'prompt' | 'beforeunload' }[]>;
+  dialogs?(signal: AbortSignal): Promise<
+    {
+      dialogRef: string;
+      message?: string;
+      origin?: string;
+      type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+    }[]
+  >;
   dialog?(
     input: { dialogRef: string; response: 'accept' | 'dismiss'; value?: string },
     signal: AbortSignal,

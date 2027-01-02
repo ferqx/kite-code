@@ -387,7 +387,7 @@ function reconciledStoppedModelHistories(db: SqliteOperations, rootSessionId: st
   return runs
     .map((run) => {
       const runId = String(run.id);
-      return stoppedModelHistory(db, runId, userStopCommand(db, runId) ?? null);
+      return stoppedModelHistory(db, runId, userStopCommand(db, runId)?.id ?? null);
     })
     .filter((history) => history !== null);
 }
@@ -440,7 +440,7 @@ export function readStoppedModelHistory(
     if (!run) throw new AgentError('operation_unverifiable');
     const history =
       Number(run.cancel_requested) === 1
-        ? stoppedModelHistory(db, input.runId, userStopCommand(db, input.runId) ?? null)
+        ? stoppedModelHistory(db, input.runId, userStopCommand(db, input.runId)?.id ?? null)
         : null;
     db.db.run('COMMIT');
     return history ? [history] : [];

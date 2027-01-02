@@ -676,8 +676,11 @@ test('MCP connection approvals carry only exact display facts before transport o
   }
 });
 
-test('named lookup of an unapproved workspace MCP never falls through and explicit approval allows a new run', async () => {
-  const f = await fixture();
+test.each([
+  'full',
+  'auto',
+] as const)('%s named lookup of an unapproved workspace MCP never falls through and explicit approval allows a new run', async (registrationMode) => {
+  const f = await fixture({ registrationMode });
   try {
     const configFolder = join(f.workspace, '.kite-code');
     mkdirSync(configFolder, { recursive: true });
@@ -742,6 +745,7 @@ test('named lookup of an unapproved workspace MCP never falls through and explic
       }
     }
     await f.submit('approved-project');
+    if (registrationMode === 'auto') await approveOpening(f);
     const run = await f.done();
     expect(run.status).toBe('completed');
     expect(f.effects).toBe(1);
@@ -1259,7 +1263,7 @@ test('Auto registration cannot publish after the original tool approval is denie
     const card = await f.pending();
     expect(card.definitionId).toBe('mcp.source.register');
     await f.deny(card);
-    expect((await f.done()).status).toBe('completed');
+    expect((await f.done()).status).toBe('cancelled');
     const rows = await f.store.listExecutions('s');
     expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
       false,
@@ -1634,7 +1638,8 @@ test('plain service mentions only surface selected matches and plugin directory 
     expect(hint?.content).not.toContain('server_id');
     expect(JSON.parse(hint!.content)).toMatchObject({
       lookup_tool: 'search_tools',
-      items: [{ server_name: 'owned' }],
+      lookup_type: 'tool',
+      items: [{ server_name: 'owned', connected: false }],
     });
     const entryId = 'kite-apps:github';
     const { context, revision } = resolveMarketplaceApp(entryId, '0.1.0');
@@ -1744,7 +1749,7 @@ test('Auto denial of the local STDIO connection leaves the original process unop
     expect(card.definitionId).toBe('mcp.connect');
     expect(JSON.stringify(card.request)).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
     await f.deny(card);
-    expect((await f.done()).status).toBe('completed');
+    expect((await f.done()).status).toBe('cancelled');
     const executions = await f.store.listExecutions('s');
     const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
     const parent = executions.find((e) => e.definitionId === 'mcp.connect');

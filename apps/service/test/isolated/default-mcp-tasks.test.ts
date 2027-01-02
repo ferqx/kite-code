@@ -70,6 +70,9 @@ test('a new or replaced server cannot connect or publish tools when restoring an
     expect(step.snapshot).toEqual({ selected: allowed ? selected : [], cached: [] });
     expect(step.toolIds?.includes('mcp.tools.search')).toBe(allowed);
     expect(selection.admissionError(request)).toBe(allowed ? null : 'mcp_server_not_selected');
+    expect(
+      selection.admissionError(request, { serverId: request.input.serverId.slice(0, -1) }),
+    ).toBe('mcp_server_not_selected');
   }
   expect(opens).toBe(0);
 });

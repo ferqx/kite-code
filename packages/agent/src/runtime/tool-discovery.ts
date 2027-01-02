@@ -200,6 +200,6 @@ export function searchArgumentError(input: Json) {
   if (input.type === 'skill')
     return 'Skill guides accept only query, limit and a skill cursor. For functions, service selectors or tools_ cursors use type=tool.';
   if (input.server_name !== undefined)
-    return 'Use one unique exact server_name for tool search only. For duplicate names select a server_id from type source.';
+    return 'To find tools from a known service, use type="tool" with its exact server_name. To list services, use type="source" with an optional query. For duplicate names, select the exact server_id from that list.';
   return 'Provide query, name, source or a server selector for tools. Check the parameters allowed for the selected type.';
 }

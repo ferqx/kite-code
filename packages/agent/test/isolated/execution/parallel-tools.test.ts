@@ -427,7 +427,7 @@ test('a later parallel Tool terminal SQLite rejection survives the earlier unkno
   }
 });
 
-test('denying one tool lets an already running sibling finish and sends both original results', async () => {
+test('human denial stops the run and preserves the actual sibling receipt', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-parallel-denial-'));
   let release!: () => void;
   const running = new Promise<void>((resolve) => {
@@ -566,11 +566,6 @@ test('denying one tool lets an already running sibling finish and sends both ori
       expectedRevision: interaction.revision,
       answer: { kind: 'approval', decision: 'deny' },
     });
-    await until(async () =>
-      (await store.listExecutions('s')).find(
-        (row) => row.callId === 'denied' && row.status === 'failed',
-      ),
-    );
     expect((await store.getRun(interaction.runId!))?.isActive).toBe(true);
     expect(disposed).toBe(0);
     expect(model.requests).toHaveLength(1);
@@ -579,8 +574,8 @@ test('denying one tool lets an already running sibling finish and sends both ori
     release();
     const command = await runtime.waitForCommand('work', { timeoutMs: 2000 });
     const run = await store.getRun(interaction.runId!);
-    expect(run).toMatchObject({ status: 'completed', isActive: false });
-    expect(command.cancelRequestedAt).toBeNull();
+    expect(run).toMatchObject({ status: 'cancelled', isActive: false, reason: 'approval_denied' });
+    expect(command.cancelRequestedAt).not.toBeNull();
     const executions = await store.listExecutions('s');
     expect(executions.find((row) => row.callId === 'denied')).toMatchObject({
       status: 'failed',
@@ -590,22 +585,30 @@ test('denying one tool lets an already running sibling finish and sends both ori
       status: 'succeeded',
       result: { content: 'Authorized sibling completed' },
     });
-    expect(aborted).toBe(false);
+    expect(aborted).toBe(true);
     await until(async () => (disposed === 1 ? true : undefined));
     expect(disposed).toBe(1);
     expect(deniedCalls).toBe(0);
+    expect(model.requests).toHaveLength(1);
+    expect(effects).toEqual(['attempted', 'sibling completed']);
+    await runtime.submitCommand({
+      ...base,
+      commandId: 'followup',
+      request: { kind: 'run.start', content: 'What happened to both operations?' },
+    });
+    await runtime.waitForCommand('followup', { timeoutMs: 2000 });
     expect(model.requests).toHaveLength(2);
     const received = model.requests[1]!.messages.filter((row) => row.role === 'tool');
     expect(received.map((row) => row.toolCallId)).toEqual(['attempted', 'denied']);
     expect(received[0]!.content).toBe('Authorized sibling completed');
-    expect(received[1]!.content).toContain('The user denied this request');
-    expect(received[1]!.content).toContain('Do not resubmit it or bypass the refusal');
-    expect(received[1]!.content).toContain('It was not executed');
+    expect(received[1]!.content).toBe(
+      'The user denied this request. It was not executed. Do not resubmit it or bypass the refusal.',
+    );
     for (const row of received)
       expect(row.sourceIds).toEqual([
         executions.find((execution) => execution.callId === row.toolCallId)!.id,
       ]);
-    expect(effects).toEqual(['attempted', 'sibling completed']);
+    const settled = await store.listExecutions('s');
     const messages = await store.listMessages('s');
     const cursor = (await store.getMetadata()).lastChangeCursor;
     await runtime.close();
@@ -615,12 +618,12 @@ test('denying one tool lets an already running sibling finish and sends both ori
       profile: 'denial',
       mode: 'readonly',
     });
-    expect(await reader.listExecutions('s')).toEqual(executions);
+    expect(await reader.listExecutions('s')).toEqual(settled);
     expect(await reader.listMessages('s')).toEqual(messages);
     expect(await reader.getRun(interaction.runId!)).toEqual(run);
     expect(await reader.getCommand('work')).toEqual(command);
     expect((await reader.getMetadata()).lastChangeCursor).toBe(cursor);
-    expect(disposed).toBe(1);
+    expect(disposed).toBe(2);
     expect(deniedCalls).toBe(0);
     expect(model.requests).toHaveLength(2);
     expect(effects).toEqual(['attempted', 'sibling completed']);

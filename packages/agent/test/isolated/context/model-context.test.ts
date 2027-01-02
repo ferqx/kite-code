@@ -312,6 +312,9 @@ test('read-only task and permission denial guidance remain one deterministic tru
 test('the shared Kite prompt pins the approved template and authority rules', () => {
   const [base, authority] = agentContractSource('/workspace').content.split('\n# Authority\n');
   expect(base).toContain('Keep simple tasks simple.');
+  expect(base).toContain('Distinguish the object the user asked about from related records');
+  expect(base).toContain('Matching parts of two identifiers do not establish a relationship');
+  expect(base).toContain('label the available values separately and state what is uncertain');
   expect(base).toContain('## Context and recovery');
   expect(base).not.toMatch(/every 60 seconds|`commentary` channel/);
   expect(createHash('sha256').update(authority!).digest('hex')).toBe(
@@ -321,7 +324,7 @@ test('the shared Kite prompt pins the approved template and authority rules', ()
   expect(base).toContain('`load_skill`');
   expect(base).not.toMatch(/functions\.\w|ALL_TOOLS|skills\.list|plugin_management/);
   expect(createHash('sha256').update(base!).digest('hex')).toBe(
-    '31f23210702967c8c6a2874182f99a30a7e708c03183b993c945cab797f88869',
+    '4fa21fa0188a80e8f07c6fc9e4c4d9aa1ab7d45e674403a35a7853313720bb45',
   );
 });
 

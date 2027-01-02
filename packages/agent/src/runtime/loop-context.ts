@@ -251,30 +251,6 @@ export function createLoopContext(
           for (const call of batch) fileBatches.set(call.id, state);
         }
       }
-      // Same-path dependencies, restored calls and mixed write batches keep the original ordering.
-      const reads =
-        calls.length > 1 &&
-        !restoredBatch &&
-        !fileOrder?.waits.size &&
-        calls.every((call) => {
-          if (call.model?.error) return false;
-          if (call.name === 'files.read')
-            return (
-              fileOrder?.readiness.has(call.id) &&
-              scope.bindings.tools.get(call.name)?.version === '5'
-            );
-          return (
-            call.name === 'shell.execute' &&
-            scope.bindings.tools.get(call.name)?.version === '1' &&
-            scope.bindings.extensions.some(
-              (e) =>
-                e.id === 'builtin.shell' &&
-                e.tools?.some((t) => t.id === call.name && t.version === '1'),
-            )
-          );
-        })
-          ? new Set(calls.map((call) => call.id))
-          : undefined;
       // The selected server is the lifetime owner of its connection and
       // catalogue. A rejected/malformed call has no effect and grants no slot.
       const slots = new Map<string, string>();
@@ -303,6 +279,31 @@ export function createLoopContext(
           }
         }
       }
+      // Same-path dependencies, restored calls and mixed write batches keep the original ordering.
+      const reads =
+        calls.length > 1 &&
+        !restoredBatch &&
+        !fileOrder?.waits.size &&
+        calls.every((call) => {
+          if (slots.has(call.id)) return true;
+          if (call.model?.error) return false;
+          if (call.name === 'files.read')
+            return (
+              fileOrder?.readiness.has(call.id) &&
+              scope.bindings.tools.get(call.name)?.version === '5'
+            );
+          return (
+            call.name === 'shell.execute' &&
+            scope.bindings.tools.get(call.name)?.version === '1' &&
+            scope.bindings.extensions.some(
+              (e) =>
+                e.id === 'builtin.shell' &&
+                e.tools?.some((t) => t.id === call.name && t.version === '1'),
+            )
+          );
+        })
+          ? new Set(calls.filter((call) => !slots.has(call.id)).map((call) => call.id))
+          : undefined;
       const current = orderedToolAdmission
         ? createToolDispatchBatch(
             calls.map((call) => call.id),

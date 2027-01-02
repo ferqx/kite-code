@@ -870,6 +870,7 @@ export async function originalShellWork(f: Awaited<ReturnType<typeof fixture>>, 
 export async function originalShellSettlement(
   f: Awaited<ReturnType<typeof fixture>>,
   commandId: string,
+  expected: 'completed' | 'approval_denied',
 ) {
   return until(async () => {
     const booked = await f.store.getCommand(commandId);
@@ -886,7 +887,10 @@ export async function originalShellSettlement(
     // Fail immediately on the regression, instead of eventually timing out on a pending Job.
     expect(work.cards.filter((row) => row.definitionId === 'shell.command')).toHaveLength(0);
     const run = (await f.store.getView('s')).runs.find((row) => row.id === runId);
-    return run?.status === 'completed' ? work : undefined;
+    if (!run || run.isActive) return;
+    expect(run.status).toBe(expected === 'completed' ? 'completed' : 'cancelled');
+    if (expected === 'approval_denied') expect(run.reason).toBe(expected);
+    return work;
   });
 }
 

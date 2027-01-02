@@ -621,8 +621,8 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
                     >
                       <span className="xlsx-value">{displayed.value}</span>
                       {displayed.resultUnavailable && (
-                        <span className="xlsx-result-unavailable" aria-hidden="true">
-                          —
+                        <span className="xlsx-value xlsx-result-unavailable" aria-hidden="true">
+                          {nativeText('calculationUnavailable')}
                         </span>
                       )}
                       {edges && (
@@ -733,8 +733,8 @@ const css = [
   '.xlsx-cell,.xlsx-header{position:absolute;box-sizing:border-box;display:flex;align-items:center;overflow:hidden}',
   '.xlsx-cell{background:#fff;border:solid #d6d9dc;border-width:0 1px 1px 0;white-space:nowrap;cursor:cell;overflow:visible}',
   '.xlsx-no-grid .xlsx-cell{border-color:transparent}',
-  '.xlsx-result-unavailable{color:#667085;pointer-events:none}',
   '.xlsx-value{overflow:hidden;text-overflow:clip;max-width:100%;max-height:100%}',
+  '.xlsx-result-unavailable{color:#667085;pointer-events:none;text-overflow:ellipsis;font-size:.85em}',
   '.xlsx-header{background:#f3f4f6;border:solid #d6d9dc;border-width:0 1px 1px 0;justify-content:center;font-size:11px;font-weight:normal;color:#374151}',
   '.xlsx-highlight{position:absolute;inset:0;background:#64748b1c;border:solid #667085;pointer-events:none}',
   '.xlsx-tabs{display:flex;flex:none;overflow:auto;align-items:stretch;gap:2px;background:var(--office-background);border-top:1px solid var(--office-border);min-height:28px}',

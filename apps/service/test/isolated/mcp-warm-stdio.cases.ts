@@ -198,7 +198,7 @@ export function registerWarmStdioTests(
           expect(next.definitionId).toBe('mcp.connect');
           await f.deny(next);
         }
-        expect((await f.done()).status).toBe('completed');
+        expect((await f.done()).status).toBe(change === 'changed' ? 'cancelled' : 'completed');
         const executions = await f.store.listExecutions('s');
         const second = executions.find(
           (e) => e.definitionId === 'mcp.connect' && e.rootWorkCommandId === 'warm-connect',

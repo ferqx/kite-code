@@ -855,7 +855,11 @@ test('dialog identities are issued by the current page, omit prompt content and 
   expect(first.dialogs[0]?.type).toBe('prompt');
   expect(JSON.stringify(first)).not.toContain('secret');
   expect(JSON.stringify(first)).not.toContain('message');
-  f.listeners.at(-1)!('Page.javascriptDialogOpening', { type: 'confirm', message: 'next' });
+  f.listeners.at(-1)!('Page.javascriptDialogOpening', {
+    type: 'confirm',
+    message: 'next',
+    url: 'https://example.test/path?q=secret',
+  });
   await expect(
     f.host.request({
       op: 'dialog',
@@ -865,6 +869,8 @@ test('dialog identities are issued by the current page, omit prompt content and 
     }),
   ).rejects.toThrow('dialog_stale');
   const next = (await f.host.request({ op: 'dialogs', leaseId: f.lease.leaseId })) as typeof first;
+  expect(next.dialogs[0]).toMatchObject({ message: 'next', origin: 'https://example.test' });
+  expect(JSON.stringify(next)).not.toContain('secret');
   f.listeners.at(-1)!('Page.javascriptDialogClosed', {});
   await expect(
     f.host.request({

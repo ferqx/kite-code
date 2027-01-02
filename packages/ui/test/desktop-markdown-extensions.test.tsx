@@ -215,3 +215,20 @@ test('bare URLs stop before CJK prose while explicit and encoded addresses remai
   );
   expect(JSON.stringify(tree)).toBe(original);
 });
+
+test('sandbox URLs must name a real absolute path below the current file root', () => {
+  const text = [
+    '[预算](sandbox:/private/tmp/work/预算.xlsx)',
+    '[wrong](sandbox:/private/tmp/work2/预算.xlsx)',
+    '[parent](sandbox:/private/tmp/work/%2e%2e/预算.xlsx)',
+    '[virtual](sandbox:/mnt/data/预算.xlsx)',
+  ].join(' ');
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <MessageContent text={text} fileRootUri="file:///private/tmp/work" openFile={() => {}} />,
+    ),
+  ).window;
+  expect([...document.querySelectorAll('.absolute-file-link')].map((n) => n.textContent)).toEqual([
+    '预算',
+  ]);
+});

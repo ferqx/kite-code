@@ -129,6 +129,25 @@ function projectFilePath(rootUri: string | undefined, path: string): string {
 }
 export const WebLinkContext = createContext<((url: string) => void) | undefined>(undefined);
 
+function workspaceMarkdownTarget(url: string, rootUri: string | undefined) {
+  if (!rootUri || !/^sandbox:\/(?!\/)/i.test(url) || /[?#\\]|%(?:2f|5c)/i.test(url)) return;
+  try {
+    const root = new URL(rootUri);
+    const path = url.slice('sandbox:'.length);
+    const decoded = decodeURIComponent(path);
+    if (
+      root.protocol === 'file:' &&
+      !root.hostname &&
+      decoded.startsWith(decodeURIComponent(root.pathname).replace(/\/$/, '') + '/') &&
+      !/\/\.{1,2}(?:\/|$)|\/\/|\p{Cc}/u.test(decoded)
+    )
+      return `file://${path}`;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 function absoluteMarkdownPath(href: string): string | undefined {
   try {
     if (/^file:/i.test(href)) {
@@ -640,6 +659,7 @@ const MarkdownDocument = memo(
     prefix: string;
     revealAfter?: number;
   }) {
+    const rootUri = useContext(FileReferenceRootContext);
     const uiText = useTranslation('activity');
 
     return (
@@ -666,9 +686,11 @@ const MarkdownDocument = memo(
         ]}
         skipHtml
         urlTransform={(url, key) =>
-          key === 'href' &&
-          (absoluteMarkdownPath(url) || markdownFileLineReference(decodeMarkdownHref(url)))
-            ? url
+          key === 'href'
+            ? (workspaceMarkdownTarget(url, rootUri) ??
+              (absoluteMarkdownPath(url) || markdownFileLineReference(decodeMarkdownHref(url))
+                ? url
+                : defaultUrlTransform(url)))
             : defaultUrlTransform(url)
         }
         components={{

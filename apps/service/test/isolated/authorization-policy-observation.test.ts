@@ -139,6 +139,16 @@ for (const scenario of ['approved', 'denied'] as const)
         request: { kind: 'run.start', content: 'Perform the governed local operation twice.' },
       });
       for (let i = 0; i < 2; i++) {
+        if (i && scenario === 'denied') {
+          await runtime.waitForCommand('work');
+          await runtime.submitCommand({
+            expectedStoreId,
+            sessionId: 's',
+            subjectId: 'owner',
+            commandId: 'again',
+            request: { kind: 'run.start', content: 'Perform the second operation.' },
+          });
+        }
         const read = async () =>
           (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
             .interactions[0];
@@ -163,7 +173,7 @@ for (const scenario of ['approved', 'denied'] as const)
               : { kind: 'approval', decision: 'deny' },
         });
       }
-      await runtime.waitForCommand('work');
+      await runtime.waitForCommand(scenario === 'denied' ? 'again' : 'work');
       expect(reviewCalls).toBe(0);
       expect(effects).toBe(scenario === 'approved' ? 2 : 0);
       const tools = (await store.listExecutions('s')).filter((row) => row.kind === 'tool');

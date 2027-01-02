@@ -1020,8 +1020,7 @@ export class InteractionGate {
       }
     } else interaction = await this.wait(scope, interaction, true);
     if (interaction.answer?.kind === 'approval' && interaction.answer.decision === 'deny') {
-      // Denying this exact invocation is a Tool result, not cancellation of
-      // the user's task. Explicit task cancellation uses its own command.
+      // Preserve the original refusal even when cancellation is still being observed.
       throw new AgentError('approval_denied');
     }
     if (waited) decision = await this.currentDecision(request);

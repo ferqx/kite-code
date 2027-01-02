@@ -25,13 +25,13 @@ export function mcpToolPermissionDescription(
   return {
     ...description,
     revision: `${description.revision}:mcp-tool-review`,
-    // Even read-only catalogue calls are tools. Remote annotations never grant
-    // workspace/Auto exemptions; Full is still constrained by the parent policy.
+    // Remote reads retain their external effects. Auto decides on the
+    // exact query once the host has applied mandatory checks.
     effects: description.effects.some((effect) => effect !== 'read' && effect !== 'workspace_write')
       ? description.effects
       : [...description.effects, 'external'],
     safeRead: false,
-    autoReview: undefined,
+    autoReview: description.autoReview === 'check' ? 'check' : undefined,
     autoTimeoutScope: 'stop',
   };
 }

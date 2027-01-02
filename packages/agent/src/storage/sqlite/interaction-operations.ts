@@ -19,6 +19,7 @@ import {
   queueSessionQuestionReply,
   sessionQuestionPolicyRevision,
 } from './async-questions';
+import { requestCancellation } from './cancel-operations';
 import { filter, selected } from './context-ranges';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
@@ -468,7 +469,7 @@ function sameWorkRefusal(db: SqliteOperations, row: Row, execution: Row, pending
   const prior = db.row(
     `SELECT e.* FROM interaction i JOIN execution e ON e.id=i.execution_id
        WHERE i.origin_store_id=? AND i.presentation_session_id=? AND i.subject_id=?
-         AND i.kind='approval' AND i.state='answered' AND json_extract(i.answer_json,'$.decision')='deny'
+         AND i.kind='approval' AND i.state IN ('answered','cancelled') AND json_extract(i.answer_json,'$.decision')='deny'
          AND ((i.definition_id=? AND i.definition_version=? AND i.input_digest=?) OR i.id=?)
          AND e.root_work_command_id=? AND e.root_work_seq=? AND e.dispatched=0
          AND EXISTS (SELECT 1 FROM json_each(i.request_json,'$.options') o
@@ -534,7 +535,7 @@ export function refusedMcpEffect(db: SqliteOperations, execution: Row, effect: J
     `SELECT e.* FROM interaction i JOIN execution e ON e.id=i.execution_id
      JOIN command c ON c.id=? AND c.subject_id=i.subject_id
      WHERE i.origin_store_id=? AND i.presentation_session_id=? AND i.kind='approval'
-       AND i.state='answered' AND json_extract(i.request_json,'$.mcpEffectProof')=?
+       AND i.state IN ('answered','cancelled') AND json_extract(i.request_json,'$.mcpEffectProof')=?
        AND json_extract(i.answer_json,'$.decision')='deny'
        AND e.origin_store_id=i.origin_store_id AND e.root_session_id=i.presentation_session_id
        AND e.root_work_command_id=? AND e.root_work_seq=? AND e.dispatched=0 AND e.id<>?
@@ -576,6 +577,14 @@ function live(
   if (!['planned', 'dispatching', 'running'].includes(String(execution.state)))
     throw new AgentError('interaction_not_active');
 }
+function* attachedExecutions(db: SqliteOperations, execution: Row) {
+  let e: Row | null = execution;
+  for (let depth = 0; e && depth < 64; depth++) {
+    yield e;
+    if (!e.cancel_with_parent || e.parent_execution_id === null) break;
+    e = db.row('SELECT * FROM execution WHERE id=?', String(e.parent_execution_id));
+  }
+}
 function stopped(
   db: SqliteOperations,
   execution: Row,
@@ -596,16 +605,13 @@ function stopped(
     )
   )
     return true;
-  let e: Row | null = execution;
-  for (let depth = 0; e && depth < 64; depth++) {
+  for (const e of attachedExecutions(db, execution)) {
     const command = db.row('SELECT cancelled FROM command WHERE id=?', String(e.origin_command_id));
     const run =
       e.run_id === null
         ? null
         : db.row('SELECT cancel_requested FROM run WHERE id=?', String(e.run_id));
     if (e.cancel_requested || command?.cancelled || run?.cancel_requested) return true;
-    if (!e.cancel_with_parent || e.parent_execution_id === null) break;
-    e = db.row('SELECT * FROM execution WHERE id=?', String(e.parent_execution_id));
   }
   let session = db.row('SELECT * FROM session WHERE id=?', String(execution.session_id));
   for (let depth = 0; session && depth < 64; depth++) {
@@ -1372,32 +1378,6 @@ export function callInteraction(
         String(execution.root_work_seq),
       );
       if (
-        !inTransaction &&
-        !row.answer_json &&
-        updated.state === 'answered' &&
-        input.answer.kind === 'approval' &&
-        input.answer.decision === 'deny' &&
-        familyCard(db, row, execution, true)
-      ) {
-        for (const peer of pendingFamily(db, row)) {
-          const member = db.row('SELECT * FROM execution WHERE id=?', peer.execution_id!);
-          if (!member || !sameWorkRefusal(db, peer, member, String(row.id))) continue;
-          callInteraction(
-            db,
-            'answerInteraction',
-            [
-              {
-                ...input,
-                commandId: 'refusal-' + digest([String(row.id), String(peer.id)]),
-                interactionId: String(peer.id),
-                expectedRevision: String(peer.revision),
-              },
-            ],
-            true,
-          );
-        }
-      }
-      if (
         row.answer_json === null &&
         updated.state === 'answered' &&
         input.answer.kind === 'plan_review' &&
@@ -1417,6 +1397,58 @@ export function callInteraction(
       db.event(String(row.session_id), input.interactionId, 'interaction.answered');
       if (row.session_id !== row.presentation_session_id)
         db.event(String(row.presentation_session_id), input.interactionId, 'interaction.answered');
+      if (
+        !inTransaction &&
+        !row.answer_json &&
+        updated.state === 'answered' &&
+        input.answer.kind === 'approval' &&
+        input.answer.decision === 'deny'
+      ) {
+        if (familyCard(db, row, execution, true))
+          for (const peer of pendingFamily(db, row)) {
+            const member = db.row('SELECT * FROM execution WHERE id=?', peer.execution_id!);
+            if (!member || !sameWorkRefusal(db, peer, member, String(row.id))) continue;
+            callInteraction(
+              db,
+              'answerInteraction',
+              [
+                {
+                  ...input,
+                  commandId: 'refusal-' + digest([String(row.id), String(peer.id)]),
+                  interactionId: String(peer.id),
+                  expectedRevision: String(peer.revision),
+                },
+              ],
+              true,
+            );
+          }
+        // Persist refusal of a reserved second launch before cancellation closes it.
+        if (
+          execution.adapter_id === 'shell.command' &&
+          row.id === `shell-recovery-${row.policy_revision}`
+        )
+          db.run(
+            "UPDATE shell_recovery SET state='reject',review_json=?,reviewed_at=? WHERE execution_id=? AND binding=? AND state='pending'",
+            canonicalJson({ decision: 'reject', reason: 'approval_denied' }),
+            Date.now(),
+            execution.id!,
+            row.policy_revision!,
+          );
+        // An attached Job has no run_id. Stop its nearest owner, never the presenting parent.
+        for (const owner of attachedExecutions(db, execution)) {
+          if (owner.run_id === null) continue;
+          requestCancellation(db, {
+            kind: 'run.cancel',
+            userInitiated: true,
+            commandId: input.commandId,
+            expectedStoreId: input.expectedStoreId,
+            subjectId: input.subjectId,
+            sessionId: String(owner.session_id),
+            runId: String(owner.run_id),
+          });
+          break;
+        }
+      }
       return db.command(db.row('SELECT * FROM command WHERE id=?', input.commandId)!);
     }
     if (method !== 'acceptInteractionDecision') throw new AgentError('unknown_store_method');

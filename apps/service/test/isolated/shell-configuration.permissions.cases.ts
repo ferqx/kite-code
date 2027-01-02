@@ -402,10 +402,10 @@ int main(void) {
         try {
           f.a.reply(child ? 'Working' : link, link, scenario === 'child' ? 'Done' : link);
           const stage = f.artifacts.stageFinalFile.bind(f.artifacts);
-          let stages = 0;
+          const stages: string[] = [];
           f.artifacts.stageFinalFile = async (input) => {
             const ref = await stage(input);
-            stages++;
+            stages.push(input.refId);
             if (scenario === 'revoked') {
               const trust = await f.permissionManagement.readTrust({ ...f.base, workspaceId: 'w' });
               await f.permissionManagement.setTrust({
@@ -448,7 +448,11 @@ int main(void) {
             } else await settled(f, id);
             await empty(f, id);
           }
-          expect(stages).toBe(scenario === 'child' ? 0 : 1);
+          // One retry stages the same frozen file. Producer effects below remain single.
+          expect(stages).toHaveLength(
+            scenario === 'child' ? 0 : scenario === 'stage failure' ? 2 : 1,
+          );
+          if (scenario === 'stage failure') expect(stages[1]).toBe(stages[0]);
           expect(await jobs(f, id)).toMatchObject([
             {
               status: 'succeeded',
@@ -881,27 +885,16 @@ int main(void) {
           (await f.store.listInteractions({ ...f.base, sessionId: approvedJob.sessionId }))
             .interactions,
         ).toHaveLength(0);
-        expect(
-          (await f.store.listExecutions('s')).filter(
-            (row) =>
-              row.rootWorkCommandId === 'grant-child' &&
-              ['task.spawn', 'agent/general'].includes(row.definitionId),
-          ),
-        ).toEqual([
-          expect.objectContaining({
-            definitionId: 'task.spawn',
-            authorization: {
-              dispatched: true,
-              check: expect.objectContaining({
-                decision: 'approve_once',
-                status: 'succeeded',
-              }),
-            },
-          }),
-          expect.objectContaining({
-            definitionId: 'agent/general',
-            authorization: { dispatched: true },
-          }),
+        const delegation = (await f.store.listExecutions('s')).filter(
+          (row) =>
+            row.rootWorkCommandId === 'grant-child' &&
+            ['task.spawn', 'agent/general'].includes(row.definitionId),
+        );
+        expect(delegation.map((row) => row.definitionId)).toEqual(['task.spawn', 'agent/general']);
+        // Built-in delegation itself must not create an approval or a review.
+        expect(delegation.map((row) => row.authorization)).toEqual([
+          { dispatched: true },
+          { dispatched: true },
         ]);
         expect(f.a.reviews).toHaveLength(0);
         expect(existsSync(outside)).toBe(false);

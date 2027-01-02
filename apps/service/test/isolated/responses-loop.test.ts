@@ -1647,7 +1647,6 @@ for (const action of [
             value.some((item) => item.callId === 'sibling' && item.status === 'planned'),
         );
         const gatedId = planned.find((item) => item.callId === 'gated')?.id;
-        const siblingId = planned.find((item) => item.callId === 'sibling')!.id;
         const waiting = await until(
           () => f.runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }),
           (value) => value.interactions.some((item) => item.executionId === gatedId),
@@ -1672,24 +1671,11 @@ for (const action of [
         }
         if (action === 'deny') {
           await deny();
-          const next = await until(
-            () => f.runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }),
-            (value) => value.interactions.some((item) => item.executionId === siblingId),
-          );
-          const siblingApproval = next.interactions.find((item) => item.executionId === siblingId)!;
-          await f.runtime.answerInteraction({
-            ...session,
-            commandId: 'approve-sibling',
-            presentationSessionId: 's',
-            interactionId: siblingApproval.id,
-            expectedRevision: siblingApproval.revision,
-            answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-          });
           await until(
             () => f.store.listMessages('s'),
-            (messages) => messages.some((message) => message.toolCallId === 'sibling'),
+            (messages) => messages.filter((message) => message.role === 'tool').length === 2,
           );
-          expect(effects).toEqual(['sibling']);
+          expect(effects).toEqual([]);
           expect(requests).toHaveLength(1);
           allowRunning.release();
         }
@@ -1733,7 +1719,12 @@ for (const action of [
           await f.runtime.submitCommand(newMessage);
         }
         await f.runtime.waitForCommand('new-message', { timeoutMs: 5000 });
-      } else expect(originalRun?.status).toBe('completed');
+      } else {
+        expect(originalRun).toMatchObject({ status: 'cancelled', reason: 'approval_denied' });
+        expect(requests).toHaveLength(1);
+        await f.runtime.submitCommand(newMessage);
+        await f.runtime.waitForCommand('new-message', { timeoutMs: 5000 });
+      }
       expect(requests).toHaveLength(2);
       const input = requests[1]!.input;
       expect(
@@ -1742,15 +1733,20 @@ for (const action of [
       const outputs = input.filter((item) => item.type === 'function_call_output');
       expect(outputs.map((item) => item.call_id)).toEqual(callIds);
       if (action === 'deny') {
-        expect(effects).toEqual(['sibling', 'running']);
-        expect(
-          (await f.store.listMessages('s'))
-            .filter((item) => item.role === 'tool')
-            .map((item) => item.toolCallId),
-        ).toEqual(['gated', 'sibling', 'running']);
+        expect(effects).toEqual(['running']);
+        // The two undispatched calls settle concurrently. The held effect finishes last.
+        const saved = (await f.store.listMessages('s')).filter((m) => m.role === 'tool');
+        expect(saved).toHaveLength(3);
+        expect(saved[2]).toMatchObject({ toolCallId: 'running', content: 'Executed running' });
+        expect(saved.find((m) => m.toolCallId === 'gated')?.content).toBe('approval_denied');
+        expect(saved.find((m) => m.toolCallId === 'sibling')?.content).toBe(
+          '用户停止了上一轮，此工具未执行',
+        );
         expect(outputs[0]!.output).toBe('Executed running');
-        expect(outputs[1]!.output).toContain('The user denied this request');
-        expect(outputs[2]!.output).toBe('Executed sibling');
+        expect(outputs[1]!.output).toBe(
+          'The user denied this request. It was not executed. Do not resubmit it or bypass the refusal.',
+        );
+        expect(outputs[2]!.output).toBe('用户停止了上一轮，此工具未执行');
       } else {
         expect(effects).toEqual([]);
         expect(outputs.map((item) => item.output)).toEqual([

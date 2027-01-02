@@ -75,7 +75,7 @@ export function pluginReferenceSource(
   if (!items.length) return;
   const data = ids.size
     ? { source: 'referenced_plugin_mcp', items }
-    : { source: 'matching_mcp_services', lookup_tool: 'search_tools', items };
+    : { source: 'matching_mcp_services', lookup_tool: 'search_tools', lookup_type: 'tool', items };
   return {
     id: 'mcp.references.' + runId,
     kind: 'mcp_metadata',

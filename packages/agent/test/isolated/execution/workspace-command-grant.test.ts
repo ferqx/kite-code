@@ -58,7 +58,9 @@ test('trusted restricted lookup is reusable after cold reopen only within the ap
   let store = await openSqliteStore(profile);
   const principal = { expectedStoreId: (await store.getMetadata()).storeId, subjectId: 'owner' };
   const commands = [query, branch, query.replace('project.git', 'different.git'), branch, query];
-  const model = createFixedModel(commands.flatMap((command) => [call(command), [finish]]));
+  const model = createFixedModel(
+    commands.flatMap((command, i) => (i < 2 ? [call(command), [finish]] : [call(command)])),
+  );
   const effects: string[] = [];
   let environment = 'original';
   const shell: Extension = {

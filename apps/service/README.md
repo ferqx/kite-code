@@ -1,5 +1,7 @@
 # 本机 Agent Service
 
+回复文件归档按[会话交付规则](../../docs/handbook/features/sessions.md#回复中的文件交付)核实原路径。带 `sandbox:` 前缀的绝对路径须位于当前执行根内，即使 Full 模式也不据此前缀读取外部文件。
+
 [默认宿主](src/configuration/create-bindings.ts)在常规工具装配时读取系统临时根，向文件和 Shell 传同一只读范围。声明来源限宿主，项目设置、工具输入和命令内环境不能扩大它。注入权限的自定义宿主沿原策略。文件返回窗口参与拒绝判等，用户缩小读取范围后仍单独审核。
 
 本地会话执行根查询的可选 `executionId` 只供可信调用方选择原执行。Service 在原 Store、会话和工作区范围内验证记录中的目录代次与物理身份。用户级与工作区自定义 MCP 在新 Run 封存 `mcpSessionConnection`。连接按已核实的服务及声明身份提供一份会话授权，原连接结束后按需新建。每次启动仍核验本地父执行、配置、输入和来源快照。原有任务保留原许可边界。计划接续沿同一委派、模型配置和要求核实父轮。提前求助核实已接收的直属子任务邮件，完成报告核实已消费的结果版本，两者不能互作完成证明。已登记的 MCP 原结果读取不依赖工作目录和活动连接。
@@ -10,7 +12,7 @@
 
 [Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。只使用当前会话最近成功的业务模型偏好，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
 
-默认 Service 对 MCP 和外部委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)区分内部协作与实际远端效果。跨模式先核明文凭据、最终外发和破坏性动作。Auto 对同一轮内有成功低风险证据的相同封闭查询可免重复审核，普通通知不因此取得自由文本免审资格。见[真实连接夹具](test/isolated/mcp-configuration.test.ts)和[跨模式约束](../../docs/active/authorization.md#跨模式决策与复用)。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
+默认 Service 对 MCP 和外部委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)区分内部协作与实际远端效果。跨模式先核明文凭据、最终外发和破坏性动作。Auto 对符合[受限查询条件](../../packages/agent/src/permissions/mcp-session.ts)的普通动态 MCP 读取可直接放行。显式审核和独立读取绑定仍按原约束处理。同一轮内有成功低风险证据的相同封闭查询可免重复审核，普通通知不因此取得自由文本免审资格。见[真实连接夹具](test/isolated/mcp-configuration.test.ts)和[跨模式约束](../../docs/active/authorization.md#跨模式决策与复用)。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
 
 [审核契约](../../packages/agent/src/execution/action-assessment.ts)将适用领域和实际使用的两份审核指令绑定到一个摘要。[运行装配](src/configuration/create-run-binding.ts)保存当前摘要。恢复、权限刷新及子任务读取同一份[配置检查](src/permission-configuration.ts)。需要工具审核的快照缺少摘要或与当前摘要不一致时停止恢复。上一次[模型质量验收](../../tests/e2e/live/model/README.md#c-组收敛验收)仍未达标。
 
@@ -831,7 +833,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 会话、用户设置、应用目录与百炼搜索统一使用 MCP 2026-07-28。连接先执行 `server/discover`，仅接受当前版本和合法结果。要求旧协议远端任务的工具不能派发，保留明确失败记录。见[任务拒绝回归](test/isolated/mcp-tasks.test.ts)和[凭据边界测试](test/isolated/mcp-credentials.test.ts)。
 
-[默认 MCP 选择](src/mcp-configuration.ts)每个新 Run 重新捕获已选来源，各步从当前发布取得连接状态。原步骤恢复和子任务仍受原作用域约束。不预载完整来源目录。[来源提示](src/mcp-sources/discovery.ts)对普通用户消息按名称边界匹配当步已选服务，最多附上 8 个服务的名称和连接状态作为用户数据。显式引用只附上指定插件的已选来源及 ID。两者都不触发连接或授权。即使首轮已有连接，也不预载全部远端工具。受管插件身份按工作区安装记录与已选服务 ID 的交集标记，`source: plugin` 不会搜索普通 MCP 来源。新会话不再公开 `connect_mcp_server`。单一来源或指定准确来源的搜索遇到未连接服务时，Runtime 沿用已选的 `mcp.connect` 和独立 Job 准入，连接成功后直接返回本次查询结果。多个候选来源不自动批量连接。模型通过 `search_tools` 发现工具，在后续请求中按当前函数声明直接调用。只有读取资源和获取提示词使用 `call_tool`。资源与提示词按类型进入原有的目录、读取和获取操作，名称参数必须携带对应的原始引用。目录刷新保留在宿主管理路径。Core 仅解析到当步发布的实际远端工具，沿原工具与 Job 核验权限，重建历史时还原固定入口的调用形式。
+[默认 MCP 选择](src/mcp-configuration.ts)每个新 Run 重新捕获已选来源，各步从当前发布取得连接状态。原步骤恢复和子任务仍受原作用域约束。不预载完整来源目录。[来源提示](src/mcp-sources/discovery.ts)对普通用户消息按名称边界匹配当步已选服务，最多附上 8 个服务的名称和连接状态作为用户数据，并指明使用 `search_tools` 的 `tool` 类型按服务名查找工具。显式引用只附上指定插件的已选来源及 ID。两者都不触发连接或授权。即使首轮已有连接，也不预载全部远端工具。受管插件身份按工作区安装记录与已选服务 ID 的交集标记，`source: plugin` 不会搜索普通 MCP 来源。新会话不再公开 `connect_mcp_server`。单一来源或指定准确来源的搜索遇到未连接服务时，Runtime 沿用已选的 `mcp.connect` 和独立 Job 准入，连接成功后直接返回本次查询结果。多个候选来源不自动批量连接。模型通过 `search_tools` 发现工具，在后续请求中按当前函数声明直接调用。只有读取资源和获取提示词使用 `call_tool`。资源与提示词按类型进入原有的目录、读取和获取操作，名称参数必须携带对应的原始引用。目录刷新保留在宿主管理路径。Core 仅解析到当步发布的实际远端工具，沿原工具与 Job 核验权限，重建历史时还原固定入口的调用形式。
 
 [MCP 配置测试](test/isolated/mcp-configuration.test.ts)使用实际默认配置、SQLite/Core、本机 compatible/MCP HTTP 端点，验证网络前 Job 派发、搜索结果中的准确远端 schema 与单次 RPC、独立 Ask 卡、缓存 Query 零写入/Model/效果、Session 隔离及无效/不可用选项局部失败。注入 localhost port 仅取得测试资格。独立导出的 [HTTP port](src/mcp-http-port.ts)有本机 socket/DNS candidate/pinning/proxy/redirect 证据；[Agent stdio port](../../packages/agent/src/mcp/README.md)由默认来源固定原 Profile coordination，选择独立 macOS launchd coalition 与打包 broker／guardian 后端，拥有转组／orphan后代的停止证据。两者都要求原 Job 可信准入，不能从 JSONC 取得。真实 TLS、完整 credential broker/OAuth、MCP tasks 和跨平台发行资格仍未完成。resolver 不预连接或启动 raw stdio。
 

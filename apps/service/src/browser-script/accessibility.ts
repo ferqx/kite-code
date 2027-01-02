@@ -112,6 +112,7 @@ export class AccessibleDocument {
     ];
     let length = 0;
     let incomplete = false;
+    let refsClipped = false;
     while (stack.length) {
       const { node, depth, owner } = stack.pop()!;
       if (seen.has(node.nodeId)) {
@@ -150,7 +151,8 @@ export class AccessibleDocument {
         // The public element label is bounded at 1000 UTF-16 units. Its
         // prefix must never become an exact match for the longer name.
         const addressable = interactive.has(role) || role === 'image' || role === 'img';
-        if (addressable && name.length > 1000) incomplete = true;
+        if (addressable && records.size >= 200) refsClipped = true;
+        else if (addressable && name.length > 1000) incomplete = true;
         else if (
           addressable &&
           backendNodeId &&
@@ -199,9 +201,11 @@ export class AccessibleDocument {
         // Do not project form contents into the text observation.
         lines.push(line);
         length += line.length + 1;
-        // The controller reports truncation above these limits. Include a sentinel
-        // entry so a partial tree can never be mistaken for a unique match.
-        if (records.size > 200 || length > 65537) break;
+        // Exhausting the reference budget does not exhaust the text budget.
+        if (length > 65537) {
+          incomplete = true;
+          break;
+        }
       }
       // Chromium may repeat an input value as StaticText below an ignored
       // inner editor. Keep the labelled field itself, but never collect its
@@ -226,7 +230,8 @@ export class AccessibleDocument {
       ...(document.popupBlocked ? { popupBlocked: true } : {}),
       snapshot: lines.join('\n'),
       refs,
-      ...(incomplete ? { truncated: true } : {}),
+      ...(incomplete || refsClipped ? { truncated: true } : {}),
+      ...(refsClipped && !incomplete ? { textComplete: true } : {}),
     };
   }
 }

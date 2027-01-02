@@ -93,6 +93,7 @@ for (const mode of [
       if (mode === 'mismatch' || mode === 'fork') {
         const sql = new Database(f.databasePath);
         try {
+          sql.exec('PRAGMA busy_timeout=1000');
           if (mode === 'fork')
             sql.run("UPDATE message SET fork_source_message_id=id WHERE role='tool'");
           else

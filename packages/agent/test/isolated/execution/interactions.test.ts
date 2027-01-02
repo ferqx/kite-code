@@ -215,7 +215,7 @@ test('waiting approval holds neither shared Model nor process permit; saved answ
   }
 }, 10000);
 
-test('refusing one exact approval preserves zero effects and returns its original result for a final explanation', async () => {
+test('refusing one exact approval preserves zero effects and stops until a new user request', async () => {
   let effects = 0;
   const explanation = 'The requested effect was denied and was not executed.';
   const f = await fixture(
@@ -236,15 +236,23 @@ test('refusing one exact approval preserves zero effects and returns its origina
     await f.answer(record, { kind: 'approval', decision: 'deny' });
     await f.runtime.waitForCommand('work');
     expect(effects).toBe(0);
-    expect(f.model.requests).toHaveLength(2);
+    expect(f.model.requests).toHaveLength(1);
     const execution = await f.store.getExecution(record.executionId);
     expect(execution?.status).toBe('failed');
     expect(execution?.result).toMatchObject({
       content: 'approval_denied',
       details: { adapterAttempted: false },
     });
-    expect((await f.store.getRun(record.runId!))?.status).toBe('completed');
-    expect((await f.runtime.getCommand('work'))?.cancelRequestedAt).toBeNull();
+    expect(await f.store.getRun(record.runId!)).toMatchObject({
+      status: 'cancelled',
+      reason: 'approval_denied',
+    });
+    expect((await f.runtime.getCommand('work'))?.cancelRequestedAt).not.toBeNull();
+    expect((await f.read(record))?.answer).toEqual({ kind: 'approval', decision: 'deny' });
+    await f.submit();
+    expect(f.model.requests).toHaveLength(1);
+    await f.submit('followup');
+    await f.runtime.waitForCommand('followup');
     const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
     expect(feedback.toolCallId).toBe(execution!.callId);
     expect(feedback.sourceIds).toEqual([execution!.id]);
@@ -256,8 +264,6 @@ test('refusing one exact approval preserves zero effects and returns its origina
         (message) => message.role === 'assistant' && message.content === explanation,
       ),
     ).toBe(true);
-    expect((await f.read(record))?.answer).toEqual({ kind: 'approval', decision: 'deny' });
-    await f.submit();
     expect(effects).toBe(0);
     expect(f.model.requests).toHaveLength(2);
   } finally {

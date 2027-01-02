@@ -198,7 +198,7 @@ function safeLabel(value: Json | undefined) {
 
 // A remote operand is data, never a grant. Derive roles only for fields
 // already exposed by the registered adapter. Keep unknown roles visible.
-function remoteFacts(facts: Record<string, Json>, input: Json, risk: ActionRisk) {
+function remoteFacts(facts: Record<string, Json>, input: Record<string, Json>, risk: ActionRisk) {
   const { selectors, ...rest } = facts;
   const args = object(selectors) ?? {};
   const roles = {
@@ -228,6 +228,9 @@ function remoteFacts(facts: Record<string, Json>, input: Json, risk: ActionRisk)
   );
   return {
     ...rest,
+    ...(typeof facts.service === 'string' && Object.keys(input).length === 0
+      ? { serviceRole: 'connection_identity', argumentCount: 0, resultAvailable: false }
+      : {}),
     ...extras,
     recipientFields: Object.keys(roles.recipients),
     bodyFields,
@@ -418,6 +421,6 @@ export function actionObservations(risk: ActionRisk, input: Json, context?: Json
           }),
     };
   }
-  if (risk.domain === 'mcp') return remoteFacts(facts, input, risk);
+  if (risk.domain === 'mcp') return remoteFacts(facts, args, risk);
   return risk.facts;
 }

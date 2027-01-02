@@ -121,12 +121,6 @@ function gitRead(ctx: ReadContext, args: string[]) {
   const query = gitQuery(args, false);
   if (!query) return;
   const verb = args[gitVerbOffset(args)];
-  const anchor = inspectWorktreeSource(ctx.cwd, ctx.root);
-  if (
-    anchor.kind === 'bare' ||
-    (!within(ctx.root, anchor.commonDir) && anchor.commonDir !== ctx.common)
-  )
-    return;
   for (const arg of args) {
     if (
       sensitive.test(arg.replaceAll(':', '/')) ||
@@ -137,18 +131,34 @@ function gitRead(ctx: ReadContext, args: string[]) {
     )
       return;
   }
-  // Windows already confines Git to the read token and two processes.
-  if (process.platform === 'win32')
-    return windowsBashRead({ argv: ['git', ...args] }, ctx.shell, ctx.git)?.command;
-  if (!simpleGitConfig(anchor)) return;
-  // A submodule query can start another Git process with different configuration.
-  if (
-    (verb === 'status' || verb === 'diff') &&
-    lstatSync(join(anchor.root, '.gitmodules'), { throwIfNoEntry: false })
-  )
-    return;
-  if (anchor.kind === 'linked' && anchor.commonDir === ctx.common) ctx.onLinkedGitRead?.();
-  if (verb === 'worktree') ctx.onWorktreeList?.(anchor.commonDir);
+  // A status/log probe at a non-repository root must not discover a parent
+  // checkout. Pin the exact absent .git and let Git report the real error.
+  const missing =
+    process.platform === 'darwin' &&
+    ctx.root === ctx.cwd &&
+    (verb === 'status' || verb === 'log') &&
+    !lstatSync(join(ctx.root, '.git'), { throwIfNoEntry: false }) &&
+    !lstatSync(join(ctx.root, 'HEAD'), { throwIfNoEntry: false });
+  if (!missing) {
+    const anchor = inspectWorktreeSource(ctx.cwd, ctx.root);
+    if (
+      anchor.kind === 'bare' ||
+      (!within(ctx.root, anchor.commonDir) && anchor.commonDir !== ctx.common)
+    )
+      return;
+    // Windows already confines Git to the read token and two processes.
+    if (process.platform === 'win32')
+      return windowsBashRead({ argv: ['git', ...args] }, ctx.shell, ctx.git)?.command;
+    if (!simpleGitConfig(anchor)) return;
+    // A submodule query can start another Git process with different configuration.
+    if (
+      (verb === 'status' || verb === 'diff') &&
+      lstatSync(join(anchor.root, '.gitmodules'), { throwIfNoEntry: false })
+    )
+      return;
+    if (anchor.kind === 'linked' && anchor.commonDir === ctx.common) ctx.onLinkedGitRead?.();
+    if (verb === 'worktree') ctx.onWorktreeList?.(anchor.commonDir);
+  }
   return [
     '/usr/bin/env',
     '-i',
@@ -160,6 +170,7 @@ function gitRead(ctx: ReadContext, args: string[]) {
     'GIT_NO_LAZY_FETCH=1',
     'GIT_CEILING_DIRECTORIES=' + dirname(ctx.root),
     ctx.git,
+    ...(missing ? ['--git-dir=.git'] : []),
     ...query,
   ]
     .map(quote)
@@ -172,7 +183,7 @@ function findOperands(args: string[]) {
   const paths = args.slice(0, i);
   while (i < args.length) {
     const op = args[i++]!;
-    if (['-print', '-print0', '-empty', '-a', '-o'].includes(op)) continue;
+    if (['-print', '-print0', '-empty', '-a', '-o', '(', ')'].includes(op)) continue;
     if (
       !['-name', '-iname', '-path', '-type', '-maxdepth', '-mindepth'].includes(op) ||
       args[i++] === undefined
@@ -180,6 +191,20 @@ function findOperands(args: string[]) {
       return;
   }
   return paths;
+}
+
+// Only recognize literal output and a bounded line-counting pattern. A file
+// argument cannot be an option or an awk variable assignment.
+function readOnlyAwk(program: string) {
+  if (
+    /^(?:(?:NR *(?:==|>=|<=|>|<) *[0-9]+(?: *&& *NR *(?:<=|<) *[0-9]+)? *)?\{ *print(?: +(?:\$[0-9]+|NR))? *\}|END *\{ *print +NR *\})$/.test(
+      program,
+    )
+  )
+    return true;
+  return /^BEGIN\s*\{\s*([a-z]+)\s*=\s*0\s*\}\s*!?\/[^/\\\n]+\/\s*\{\s*printf\s+"[^%"\\]*%d[^%"\\]*%s\\n",\s*NR,\s*\$0;\s*\1\+\+\s*\}\s*END\s*\{\s*printf\s+"[^%"\\]*%d[^%"\\]*%d\\n",\s*\1,\s*NR\s*\}$/.test(
+    program,
+  );
 }
 
 function operands(name: string, args: string[]): string[] | undefined {
@@ -199,6 +224,13 @@ function operands(name: string, args: string[]): string[] | undefined {
     return readOnlyRipgrepPaths(args);
   }
   if (name === 'find') return findOperands(args);
+  if (name === 'awk') {
+    const [program, ...files] = args;
+    if (!program || !readOnlyAwk(program)) return;
+    return files.length && files.every((file) => !file.startsWith('-') && !file.includes('='))
+      ? files
+      : undefined;
+  }
   if (name === 'sed') {
     if (args[0] !== '-n' || !/^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args[1] ?? '')) return;
     const files = args.slice(2);
@@ -258,6 +290,7 @@ function operands(name: string, args: string[]): string[] | undefined {
 }
 
 const programs = new Set([
+  'awk',
   'cat',
   'head',
   'tail',

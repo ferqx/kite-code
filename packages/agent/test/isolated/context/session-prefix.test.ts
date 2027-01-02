@@ -332,6 +332,31 @@ test('discovery opens one exact source only on demand and keeps the wire intent 
   expect(modelToolCall(multiple.result.decode(specific))).toEqual(specific);
 });
 
+test('service search diagnostics distinguish listing sources from finding tools by name', () => {
+  const { result } = surface(
+    new SessionPrefix(),
+    [
+      ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+      ['mcp.sources.list', 'list_mcp_sources', 'builtin.mcp.sources'],
+      ['mcp.connect', 'connect_mcp_server', 'builtin.mcp'],
+    ],
+    { selected: ['one', 'two'], names: { one: 'docs', two: 'files' }, cached: [] },
+  );
+  const lookup = (input: object) =>
+    result.decode({ id: 'named', name: 'search_tools', arguments: JSON.stringify(input) });
+  const invalid = { type: 'source', server_name: 'files' };
+  expect(lookup(invalid).model?.error).toBe('invalid_tool_arguments');
+  const diagnostic = searchArgumentError(invalid);
+  expect(diagnostic).toContain('type="tool" with its exact server_name');
+  expect(diagnostic).toContain('type="source" with an optional query');
+  expect(diagnostic).toContain('duplicate names, select the exact server_id');
+  expect(diagnostic).not.toContain('files');
+  expect(lookup({ type: 'source', query: 'files' }).name).toBe('mcp.sources.list');
+  const connect = lookup({ type: 'tool', server_name: 'files' });
+  expect(connect.name).toBe('mcp.connect');
+  expect(JSON.parse(connect.arguments)).toEqual({ serverId: 'two' });
+});
+
 test('optional server name resolves only a unique selected source without changing the prefix', () => {
   const declarations: [string, string, string][] = [
     ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
@@ -803,6 +828,12 @@ test('ranked search recovers the Obsidian query and isolates MCP plugin sources 
   ]);
   expect(matched.next_step).toContain('directly');
   expect((await project({ name: 'missing' })).next_step).toContain('No matching tool');
+  const filtered = await project({ serverId: 'vault', query: '查找笔记' });
+  expect(filtered.items).toEqual([]);
+  expect(filtered.next_step).toContain(
+    'type="tool" and its exact server_name, omitting query and name',
+  );
+  expect((await project({ serverId: 'vault' })).items).toEqual(matched.items);
   expect((await project({ name: 'missing' }, ['other'])).next_step).toContain(
     'unconnected_server_ids',
   );

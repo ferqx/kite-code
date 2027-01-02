@@ -481,10 +481,16 @@ for (const decision of ['approve_once', 'reject'] as const) {
         await f.submit();
         await confirmRemoval(f, decision === 'approve_once');
         await f.done();
+        if (decision === 'reject') {
+          expect((await f.store.getView('s')).runs).toMatchObject([
+            { status: 'cancelled', reason: 'approval_denied' },
+          ]);
+          expect(f.a.requests).toHaveLength(3);
+        }
         const jobs = (await f.store.listExecutions('s')).filter(
           (e) => e.definitionId === 'shell.command',
         );
-        expect(jobs).toHaveLength(4);
+        expect(jobs).toHaveLength(decision === 'approve_once' ? 4 : 3);
         expect(jobs.slice(0, 2).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
         const output = async (i: number) =>
           (await f.store.listExecutionOutput({ executionId: jobs[i]!.id, afterSeq: '0' })).items
@@ -492,7 +498,9 @@ for (const decision of ['approve_once', 'reject'] as const) {
             .join('');
         expect(await output(0)).toBe('');
         expect(await output(1)).toContain('draft.txt');
-        expect(f.a.reviews.map((r) => r.command)).toEqual(commands.slice(3));
+        expect(f.a.reviews.map((r) => r.command)).toEqual(
+          decision === 'approve_once' ? commands.slice(3) : [],
+        );
         const approved = decision === 'approve_once';
         for (const job of jobs.slice(2)) {
           expect(job.authorization?.dispatched).toBe(approved);

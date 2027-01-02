@@ -241,12 +241,24 @@ test('two authoritative cards retain exact decisions, public CAS and accepted re
       interactionId: 'a',
       decisionRevision: '2',
     });
-    await f.store.answerInteraction(
-      f.answer('b', 'answer-b', { kind: 'approval', decision: 'deny' }),
-    );
-    await f.store.acceptInteractionDecision(f.accept('b'));
-    expect((await f.store.getRun(f.run.id))?.status).toBe('running');
-    await rejected(f.dispatch('b', 'b', '2'), 'permission_denied');
+    const after = (await f.store.getMetadata()).lastChangeCursor;
+    const refusal = f.answer('b', 'answer-b', { kind: 'approval', decision: 'deny' });
+    const denied = await f.store.answerInteraction(refusal);
+    expect(denied.receipt).toMatchObject({ outcome: 'answer_saved', cancelled: false });
+    expect(await f.store.answerInteraction(refusal)).toEqual(denied);
+    const { events } = await f.store.getChanges({ after, limit: 100 });
+    expect(
+      events
+        .filter((e) => e.type.startsWith('interaction.') || e.type === 'run.cancel_requested')
+        .map((e) => [e.type, e.objectId]),
+    ).toEqual([
+      ['interaction.answered', 'b'],
+      ['interaction.cancelled', 'b'],
+      ['run.cancel_requested', f.run.id],
+    ]);
+    await rejected(f.store.acceptInteractionDecision(f.accept('b')), 'cancelled_before_dispatch');
+    expect((await f.store.getExecution('b'))?.cancelRequestedAt).not.toBeNull();
+    await rejected(f.dispatch('b', 'b', '2'), 'cancelled_before_dispatch');
   } finally {
     await f.cleanup();
   }

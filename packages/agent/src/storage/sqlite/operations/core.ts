@@ -1416,7 +1416,7 @@ export class SqliteOperations {
     }
     const userStopped = status === 'cancelled' ? userStopCommand(this, input.runId) : undefined;
     if (status === 'cancelled' && Number(run.cancel_requested) === 1) {
-      const history = stoppedModelHistory(this, input.runId, userStopped ?? null);
+      const history = stoppedModelHistory(this, input.runId, userStopped?.id ?? null);
       if (history) {
         if (!matchesStoppedModelProof(history, input.stoppedModelOutput))
           throw new AgentError('recovery_tool_history_changed');
@@ -1464,7 +1464,7 @@ export class SqliteOperations {
       'UPDATE run SET status=?,is_active=0,finished_at=?,reason=? WHERE id=?',
       status,
       Date.now(),
-      userStopped ? 'cancel_requested' : (input.reason ?? null),
+      userStopped?.reason ?? input.reason ?? null,
       input.runId,
     );
     if (status !== 'completed')

@@ -39,8 +39,9 @@ export async function stageDocument(source: string, signal?: AbortSignal, source
 
 function receipt(absolutePath: string) {
   const linkPath = process.platform === 'win32' ? absolutePath.replaceAll('\\', '/') : absolutePath;
-  const markdownTarget = linkPath.replace(/[%<>&\\]/g, (character) =>
-    encodeURIComponent(character),
+  const markdownTarget = linkPath.replace(
+    /[ %#?()<>&\\]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
   return { success: true, absolutePath, markdownTarget };
 }

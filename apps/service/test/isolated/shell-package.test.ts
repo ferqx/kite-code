@@ -41,7 +41,7 @@ nativeTest(
         [
           "const fs=require('node:fs'), text=require('demo');",
           "if (fs.existsSync('.env')||process.env.FIXED_VALUE) throw Error('private input');",
-          "if(process.argv[2]==='test') fs.writeFileSync('discard.txt', text);",
+          "if(process.argv[2]==='test'){fs.writeFileSync('discard.txt', text);console.error('ENOENT');}",
           "if(process.argv[2]==='build'){fs.mkdirSync('dist');fs.writeFileSync('dist/output.txt',text);}",
           "if(process.argv[2]==='format')fs.writeFileSync('input.txt','formatted');",
           "console.log(process.argv[2]+'-'+text);",
@@ -54,7 +54,11 @@ nativeTest(
         (e) => e.definitionId === 'shell.command',
       );
       expect(jobs).toHaveLength(3);
-      for (const job of jobs) expect(job.status, JSON.stringify(job.result)).toBe('succeeded');
+      for (const job of jobs) {
+        expect(job.status, JSON.stringify(job.result)).toBe('succeeded');
+        expect(job.result).toMatchObject({ details: { projectCopy: true } });
+      }
+      expect(JSON.stringify(f.a.requests[1])).toContain('isolated project copy');
       for (const task of ['test', 'build', 'format'])
         expect(
           JSON.stringify(f.a.requests).includes(task + '-verified-dependency'),

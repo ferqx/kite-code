@@ -81,7 +81,7 @@ test('ordinary links select deliverable extensions from the decoded target, not 
   ]);
 });
 
-test('only local file targets are candidates, even with a familiar directory or extension', () => {
+test('sandbox candidates retain their entire scheme and path for workspace verification', () => {
   const text = [
     '[表格](sandbox:/workspace/result.csv) ![图](sandbox:/mnt/data/chart.svg)',
     '[根目录](sandbox:/result.csv) [盘符](sandbox:/D:/project/result.csv)',
@@ -91,6 +91,11 @@ test('only local file targets are candidates, even with a familiar directory or 
     '[ref]: SANDBOX:/workspace/result.csv',
   ].join('\n');
   expect(fileLinks(text)).toEqual([
+    'sandbox:/workspace/result.csv',
+    'sandbox:/mnt/data/chart.svg',
+    'sandbox:/result.csv',
+    'sandbox:/D:/project/result.csv',
+    'SANDBOX:/workspace/result.csv',
     'workspace/result.csv',
     'mnt/data/chart.svg',
     'file:///D:/project/result.csv',
@@ -330,7 +335,8 @@ nativeFileTest(
       const body = [
         '[source](source.pdf)',
         '[edited](' + pathToFileURL(file('edited.md')).href + ') [again](./edited.md)',
-        '[created][doc] ![chart](chart.png)',
+        '[created][doc] ![chart](chart.png) [encoded](report%20%231%20%28final%29.xlsx)',
+        `[下载预算.xlsx](sandbox:${pathToFileURL(file('预算.xlsx')).pathname})`,
         '[metadata](metadata.md) [later](later.csv) [missing](missing.md)',
         '[existing](old.md)',
         '',
@@ -340,6 +346,8 @@ nativeFileTest(
         readFileSync(file('source.pdf'));
         writeFileSync(file('edited.md'), 'revised');
         writeFileSync(file('new report.xlsx'), 'copy');
+        writeFileSync(file('预算.xlsx'), 'original workbook');
+        writeFileSync(file('report #1 (final).xlsx'), 'exact workbook');
         const copy = file('new report.xlsx');
         const created = statSync(copy, { bigint: true }).birthtimeNs;
         utimesSync(copy, old, old);
@@ -375,6 +383,8 @@ nativeFileTest(
         'chart.png',
         'edited.md',
         'new report.xlsx',
+        'report #1 (final).xlsx',
+        '预算.xlsx',
       ]);
       const edited = first.items.find((item) => item.name === 'edited.md')!;
       const record = await f.runtime.resolveOutputFile({ ...f.base, target: edited });
@@ -507,14 +517,16 @@ nativeTest(
     const f = await fixture({ ...settings, mode: 'full', commands: ['printf x > same.csv'] });
     try {
       const other = join(f.root, 'same.csv');
+      const outside = join(f.root, 'outside.xlsx');
       const nested = join(f.profile.profilePath, 'credentials.txt', 'report.csv');
       const excluded = join(f.root, 'credentials.txt');
       f.a.reply(() => {
         writeFileSync(other, 'external');
+        writeFileSync(outside, 'outside the workspace');
         mkdirSync(dirname(nested));
         writeFileSync(nested, 'data example');
         writeFileSync(excluded, 'fixture');
-        return `[local](same.csv) [other](<${other}>) [nested](<${nested}>) [excluded](<${excluded}>)`;
+        return `[local](same.csv) [other](<${other}>) [nested](<${nested}>) [excluded](<${excluded}>) [outside](<sandbox:${pathToFileURL(outside).pathname}>)`;
       });
       await f.submit();
       await f.done();

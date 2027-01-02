@@ -103,6 +103,7 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
   const download = scriptGet(value.command) ?? scriptFetch(value.command, value.access);
   const local =
     (download || value.command.startsWith('kite get ')) && value.access?.network === 'localhost';
+  // Keep the GET Job's effects in the same sorted order as the Tool's approval proof.
   const effects = download
     ? (['read', 'network', 'process'] as const)
     : outside
@@ -111,7 +112,7 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
         ? value.access?.write_paths
           ? (['read', 'workspace_write', 'process'] as const)
           : (['read', 'process'] as const)
-        : (['read', 'network'] as const);
+        : (['network', 'read'] as const);
   return {
     effects,
     ...(job && !full && (outside || (local && !sameTask))

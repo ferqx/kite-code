@@ -28,6 +28,7 @@ for (const fault of [
   'denied',
   'approval',
   'cancelled',
+  'late-denial',
   'cancelled-dispatched',
   'domain',
   'unknown',
@@ -88,7 +89,7 @@ for (const fault of [
             return { allowed: false, revision: 'fixture-denial', reason: denial };
           if (
             active &&
-            ['approval', 'cancelled'].includes(fault) &&
+            ['approval', 'cancelled', 'late-denial'].includes(fault) &&
             request.definitionId === `${planningExtensionId}/planning.write`
           )
             return {
@@ -118,6 +119,7 @@ for (const fault of [
     const invoke = runtime.invokeActionFromTool.bind(runtime);
     const getExecution = runtime.getExecution.bind(runtime);
     const writeRecord = store.writeExtensionRecord.bind(store);
+    const requestInteraction = store.requestInteraction.bind(store);
     try {
       await runtime.createWorkspace({
         expectedStoreId,
@@ -200,6 +202,28 @@ for (const fault of [
         }
         return writeRecord(input);
       };
+      let lateReceipt: unknown;
+      // Delay delivery of the card to the worker until both transactions finish.
+      if (fault === 'late-denial')
+        store.requestInteraction = async (input) => {
+          const card = await requestInteraction(input);
+          await runtime.cancelExecution({
+            ...base,
+            commandId: 'cancel-plan',
+            executionId: card.executionId,
+          });
+          const receipt = await runtime.answerInteraction({
+            expectedStoreId,
+            presentationSessionId: 's',
+            subjectId: 'owner',
+            commandId: 'late-deny',
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+          lateReceipt = receipt.receipt;
+          return card;
+        };
       await runtime.submitCommand({
         ...base,
         commandId: 'work',
@@ -236,6 +260,15 @@ for (const fault of [
           });
       }
       await runtime.waitForCommand('work', { timeoutMs: 5000 });
+      if (fault === 'approval') {
+        expect(requests).toHaveLength(2);
+        await runtime.submitCommand({
+          ...base,
+          commandId: 'followup',
+          request: { kind: 'run.start', content: 'Explain the original result.' },
+        });
+        await runtime.waitForCommand('followup');
+      }
       const rows = await store.listExecutions('s');
       const tool = rows.find((e) => e.kind === 'tool' && e.definitionId === 'files.write')!;
       const action =
@@ -291,7 +324,9 @@ for (const fault of [
       const interactions = (await runtime.listInteractions({ expectedStoreId, sessionId: 's' }))
         .interactions;
       expect(interactions.filter((card) => card.state === 'pending')).toEqual([]);
-      expect(interactions).toHaveLength(fault === 'approval' || fault === 'cancelled' ? 1 : 0);
+      expect(interactions).toHaveLength(
+        ['approval', 'cancelled', 'late-denial'].includes(fault) ? 1 : 0,
+      );
       expect(readFileSync(path, 'utf8')).toBe('Original plan');
       if (fault === 'succeeded') {
         expect(action!.status).toBe('succeeded');
@@ -311,7 +346,14 @@ for (const fault of [
         );
         if (fault === 'domain') expect(readFileSync(revisedPath, 'utf8')).toBe('Concurrent plan');
         else expect(existsSync(revisedPath)).toBe(false);
-      } else if (fault === 'cancelled') {
+      } else if (fault === 'cancelled' || fault === 'late-denial') {
+        if (fault === 'late-denial') {
+          expect(lateReceipt).toMatchObject({ cancelled: true });
+          expect(interactions[0]).toMatchObject({
+            state: 'cancelled',
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+        }
         expect(action!.status).toBe('cancelled');
         expect(action!.authorization?.dispatched).toBe(false);
         expect(existsSync(revisedPath)).toBe(false);
@@ -329,6 +371,7 @@ for (const fault of [
       runtime.getExecution = getExecution;
       runtime.invokeActionFromTool = invoke;
       store.writeExtensionRecord = writeRecord;
+      store.requestInteraction = requestInteraction;
       await runtime.close();
       await locks.close();
       rmSync(root, { recursive: true, force: true });

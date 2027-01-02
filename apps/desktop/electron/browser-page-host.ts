@@ -146,6 +146,8 @@ type Page = {
   dialog?: {
     dialogRef: string;
     type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+    message?: string;
+    origin?: string;
     promptAllowed?: boolean;
     lease: BrowserControlLease;
     navigation: number;
@@ -745,7 +747,7 @@ export class NativeBrowserPageHost {
       if (method === 'Page.javascriptDialogOpening' && params && typeof params === 'object') {
         page.dialogEpoch = (page.dialogEpoch ?? 0) + 1;
         const type = (params as Record<string, unknown>).type;
-        const { message, defaultPrompt } = params as Record<string, unknown>;
+        const { message, defaultPrompt, url } = params as Record<string, unknown>;
         const promptAllowed =
           type === 'prompt' &&
           typeof message === 'string' &&
@@ -760,6 +762,14 @@ export class NativeBrowserPageHost {
             ? {
                 dialogRef: randomUUID(),
                 type: type as 'alert' | 'confirm' | 'prompt' | 'beforeunload',
+                ...(type === 'confirm' && typeof message === 'string' && message.length <= 4096
+                  ? {
+                      message,
+                      ...(typeof url === 'string' && http(url)
+                        ? { origin: new URL(url).origin }
+                        : {}),
+                    }
+                  : {}),
                 ...(type === 'prompt' ? { promptAllowed } : {}),
                 lease,
                 navigation: page.control.navigation,
@@ -1625,6 +1635,9 @@ export class NativeBrowserPageHost {
                 {
                   dialogRef: dialog.dialogRef,
                   type: dialog.type,
+                  ...(dialog.message !== undefined
+                    ? { message: dialog.message, origin: dialog.origin }
+                    : {}),
                   ...(page.pressed?.lease === lease && page.pressed.navigation === dialog.navigation
                     ? { inputPending: true }
                     : {}),

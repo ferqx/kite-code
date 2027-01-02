@@ -84,14 +84,29 @@ for (const scenario of [
       mkdirSync(join(f.target, '..'), { recursive: true });
       writeFileSync(f.target, original);
       await f.run();
+      const edits = (await f.store.listExecutions('s')).filter(
+        (value) => value.definitionId === 'files.edit',
+      );
+      expect(edits).toHaveLength(2);
+      expect(cards).toHaveLength(1);
+      if (scenario === 'deny' || scenario === 'replace-before-group') {
+        expect((await f.store.getView('s')).runs[0]).toMatchObject({
+          status: 'cancelled',
+          reason: 'approval_denied',
+        });
+        expect(f.requests).toHaveLength(2);
+      }
       if (scenario === 'replace-before-group') {
         expect(observations.map(({ grouped, verified }) => [grouped, verified])).toEqual([
           [false, true],
           [false, true],
           [true, false],
         ]);
-        expect(cards).toHaveLength(2);
-        for (const card of cards) expect(card.request).not.toHaveProperty('fileEditBatch');
+        expect(cards[0]?.request).not.toHaveProperty('fileEditBatch');
+        expect(edits).toMatchObject([
+          { status: 'failed', authorization: { dispatched: false } },
+          { status: 'cancelled', authorization: { dispatched: false } },
+        ]);
         expect(readFileSync(f.target, 'utf8')).toBe(original);
         return;
       }
@@ -102,7 +117,6 @@ for (const scenario of [
           { grouped: true, modelReads: 1, verified: true },
         ]);
       }
-      expect(cards).toHaveLength(1);
       expect(cards[0]?.request).toMatchObject({
         options: [{ kind: 'once', optionId: 'once' }],
         fileEditBatch: {
@@ -114,10 +128,6 @@ for (const scenario of [
           ],
         },
       });
-      const edits = (await f.store.listExecutions('s')).filter(
-        (value) => value.definitionId === 'files.edit',
-      );
-      expect(edits).toHaveLength(2);
       expect(edits.map((row) => row.status)).toEqual(
         Array(2).fill(scenario === 'deny' || scenario === 'target-change' ? 'failed' : 'succeeded'),
       );
@@ -133,6 +143,10 @@ for (const scenario of [
                 .replace('a = 1', 'a = 11')
                 .replace('b = 2', 'b = 22'),
       );
+      if (scenario === 'deny') {
+        expect(edits.map((e) => e.callId).sort()).toEqual(['call-root-1-0', 'call-root-1-1']);
+        return;
+      }
       const next = f.requests.at(-1)?.messages.filter((message) => message.role === 'tool');
       const ids = next?.map(
         (item) => (item as typeof item & { tool_call_id: string }).tool_call_id,
@@ -1332,7 +1346,14 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const) {
           (row) => row.definitionId === 'files.write',
         );
         const approved = decision === 'approve';
-        expect(writes).toHaveLength(2);
+        expect(writes).toHaveLength(!approved && mode === 'accept_edits' ? 1 : 2);
+        if (!approved && mode === 'accept_edits') {
+          expect((await f.store.getView('s')).runs[0]).toMatchObject({
+            status: 'cancelled',
+            reason: 'approval_denied',
+          });
+          expect(f.requests).toHaveLength(1);
+        }
         for (const write of writes) {
           expect(write.authorization?.dispatched).toBe(approved);
           expect(write.status).toBe(approved ? 'succeeded' : 'failed');

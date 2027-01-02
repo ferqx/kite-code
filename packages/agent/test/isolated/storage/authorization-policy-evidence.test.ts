@@ -380,6 +380,7 @@ test('an actual human denial reaches compact task evidence without consuming an 
   const f = await fixture();
   try {
     const target = await f.plan('human-refused');
+    await f.plan('after-human-refusal');
     const gate = new InteractionGate(f.store, {
       async authorize() {
         return {
@@ -433,7 +434,7 @@ test('an actual human denial reaches compact task evidence without consuming an 
       expectedRevision: card.revision,
       answer: { kind: 'approval', decision: 'deny' },
     });
-    expect(await outcome).toMatchObject({ code: 'approval_denied' });
+    expect(await outcome).toMatchObject({ code: 'cancelled_before_dispatch' });
     await f.store.finishExecution({
       ...f.owned,
       executionId: target.id,
@@ -450,7 +451,6 @@ test('an actual human denial reaches compact task evidence without consuming an 
       accepted: false,
       acceptedDecisionRevision: null,
     });
-    await f.plan('after-human-refusal');
     expect(f.material('after-human-refusal').refusals).toEqual([
       expect.objectContaining({
         executionId: target.id,

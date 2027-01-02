@@ -779,3 +779,60 @@ nativeTest(
   },
   20000,
 );
+
+nativeTest(
+  'one manual approval covers the exact attached managed GET',
+  async () => {
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(req) {
+        hits++;
+        return new Response(new URL(req.url).pathname);
+      },
+    });
+    const f = await fixture({
+      mode: 'accept_edits',
+      hostBoundary: true,
+      persistentPermissions: true,
+      command: 'kite get http://127.0.0.1:' + server.port + '/test',
+    });
+    try {
+      await f.submit();
+      const card = await until(
+        async () =>
+          (await f.store.listInteractions({ ...f.base, state: 'pending' })).interactions[0],
+      );
+      expect(hits).toBe(0);
+      expect(card.definitionId).toBe('shell.execute');
+      await f.approve('shell.execute', 'allow-get');
+      await f.done();
+      expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
+      expect(hits).toBe(1);
+      f.a.command('kite get http://127.0.0.1:' + server.port + '/different');
+      await f.submit('grant-changed-get');
+      const changed = await f.card('shell.execute');
+      expect(changed.id).not.toBe(card.id);
+      expect(hits).toBe(1);
+      await f.runtime.answerInteraction({
+        ...f.base,
+        presentationSessionId: 's',
+        commandId: 'deny-changed-get',
+        interactionId: changed.id,
+        expectedRevision: changed.revision,
+        answer: { kind: 'approval', decision: 'deny' },
+      });
+      await f.done('grant-changed-get');
+      expect(await f.store.getRun(changed.runId!)).toMatchObject({
+        status: 'cancelled',
+        reason: 'approval_denied',
+      });
+      expect(hits).toBe(1);
+    } finally {
+      await f.close();
+      server.stop(true);
+    }
+  },
+  20000,
+);

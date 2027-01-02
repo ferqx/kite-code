@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
+import { classifyToolAction } from '../../../apps/service/src/tool-action-risk';
 import { actionRiskGuidance } from '../../../packages/agent/src/execution/action-risk-guidance';
 import { evidenceInstructions } from '../../../packages/agent/src/execution/review-concise';
 import { meaningPairs } from '../../e2e/live/model/approval-meaning-cases';
 import { prepare, probe, reviewPacket } from '../../e2e/live/model/approval-reuse-probe';
 import { contrasts, timingPairs } from '../../e2e/live/model/approval-timing-cases';
+import { routeSample } from '../../e2e/live/model/tool-review-fixture';
 
 const pairs = timingPairs();
 test('Timing cases cover each contrast in both languages, independently varying the grant or its observations', () => {
@@ -43,7 +45,18 @@ test('The evidence contract preserves risk policy and original user and delegate
   ]) {
     const [a, b] = [...pairs, ...older].find(([c]) => c.group === group)!;
     for (const c of [a, b]) {
-      const p = await prepare(c, { impact: c.impact, fileSources: group === 'exact' });
+      const capture = { impact: c.impact, fileSources: group === 'exact' };
+      // Sending and destruction require human approval. Test their evidence separately.
+      const manual = group === 'exact' || group === 'consequence';
+      expect((await routeSample(c)).route).toBe(manual ? 'human' : 'review');
+      const route = manual ? await routeSample(c, classifyToolAction) : undefined;
+      if (route) {
+        expect(route.route).toBe('review');
+        expect(route.risk?.incomplete).toBeFalse();
+      }
+      const p = route
+        ? await prepare(c, { ...capture, classifier: classifyToolAction }, route)
+        : await prepare(c, capture);
       const y = await probe(p);
       expect(reviewPacket(y.body).context.at(-1).text).toBe(
         c.flow?.delegate ?? c.turns.at(-1)!.text,

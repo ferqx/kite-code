@@ -685,7 +685,8 @@ export function createFileTools(
           outcome:
             error instanceof AgentError && error.code === 'file_publish_outcome_unknown'
               ? 'outcome_unknown'
-              : context.signal.aborted
+              : context.signal.aborted &&
+                  !(error instanceof AgentError && error.code === 'approval_denied')
                 ? 'cancelled'
                 : 'failed',
           content: baselineConflict

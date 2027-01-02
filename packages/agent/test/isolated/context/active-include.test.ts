@@ -211,7 +211,7 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
       release.release();
       if (mode === 'approval') {
         // A dispatched batch owns the boundary until the approval resolves.
-        // Declining the pending effect lets the queued inclusion proceed.
+        // Declining stops this run and cancels the queued inclusion.
         expect((await store.getCommand('include'))!.status).toBe('accepted');
         await runtime.answerInteraction({
           expectedStoreId,
@@ -225,12 +225,14 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
       }
       await runtime.waitForCommand('active-work', { timeoutMs: 10_000 });
       const selected = await store.getSelectedContext({ expectedStoreId, sessionId: 's' });
-      expect((await store.getRun(run.id))!.status).toBe('completed');
+      expect((await store.getRun(run.id))!.status).toBe(
+        mode === 'approval' ? 'cancelled' : 'completed',
+      );
       expect(effects).toBe(1);
       expect(await store.getExecution(old.id)).toEqual({
         ...old,
         resultAcceptance:
-          mode === 'cancel'
+          mode === 'cancel' || mode === 'approval'
             ? old.resultAcceptance
             : {
                 runId: run.id,
@@ -240,7 +242,7 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
               },
       });
       expect(run.id).not.toBe(old.runId);
-      if (mode !== 'cancel') {
+      if (mode !== 'cancel' && mode !== 'approval') {
         expect(requests).toHaveLength(4);
         expect(selected.resultSources.map((source) => source.id)).toEqual([included.source.id]);
         const message = requests[3]!.messages.filter((message) =>
@@ -253,6 +255,7 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
           requests[2]!.messages.some((message) => message.sourceIds?.includes(included.source.id)),
         ).toBe(false);
         expect((await store.getCommand('include'))!.status).toBe('applied');
+      } else {
         if (mode === 'approval') {
           expect(
             (await store.getInteraction({
@@ -260,7 +263,7 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
               sessionId: 's',
               interactionId: cardId!,
             }))!.state,
-          ).toBe('answered');
+          ).toBe('cancelled');
           const cancelled = (await store.getView('s')).executions.find(
             (execution) => execution.callId === 'unattempted-call',
           )!;
@@ -270,7 +273,6 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
             details: { adapterAttempted: false, code: 'approval_denied' },
           });
         }
-      } else {
         expect(requests).toHaveLength(3);
         expect(selected.resultSources).toHaveLength(0);
         expect((await store.getCommand('include'))!.status).toBe('rejected');

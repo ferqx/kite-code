@@ -1703,7 +1703,8 @@ test(
   20000,
 );
 
-for (const [mode, childTool, same] of [
+for (const [mode, childTool, same, parentDenial = false] of [
+  ['accept_edits', lookupId, true, true],
   ['accept_edits', lookupId, true],
   ['full', lookupId, true],
   ['full', 'browser.click', true],
@@ -1711,12 +1712,14 @@ for (const [mode, childTool, same] of [
   ['full', 'browser.click', false],
   ['full', 'browser.control', false],
 ] as const) {
-  test(`MCP parent denial, child ${childTool} under ${mode}, same effect ${same}`, async () => {
+  test(parentDenial
+    ? 'MCP parent denial prevents child creation'
+    : `MCP sibling denial, child ${childTool} under ${mode}, same effect ${same}`, async () => {
     const effects: string[] = [];
     const extra = module([
       tool('extra.start', async (_input, context) => {
         const ref = await context.operations.ensure({
-          key: 'after-denial',
+          key: context.executionId,
           request: { kind: 'agent', configurationId: 'child', input: { content: 'read' } },
         });
         await context.operations.wait(ref, { signal: context.signal, timeoutMs: 5000 });
@@ -1753,13 +1756,17 @@ for (const [mode, childTool, same] of [
       definitionVersion: lookupVersion,
     };
     const browser = { kind: 'tool' as const, definitionId: childTool, definitionVersion: '1' };
+    let issuer: string | undefined;
     const policy = createPermissionPolicy({
-      readPolicy: (request) => ({
-        mode: request.sessionId === 's' ? 'accept_edits' : mode,
-        workspaceTrust: true,
-        revision: 'fixture',
-        allowed: childTool === lookupId ? [identity] : [identity, browser],
-      }),
+      readPolicy: (request) => {
+        issuer ??= request.sessionId;
+        return {
+          mode: request.sessionId === issuer ? 'accept_edits' : mode,
+          workspaceTrust: true,
+          revision: 'fixture',
+          allowed: childTool === lookupId ? [identity] : [identity, browser],
+        };
+      },
       describeCapability: (request) => ({
         ...(request.definitionId === lookupId
           ? { ...identity, mcpRegistration: grantDigest(request.sessionId) }
@@ -1776,27 +1783,31 @@ for (const [mode, childTool, same] of [
       }),
     });
     const parent = createFixedModel([
-      call(lookupId),
+      call(parentDenial ? lookupId : 'extra.start'),
       call('extra.start'),
       call('extra.independent'),
       [finish],
     ]);
-    const child = createFixedModel([call(childTool), [finish]]);
-    const f = await fixture(configuration(child, extra, { toolIds: [childTool] }), extra, {
-      permissions: {
-        ...policy,
-        authorize: async (request) =>
-          request.definitionId === lookupId || request.definitionId === childTool
-            ? policy.authorize(request)
-            : { allowed: true, revision: 'allowed' },
+    const child = createFixedModel([call(lookupId), call(childTool), [finish]]);
+    const f = await fixture(
+      configuration(child, extra, { toolIds: [...new Set([lookupId, childTool])] }),
+      extra,
+      {
+        permissions: {
+          ...policy,
+          authorize: async (request) =>
+            request.definitionId === lookupId || request.definitionId === childTool
+              ? policy.authorize(request)
+              : { allowed: true, revision: 'allowed' },
+        },
+        resolveRunConfiguration: async () => ({
+          model: parent,
+          modelId: 'parent',
+          extensions: [extra],
+          snapshot: {},
+        }),
       },
-      resolveRunConfiguration: async () => ({
-        model: parent,
-        modelId: 'parent',
-        extensions: [extra],
-        snapshot: {},
-      }),
-    });
+    );
     try {
       await f.submit();
       const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
@@ -1815,15 +1826,28 @@ for (const [mode, childTool, same] of [
       });
       await f.done();
       expect((await f.runtime.listInteractions(principal)).interactions).toHaveLength(1);
-      const childId = (await f.store.listExecutions('s')).find((e) => e.childSessionId)!
-        .childSessionId!;
-      expect(effects).toEqual(same ? ['independent'] : [childId, 'independent']);
-      const denied = (await f.store.listExecutions(childId)).filter(
-        (e) => e.definitionId === childTool,
+      const children = (await f.store.listExecutions('s')).flatMap((e) =>
+        e.childSessionId ? [e.childSessionId] : [],
       );
-      expect(denied).toHaveLength(1);
-      expect(denied[0]!.status).toBe(same ? 'failed' : 'succeeded');
-      expect(denied[0]!.authorization?.dispatched === true).toBe(!same);
+      if (parentDenial) {
+        expect(effects).toEqual([]);
+        expect(parent.requests).toHaveLength(1);
+        expect(children).toEqual([]);
+      } else {
+        expect(children).toHaveLength(2);
+        expect(children[0]).toBe(card.sessionId);
+        expect(effects).toEqual(same ? ['independent'] : [children[1]!, 'independent']);
+        const target = (await f.store.listExecutions(children[1]!)).filter(
+          (e) => e.definitionId === childTool,
+        );
+        expect(target).toHaveLength(1);
+        expect(target[0]!.status).toBe(same ? 'failed' : 'succeeded');
+        expect(target[0]!.authorization?.dispatched).toBe(!same);
+      }
+      expect(await f.store.getRun(card.runId!)).toMatchObject({
+        status: 'cancelled',
+        reason: 'approval_denied',
+      });
     } finally {
       await f.close();
     }

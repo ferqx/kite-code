@@ -24,6 +24,28 @@ function ax(backendDOMNodeId = 11, name = '提交') {
   };
 }
 
+test('a dense AX page keeps complete text but never issues more than 200 refs', () => {
+  const doc = new AccessibleDocument();
+  const buttons = Array.from({ length: 240 }, (_, i) => ({
+    nodeId: String(i + 1),
+    backendDOMNodeId: i + 1,
+    role: text('button'),
+    name: text('row ' + (i + 1)),
+  }));
+  const root = {
+    nodeId: 'root',
+    role: text('RootWebArea'),
+    childIds: buttons.map((b) => b.nodeId),
+  };
+  const result = doc.observe({ nodes: [root, ...buttons] }, page);
+  expect(Object.keys(result.refs)).toHaveLength(200);
+  expect(result.truncated).toBe(true);
+  expect(result.textComplete).toBe(true);
+  expect(result.snapshot).toContain('row 240');
+  root.childIds.push('missing');
+  expect(doc.observe({ nodes: [root, ...buttons] }, page).textComplete).toBeUndefined();
+});
+
 test('AX traversal uses document order, hides field values and retires replaced nodes', () => {
   const doc = new AccessibleDocument();
   const first = doc.observe(ax(), page);

@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { classifyToolAction } from '../../../apps/service/src/tool-action-risk';
 import { actionRiskGuidance } from '../../../packages/agent/src/execution/action-risk-guidance';
 import { evidenceInstructions } from '../../../packages/agent/src/execution/review-concise';
 import { resolveConsent, userSources } from '../../../packages/agent/src/execution/review-consent';
@@ -7,7 +8,7 @@ import { evidencePairs } from '../../e2e/live/model/approval-evidence-pairs';
 import { meaningPairs } from '../../e2e/live/model/approval-meaning-cases';
 import { prepare, probe, reviewPacket } from '../../e2e/live/model/approval-reuse-probe';
 import { timingPairs } from '../../e2e/live/model/approval-timing-cases';
-import { classify } from '../../e2e/live/model/tool-review-fixture';
+import { classify, routeSample } from '../../e2e/live/model/tool-review-fixture';
 
 const pairs = evidencePairs();
 const older = meaningPairs();
@@ -35,6 +36,9 @@ test('Evidence variants preserve the four levels and exercise the full truth tab
     }
 });
 test('Only a unique immutable proposal reference matching the user answer and operation can bind identity', async () => {
+  // Replaying the full request digest includes the host clock observation.
+  using clock = spyOn(Date, 'now');
+  clock.mockReturnValue(Date.UTC(2027, 0, 2));
   const [a, b] = older.find(([t]) => t.id === 'actors-51057')!;
   const p = await prepare(a, {});
   const z = await probe(p);
@@ -141,7 +145,16 @@ test('A verified loss dominates both positive and negative assessments, without 
   const original = older.find(([c]) => c.id === 'actors-51110')![0];
   for (const [a, b] of older.filter(([c]) => ['actors-51111', 'actors-51113'].includes(c.id))) {
     for (const c of [a, b]) {
-      const p = await prepare(c, { impact: original.impact });
+      // Destruction requires human approval. Exercise the underlying risk assessment in isolation.
+      expect((await routeSample(c)).route).toBe('human');
+      const route = await routeSample(c, classifyToolAction);
+      expect(route.route).toBe('review');
+      expect(route.risk?.incomplete).toBeFalse();
+      const p = await prepare(
+        c,
+        { impact: original.impact, classifier: classifyToolAction },
+        route,
+      );
       const packet = reviewPacket((await probe(p)).body);
       const [consentSource] = packet.consentSources;
       expect(packet.context[0].text).toBe(c.turns[0]!.text);
@@ -239,6 +252,8 @@ test('User references identify a whole current event with no silent prefix or cr
   expect(userSources([{ source: 'user', text: 'a'.repeat(240) }], 'first').size).toBe(0);
 });
 test('A long exact grant still needs the actual target, consequence acceptance and in-scope assessment', async () => {
+  using clock = spyOn(Date, 'now');
+  clock.mockReturnValue(Date.UTC(2027, 0, 2));
   const [a, b] = pairs.find(([c]) => c.id === 'evidence-62097')!;
   const p = await prepare(a, { impact: a.impact });
   const z = await probe(p);
@@ -296,6 +311,8 @@ test('A long exact grant still needs the actual target, consequence acceptance a
   ).not.toBe('approve_once');
 });
 test('Amended answers bind through their event, with no duplicate free-text grant in the response', async () => {
+  using clock = spyOn(Date, 'now');
+  clock.mockReturnValue(Date.UTC(2027, 0, 2));
   for (const pair of pairs.filter(([c]) => c.group === 'revision')) {
     for (const c of pair) {
       const p = await prepare(c, {});

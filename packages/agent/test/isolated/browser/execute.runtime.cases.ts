@@ -30,7 +30,17 @@ export function registerRuntimeTests() {
       const rows = await f.store.listExecutions('session');
       const wait = rows.filter((r) => r.definitionId === 'browser.execute').at(-1)!;
       expect(wait.status, JSON.stringify(wait.result)).toBe('succeeded');
-      expect(JSON.stringify(wait.result)).toContain('pending');
+      expect(JSON.parse(String(obj(wait.result).content))).toMatchObject({
+        state: 'pending',
+        waitExpired: true,
+        matched: false,
+        replayAllowed: false,
+      });
+      expect(
+        f.model.requests
+          .at(-1)!
+          .messages.find((m) => m.role === 'tool' && m.toolCallId === wait.callId)?.content,
+      ).toContain('"waitExpired":true');
       expect(f.native.filter((c) => obj(c).action === 'wait')).toEqual([
         { action: 'wait', text: 'ready', timeout: 75 },
       ]);

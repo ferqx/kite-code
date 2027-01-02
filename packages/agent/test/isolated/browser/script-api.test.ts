@@ -7,6 +7,13 @@ import { BrowserScriptInputError, scriptDispatch } from '../../../src/tools/brow
 import { scriptFailure, scriptInputReceipt } from '../../../src/tools/browser/script-result';
 
 const url = 'https://example.test/';
+const confirmDialog = {
+  dialogRef: 'dialog-x',
+  type: 'confirm',
+  message: 'Post draft?',
+  origin: 'https://example.test',
+};
+
 function fixture(inputResult: Json = null, interrupted = 'click') {
   const state: BrowserPageState = {
     prefix: 'test',
@@ -32,7 +39,7 @@ function fixture(inputResult: Json = null, interrupted = 'click') {
       return { url: observation.url, title: 'Title', navigation: 1 };
     if (method === interrupted) return inputResult;
     if (method === 'snapshot') return observation;
-    if (method === 'dialogs') return { dialogs: [{ dialogRef: 'dialog-x', type: 'confirm' }] };
+    if (method === 'dialogs') return { dialogs: [{ ...confirmDialog }] };
     return null;
   };
   const dispatch = scriptDispatch(state, call, (value) => finished.push(value));
@@ -418,6 +425,23 @@ test('a known URL reuses its exact tab and ambiguous addresses cannot create a t
   expect(opened).toBe(false);
 });
 
+test('complete text beyond the reference limit supports count and getText without authorizing a click', async () => {
+  const f = fixture();
+  const tab = await f.browser.open(url);
+  Object.assign(f.observation, {
+    truncated: true,
+    textComplete: true,
+    snapshot: '- button "第240项：LAST"\n  - statictext "第240项：LAST"',
+  });
+  const last = tab.getByText('第240项', { exact: false });
+  expect(await last.count()).toBe(1);
+  expect(await last.getText()).toBe('第240项：LAST');
+  await expect(last.click()).rejects.toThrow('browser_locator_incomplete');
+  f.observation.snapshot += '\n- statictext "第240项：SECOND"';
+  await expect(last.getText()).rejects.toThrow('browser_locator_ambiguous');
+  expect(f.actions.some((a) => a.method === 'click')).toBe(false);
+});
+
 test('scoped locators reject missing, ambiguous, truncated or unselected targets before dispatch', async () => {
   const f = fixture();
   const tab = await f.browser.open(url);
@@ -574,9 +598,7 @@ test('wait, scroll, shortcuts, dialog choices and pointers translate to the boun
   await tab.press('Shift+Tab');
   const pending = await tab.dialogs();
   expect(pending.dialogs[0]!.ref).toBe(pending.dialogs[0]!.dialogRef);
-  expect(JSON.parse(JSON.stringify(pending))).toEqual({
-    dialogs: [{ dialogRef: 'dialog-x', type: 'confirm' }],
-  });
+  expect(JSON.parse(JSON.stringify(pending))).toEqual({ dialogs: [confirmDialog] });
   await tab.dialog(pending.dialogs[0]!.ref, 'dismiss');
   await tab.pointer({
     action: 'drag',

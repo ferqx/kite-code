@@ -1,5 +1,7 @@
 # Shell Job leaf
 
+受监督 Shell 使用项目副本时，原结算回执记录 `projectCopy`。模型可见的失败反馈区分隔离副本与项目原路径，不扩大挂载或发布范围。
+
 已确认设计，尚未实现。[通用产物与执行重构](../../../../docs/plans/2026-12-31-shell-execution-and-delivery.md)第二至五阶段的目标与验收见计划。
 
 内置 Shell Job 不声明通用 process 槽位。执行器按 Job 自身的资源声明调度，其他显式声明进程配额的任务仍受并发上限约束。

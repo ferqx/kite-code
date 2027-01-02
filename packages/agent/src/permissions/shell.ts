@@ -1777,6 +1777,17 @@ export async function createShellConfiguration(input: {
                 policy?.mode === 'auto' && !!preview.serviceExecution,
               ),
               executionScope: value.executionScope,
+              // The Tool and its attached Job share only the same resolved GET.
+              ...(preview.target
+                ? {
+                    autoReviewKey: hashShellObject({
+                      command: value.command,
+                      access: value.access,
+                      preview,
+                      configurationId: options.configurationId,
+                    }),
+                  }
+                : {}),
               commandDigest: digestShellCommand(request, value, directory, classified, undefined, {
                 preview,
               }),

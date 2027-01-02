@@ -1183,12 +1183,14 @@ export function createBrowserExecution(options: {
                 : {}),
               elements,
               truncated: value.truncated ?? false,
+              ...(value.textComplete === true ? { textComplete: true } : {}),
               ...(value.popupBlocked === true ? { popupBlocked: true } : {}),
             };
             // Keep a single Host response within the private IPC frame.
             // Count actual UTF8 JSON bytes including escaped page text.
             if (Buffer.byteLength(JSON.stringify(observation)) > maximumSnapshotValueBytes) {
               observation.truncated = true;
+              delete observation.textComplete;
               observation.url =
                 typeof observation.url === 'string'
                   ? snapshotTextPrefix(observation.url, 8194)
@@ -1745,6 +1747,7 @@ export function createBrowserExecution(options: {
               released: false,
               replayAllowed: false,
               stoppedAt: 'wait',
+              waitExpired: true,
               ...scriptInputReceipt(operations),
             }),
             details: { operations, output: batchOutput, waitExpired: true },

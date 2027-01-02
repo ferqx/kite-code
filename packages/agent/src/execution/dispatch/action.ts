@@ -145,8 +145,11 @@ export async function performAction(
     if (result.modelContent || result.artifactRefs?.length)
       await this.validateResultArtifacts(scope, result);
   } catch (error) {
+    const cancelled =
+      scope.signal.aborted ||
+      (error instanceof AgentError && error.code === 'cancelled_before_dispatch');
     result = {
-      outcome: attempted ? 'outcome_unknown' : scope.signal.aborted ? 'cancelled' : 'failed',
+      outcome: attempted ? 'outcome_unknown' : cancelled ? 'cancelled' : 'failed',
       content:
         !attempted && error instanceof AuthorizationCheckUnavailableError
           ? error.message
@@ -175,7 +178,7 @@ export async function performAction(
       !Array.isArray(details) &&
       details.code === 'context_refresh_required' &&
       details.adapterAttempted === false;
-    await this.options.store.applyExtensionAction({
+    const settled = await this.options.store.applyExtensionAction({
       expectedStoreId: scope.command.originStoreId,
       owner: scope.owner,
       executionId: input.executionId,
@@ -184,7 +187,7 @@ export async function performAction(
       result: JSON.parse(JSON.stringify(result)) as Json,
       preparingNextAttempt: !!preparingNextAttempt,
     });
-    return result;
+    return settled.result as unknown as ToolResult;
   } finally {
     release?.();
   }

@@ -82,6 +82,7 @@ async function scenario(kind: string) {
   mock.module('@kite-ai/agent/mcp', () => ({ ...mcp, mcpStdioGuardianAsset: () => executable }));
   const [
     { createRuntime },
+    { createArtifactStore },
     { createFixedModel },
     { createDefaultProcessConfiguration },
     { selectProfile },
@@ -91,6 +92,7 @@ async function scenario(kind: string) {
     { initializeLivePermissionFixture },
   ] = await Promise.all([
     import('@kite-ai/agent'),
+    import('@kite-ai/agent/artifacts'),
     import('@kite-ai/ai'),
     import('../../src/configuration'),
     import('@kite-ai/agent/profile'),
@@ -156,15 +158,6 @@ async function scenario(kind: string) {
     child: [],
     credentialBackend: createTemporaryCredentialBackend(),
     desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) },
-    browser:
-      process.platform === 'win32'
-        ? undefined
-        : {
-            executable,
-            browserPath: executable,
-            darwin: { guardianPath: executable, bunExecutable: executable },
-            runtimeDirectory: join(root, 'browser-private'),
-          },
   });
   const nativeExtension = host.extensions!.find((extension) => extension.id === 'builtin.browser')!;
   expect(nativeExtension.tools?.some((tool) => tool.id === 'browser.request_human')).toBe(false);
@@ -393,6 +386,7 @@ async function scenario(kind: string) {
     );
   runtime = createRuntime({
     ...host,
+    artifacts: createArtifactStore({ profile, store }),
     permissions: host.permissions!,
     store,
     extensions,

@@ -108,7 +108,7 @@ for (const mode of ['browser', 'script', 'app']) {
         access(0),
         access(1),
         [finish],
-        [finish],
+        ...(decision === 'allow' ? [[finish]] : []),
         access(2),
         [finish],
       ]);
@@ -116,9 +116,9 @@ for (const mode of ['browser', 'script', 'app']) {
         call('task.spawn'),
         call('task.spawn'),
         access(3),
-        access(4, true),
         access(5),
-        [finish],
+        access(4, true),
+        access(7),
         access(6),
         [finish],
       ]);
@@ -207,8 +207,33 @@ for (const mode of ['browser', 'script', 'app']) {
           answer: { kind: 'approval', decision: 'deny' },
         });
         await f.done();
+        expect((await f.store.getView('s')).runs[0]).toMatchObject({
+          status: 'cancelled',
+          reason: 'approval_denied',
+        });
         expect(effects).toHaveLength(decision === 'deny' ? 3 : 5);
         expect(effects.slice(-2)).toEqual(['s', 's']);
+        expect(parent.requests).toHaveLength(5);
+        // The grant still exists, but its sponsoring run has been stopped.
+        await f.runtime.submitCommand({
+          ...principal,
+          commandId: 'recheck',
+          request: { kind: 'run.start', content: 'Revisit the first target' },
+        });
+        const recheck = await fact(async () => (await pending())[0]);
+        expect(recheck.request).toMatchObject({
+          input: site ? { url: 'https://EXAMPLE.org:443/7' } : { app: 'Preview', step: 7 },
+        });
+        await f.runtime.answerInteraction({
+          ...principal,
+          commandId: 'deny-recheck',
+          presentationSessionId: 's',
+          interactionId: recheck.id,
+          expectedRevision: recheck.revision,
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+        await f.runtime.waitForCommand('recheck', { timeoutMs: 7000 });
+        expect(effects).toHaveLength(decision === 'deny' ? 3 : 5);
         const directory = await f.store.listPermissionGrants(principal);
         expect(directory.items).toHaveLength(1);
         await f.store.clearPermissionGrants({

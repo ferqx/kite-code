@@ -52,6 +52,7 @@ async function fixture(
   options: {
     background?: boolean;
     denyCommand?: boolean;
+    projectCopy?: boolean;
     denyTool?: boolean;
     foreign?: boolean;
   } = {},
@@ -79,14 +80,18 @@ async function fixture(
     async *observe(): AsyncIterable<JobEvent> {
       await gate;
       yield { type: 'output', stream: 'stdout', content: stdout };
-      yield { type: 'output', stream: 'stderr', content: stderr };
+      yield { type: 'output', stream: 'stderr', content: options.projectCopy ? 'EPERM' : stderr };
       yield {
         type: 'terminal',
         supervision: 'ended',
         result: {
           outcome: 'succeeded',
           content: 'Shell succeeded',
-          details: { exitCode: 0, processTreeStopped: true },
+          details: {
+            exitCode: 0,
+            processTreeStopped: true,
+            ...(options.projectCopy ? { projectCopy: true } : {}),
+          },
         },
       };
     },
@@ -266,7 +271,7 @@ async function pendingApproval(f: Awaited<ReturnType<typeof fixture>>) {
   return card;
 }
 
-test('actual original-command human denial reaches the next model without executing or hiding its cause', async () => {
+test('actual original-command human denial reaches a subsequent user turn without executing or hiding its cause', async () => {
   const f = await fixture(
     [call('exec_command', { cmd: 'printf original' }, 'denied-call'), [finish]],
     { denyCommand: true },
@@ -289,6 +294,13 @@ test('actual original-command human denial reaches the next model without execut
     const rows = await f.store.listExecutions('s');
     const tool = rows.find((row) => row.definitionId === 'shell.execute')!;
     const command = rows.find((row) => row.id === card.executionId)!;
+    expect(f.model.requests).toHaveLength(1);
+    expect(await f.store.getRun(tool.runId!)).toMatchObject({
+      status: 'cancelled',
+      reason: 'approval_denied',
+    });
+    await f.submit('followup');
+    await f.runtime.waitForCommand('followup');
     const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
     expect(feedback).toMatchObject({ toolCallId: 'denied-call', sourceIds: [tool.id] });
     const denied = sessionFeedback(feedback.content);
@@ -361,6 +373,13 @@ test.each([
     const rows = await f.store.listExecutions('s');
     const tool = rows.find((row) => row.definitionId === 'shell.execute')!;
     const command = rows.find((row) => row.id === card.executionId)!;
+    expect(f.model.requests).toHaveLength(1);
+    expect(await f.store.getRun(tool.runId!)).toMatchObject({
+      status: 'cancelled',
+      reason: 'approval_denied',
+    });
+    await f.submit('followup');
+    await f.runtime.waitForCommand('followup');
     const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
     expect(feedback).toMatchObject({ toolCallId: 'denied-call', sourceIds: [tool.id] });
     publicFeedback(feedback.content);
@@ -500,3 +519,19 @@ test('a same-name foreign tool keeps its opaque business payload without borrowi
     await f.close();
   }
 }, 10000);
+
+test('a denied path inside an isolated project does not establish physical absence', async () => {
+  const f = await fixture(
+    [call('exec_command', { cmd: 'python3 check.py' }, 'inspect'), [finish]],
+    { projectCopy: true },
+  );
+  try {
+    await f.submit('work');
+    await f.runtime.waitForCommand('work');
+    const feedback = f.model.requests[1]!.messages.find((m) => m.role === 'tool')!;
+    expect(feedback.content).toContain('EPERM');
+    expect(feedback.content).toContain('isolated project copy');
+  } finally {
+    await f.close();
+  }
+});

@@ -438,7 +438,16 @@ export function formatShellResult(
       isDeepStrictEqual(operation.result, observed.result)
     ) {
       const lines: string[] = [];
-      appendCommandLookup(lines, object(object(observed.result)?.details)?.commandLookup);
+      const original = object(object(observed.result)?.details);
+      if (
+        original?.projectCopy === true &&
+        (receipt.status === 'failed' ||
+          /EPERM|ENOENT|Permission denied|No such file/i.test(receipt.output))
+      )
+        lines.push(
+          'This command ran in an isolated project copy. Missing or inaccessible paths here do not establish that the workspace files are absent.',
+        );
+      appendCommandLookup(lines, original?.commandLookup);
       if (lines.length) guidance = [guidance, ...lines].filter(Boolean).join('\n');
     }
     const compact =

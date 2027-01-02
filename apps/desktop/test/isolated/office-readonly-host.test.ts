@@ -118,6 +118,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
           const cell = sheet.getCell(row, col);
           cell.value = cell.address;
         }
+      sheet.getCell('A2').value = { formula: 'SUM(B2:C3)' };
       sheet.getCell('D4').value = { formula: 'SUM(B2:C3)', result: 0 };
       sheet.getCell('B2').fill = {
         type: 'pattern',

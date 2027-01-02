@@ -105,6 +105,10 @@ function selected(selection: ContextSelection, seq: string) {
 }
 function localReplyPath(root: string, href: string, full: boolean) {
   if (!href || href.startsWith('//') || href.startsWith('\\') || /[?#]/u.test(href)) return;
+  // Only an exact workspace path is eligible. Never rebase virtual paths or
+  // allow a scheme-prefixed link to use Full's external-file permission.
+  const sandbox = /^sandbox:\/(?!\/)/i.test(href);
+  if (sandbox) href = href.slice('sandbox:'.length);
   let path: string;
   try {
     // Validate components before URL or path normalization can erase them.
@@ -124,7 +128,12 @@ function localReplyPath(root: string, href: string, full: boolean) {
     return;
   }
   if (/\p{Cc}/u.test(path) || path.startsWith('\\') || path.startsWith('//')) return;
+  if (sandbox && process.platform === 'win32') {
+    if (path.includes('\\')) return;
+    path = path.replace(/^\/(?=[a-z]:\/)/i, '').replaceAll('/', sep);
+  }
   if (process.platform === 'win32' && path.slice(2).includes(':')) return;
+  if (sandbox && (!path.startsWith(root + sep) || path !== resolve(path))) return;
   const rel = relative(root, resolve(root, path));
   if (!isRelativeDescendant(rel) && (!full || !isAbsolute(path))) return;
   const external = !isRelativeDescendant(rel);

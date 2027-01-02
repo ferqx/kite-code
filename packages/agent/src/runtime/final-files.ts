@@ -117,7 +117,8 @@ export function fileLinks(content: string) {
       path.length > 4096 ||
       /[?#]/u.test(path) ||
       path.startsWith('//') ||
-      (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path)) ||
+      (/^[a-z][a-z0-9+.-]*:/i.test(path) &&
+        !/^(?:file:\/\/|sandbox:\/(?!\/)|[a-z]:[\\/])/i.test(path)) ||
       !automaticTarget(path)
     )
       continue;

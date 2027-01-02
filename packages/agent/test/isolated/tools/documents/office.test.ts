@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
+import { fileLinks } from '../../../../src/runtime/final-files';
 import { bundledOfficeSkillDirectory } from '../../../../src/skills/office-source';
 import { createBuiltinSkillSources } from '../../../../src/skills/registry';
 
@@ -230,8 +231,12 @@ test('staging reports the saved absolute path and Markdown target before collect
     expect(JSON.parse(receipt.stdout.toString())).toEqual({
       success: true,
       absolutePath,
-      markdownTarget: `${parent}/新品 #1 终稿 %2523 %26amp;.pptx`,
+      markdownTarget: `${parent}/新品%20%231%20终稿%20%2523%20%26amp;.pptx`,
     });
+    const { markdownTarget } = JSON.parse(receipt.stdout.toString());
+    expect(fileLinks(`[download](${markdownTarget})`).map(decodeURIComponent)).toEqual([
+      `${parent}/${name}`,
+    ]);
     const staged = join(staging, name);
     expect(await readFile(staged, 'utf8')).toBe('verified draft');
     for (const input of [name, staged, 'missing.pptx']) {

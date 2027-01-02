@@ -110,7 +110,7 @@ function searchNextStep(status: Json | undefined, items: Json[]) {
     return 'A lookup is complete without executing its results. Only for a requested action, call the matching declared function directly. If absent, search again by exact name.';
   if (status === 'unconnected')
     return 'Search again with one server_id from unconnected_server_ids to request its tools.';
-  return 'No matching tool. Try a shorter query, an exact name, or a server_name alone.';
+  return 'No matching tool. For a known service, use search_tools with type="tool" and its exact server_name, omitting query and name to list its tools. Otherwise try a shorter query or an exact tool name.';
 }
 
 export function presentMcpSearch(details: Record<string, Json>) {

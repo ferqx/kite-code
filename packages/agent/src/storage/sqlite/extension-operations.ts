@@ -9,6 +9,7 @@ import {
   type Json,
   type OperationRef,
 } from '../types';
+import { undispatchedToolSettlement } from './cancel-operations';
 import { assertOperationResultDelivery, ensureAgent } from './child-operations';
 import { actualRoot, assertNoExecutionGroupFence, executionGuard } from './execution-group-safety';
 import type { SqliteOperations } from './operations';
@@ -715,7 +716,7 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
       });
     }
     case 'applyExtensionAction': {
-      const input = args[0] as Parameters<Store['applyExtensionAction']>[0];
+      let input = args[0] as Parameters<Store['applyExtensionAction']>[0];
       return db.tx(() => {
         db.identity(input.expectedStoreId);
         db.owner(input.owner);
@@ -736,6 +737,12 @@ export function callExtension(db: SqliteOperations, method: Method, args: unknow
         const request = object(JSON.parse(String(command.request_json)) as Json);
         if (request.kind !== 'extension.invoke' || request.extensionId !== input.extensionId)
           throw new AgentError('extension_namespace_mismatch');
+        // Late answers are historical. Only a refusal saved before the stop wins.
+        if (input.status === 'cancelled' && execution.dispatched === 0n) {
+          const settlement = undispatchedToolSettlement(db, 'cancelled_before_dispatch', execution);
+          if (settlement.outcome === 'failed')
+            input = { ...input, status: settlement.outcome, result: settlement };
+        }
         if ((input.writes?.length ?? 0) > 32) throw new AgentError('too_many_record_writes');
         const preparingNextAttempt = input.preparingNextAttempt ?? false;
         if (preparingNextAttempt) {

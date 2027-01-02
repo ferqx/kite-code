@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { reviewPacket } from '../../../../tests/e2e/live/model/approval-reuse-probe';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import * as mcpPermissions from '../../src/mcp-tool-permissions';
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
@@ -727,8 +728,47 @@ test('Run selected MCP scope refuses another registered host server without tran
   }
 }, 15000);
 
+test('Auto checks connection consent and dispatches both eligible queries without review', async () => {
+  const f = await fixture(
+    false,
+    true,
+    'local',
+    true,
+    false,
+    0,
+    true,
+    false,
+    'search_records',
+    'deny',
+  );
+  try {
+    await f.run();
+    for (const id of ['mcp.connect', 'mcp.connection.local']) {
+      const card = await f.pending();
+      expect(card.definitionId).toBe(id);
+      expect(f.opens).toBe(0);
+      await f.approve(card);
+    }
+    await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+    expect(f.calls).toBe(2);
+    expect(f.reviews).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+// Keep the real registration, policy and reviewer. These cases exercise the
+// host's explicit review requirement, including evidence reuse after a check.
+function requireQueryReview() {
+  const describe = mcpPermissions.mcpToolPermissionDescription;
+  return spyOn(mcpPermissions, 'mcpToolPermissionDescription').mockImplementation((capability) =>
+    describe(capability.mcpRegistration ? { ...capability, autoReview: 'check' } : capability),
+  );
+}
+
 for (const outcome of ['approve', 'deny', 'cancel'] as const)
-  test(`Auto retains connection consent and reviews registered remote calls (${outcome})`, async () => {
+  test(`Auto retains connection consent and honors required remote reviews (${outcome})`, async () => {
+    using required = requireQueryReview();
     const f = await fixture(
       false,
       true,
@@ -767,6 +807,7 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
           commandId: 'cancel',
         });
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+      expect(required).toHaveBeenCalled();
       expect(f.calls).toBe(outcome === 'approve' ? 1 : 0);
       expect(f.reviews).toHaveLength(1);
       expect(
@@ -838,7 +879,8 @@ for (const [changed, cleared] of [
   [true, false],
   [false, true],
 ] as const) {
-  test(`bounded MCP query rechecks after change or revocation (changed=${changed}, cleared=${cleared})`, async () => {
+  test(`host-reviewed MCP query rechecks after change or revocation (changed=${changed}, cleared=${cleared})`, async () => {
+    using required = requireQueryReview();
     const f = await fixture(
       false,
       true,
@@ -862,6 +904,7 @@ for (const [changed, cleared] of [
         await f.approve(card);
       }
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+      expect(required).toHaveBeenCalled();
       expect(f.calls).toBe(2);
       expect(f.reviews).toHaveLength(changed || cleared ? 2 : 1);
       expect(
@@ -885,6 +928,7 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
       name +
       ' ' +
       verdict, async () => {
+      using required = name === 'search_records' ? requireQueryReview() : undefined;
       const f = await fixture(false, true, 'local', true, false, 0, true, false, name, verdict);
       try {
         await f.run();
@@ -908,6 +952,7 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
           return;
         }
         await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+        if (name === 'search_records') expect(required).toHaveBeenCalled();
         expect(f.reviews).toHaveLength(2);
         expect(JSON.stringify(f.reviews)).not.toContain('DO_NOT_COPY_THIS_RESULT');
         // Different grades for identical arguments exercise the evidence threshold.

@@ -89,6 +89,8 @@ export async function answerInteraction(
   input: Parameters<Store['answerInteraction']>[0],
 ) {
   const receipt = await this.options.store.answerInteraction(input);
+  if (input.answer.kind === 'approval' && input.answer.decision === 'deny')
+    await this.observeOwnedCancellation();
   const detail = receipt.receipt as { deliveryCommandId?: string };
   if (detail?.deliveryCommandId) this.schedule(input.presentationSessionId);
   return receipt;

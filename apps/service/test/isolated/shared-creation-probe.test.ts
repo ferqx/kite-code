@@ -97,11 +97,28 @@ for (const scenario of ['shared', 'distinct', 'cancel', 'deny'] as const)
             executionId: a.executionId!,
           });
         else await answer(a, scenario === 'deny' ? 'deny' : 'approve');
+        if (scenario === 'deny') {
+          await run;
+          const writes = (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'files.write',
+          );
+          expect(writes).toMatchObject([
+            { id: a.executionId, status: 'failed', authorization: { dispatched: false } },
+            { status: 'cancelled', authorization: { dispatched: false } },
+          ]);
+          expect((await f.store.getView('s')).runs[0]).toMatchObject({
+            status: 'cancelled',
+            reason: 'approval_denied',
+          });
+          expect(f.reviewRequests()).toBe(0);
+          expect(observed.size).toBe(1);
+          expect(existsSync(target(f, 'left')) || existsSync(target(f, 'right'))).toBe(false);
+          expect(readFileSync(join(f.root, 'external', 'keep.txt'), 'utf8')).toBe('keep\n');
+          return;
+        }
         b = await awaitCard(second.promise);
         const prior = await f.store.getExecution(a.executionId!);
-        expect(prior?.status).toBe(
-          scenario === 'shared' ? 'succeeded' : scenario === 'cancel' ? 'cancelled' : 'failed',
-        );
+        expect(prior?.status).toBe(scenario === 'shared' ? 'succeeded' : 'cancelled');
         if (scenario === 'shared') {
           expect(prior?.authorization?.dispatched).toBe(true);
           expect(readFileSync(target(f, 'left'), 'utf8')).toBe('left\n');
@@ -158,7 +175,10 @@ for (const scenario of ['shared', 'distinct', 'cancel', 'deny'] as const)
     }
   }, 30000);
 
-test('native missing creation probe does not wait for an unrelated read-only sibling', async () => {
+test.each([
+  'approve',
+  'deny',
+] as const)('native missing creation probe does not wait for an unrelated read-only sibling: %s', async (decision) => {
   const cards = new Map<string, InteractionRecord>();
   const all = Promise.withResolvers<void>();
   const target = (p: Paths) => join(p.root, 'external', 'new', 'right', 'right.txt');
@@ -204,18 +224,25 @@ test('native missing creation probe does not wait for an unrelated read-only sib
         presentationSessionId: card.presentationSessionId,
         interactionId: card.id,
         expectedRevision: card.revision,
-        answer: writing
-          ? { kind: 'approval', decision: 'approve', optionId: 'once' }
-          : { kind: 'approval', decision: 'deny' },
+        answer:
+          writing || decision === 'approve'
+            ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+            : { kind: 'approval', decision: 'deny' },
       });
     }
     await run;
     const rows = await f.store.listExecutions('s');
     expect(rows.find((r) => r.definitionId === 'files.read')?.authorization?.dispatched).toBe(
-      false,
+      decision === 'approve',
     );
-    expect(rows.find((r) => r.definitionId === 'files.write')?.status).toBe('succeeded');
-    expect(readFileSync(target(f), 'utf8')).toBe('fresh\n');
+    const write = rows.find((r) => r.definitionId === 'files.write');
+    if (decision === 'approve') {
+      expect(write).toMatchObject({ status: 'succeeded', authorization: { dispatched: true } });
+      expect(readFileSync(target(f), 'utf8')).toBe('fresh\n');
+    } else {
+      expect(write).toMatchObject({ status: 'cancelled', authorization: { dispatched: false } });
+      expect(existsSync(target(f))).toBe(false);
+    }
     expect(cards.size).toBe(2);
   } finally {
     if (run) void run.catch(() => {});

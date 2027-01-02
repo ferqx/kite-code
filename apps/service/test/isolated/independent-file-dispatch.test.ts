@@ -341,10 +341,12 @@ for (const scenario of ['external', 'workspace', 'reverse'] as const)
             expectedRevision: batch.revision,
             answer: { kind: 'approval', decision: 'deny' },
           });
-        await until(f, 'same-path read after grouped settlement', async () =>
-          (await pending(f)).some((c) => c.definitionId === 'files.read'),
-        );
-        await approve(f, (await pending(f))[0]!);
+        if (workspace) {
+          await until(f, 'same-path read after grouped settlement', async () =>
+            (await pending(f)).some((c) => c.definitionId === 'files.read'),
+          );
+          await approve(f, (await pending(f))[0]!);
+        }
       }
       await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
       const after = statSync(early, { bigint: true });
@@ -365,9 +367,21 @@ for (const scenario of ['external', 'workspace', 'reverse'] as const)
       // Storage follows settlement order. The next Model must still see declaration order.
       const order = reverse ? [0, 2, 3, 1] : [0, 3, 1, 2, 4];
       expect(history.map((m) => m.toolCallId)).toEqual(order.map((i) => rows[i]!.callId));
+      if (denied) {
+        expect((await f.store.getView('s')).runs[0]).toMatchObject({
+          status: 'cancelled',
+          reason: 'approval_denied',
+        });
+        expect(f.requests).toHaveLength(2);
+        expect(rows.at(-1)).toMatchObject({
+          status: 'cancelled',
+          authorization: { dispatched: false },
+        });
+        return;
+      }
       const next = f.requests[2]!.messages.filter((m) => m.role === 'tool');
       expect(next).toMatchObject(rows.map((row) => ({ tool_call_id: row.callId })));
-      if (!reverse) expect(next.at(-1)!.content).toContain(denied ? 'a = 1' : 'a = 2');
+      if (!reverse) expect(next.at(-1)!.content).toContain('a = 2');
     } finally {
       await f.close();
     }

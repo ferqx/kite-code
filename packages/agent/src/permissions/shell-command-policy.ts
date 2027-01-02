@@ -40,6 +40,11 @@ const unknownArgument = '\0kite-opaque-argument\0';
 /** Return only source words whose spelling is already their literal argv value. */
 function literal(node: Node): string | null {
   if (node.type === 'word' || node.type === 'number') {
+    if (
+      (node.text === '\\(' || node.text === '\\)') &&
+      node.parent?.childForFieldName('name')?.text === 'find'
+    )
+      return node.text[1]!;
     if (node.namedChildCount || /^[=]/u.test(node.text) || /[{}*?[\]\\~^#$`]/u.test(node.text))
       return null;
     return node.text;
@@ -56,6 +61,15 @@ function literal(node: Node): string | null {
     return parts.some((part) => part === null) ? null : parts.join('');
   }
   return null;
+}
+
+// The pinned Git read already forces --no-optional-locks.
+function optionalLocksDisabled(node: Node) {
+  return (
+    node.type === 'variable_assignment' &&
+    node.text === 'GIT_OPTIONAL_LOCKS=0' &&
+    node.parent?.childForFieldName('name')?.text === 'git'
+  );
 }
 
 function invocation(node: Node, partial: boolean, officeAlias = false): readonly string[] | null {
@@ -75,7 +89,7 @@ function invocation(node: Node, partial: boolean, officeAlias = false): readonly
       continue;
     }
     if (!afterName) {
-      if (!partial) return null;
+      if (!partial && !optionalLocksDisabled(child)) return null;
       continue;
     }
     const value = literal(child);
@@ -719,6 +733,7 @@ export async function createShellCommandPolicy(input: {
               continue;
             }
             if (node.type === 'command') commands.push(node);
+            if (optionalLocksDisabled(node)) continue;
             if (
               node.type === 'compound_statement' ||
               node.type === 'subshell' ||

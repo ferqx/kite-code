@@ -1,5 +1,7 @@
 # Agent Browser
 
+页面最多保留 200 个输入引用。服务在原有文本预算内继续读取无障碍树。只因引用数量截断而文本完整时，`count` 和 `getText` 可核对末项，不能据此发出输入。等待超时的结果带 `waitExpired`，保持禁止重放。当前租约内的 `confirm` 最多返回 4096 个 UTF-16 代码单元的完整正文和可核实的来源，超限不截取为完整正文。提示框默认值不进入结果。
+
 本模块的[扩展入口](index.ts)、[统一执行工具](execute.ts)、[Controller](controller.ts)和[原生适配](native.ts)将固定的 `agent-browser@0.45.1`（Apache-2.0，源码 `d0f06133e8e30f699c6ac7d435e4dd04c899beea`）接入现有 Agent Extension／Tool／Job／Query／Action 边界。Agent 仍使用原 Loop 和权限策略；浏览器不启动另一套模型决策循环。Native 共享页继续由 Main 持有，Job 取得准确页面租约；网页不获得 Runtime／IPC／本机文件权限。
 
 ## 范围与可用性

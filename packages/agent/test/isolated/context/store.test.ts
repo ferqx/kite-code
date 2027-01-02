@@ -483,7 +483,7 @@ test('active Include of a retained automatic source stays queued until the exact
   }
 });
 
-test('active reuse waits for the original approval before the next real Model reads the full result', async () => {
+test.each(['approve', 'deny'] as const)('active reuse waits for approval: %s', async (decision) => {
   const f = await fixture();
   let release!: () => void, entered!: () => void;
   const checkpoint = new Promise<void>((resolve) => {
@@ -502,7 +502,13 @@ test('active reuse waits for the original approval before the next real Model re
       { type: 'tool_call', id: 'old-call', name: 'fixture.effect', arguments: '{}' },
       { ...finish, reason: 'tool_calls' },
     ],
-    [{ type: 'text_delta', text: 'Processed the included result.' }, finish],
+    [
+      {
+        type: 'text_delta',
+        text: decision === 'deny' ? 'The operation was denied.' : 'Processed the included result.',
+      },
+      finish,
+    ],
   ]);
   let effects = 0;
   const runtime = createRuntime({
@@ -605,11 +611,46 @@ test('active reuse waits for the original approval before the next real Model re
     await runtime.answerInteraction({
       ...f.base,
       presentationSessionId: 's',
-      commandId: 'decline-original',
+      commandId: `${decision}-original`,
       interactionId: card.id,
       expectedRevision: card.revision,
-      answer: { kind: 'approval', decision: 'deny' },
+      answer:
+        decision === 'deny'
+          ? { kind: 'approval', decision }
+          : { kind: 'approval', decision, optionId: 'once' },
     });
+    if (decision === 'deny') {
+      await runtime.waitForCommand('active-work', { timeoutMs: 4000 });
+      expect(await f.store.getRun(receipt.runId)).toMatchObject({
+        status: 'cancelled',
+        reason: 'approval_denied',
+      });
+      expect((await f.store.getCommand(input.commandId))!.status).toBe('rejected');
+      expect((await f.store.getExecution(job))!.resultAcceptance).toEqual(originalAcceptance);
+      expect((await f.read()).resultSources).toEqual([consumed.source]);
+      expect(await f.store.getExecution(card.executionId)).toMatchObject({
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: {
+          content: 'approval_denied',
+          details: { code: 'approval_denied', adapterAttempted: false },
+        },
+      });
+      expect(model.requests).toEqual([original]);
+      await runtime.submitCommand({
+        ...f.base,
+        commandId: 'followup',
+        request: { kind: 'run.start', content: 'What happened to the previous operation?' },
+      });
+      await runtime.waitForCommand('followup', { timeoutMs: 4000 });
+      expect(model.requests).toHaveLength(2);
+      const refused = model.requests[1]!.messages.find((m) => m.toolCallId === 'old-call')!;
+      expect(refused.sourceIds).toEqual([card.executionId]);
+      expect(refused.content).toContain('The user denied this request. It was not executed.');
+      expect(refused.content).not.toContain('superseded_by_user_input');
+      expect(effects).toBe(0);
+      return;
+    }
     await checkpoint;
     expect((await f.store.getCommand(input.commandId))!.status).toBe('accepted');
     expect((await f.read()).resultSources).toEqual([consumed.source]);
@@ -633,19 +674,15 @@ test('active reuse waits for the original approval before the next real Model re
       executionId: job,
       resultRevision: '1',
     });
-    const refusedMessage = model.requests[1]!.messages.find(
+    const approvedMessage = model.requests[1]!.messages.find(
       (message) => message.toolCallId === 'old-call',
     )!;
-    expect(refusedMessage.sourceIds).toEqual([card.executionId]);
-    expect(refusedMessage.content).toContain('The user denied this request. It was not executed.');
-    expect(refusedMessage.content).not.toContain('superseded_by_user_input');
+    expect(approvedMessage.sourceIds).toEqual([card.executionId]);
+    expect(approvedMessage.content).toContain('input_pending');
     expect(await f.store.getExecution(card.executionId)).toMatchObject({
       status: 'failed',
       authorization: { dispatched: false },
-      result: {
-        content: 'approval_denied',
-        details: { code: 'approval_denied', adapterAttempted: false },
-      },
+      result: { content: 'input_pending' },
     });
     expect(
       await f.store.getInteraction({
@@ -653,7 +690,10 @@ test('active reuse waits for the original approval before the next real Model re
         sessionId: 's',
         interactionId: card.id,
       }),
-    ).toMatchObject({ state: 'answered', answer: { kind: 'approval', decision: 'deny' } });
+    ).toMatchObject({
+      state: 'answered',
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
     expect((await f.read()).resultSources).toEqual([{ ...consumed.source, inclusion: 'explicit' }]);
     expect(
       (

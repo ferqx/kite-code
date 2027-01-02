@@ -70,9 +70,9 @@ export function cancel(db: SqliteOperations, input: CancelCommandInput | CancelW
   return db.tx(() => cancelWorkBody(db, input));
 }
 
-export function userStopCommand(db: SqliteOperations, runId: string): string | undefined {
+export function userStopCommand(db: SqliteOperations, runId: string) {
   const row = db.row(
-    `SELECT stop.id FROM run r JOIN ${db.recordedEvents} e ON e.object_id=r.id AND e.scope_session_id=r.session_id
+    `SELECT stop.id, stop.kind FROM run r JOIN ${db.recordedEvents} e ON e.object_id=r.id AND e.scope_session_id=r.session_id
      JOIN command stop ON stop.id=json_extract(e.payload_json,'$.payload.userStopCommandId')
      JOIN command origin ON origin.id=r.origin_command_id
      WHERE r.id=? AND r.cancel_requested=1 AND e.type='run.cancel_requested'
@@ -80,7 +80,12 @@ export function userStopCommand(db: SqliteOperations, runId: string): string | u
        AND stop.subject_id=origin.subject_id LIMIT 1`,
     runId,
   );
-  return row ? String(row.id) : undefined;
+  return row
+    ? {
+        id: String(row.id),
+        reason: row.kind === 'interaction.answer' ? 'approval_denied' : 'cancel_requested',
+      }
+    : undefined;
 }
 
 /** A confirmed refusal survives a later stop, whichever path closes the call. */
@@ -327,6 +332,44 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
       throw new AgentError('command_conflict');
     return db.command(prior);
   }
+  const affectedCount = requestCancellation(db, input);
+  const receipt: Json = {
+    ...(request as { [key: string]: Json }),
+    outcome: 'cancel_requested',
+    affectedCount,
+  };
+  db.allocateSessionSequence(input.sessionId);
+  const seq = db.row('SELECT next_seq FROM session WHERE id=?', input.sessionId)!.next_seq;
+  db.run(
+    "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,receipt_json,origin_store_id,root_work_command_id,root_work_seq,target_command_id) VALUES(?,?,?,?,?,?,?,'applied',?,?,?,?,?)",
+    input.commandId,
+    input.sessionId,
+    seq,
+    isCommand ? 'command.cancel' : input.kind,
+    input.subjectId,
+    requestDigest,
+    canonicalJson(request),
+    canonicalJson(receipt),
+    input.expectedStoreId,
+    input.commandId,
+    seq,
+    isCommand ? input.targetCommandId : null,
+  );
+  db.event(
+    input.sessionId,
+    isCommand ? input.targetCommandId : input.commandId,
+    'command.cancel_requested',
+    receipt,
+  );
+  return db.command(db.row('SELECT * FROM command WHERE id=?', input.commandId)!);
+}
+
+// Apply the existing cancellation scope inside either the stop or approval transaction.
+export function requestCancellation(
+  db: SqliteOperations,
+  input: CancelCommandInput | CancelWorkInput,
+) {
+  const isCommand = 'targetCommandId' in input;
   const session = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
   if (!session || session.delete_requested) throw new AgentError('session_not_found');
   const runIds: string[] = [];
@@ -595,33 +638,5 @@ export function cancelWorkBody(db: SqliteOperations, input: CancelCommandInput |
         : null,
     );
   }
-  const receipt: Json = {
-    ...(request as { [key: string]: Json }),
-    outcome: 'cancel_requested',
-    affectedCount: executions.length + commandIds.size + runIds.length,
-  };
-  db.allocateSessionSequence(input.sessionId);
-  const seq = db.row('SELECT next_seq FROM session WHERE id=?', input.sessionId)!.next_seq;
-  db.run(
-    "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,receipt_json,origin_store_id,root_work_command_id,root_work_seq,target_command_id) VALUES(?,?,?,?,?,?,?,'applied',?,?,?,?,?)",
-    input.commandId,
-    input.sessionId,
-    seq,
-    isCommand ? 'command.cancel' : input.kind,
-    input.subjectId,
-    requestDigest,
-    canonicalJson(request),
-    canonicalJson(receipt),
-    input.expectedStoreId,
-    input.commandId,
-    seq,
-    isCommand ? input.targetCommandId : null,
-  );
-  db.event(
-    input.sessionId,
-    isCommand ? input.targetCommandId : input.commandId,
-    'command.cancel_requested',
-    receipt,
-  );
-  return db.command(db.row('SELECT * FROM command WHERE id=?', input.commandId)!);
+  return executions.length + commandIds.size + runIds.length;
 }

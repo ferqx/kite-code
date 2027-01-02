@@ -43,6 +43,7 @@ type Observation = {
   url: string;
   snapshot: string;
   truncated: boolean;
+  textComplete?: boolean;
   elements: { ref: string; role: string; name: string }[];
 };
 
@@ -470,10 +471,15 @@ export function scriptDispatch(
     const one = items.at(index);
     return one === undefined ? [] : [one];
   };
-  async function locate(raw: Json | undefined, current?: Observation) {
+  async function locate(raw: Json | undefined, current?: Observation, textOnly = false) {
     const query = locator(raw);
     const view = current ?? (await snapshot());
-    if (view.truncated) throw new BrowserScriptInputError('browser_locator_incomplete');
+    if (view.truncated) {
+      // A complete AX text traversal is usable for reading, never for dispatch.
+      if (textOnly && view.textComplete && (query.kind === 'text' || query.role))
+        return { view, query, matches: [] };
+      throw new BrowserScriptInputError('browser_locator_incomplete');
+    }
     let matches: Observation['elements'];
     if (query.kind && !['label', 'text'].includes(query.kind)) {
       const { value } = object(
@@ -504,7 +510,7 @@ export function scriptDispatch(
     return selected;
   };
   const queryResult = async (method: string, raw: Json | undefined) => {
-    const { query, view, matches } = await locate(raw);
+    const { query, view, matches } = await locate(raw, undefined, true);
     const names = matches.map((el) => el.name);
     const textMatches =
       query.kind === 'text' ? roleText(view.snapshot, 'statictext', query.value, query.exact) : [];
@@ -1093,7 +1099,7 @@ export function scriptDispatch(
       case 'isVisible': {
         let ref = args.target;
         if (typeof ref !== 'string' && (method === 'getText' || method === 'isVisible')) {
-          const { query, view, matches } = await locate(ref);
+          const { query, view, matches } = await locate(ref, undefined, true);
           if (matches.length > 1) throw new BrowserScriptInputError('browser_locator_ambiguous');
           if (!matches.length) {
             // Non-control text in the current AX view has no input reference.
@@ -1493,8 +1499,13 @@ export function scriptDispatch(
         if (!Array.isArray(dialogs)) throw new BrowserScriptInputError('browser_page_dialog_stale');
         return {
           dialogs: dialogs.map((item) => {
-            const { dialogRef, type } = object(item);
-            return { dialogRef: dialogRef!, type: type! };
+            const { dialogRef, type, message, origin } = object(item);
+            const dialog: Record<string, Json> = { dialogRef: dialogRef!, type: type! };
+            if (type === 'confirm' && typeof message === 'string') {
+              dialog.message = message;
+              if (typeof origin === 'string') dialog.origin = origin;
+            }
+            return dialog;
           }),
         };
       }

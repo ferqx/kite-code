@@ -653,17 +653,20 @@ export function browserFacade(
       press: (key: string) => run('press', { key }),
       scroll: (direction: string, amount?: number) => run('scroll', { direction, amount }),
       async dialogs() {
-        const reply = (await run('dialogs')) as { dialogs: { dialogRef: string; type: string }[] };
+        const reply = (await run('dialogs')) as {
+          dialogs: { dialogRef: string; type: string; message?: string; origin?: string }[];
+        };
         if (!Array.isArray(reply?.dialogs)) throw Error('browser_executor_invalid_dialog');
         return {
-          dialogs: reply.dialogs.map(({ dialogRef, type }) => {
+          dialogs: reply.dialogs.map((dialog) => {
+            const { dialogRef } = dialog;
             if (typeof dialogRef !== 'string' || !dialogRef)
               throw Error('browser_executor_invalid_dialog');
             // Local shorthand matches element.ref. Keep the wire receipt and any
             // serialized script result free of duplicate identifiers.
             return Object.freeze(
-              Object.defineProperty({ dialogRef, type }, 'ref', { value: dialogRef }),
-            ) as Readonly<{ dialogRef: string; type: string; ref: string }>;
+              Object.defineProperty(dialog, 'ref', { value: dialogRef }),
+            ) as Readonly<typeof dialog & { ref: string }>;
           }),
         };
       },

@@ -263,7 +263,7 @@ for (const scenario of [
         await Bun.sleep(10);
         carrier = (await store.listExecutions('s')).find((e) => e.definitionId === 'agent/worker');
       }
-      expect(carrier.status).toBe('succeeded');
+      expect(carrier.status).toBe(approve ? 'succeeded' : 'cancelled');
       const rows = await store.listExecutions(carrier.childSessionId!);
       expect(rows.find((e) => e.definitionId === 'fixture.read')).toMatchObject({
         status: 'succeeded',

@@ -574,6 +574,17 @@ void app
         await click('#reply-file');
         const localFrame = await readyDocument();
         assert.ok(localFrame);
+        assert.deepEqual(
+          await localFrame.executeJavaScript(`(() => {
+            const missing = document.querySelector('.xlsx-result-unavailable');
+            return {
+              label: missing.textContent,
+              overflow: getComputedStyle(missing).textOverflow,
+              cached: document.querySelector('.xlsx-cell[data-row="3"][data-col="3"] .xlsx-value').textContent,
+            };
+          })()`),
+          { label: '计算结果不可用', overflow: 'ellipsis', cached: '0' },
+        );
         previewWasVisible = window.isVisible();
         if (!primary.webContents.debugger.isAttached()) primary.webContents.debugger.attach('1.3');
         await selectRange(localFrame);

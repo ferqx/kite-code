@@ -204,7 +204,7 @@ test('restored undispatched retirement releases the original sibling admission',
   }
 });
 
-test('an approval denial releases the planned sibling to its own permission checks', async () => {
+test('human denial cancels the planned sibling before dispatch', async () => {
   const effects: string[] = [];
   const f = await fixture(
     ['external', 'read'].map((name) =>
@@ -256,16 +256,29 @@ test('an approval denial releases the planned sibling to its own permission chec
       },
     });
     expect(tools.find((row) => row.callId === 'call-1')).toMatchObject({
-      status: 'succeeded',
-      result: { content: 'read' },
+      status: 'cancelled',
+      result: { details: { adapterAttempted: false, dispatchCommitted: false } },
     });
-    expect(effects).toEqual(['read']);
+    expect(effects).toEqual([]);
+    expect(f.model.requests).toHaveLength(1);
+    expect(await f.store.getRun(pendingTool!.runId!)).toMatchObject({
+      status: 'cancelled',
+      reason: 'approval_denied',
+    });
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'followup',
+      sessionId: 's',
+      request: { kind: 'run.start', content: 'What happened to the two calls?' },
+    });
+    await f.runtime.waitForCommand('followup', { timeoutMs: 3000 });
     expect(f.model.requests).toHaveLength(2);
     const results = f.model.requests[1]!.messages.filter((row) => row.role === 'tool');
     expect(results.map((row) => row.toolCallId)).toEqual(['call-0', 'call-1']);
     expect(results[0]!.content).toContain('The user denied this request');
-    expect(results[1]!.content).toBe('read');
-    expect(await f.store.getRun(pendingTool!.runId!)).toMatchObject({ status: 'completed' });
+    expect(results[1]!.content).toBe('用户停止了上一轮，此工具未执行');
+    expect(effects).toEqual([]);
   } finally {
     await f.close();
   }
@@ -1562,5 +1575,40 @@ test('disjoint keys admit together but the same key waits for completion and an 
   batch.forCall('again')!.dispatched();
   await next;
   expect(released.at(-1)).toBe('next');
+  batch.finish();
+});
+
+test('only a verified read can cross pending server slots', async () => {
+  const batch = createToolDispatchBatch(
+    ['a', 'b', 'local', 'unknown'],
+    new AbortController().signal,
+    () => {},
+    undefined,
+    new Set(['local']),
+    undefined,
+    undefined,
+    new Map([
+      ['a', 'server-a'],
+      ['b', 'server-b'],
+    ]),
+  );
+  const local = batch.forCall('local')!;
+  const b = batch.forCall('b')!;
+  await b.wait();
+  b.dispatched();
+  let released = false;
+  const ordered = batch
+    .forCall('unknown')!
+    .wait()
+    .then(() => {
+      released = true;
+    });
+  await local.read!.wait();
+  local.read!.authorized();
+  local.dispatched();
+  await Bun.sleep(1);
+  expect(released).toBe(false);
+  batch.forCall('a')!.dispatched();
+  await ordered;
   batch.finish();
 });

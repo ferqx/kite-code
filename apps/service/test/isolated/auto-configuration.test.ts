@@ -653,7 +653,7 @@ for (const answer of ['approve', 'deny'] as const) {
       await f.done();
       expect(f.checks).toHaveLength(0);
       expect(calls).toBe(0);
-      expect(f.normalRequests).toHaveLength(2);
+      expect(f.normalRequests).toHaveLength(answer === 'approve' ? 2 : 1);
       for (const { route, body } of f.normalRequests) {
         expect(route).toBe('a');
         expect(body).toMatchObject({
