@@ -10,13 +10,14 @@ import {
   verifyShellRisk,
   workerExecutionScopes,
 } from '../execution-runtime/authority';
-import { createBackendFactory } from '../execution-runtime/backends';
+import { createBackendFactory, requireWindowsSandbox } from '../execution-runtime/backends';
 import { detectCapabilities } from '../execution-runtime/capabilities';
 import { captureRecoveryInputs, verifyUnchangedWorkspace } from '../execution-runtime/grants';
 import { processNetwork } from '../execution-runtime/network-scope';
 import { readSeatbeltEvents } from '../execution-runtime/seatbelt-events';
 import type { AuthorizationRequest, Extension } from '../extensions';
 import { JobStartError } from '../extensions';
+import { windowsSandboxEnabled } from '../files-native-binding';
 import {
   desktopProof,
   desktopRiskMaterial,
@@ -381,6 +382,7 @@ export async function createShellConfiguration(input: {
       );
       return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
     };
+    const useWindowsHost = () => !!windows && !!host && !windowsSandboxEnabled();
     const directPlan = directPlanner(
       windows ? supervisor : undefined,
       host?.controlBase,
@@ -703,6 +705,7 @@ export async function createShellConfiguration(input: {
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
       bound?: {
+        hostExecution?: boolean;
         checkout?: CheckoutLaunch;
         delivery?: { proof: ReturnType<typeof documents.inspect> };
         direct?: ReturnType<typeof directPlan>;
@@ -779,6 +782,7 @@ export async function createShellConfiguration(input: {
         ...(classified?.powerShell ? { powerShellFacts: classified.powerShell, searchAsset } : {}),
         ...(options.windows
           ? {
+              hostExecution: bound?.hostExecution ?? useWindowsHost(),
               read: verifiedRead ?? null,
               git: git ?? null,
             }
@@ -1135,7 +1139,10 @@ export async function createShellConfiguration(input: {
                   ),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
-            const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
+            const hostExecution = useWindowsHost();
+            const windowsHost = hostExecution && !native;
+            const read =
+              windows && !windowsHost && defaultShellScope(scope) ? verifiedRead : undefined;
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
               fullShell && scope.filesystem === 'full_access' ? fullShell : shell.path;
@@ -1169,11 +1176,12 @@ export async function createShellConfiguration(input: {
                 directory,
                 classified,
                 verifiedRead,
-                { delivery, direct, parents, checkout },
+                { delivery, direct, parents, checkout, hostExecution },
               );
               verifyShellDigest(context, digest);
             }
 
+            if (windows && host && !native && !windowsHost) await requireWindowsSandbox(context);
             context.signal.throwIfAborted();
             if (
               direct &&
@@ -1251,6 +1259,7 @@ export async function createShellConfiguration(input: {
                 ? directory.gitWrites
                 : undefined;
             let selectedJob =
+              windowsHost ||
               checkout ||
               parsed.access ||
               classified.temporary?.writes.length ||
@@ -1263,6 +1272,7 @@ export async function createShellConfiguration(input: {
               parsed.workdir !== undefined ||
               omitDesktop
                 ? await makeJob({
+                    windowsHost,
                     directory: directory.path,
                     jobSignal: context.signal,
                     omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
@@ -1888,7 +1898,7 @@ export async function createShellConfiguration(input: {
             env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
             assets,
             parserAssets: commandPolicy.assets,
-            ...(options.windows ? { git: git ?? null } : {}),
+            ...(options.windows ? { git: git ?? null, hostExecution: useWindowsHost() } : {}),
             executionScope: host ? value.executionScope : null,
             configurationId: options.configurationId,
           }),

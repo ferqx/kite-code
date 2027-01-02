@@ -69,12 +69,19 @@ export function registerWorkspaceTests() {
       const notice = () => row.querySelector('.new-conversation-sandbox');
       expect(row.querySelector('[aria-label="项目"]')).not.toBeNull();
       expect(row.lastElementChild).toBe(notice());
-      expect(notice()?.querySelector('span')?.textContent).toBe('启用沙盒开启自动授权');
-      expect(notice()?.querySelector('.sandbox-notice-short')?.textContent).toBe('启用沙盒');
+      expect(notice()?.getAttribute('data-slot')).toBe('alert');
+      expect(notice()?.querySelector('[data-slot="alert-description"]')?.textContent).toBe(
+        '启用沙箱守护系统安全',
+      );
       const input = f.input()!;
       await f.edit('未发送的草稿');
-      const allow = notice()!.querySelector('button')!;
-      expect(allow.textContent).toBe('允许');
+      const allow = notice()!.querySelector<HTMLButtonElement>(
+        '[data-slot="alert-action"] button',
+      )!;
+      expect(allow.textContent).toBe('启用');
+      expect(allow.getAttribute('aria-describedby')).toBe(
+        notice()!.querySelector('[data-slot="alert-description"]')!.id,
+      );
       expect(allow.dataset.size).toBe('xs');
       await act(async () => allow.click());
       expect(allow.disabled).toBe(true);
@@ -82,7 +89,9 @@ export function registerWorkspaceTests() {
       expect(calls).toBe(1);
       await act(async () => activation.resolve());
       expect(allow.disabled).toBe(false);
-      const dismiss = notice()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!;
+      const dismiss = notice()!.querySelector<HTMLButtonElement>(
+        '[data-slot="alert-action"] [aria-label="关闭提示"]',
+      )!;
       await act(async () => dismiss.click());
       await act(async () => {
         f.dom.window.dispatchEvent(new f.dom.window.Event('focus'));
@@ -99,7 +108,7 @@ export function registerWorkspaceTests() {
             new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
           );
       });
-      expect(f.host.querySelector('.permission-menu-requirement')?.textContent).toBe('需启用沙盒');
+      expect(f.host.querySelector('.permission-menu-requirement')).toBeNull();
     } finally {
       await f.close();
     }
@@ -150,16 +159,15 @@ export function registerWorkspaceTests() {
         );
       }
       expect(notice()).not.toBeNull();
-      // Pin an explicit manual choice instead of inheriting a suspended Auto default.
       await choose(2);
       expect(permission().textContent).toBe('完全访问');
       await choose(0);
       expect(permission().textContent).toBe('工作区内修改');
       if (source === 'menu') await choose(1);
       else await act(async () => notice()!.querySelector('button')!.click());
-      expect(ready).toBe(true);
+      expect(ready).toBe(source !== 'menu');
       expect(permission().textContent).toBe(source === 'menu' ? '自动审批' : '工作区内修改');
-      expect(notice()).toBeNull();
+      expect(!!notice()).toBe(source === 'menu');
       expect(f.input()).toBe(input);
       expect(f.calls.some((call) => call.method === 'permission.mode')).toBe(false);
     } finally {

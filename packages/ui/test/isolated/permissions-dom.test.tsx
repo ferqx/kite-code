@@ -647,90 +647,15 @@ for (const [locale, triggerName, fullLabel, warning] of [
   });
 }
 
-test('Windows Auto setup applies once and never follows a switch to another conversation', async () => {
+test('Windows Auto selection preserves the draft and directly changes the permission', async () => {
   const f = await composerPermissionFixture();
-  let complete!: () => void;
-  const sandboxGuard = {
-    busy: false,
-    enable(selectAuto: () => void) {
-      complete = selectAuto;
-    },
-  };
   try {
-    await f.show({ permission: 'accept_edits', sandboxGuard });
+    await f.show({ permission: 'accept_edits', draft: '未发送的草稿' });
+    const editor = f.host.querySelector('textarea');
     await f.choosePermission('auto');
-    await f.show({ permission: 'accept_edits', scopeKey: 'other' });
-    await act(async () => complete());
-    expect(f.changes).toEqual([]);
-    await f.show({ permission: 'full', sandboxGuard });
-    await f.choosePermission('auto');
-    await f.show({ permission: 'full' });
-    await act(async () => {
-      complete();
-      complete();
-    });
     expect(f.changes).toEqual(['auto']);
-  } finally {
-    await f.close();
-  }
-});
-
-test('Windows offers sandbox setup only in the Auto menu slot without changing permissions while pending', async () => {
-  const f = await composerPermissionFixture();
-  let installs = 0;
-  const sandboxGuard = {
-    busy: false,
-    enable() {
-      installs++;
-    },
-  };
-  try {
-    await f.show({ permission: 'accept_edits', sandboxGuard, draft: '未发送的草稿' });
-    const editor = f.host.querySelector('textarea')!;
-    expect(f.trigger().textContent).toContain('工作区内修改');
-    expect(f.trigger().getAttribute('aria-label')).toBe('权限：工作区内修改');
-    expect(f.host.textContent).not.toContain('启用沙箱');
-    expect(f.host.querySelector('[aria-label="关闭沙箱提示"]')).toBeNull();
-    expect(installs).toBe(0);
-    await f.openMenu();
-    expect(document.querySelector('.permission-menu')?.textContent).toStartWith('工作区内修改');
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(items[0]!.querySelector('.permission-menu-copy > span')?.textContent).toBe(
-      '工作区内修改',
-    );
-    expect(items[0]!.querySelector('small')?.textContent).toBe('访问外部文件或联网需批准');
-    expect(items[2]!.querySelector('.permission-menu-copy > span')?.textContent).toBe('完全访问');
-    expect(items[2]!.querySelector('small')?.textContent).toBe('可读写外部文件并联网');
-    const auto = items[1]!;
-    expect(auto.querySelector('.permission-menu-copy > span')?.textContent).toBe('自动审批');
-    expect(auto.querySelector('small')?.textContent).toBe('自动审核有风险的命令');
-    expect(auto.querySelector('.permission-menu-requirement')?.textContent).toBe('需启用沙盒');
-    expect(auto.getAttribute('aria-disabled')).not.toBe('true');
-    await act(async () => auto.click());
-    expect(installs).toBe(1);
-    expect(f.changes).toEqual([]);
-    await f.show({
-      permission: 'full',
-      sandboxGuard: { ...sandboxGuard, busy: true },
-      draft: '未发送的草稿',
-    });
-    expect(f.trigger().textContent).toContain('完全访问');
-    await f.openMenu();
-    const busyItems = document.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
-    const retry = busyItems[1]!;
-    expect(retry.getAttribute('aria-disabled')).toBe('true');
-    for (const index of [0, 2]) {
-      expect(busyItems[index]!.textContent).toBe(items[index]!.textContent);
-      expect(busyItems[index]!.getAttribute('aria-disabled')).not.toBe('true');
-    }
-    await act(async () => retry.click());
-    expect(installs).toBe(1);
     expect(f.host.querySelector('textarea')).toBe(editor);
-    expect(editor.value).toBe('未发送的草稿');
-    await f.show({ permission: 'auto' });
-    expect(f.trigger().textContent).toContain('自动审批');
-    expect(f.host.textContent).not.toContain('需启用沙盒');
-    expect(f.changes).toEqual([]);
+    expect(editor?.value).toBe('未发送的草稿');
   } finally {
     await f.close();
   }

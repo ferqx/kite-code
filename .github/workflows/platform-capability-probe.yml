@@ -137,10 +137,10 @@ jobs:
             ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
             if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
             $env:KITE_EXPECT_GUARD = '0'
-            bun test apps/service/test/isolated/permission-management.test.ts -t 'Windows unavailable sandbox'
-            if ($LASTEXITCODE -ne 0) { throw 'host did not pause Auto' }
+            bun test apps/service/test/isolated/permission-management.test.ts -t 'Auto can be selected and reopened'
+            if ($LASTEXITCODE -ne 0) { throw 'host changed Auto when the guard stopped' }
             bun test apps/service/test/isolated/windows-shell-auto.test.ts -t 'Request Approval owns one Job'
-            if ($LASTEXITCODE -ne 0) { throw 'manual fallback approval failed' }
+            if ($LASTEXITCODE -ne 0) { throw 'guard outage dispatch check failed' }
           } finally {
             ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
             if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }

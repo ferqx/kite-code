@@ -90,6 +90,7 @@ use windows::Win32::System::Registry::*;
 const KEY: windows::core::PCWSTR = w!("Software\\Kite\\SandboxGuard");
 pub const HIDDEN: u32 = 1;
 pub const ENABLED: u32 = 2;
+const INVALID_CHOICE: u32 = 3;
 // Existing Windows installs may not have written a user JSONC preference yet.
 fn legacy_choice() -> u32 {
     let mut value = 0u32;
@@ -181,13 +182,23 @@ fn selection() -> &'static AtomicU32 {
         AtomicU32::new(match read_choice() {
             Ok(Some(value)) => value,
             Ok(None) => legacy_choice(),
-            Err(()) => HIDDEN,
+            Err(()) => INVALID_CHOICE,
         })
     })
 }
 
 pub fn choice() -> u32 {
     selection().load(Ordering::Acquire)
+}
+
+// The UI hides both a declined setup and an unreadable preference. Only the
+// former (or an unset preference) permits ordinary host execution.
+pub fn sandbox_enabled() -> Option<bool> {
+    match choice() {
+        0 | HIDDEN => Some(false),
+        ENABLED => Some(true),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

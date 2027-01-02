@@ -26,4 +26,8 @@ function AlertDescription({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-export { Alert, AlertDescription, AlertTitle };
+function AlertAction({ className, ...props }: ComponentProps<'div'>) {
+  return <div data-slot="alert-action" className={cn('alert-action', className)} {...props} />;
+}
+
+export { Alert, AlertAction, AlertDescription, AlertTitle };

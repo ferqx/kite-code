@@ -5,7 +5,7 @@ export function useSandboxGuard(
   bridge: Pick<NativeBridge, 'request'>,
   generation: number | undefined,
   windows: boolean,
-  workspace?: { refreshPermission(): Promise<void>; onFailure(): void },
+  workspace?: { onFailure(): void },
 ) {
   const [phase, setPhase] = useState<'checking' | 'offer' | 'hidden' | 'ready' | 'failed'>(
     'checking',
@@ -14,19 +14,11 @@ export function useSandboxGuard(
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const sequence = useRef(0);
   const active = useRef(false);
-  const availability = useRef<boolean | undefined>(undefined);
   const owner = useRef(workspace);
   owner.current = workspace;
   const startupChecked = useRef(false);
-  const afterEnable = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    // Use the refreshed permission observation, not the one from before UAC.
-    const select = afterEnable.current;
-    afterEnable.current = undefined;
-    if (phase === 'ready') select?.();
-  }, [phase]);
   const request = useCallback(
-    async (action: 'read' | 'enable', selectAuto?: () => void) => {
+    async (action: 'read' | 'enable') => {
       if (!windows || !generation || active.current) return;
       const ticket = ++sequence.current;
       // Explicit retries also consume the startup prompt, even if elevation fails.
@@ -53,20 +45,11 @@ export function useSandboxGuard(
         if (owner.current && !startupChecked.current) {
           startupChecked.current = true;
           if (action === 'read' && status === 'offer') {
-            availability.current = false;
             status = await readStatus('enable');
             if (sequence.current !== ticket) return;
           }
         }
-        const ready = status === 'ready';
-        if (availability.current !== undefined && availability.current !== ready) {
-          // Only the host can distinguish a suspended Auto choice from an explicit manual mode.
-          await owner.current?.refreshPermission();
-          if (sequence.current !== ticket) return;
-        }
-        availability.current = ready;
-        if (ready && selectAuto) afterEnable.current = selectAuto;
-        if (ready) setNoticeDismissed(false);
+        if (status === 'ready') setNoticeDismissed(false);
         setPhase(status);
       } catch {
         if (sequence.current === ticket) {
@@ -83,7 +66,6 @@ export function useSandboxGuard(
     [bridge, generation, windows],
   );
   useEffect(() => {
-    availability.current = undefined;
     setBusy(false);
     setPhase('checking');
     if (!windows || !generation) return;
@@ -97,7 +79,6 @@ export function useSandboxGuard(
       window.clearInterval(timer);
       window.removeEventListener('focus', observe);
       sequence.current++;
-      afterEnable.current = undefined;
       active.current = false;
     };
   }, [request, generation, windows]);
@@ -105,7 +86,7 @@ export function useSandboxGuard(
   return {
     failed: phase === 'failed',
     busy: busy || phase === 'checking',
-    enable: (selectAuto?: () => void) => void request('enable', selectAuto),
+    enable: () => void request('enable'),
     notice:
       !noticeDismissed && (phase === 'hidden' || phase === 'failed' || phase === 'offer')
         ? { busy, enable: () => void request('enable'), dismiss: () => setNoticeDismissed(true) }

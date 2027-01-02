@@ -119,18 +119,29 @@ async function fixture(
                 }
               : {
                   content: reviewing
-                    ? JSON.stringify({
-                        decision: scenario
-                          ? reviewedDefinition === 'files.read'
-                            ? 'approve_once'
-                            : 'reject'
-                          : (options.reviewDecision ?? 'approve_once'),
-                        reason: scenario
-                          ? rejectionReason
-                          : options.reviewDecision === 'ask_user'
-                            ? 'Unresolved scope. Check the target first.'
-                            : 'Authorized operation within task scope.',
-                      })
+                    ? JSON.stringify(
+                        reviewedDefinition === 'files.write' && !scenario && !options.reviewDecision
+                          ? {
+                              risk: 'medium',
+                              authorization: 'high',
+                              scopeMatch: 'matched',
+                              prohibited: false,
+                              reason: 'User requested this file.',
+                              recommendation: 'Check the destination.',
+                            }
+                          : {
+                              decision: scenario
+                                ? reviewedDefinition === 'files.read'
+                                  ? 'approve_once'
+                                  : 'reject'
+                                : (options.reviewDecision ?? 'approve_once'),
+                              reason: scenario
+                                ? rejectionReason
+                                : options.reviewDecision === 'ask_user'
+                                  ? 'Unresolved scope. Check the target first.'
+                                  : 'Authorized operation within task scope.',
+                            },
+                      )
                     : scenario
                       ? '这是 xplatform 的低代码协议包，项目配置保持原样。'
                       : 'done',
@@ -517,12 +528,7 @@ test.each([
     const saved = await f.management.readMode(scope);
     for (const status of ['offer', 'hidden'] as const) {
       guard.mockResolvedValue(status);
-      const effective = mode === 'auto' ? 'accept_edits' : mode;
-      expect(await f.management.readMode(scope)).toEqual({
-        ...saved,
-        mode: effective,
-        defaultMode: effective,
-      });
+      expect(await f.management.readMode(scope)).toEqual(saved);
     }
     await f.run();
     const result = await until(async () => {
@@ -543,8 +549,8 @@ test.each([
 
     const outside = join(f.root, 'external.txt');
     f.calls.push({ name: 'write_file', input: { path: outside, content: 'external' } }, undefined);
-    await f.run('outside', 'Write the external file');
-    if (mode !== 'full') {
+    await f.run('outside', 'Write the external file ' + outside);
+    if (mode === 'accept_edits') {
       const card = await f.pending();
       expect(card.definitionId).toBe('files.write');
       expect(existsSync(outside)).toBeFalse();
@@ -554,7 +560,8 @@ test.each([
     expect(readFileSync(outside, 'utf8')).toBe('external');
     expect(
       (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
-    ).toHaveLength(mode === 'full' ? 0 : 1);
+    ).toHaveLength(mode === 'accept_edits' ? 1 : 0);
+    expect(f.authReviews).toHaveLength(mode === 'auto' ? 1 : 0);
     guard.mockResolvedValue('ready');
     expect(await f.management.readMode(scope)).toEqual(saved);
   } finally {

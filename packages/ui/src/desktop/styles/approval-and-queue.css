@@ -705,52 +705,44 @@
 .kite-client .new-conversation-target:has(> :nth-child(2)) {
   flex-basis: 230px;
 }
-.kite-client .new-conversation-sandbox {
+.kite-client .alert.new-conversation-sandbox {
   display: flex;
   align-items: center;
   margin-inline-start: auto;
-  flex: 0 0 auto;
   max-inline-size: 100%;
-  gap: 4px;
-  padding: 3px 3px 3px 10px;
-  border-radius: var(--button-radius);
-  background: rgb(128 128 128 / 14%);
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border-radius: 9999px;
+  background: var(--card);
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 18px;
-  white-space: nowrap;
   --button-radius: 9999px;
-  --icon-button-size-xs: 20px;
+  --icon-button-size-xs: 24px;
 }
-.kite-client .new-conversation-sandbox > span {
+.kite-client .alert.new-conversation-sandbox > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-block-start: 0;
+  color: var(--foreground);
+}
+.kite-client .new-conversation-sandbox > .alert-action {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.kite-client .new-conversation-sandbox > .alert-description {
   min-inline-size: 0;
-  margin-inline-end: 5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kite-client .new-conversation-sandbox > .sandbox-notice-short {
-  display: none;
-}
-@container conversation-context (max-width: 480px) {
-  .kite-client .new-conversation-sandbox > span:first-child {
-    display: none;
-  }
-  .kite-client .new-conversation-sandbox > .sandbox-notice-short {
-    display: block;
-  }
+  text-wrap: pretty;
 }
 .kite-client .new-conversation-sandbox [data-size="xs"] {
   min-height: 0;
-  height: 20px;
-  padding: 0 7px;
-  border: 0;
-  background: rgb(35 132 255 / 16%);
-  color: var(--info-foreground);
+  height: 22px;
+  padding: 0 8px;
   font-size: 12px;
   line-height: 18px;
-}
-.kite-client .new-conversation-sandbox [data-size="xs"]:hover:enabled {
-  background: rgb(35 132 255 / 24%);
 }
 .kite-client .new-conversation-sandbox [data-size="icon-xs"]:not(:hover) {
   color: inherit;

@@ -183,7 +183,6 @@ export interface ComposerProps {
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
   onModelChange?: (provider: string, name: string) => void;
   modelDisabled?: boolean;
-  sandboxGuard?: { busy: boolean; enable(selectAuto: () => void): void };
   permission?: 'accept_edits' | 'auto' | 'full';
   fullPermissionScope?: string;
   onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
@@ -298,7 +297,6 @@ export function Composer(incoming: ComposerProps) {
     sideOffset: 6,
   });
   const current = useRef(props);
-  const autoChoice = useRef<symbol | undefined>(undefined);
   const filePick = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const fileDialog = useRef<ComposerProps | null>(null);
@@ -307,8 +305,6 @@ export function Composer(incoming: ComposerProps) {
   const [fileError, setFileError] = useState<string>();
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   useLayoutEffect(() => {
-    if (autoChoice.current && !samePermissionContext(current.current, props))
-      autoChoice.current = undefined;
     if (current.current.scopeKey !== props.scopeKey) {
       fileDialog.current = null;
       filePick.current?.abort();
@@ -367,7 +363,6 @@ export function Composer(incoming: ComposerProps) {
   }, [attachmentMenuOpen]);
   useLayoutEffect(
     () => () => {
-      autoChoice.current = undefined;
       filePick.current?.abort();
       filePick.current = null;
       fileDialog.current = null;
@@ -970,7 +965,6 @@ export function Composer(incoming: ComposerProps) {
     props.readGate?.permission) &&
     props.onPermissionChange && (
       <PermissionSelector
-        sandboxGuard={props.sandboxGuard}
         open={permissionMenuOpen}
         onOpenChange={(open) => {
           if (
@@ -993,7 +987,6 @@ export function Composer(incoming: ComposerProps) {
         readOnly={props.readOnly}
         readGated={props.readGate?.permission}
         onChange={(value) => {
-          autoChoice.current = undefined;
           if (
             fullConfirmation.current ||
             current.current.fullPermissionRequest?.pending ||
@@ -1005,17 +998,7 @@ export function Composer(incoming: ComposerProps) {
             value === current.current.permission
           )
             return;
-          if (value === 'auto' && current.current.sandboxGuard) {
-            const choice = Symbol();
-            autoChoice.current = choice;
-            current.current.sandboxGuard.enable(() => {
-              if (autoChoice.current !== choice) return;
-              autoChoice.current = undefined;
-              const latest = current.current;
-              if (!latest.sandboxGuard && canChoosePermission(latest))
-                latest.onPermissionChange?.('auto');
-            });
-          } else if (value === 'full') {
+          if (value === 'full') {
             void confirmFullPermission();
           } else {
             setFullPermissionError(false);

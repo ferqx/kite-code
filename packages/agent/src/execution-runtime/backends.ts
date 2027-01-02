@@ -3,6 +3,8 @@ import {
   createShellJob,
   createWindowsShellJob,
 } from '@kite-ai/agent/jobs/shell';
+import type { JobContext } from '../extensions';
+import { windowsGuardStatus, windowsSandboxEnabled } from '../files-native-binding';
 import type { MacosHostPaths } from '../jobs/host-preparation';
 import type { WindowsShellOptions } from '../jobs/windows-shell';
 import type { FileSelection } from '../permissions/direct-process';
@@ -10,8 +12,17 @@ import type { ShellAsset } from '../permissions/shell-assets';
 import type { ShellConfigurationOptions } from '../permissions/shell-options';
 import { defaultShellScope } from '../permissions/workspace-shell-read';
 import type { ShellAccess } from '../shell-access';
-import { hostFilesystemScope, type workerExecutionScopes } from './authority';
+import { AgentError } from '../storage/types';
+import { acceptedScopeLeaves, hostFilesystemScope, type workerExecutionScopes } from './authority';
 import { bindShellEnvironment } from './toolchain';
+
+export async function requireWindowsSandbox(context: JobContext) {
+  if (
+    acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode !== 'full') &&
+    (await windowsGuardStatus()) !== 'ready'
+  )
+    throw new AgentError('sandbox_guard_unavailable');
+}
 
 interface BackendBinding {
   readonly projectPublication?: MacosHostPaths['projectPublication'];
@@ -45,6 +56,7 @@ interface BackendBinding {
 }
 
 interface BackendRequest {
+  windowsHost?: boolean;
   directory?: string;
   jobSignal?: AbortSignal;
   omitDesktop?: boolean;
@@ -84,6 +96,7 @@ export function createBackendFactory(binding: BackendBinding) {
   const { cwd } = jobOptions;
   const environment = bindShellEnvironment(options, cwd, !!jobOptions.scratch, bun.digest);
   return async ({
+    windowsHost = false,
     directory = cwd,
     jobSignal,
     omitDesktop = false,
@@ -141,6 +154,12 @@ export function createBackendFactory(binding: BackendBinding) {
             executionScope: (context) => {
               const read = readOnlyWindowsJobs.get(context.executionId);
               const scope = executionScope(context, !!read?.queryWorker);
+              // Keep the accepted policy scope intact. Only the native runner needs the actual token scope.
+              if (windowsHost) {
+                if (windowsSandboxEnabled())
+                  throw new AgentError('shell_dispatch_scope_unavailable');
+                return { filesystem: 'full_access', network: 'internet' };
+              }
               return defaultShellScope(scope) && read
                 ? { filesystem: 'read_only', network: 'none' }
                 : scope;

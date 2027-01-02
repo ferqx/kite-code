@@ -308,7 +308,7 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 卸载先停止服务，独占打开固定目录中的服务文件，再删除服务登记并按句柄移除文件。文件仍被占用时保留登记供重试。若登记已不存在，安装只自动清理与当前安装程序长度和 SHA-256 均相同的单链接普通文件，拒绝重解析点、硬链接、只读文件和内容不一致的文件。重建时新文件继承受保护目录的权限。
 
-宿主读取默认或会话权限时使用本进程的选择，实时重查服务和真实租约。未就绪的 Auto 暂用工作区内修改模式，原有工作区内修改和完全访问模式的权限不变。需要真实网络租约的原生控制台仍需独立核验租约。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
+[Shell 派发](../../packages/agent/src/permissions/shell.ts)将原生模块的沙箱选择绑定到命令摘要和审核键。无法读取或解析用户配置时停止普通 Shell 派发，不按关闭沙箱处理。关闭沙箱时，[执行后端](../../packages/agent/src/execution-runtime/backends.ts)在授权完成后为普通 PowerShell 使用当前用户令牌与 Job Object，实际文件及联网能力不限于审批声明。启用时按授权范围传给 Runner，联网批准使用 allow_all，不追加离线代理。服务失效时拒绝受限派发，不能自动切换宿主。专用受管操作仍使用各自的执行边界，原装 Git Bash 和 Full 沿用原授权。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
 
 [服务端](../../native/windows-sandbox-runner/src/guard_service.rs)拒绝远程管道，普通客户端只有读取权。服务生成随机身份并给对应离线 AppContainer 的 IPv4 和 IPv6 连接与接收添加非回环阻断，管道关闭后释放动态 WFP 会话。每个原生控制台 Job 独立持有[租约](../../native/windows-sandbox-runner/src/network_guard.rs)。服务停止时运行中的基础隔离仍独立生效，新控制台请求缺少租约会停止，服务不添加回环豁免，不接受命令、文件、端口或外部 SID。此路径没有开放通用出网或跨身份开发服务访问。服务选择不替代操作授权。
 

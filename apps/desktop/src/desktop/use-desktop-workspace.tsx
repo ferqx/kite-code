@@ -708,19 +708,9 @@ export function useDesktopWorkspace(
     desktopState.nativeWindow && document.documentElement.dataset.platform === 'windows',
     {
       onFailure: () => showOperationMessage(displayText('settings', 'sandboxGuardFailed')),
-      async refreshPermission() {
-        if (!state?.selection) return;
-        const intent = viewIntent.current;
-        const result = await bridge.request({
-          method: 'permission.refresh',
-          generation: state.generation,
-        });
-        if (intent === viewIntent.current && state.generation === generation.current) apply(result);
-      },
     },
   );
-  const preferred = permissionFacts?.mode.mode;
-  const composerPermission = sandboxGuard && preferred === 'auto' ? 'accept_edits' : preferred;
+  const composerPermission = permissionFacts?.mode.mode;
   const permissionScope = nativeHistoryScope(state);
   const observedPermissionRevision = permissionFacts?.mode.revision;
   const permissionChoiceObserved =
@@ -920,8 +910,7 @@ export function useDesktopWorkspace(
     !!resolvedChoice.choice?.modelId;
   const nextModelObserved =
     resolvedChoice?.identity === choiceIdentity && !!resolvedChoice.choice?.modelId;
-  const desired = newPermission ?? selection?.permissions?.mode.mode ?? 'auto';
-  const preparedPermission = sandboxGuard && desired === 'auto' ? 'accept_edits' : desired;
+  const preparedPermission = newPermission ?? selection?.permissions?.mode.mode ?? 'auto';
   const attachmentGeneration = state?.generation,
     attachmentSessionId = selection?.session.id,
     attachmentView = selection?.viewSelection,

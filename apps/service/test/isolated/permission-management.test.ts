@@ -1,10 +1,9 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
-import * as shell from '@kite-ai/agent/jobs/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
@@ -12,7 +11,7 @@ import {
   prepareWindowsSidecars,
   privateDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
-import { createPermissionManagement, effectiveMode } from '../../src/permission-management';
+import { createPermissionManagement } from '../../src/permission-management';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function expectCode(work: Promise<unknown>, code: string) {
@@ -155,7 +154,6 @@ async function fixture(child = false) {
 test('actual SQLite mode CAS/default/duplicate survive reopening and remain exact Store/subject controls', async () => {
   const f = await fixture();
   // Both concurrent writes must be eligible so only the revision decides the winner.
-  const guard = spyOn(shell, 'windowsGuardStatus').mockResolvedValue('ready');
   try {
     f.runtime.getView = async () => {
       throw new Error('permission_controls_must_not_read_history');
@@ -247,7 +245,6 @@ test('actual SQLite mode CAS/default/duplicate survive reopening and remain exac
       'accept_edits',
     );
   } finally {
-    guard.mockRestore();
     await f.close();
   }
 });
@@ -788,43 +785,24 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
-test('unavailable guard suspends saved and default Auto without changing manual or Full', () => {
-  for (const state of ['offer', 'hidden'] as const) {
-    expect(effectiveMode('auto', state)).toBe('accept_edits');
-    expect(effectiveMode('full', state)).toBe('full');
-    expect(effectiveMode('accept_edits', state)).toBe('accept_edits');
-  }
-  expect(effectiveMode('auto', 'ready')).toBe('auto');
-});
-
-test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '0')(
-  'Windows unavailable sandbox pauses Auto at the host and preserves explicit Full',
-  async () => {
-    const f = await fixture();
-    const scope = { ...f.identity, sessionId: 's' };
-    try {
-      let ready: boolean | undefined;
-      const initial = await f.management.readMode(scope, (value) => {
-        ready = value;
-      });
-      expect(ready).toBe(false);
-      expect(initial).toMatchObject({ mode: 'accept_edits', defaultMode: 'accept_edits' });
-      const request = {
+test('Auto can be selected and reopened independently of Windows sandbox availability', async () => {
+  const f = await fixture();
+  const scope = { ...f.identity, sessionId: 's' };
+  try {
+    for (const mode of ['full', 'accept_edits', 'auto'] as const) {
+      const initial = await f.management.readMode(scope);
+      await f.management.setMode({
         ...scope,
-        commandId: 'disabled-auto',
-        mode: 'auto' as const,
+        commandId: 'choose-' + mode,
+        mode,
         ifRevision: initial.revision,
         ifDefaultRevision: initial.defaultRevision,
         makeDefault: false,
-      };
-      await expectCode(f.management.setMode(request), 'windows_sandbox_required');
-      expect((await f.management.readMode(scope)).revision).toBe(initial.revision);
-      await f.management.setMode({ ...request, mode: 'full', commandId: 'explicit-full' });
+      });
       await f.reopen();
-      expect((await f.management.readMode(scope)).mode).toBe('full');
-      expect((await f.management.readDefaultMode!(f.identity)).mode).toBe('accept_edits');
-    } finally {
-      await f.close();
+      expect(await f.management.readMode(scope)).toMatchObject({ mode, defaultMode: 'auto' });
     }
-  },
-);
+  } finally {
+    await f.close();
+  }
+});

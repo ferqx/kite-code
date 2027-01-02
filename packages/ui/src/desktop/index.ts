@@ -29,7 +29,7 @@ export {
 } from './Conversation';
 export { ConversationCache } from './ConversationCache';
 export { useTextCopy } from './clipboard';
-export { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
+export { Alert, AlertAction, AlertDescription, AlertTitle } from './components/ui/alert';
 export {
   AlertDialog,
   AlertDialogAction,

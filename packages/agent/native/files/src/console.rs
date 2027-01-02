@@ -191,6 +191,11 @@ impl ConsoleExecution {
     }
 }
 
+#[napi]
+pub fn windows_sandbox_enabled() -> Result<bool> {
+    kite_process_sandbox::sandbox_enabled().ok_or_else(|| fail("invalid_configuration"))
+}
+
 pub struct GuardStatus {
     decision: Option<bool>,
 }

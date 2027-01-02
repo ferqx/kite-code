@@ -11,6 +11,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type ComponentProps, useId, useState } from 'react';
+import { Alert, AlertAction, AlertDescription } from './components/ui/alert';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -481,33 +482,42 @@ export function NewConversationContext(props: NewConversationProps) {
           <ProjectSettings {...props} />
         </div>
         {notice && (
-          <div className="new-conversation-sandbox">
-            <span id={hintId} title={settings('sandboxGuardNotice')}>
-              {settings('sandboxGuardNotice')}
-            </span>
-            <span className="sandbox-notice-short" title={settings('sandboxGuardNotice')}>
-              {settings('sandboxGuardNoticeShort')}
-            </span>
-            <Button
-              size="xs"
-              variant="secondary"
-              aria-describedby={hintId}
-              aria-busy={notice.busy || undefined}
-              disabled={notice.busy || props.busy}
-              onClick={notice.enable}
-            >
-              {activity('allow')}
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={activity('dismiss')}
-              aria-describedby={hintId}
-              onClick={notice.dismiss}
-            >
-              <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
-            </Button>
-          </div>
+          <Alert className="new-conversation-sandbox" role="status">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 1 22 5v6c0 6-5 10-10 12C7 21 2 17 2 11V5Z" />
+              <path
+                d="M8 12l2.7 2.7L16 9"
+                fill="none"
+                stroke="var(--card)"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <AlertDescription id={hintId}>{settings('sandboxGuardNotice')}</AlertDescription>
+            <AlertAction>
+              <Button
+                size="xs"
+                variant="default"
+                className="primary"
+                aria-describedby={hintId}
+                aria-busy={notice.busy || undefined}
+                disabled={notice.busy || props.busy}
+                onClick={notice.enable}
+              >
+                {settings('sandboxGuardEnable')}
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={activity('dismiss')}
+                aria-describedby={hintId}
+                onClick={notice.dismiss}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
       </div>
     </Popover>

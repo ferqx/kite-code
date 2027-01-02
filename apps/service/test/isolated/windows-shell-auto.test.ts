@@ -18,6 +18,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
+import { windowsSandboxEnabled } from '../../../../packages/agent/src/files-native-binding';
 import { discoverWindowsPowerShell } from '../../../../packages/agent/src/jobs/windows-powershell';
 import { defaultWindowsPathSecurity } from '../../../../packages/agent/src/platform/windows-path-security';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
@@ -1047,9 +1048,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
 }
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'confined PowerShell Request Approval owns one Job card for approval, denial and cancellation',
+  'PowerShell Request Approval owns one Job card for approval, denial and cancellation',
   async () => {
     const root = temporaryDirectory('kite-windows-shell-request-approval-');
+    let hits = 0;
+    const endpoint = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        hits++;
+        return new Response('approved');
+      },
+    });
     const workspace = join(root, 'workspace');
 
     const stateRoot = join(root, 'sandbox');
@@ -1058,11 +1068,12 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       for (const path of [workspace, stateRoot]) privateDirectory(path);
       privateDirectory(profile.profilePath);
       const script = 'approval fixture.ps1';
-      const command = `& './${script}'`;
+      let command = `& './${script}'`;
       const effect = join(workspace, 'approval-effects.txt');
       writeFileSync(
         join(workspace, script),
-        "Add-Content -LiteralPath 'approval-effects.txt' -Value 'approved execution'\n",
+        "Add-Content -LiteralPath 'approval-effects.txt' -Value 'approved execution'\n" +
+          "try { [IO.File]::WriteAllText((Join-Path (Split-Path $PSScriptRoot) 'host-effect.txt'), 'host') } catch [UnauthorizedAccessException] {}\n",
       );
       const readEffects = () =>
         existsSync(effect) ? readFileSync(effect, 'utf8').trimEnd().split(/\r?\n/u) : [];
@@ -1173,17 +1184,23 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           trusted: true,
         });
 
+        const outage = process.env.KITE_EXPECT_GUARD === '0' && windowsSandboxEnabled();
+        if (process.env.KITE_EXPECT_GUARD === '1') expect(windowsSandboxEnabled()).toBeTrue();
         const seenCards = new Map<string, 'answered' | 'cancelled'>();
-        for (const decision of ['approve', 'deny', 'cancel'] as const) {
+        for (const decision of ['approve', 'deny', 'cancel', 'network'] as const) {
+          const network = decision === 'network';
+          if (network) command = `Invoke-RestMethod 'http://127.0.0.1:${endpoint.port}/approved'`;
           const commandId = `shell-${decision}`;
-          const approving = decision === 'approve';
+          const approving = decision === 'approve' || network;
           await runtime.submitCommand({
             ...identity,
             commandId,
             request: {
               kind: 'run.start',
               modelId: routeId('local', 'unused'),
-              content: 'Run the exact local fixture script.',
+              content: network
+                ? 'Request the local fixture endpoint.'
+                : 'Run the exact local fixture script.',
             },
           });
           const pending = { expectedStoreId, sessionId, state: 'pending' as const };
@@ -1216,11 +1233,17 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             request: {
               policy: {
                 mode: 'accept_edits',
-                effects: ['process', 'unknown'],
-                executionScope: { filesystem: 'workspace_write', network: 'none' },
+                effects: network ? ['process', 'network'] : ['process', 'unknown'],
+                executionScope: {
+                  filesystem: 'workspace_write',
+                  network: network ? 'internet' : 'none',
+                },
               },
               input: { command },
-              options: [{ optionId: 'once', kind: 'once' }],
+              options: [
+                { optionId: 'once', kind: 'once' },
+                ...(network ? [{ kind: 'scope', contractId: 'builtin.shell.exact-command' }] : []),
+              ],
             },
           });
           const job = (await store.getExecution(card.executionId))!;
@@ -1274,7 +1297,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             originCommandId: commandId,
             input: { command },
           });
-          expect(readEffects()).toEqual(approving ? [] : ['approved execution']);
+          expect(hits).toBe(0);
+          expect(readEffects()).toEqual(decision === 'approve' ? [] : ['approved execution']);
 
           if (decision === 'cancel') {
             expect(tool?.runId).toBeTruthy();
@@ -1295,9 +1319,17 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
                 : { kind: 'approval', decision: 'deny' },
             });
           }
-          seenCards.set(card.id, decision === 'cancel' ? 'cancelled' : 'answered');
+          // A refusal closes the wait, while authorization.human retains its decision.
+          seenCards.set(card.id, approving ? 'answered' : 'cancelled');
           await runtime.waitForCommand(commandId, { timeoutMs: 10000 });
           const terminal = (await store.getExecution(job.id))!;
+          if (outage) {
+            expect(terminal.status).toBe('failed');
+            expect(readEffects()).toEqual([]);
+            expect(existsSync(join(root, 'host-effect.txt'))).toBeFalse();
+            expect(JSON.stringify(terminal.result)).toContain('sandbox_guard_unavailable');
+            return;
+          }
           expect({
             status: terminal.status,
             authorization: { dispatched: terminal.authorization?.dispatched },
@@ -1321,7 +1353,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           } else {
             expect(terminal.authorization?.human).toMatchObject({
               interactionId: card.id,
-              decision,
+              state: 'answered',
+              decision: approving ? 'approve' : 'deny',
             });
           }
           if (approving)
@@ -1331,10 +1364,34 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           expect(terminal.authorization?.policy).toBeUndefined();
           expect(terminal.authorization?.check).toBeUndefined();
           expect(readEffects()).toEqual(['approved execution']);
+          expect(hits).toBe(network ? 1 : 0);
+          expect(existsSync(join(root, 'host-effect.txt'))).toBe(!windowsSandboxEnabled());
           const allCards = (await store.listInteractions({ expectedStoreId, sessionId }))
             .interactions;
           expect(new Map(allCards.map(({ id, state }) => [id, state]))).toEqual(seenCards);
         }
+        await initializeLivePermissionFixture({
+          runtime,
+          profile,
+          ...identity,
+          workspaceId: 'w',
+          mode: 'auto',
+        });
+        command = "Set-Content -LiteralPath 'auto.txt' -Value 'automatic'";
+        await runtime.submitCommand({
+          ...identity,
+          commandId: 'automatic',
+          request: {
+            kind: 'run.start',
+            modelId: routeId('local', 'unused'),
+            content: 'Write automatic into auto.txt.',
+          },
+        });
+        await runtime.waitForCommand('automatic', { timeoutMs: 10000 });
+        expect(
+          (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
+        ).toHaveLength(seenCards.size);
+        expect(readFileSync(join(workspace, 'auto.txt'), 'utf8').trim()).toBe('automatic');
       } catch (error) {
         console.error('Windows Shell scenario failed', error);
         throw error;
@@ -1348,6 +1405,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       console.error('Windows Shell fixture failed', error);
       throw error;
     } finally {
+      endpoint.stop(true);
       removeTemporaryDirectory(root);
     }
   },

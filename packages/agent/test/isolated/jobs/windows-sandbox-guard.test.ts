@@ -22,7 +22,7 @@ test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '1
           process.execPath,
           [
             '-e',
-            `import {windowsGuardStatus as status} from ${JSON.stringify(binding.href)};
+            `import {windowsGuardStatus as status, windowsSandboxEnabled as enabled} from ${JSON.stringify(binding.href)};
              import {writeFileSync} from 'node:fs';
              const save = enabled => writeFileSync(${JSON.stringify(file)}, JSON.stringify({sandbox:{enabled}}));
              ${code}`,
@@ -36,6 +36,13 @@ test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '1
       );
     try {
       mkdirSync(join(home, '.kite-code'));
+      writeFileSync(file, '{"sandbox":{"enabled":');
+      expect(
+        run(`
+          try { console.log(JSON.stringify(enabled())); }
+          catch (error) { console.log(JSON.stringify(error.message)); }
+        `),
+      ).toContain('invalid_configuration');
       expect(
         run(`
         save(false);
@@ -48,7 +55,9 @@ test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '1
       `),
       ).toEqual(['hidden', 'hidden', 'hidden', 'ready', 'ready', 'ready']);
       expect(run('console.log(JSON.stringify(await status()))')).toBe('hidden');
+      expect(run('console.log(JSON.stringify(enabled()))')).toBe(false);
       writeFileSync(file, '{"sandbox":{"enabled":true}}');
+      expect(run('console.log(JSON.stringify(enabled()))')).toBe(true);
       expect(run('console.log(JSON.stringify(await status()))')).toBe('ready');
       expect(
         run(`

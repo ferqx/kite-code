@@ -569,9 +569,6 @@ test('Windows asks once at startup, discards stale replies and lets the user ret
   let guard: ReturnType<typeof useSandboxGuard>;
   function Surface({ generation, windows }: { generation: number; windows: boolean }) {
     guard = useSandboxGuard(bridge, generation, windows, {
-      async refreshPermission() {
-        observed.push(status);
-      },
       onFailure: () => observed.push('failed'),
     });
     return null;
@@ -602,7 +599,7 @@ test('Windows asks once at startup, discards stale replies and lets the user ret
     await act(async () => guard?.enable());
     expect(guard).toBeUndefined();
     expect(calls).toBe(3);
-    expect(observed).toEqual(['ready']);
+    expect(observed).toEqual([]);
     status = 'hidden';
     await act(async () => {
       window.dispatchEvent(new f.dom.window.Event('focus'));
@@ -613,7 +610,7 @@ test('Windows asks once at startup, discards stale replies and lets the user ret
       window.dispatchEvent(new f.dom.window.Event('focus'));
     });
     expect(guard).toBeUndefined();
-    expect(observed).toEqual(['ready', 'hidden', 'ready']);
+    expect(observed).toEqual([]);
     expect(calls).toBe(3);
   } finally {
     await f.close();

@@ -172,7 +172,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 会话行仅在工作树准备期间展示对应进度，创建历史不占用行内空间，也不加入提示或无障碍描述。
 
-[新对话项目栏](src/desktop/NewConversation.tsx)只在宿主提供 `sandboxNotice` 时显示右侧提示。提示文本、小号「允许」和关闭按钮共享一层底色。宽度不足时整组换行并保持靠右，避免遮挡项目和分支。启用与关闭分别调用宿主提供的操作，不改变项目选择和草稿。
+[新对话项目栏](src/desktop/NewConversation.tsx)只在宿主提供 `sandboxNotice` 时显示右侧提示。胶囊形 [Alert](src/desktop/components/ui/alert.tsx) 在带对勾的实心盾牌图标后显示「启用沙箱守护系统安全」，右侧单独放置「启用」按钮和关闭图标。宽度不足时整组换行并保持靠右，避免遮挡项目和分支。启用与关闭分别调用宿主提供的操作，不改变项目选择和草稿。
 
 `SessionSummary.worktreePreparation` 使用同一会话行的旋转图标反馈创建或正在取消，并提供对应无障碍描述。已有待输入和运行状态优先，整行仍可打开。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 

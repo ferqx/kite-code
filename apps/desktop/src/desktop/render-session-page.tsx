@@ -1377,7 +1377,6 @@ export function renderSessionPage(
                     : copy('taskRefs'),
                 sendLabel: planModes.current.has(newImageScope) ? copy('sendPlan') : copy('first'),
                 permission: preparedPermission,
-                sandboxGuard: workspaceView.sandboxGuard,
                 fullPermissionScope: JSON.stringify([directory.storeId, 'new-conversation']),
                 confirmFullPermission,
                 onPermissionChange: setNewPermission,
@@ -1643,7 +1642,6 @@ export function renderSessionPage(
                     !waitingForPlanReview &&
                     (showingToolApproval ? 'confirmation-only' : hasPendingRootBusinessInteraction),
                   permission: displayedPermission,
-                  sandboxGuard: workspaceView.sandboxGuard,
                   fullPermissionRequest: permissionRequest,
                   permissionDisabled:
                     pending || !!sessionUnavailable || !permissionRequest.canChoose,

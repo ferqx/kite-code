@@ -77,6 +77,9 @@ export function processLoopback(address: { address: string; port: number }) {
     throw Error('invalid_loopback_endpoint');
   return load().processLoopback(address.address, address.port);
 }
+export function windowsSandboxEnabled() {
+  return load().windowsSandboxEnabled();
+}
 export async function windowsGuardStatus(
   decision?: boolean,
 ): Promise<'ready' | 'hidden' | 'offer'> {
@@ -119,6 +122,7 @@ interface Binding {
     stdout: number,
     stderr: number,
   ): number;
+  windowsSandboxEnabled(): boolean;
   guardStatus?(decision?: boolean): Promise<number>;
   consoleDigest?(name: string): string | null;
   ConsoleExecution?: new () => {

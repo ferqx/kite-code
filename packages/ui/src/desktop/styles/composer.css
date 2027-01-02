@@ -342,26 +342,6 @@
     font-size: 11px;
     line-height: 14px;
   }
-  .permission-menu-copy > span:first-child:has(+ .permission-menu-requirement) {
-    color: var(--muted-foreground);
-  }
-  .permission-menu-copy:has(> .permission-menu-requirement) {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-items: center;
-    column-gap: 8px;
-    > .permission-menu-requirement {
-      justify-self: start;
-      padding-inline: 5px;
-      border-radius: 4px;
-      background: var(--control-hover);
-      font-size: 11px;
-      line-height: 16px;
-    }
-    > small {
-      grid-column: 1 / -1;
-    }
-  }
   .composer-action {
     flex: none;
     width: 32px;

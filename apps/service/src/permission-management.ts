@@ -4,7 +4,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
-import { windowsGuardStatus } from '@kite-ai/agent/jobs/shell';
 import type { PermissionMode } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord, PermissionGrantPage } from '@kite-ai/agent/storage';
@@ -48,10 +47,7 @@ export interface PermissionManagementPort {
   clearGrants(
     input: Identity & { sessionId: string; commandId: string; ifRevision: string },
   ): Promise<PermissionMutation>;
-  readMode(
-    input: Identity & { sessionId: string },
-    observeGuard?: (available: boolean) => void,
-  ): Promise<ModeState>;
+  readMode(input: Identity & { sessionId: string }): Promise<ModeState>;
   readDesktopSkillScope?(
     input: Identity & { workspaceId: string },
   ): Promise<Pick<TrustState, 'revision' | 'canonicalIdentity' | 'externalReadScopeDigest'>>;
@@ -142,12 +138,6 @@ function mutation(record: HostMutationRecord): PermissionMutation {
 }
 
 /** Host-selected scope only. No configuration text can provide path identities or grants. */
-export function effectiveMode(
-  mode: PermissionMode,
-  guard: Awaited<ReturnType<typeof windowsGuardStatus>>,
-): PermissionMode {
-  return mode === 'auto' && guard !== 'ready' ? 'accept_edits' : mode;
-}
 export function createPermissionManagement(options: {
   runtime?: AgentRuntime;
   profile: ProfileSelection;
@@ -321,14 +311,11 @@ export function createPermissionManagement(options: {
         scope: 'user',
       });
       return {
-        mode: effectiveMode(
-          defaults.record ? mode(object(defaults.record.safeRequest).mode) : 'auto',
-          await windowsGuardStatus(),
-        ),
+        mode: defaults.record ? mode(object(defaults.record.safeRequest).mode) : 'auto',
         revision: defaults.revision,
       };
     },
-    async readMode(input, observeGuard) {
+    async readMode(input) {
       const { host, session: selected } = await session(input);
       const readModeAt = (scope: string) =>
         host.readHostControl({
@@ -345,20 +332,12 @@ export function createPermissionManagement(options: {
       if (global.status === 'rejected') throw global.reason;
       const inherited = local.value,
         defaults = global.value;
-      const guard = await windowsGuardStatus();
-      observeGuard?.(guard === 'ready');
-      const defaultMode = effectiveMode(
-        defaults.record ? mode(object(defaults.record.safeRequest).mode) : 'auto',
-        guard,
-      );
+      const defaultMode = defaults.record ? mode(object(defaults.record.safeRequest).mode) : 'auto';
       return {
         storeId: input.expectedStoreId,
         sessionId: input.sessionId,
         scopeSessionId: selected.rootSessionId,
-        mode: effectiveMode(
-          inherited.record ? mode(object(inherited.record.safeRequest).mode) : defaultMode,
-          guard,
-        ),
+        mode: inherited.record ? mode(object(inherited.record.safeRequest).mode) : defaultMode,
         revision: inherited.revision,
         defaultMode,
         defaultRevision: defaults.revision,
@@ -406,23 +385,14 @@ export function createPermissionManagement(options: {
         throw new AgentError('invalid_permission_request');
       const { session: selected } = await session(input);
       if (selected.id !== selected.rootSessionId) throw new AgentError('group_root_required');
-      return write(
-        input,
-        'permission.mode',
-        `session:${input.sessionId}`,
-        {
-          scope: 'session',
-          sessionId: input.sessionId,
-          mode: input.mode,
-          ifRevision: input.ifRevision,
-          makeDefault: input.makeDefault,
-          ifDefaultRevision: input.ifDefaultRevision,
-        },
-        async () => {
-          if (input.mode === 'auto' && (await windowsGuardStatus()) !== 'ready')
-            throw new AgentError('windows_sandbox_required');
-        },
-      );
+      return write(input, 'permission.mode', `session:${input.sessionId}`, {
+        scope: 'session',
+        sessionId: input.sessionId,
+        mode: input.mode,
+        ifRevision: input.ifRevision,
+        makeDefault: input.makeDefault,
+        ifDefaultRevision: input.ifDefaultRevision,
+      });
     },
     async setTrust(input) {
       revision(input.ifRevision);

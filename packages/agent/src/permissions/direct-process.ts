@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import { publicEgress } from '../execution-runtime/network-broker';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
-import { consoleDigest, consoleExecution } from '../files-native-binding';
+import { consoleDigest, consoleExecution, windowsSandboxEnabled } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
 import { privateName, restrictedProjectName } from '../jobs/project-commit';
 import { shellCompletion } from '../jobs/shell-completion';
@@ -309,6 +309,7 @@ export function directPlanner(
         : acceptedScopeLeaves(mode, 'shell.command').every((l) => l.mode === 'auto'))
     ) {
       if (windows) {
+        if (!value.access && !windowsSandboxEnabled()) return;
         const plan = consolePlan(value, dir, options[0], control, windows);
         if (plan) return plan;
         if (
