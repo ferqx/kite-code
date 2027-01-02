@@ -546,6 +546,30 @@ test('an in-progress return stages the saved rows and immediately follows its fr
   }
 });
 
+test('an unchanged virtual window skips viewport measurement on a parent render', async () => {
+  const f = await fixture(60, true);
+  try {
+    f.setViewportHeight(400);
+    await f.render({ windowHistory: true });
+    const viewport = f.viewport();
+    let reads = 0;
+    Object.defineProperty(viewport, 'clientHeight', {
+      configurable: true,
+      get() {
+        reads++;
+        return 400;
+      },
+    });
+    await f.render();
+    expect(reads).toBe(0);
+    await f.render({ messages: messages(61) });
+    expect(reads).toBeGreaterThan(0);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - 400);
+  } finally {
+    await f.close();
+  }
+});
+
 test('ordinary desktop history reserves all read row heights before the first wheel', async () => {
   const f = await fixture(60);
   try {
@@ -633,7 +657,12 @@ test('a measured desktop window preserves total height while mounting different 
       expect(f.viewport().scrollHeight).toBe(total);
       expect(f.rows().length).toBeLessThan(30);
     }
+    await f.scroll(2980);
+    const spacer = f.host.querySelector('.reading-column > [aria-hidden="true"]')!;
+    const before = spacer.getAttribute('style');
     await f.scroll(3010);
+    expect(f.host.querySelector('.reading-column > [aria-hidden="true"]')).toBe(spacer);
+    expect(spacer.getAttribute('style')).not.toBe(before);
     const anchor = f.row('u-100');
     expect(anchor?.getBoundingClientRect().top).toBe(-10);
     f.setViewportWidth(700);

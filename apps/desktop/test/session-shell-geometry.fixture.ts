@@ -1694,14 +1694,9 @@ export async function verifyColdSessionToolbarWidth(
           const loading = await read();
           if (mode === 'both' || mode === 'context') {
             await page.evaluate(() => window.sessionShellFixture.release('history'));
-            await page.waitForFunction(
-              () =>
-                window.sessionShellFixture.pending('usage') > 0 &&
-                window.sessionShellFixture.pending('context') > 0,
-            );
-            await phase('metrics-pending');
-            await page.evaluate(() => window.sessionShellFixture.release('usage'));
-            await phase('usage-ready');
+            // Session usage arrives with selection. Context is still read separately.
+            await page.waitForFunction(() => window.sessionShellFixture.pending('context') > 0);
+            await phase('context-pending');
             assert.equal(await page.locator('.composer-cache-rate').count(), 0);
             if (mode === 'both') {
               await page.waitForFunction(() =>
@@ -1714,7 +1709,7 @@ export async function verifyColdSessionToolbarWidth(
               const loadingTooltip = page.getByRole('tooltip');
               await loadingTooltip.waitFor();
               const detail = await loadingTooltip.textContent();
-              assert(detail?.includes('读取中'));
+              assert(detail?.includes('未知 / 未知'), detail ?? '');
               assert(detail?.includes('30%'));
               await page.screenshot({
                 path: path.join(
@@ -1804,7 +1799,7 @@ export async function verifyColdSessionToolbarWidth(
           assert.equal(layout.permissionIcons, 1);
           assert.equal(layout.placeholder, '输入新的想法');
           assert(layout.sizes.length > 0 && layout.sizes.every((size) => size === '14px'));
-          assert.deepEqual(layout.padding, { composer: '8px', editor: '0px', shell: '0px' });
+          assert.deepEqual(layout.padding, { composer: '9px', editor: '0px', shell: '0px' });
           await page.locator('.composer-context-usage').focus();
           const tooltip = page.getByRole('tooltip');
           await tooltip.waitFor();

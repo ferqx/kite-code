@@ -636,7 +636,6 @@ export function useDesktopState(
     if (!commit || settingsCommits.current.commit(commit))
       setSettingsRevision((value) => value + 1);
   }, []);
-  const [, choiceChanged] = useState(0);
   const modelChoices = useRef(new Map<string, NativeModelChoice>());
   const modelSnapshots = useRef(new NativeModelSnapshots());
   const composerSnapshots = useRef(new NativeDisplayCache<CachedComposer>());
@@ -1535,7 +1534,6 @@ export function useDesktopState(
     subscribeEditor,
     changeCurrentPermission,
     preparedModels,
-    choiceChanged,
     setResolvedChoice,
     webLinkRequest,
     setEditor,

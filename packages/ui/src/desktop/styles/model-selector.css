@@ -120,7 +120,7 @@
   .model-effort-option:enabled:hover {
     background: var(--control-hover);
   }
-  :root:not([data-input-modality="keyboard"])
+  .model-effort-popover:not(:has([data-input-modality="keyboard"]))
     .model-list-scroll:has(.model-effort-option:hover)
     .model-effort-option[data-highlighted]:not(:hover) {
     background: transparent;
@@ -214,7 +214,15 @@
   pointer-events: none;
 }
 .gem-glints {
+  /* Only the parent clip moves. Keep the animated stars independent of drag updates. */
+  --gem-drag: initial;
+  --gem-position: 0;
   overflow: hidden;
+}
+.gem-glints > span {
+  position: absolute;
+  inset: 0;
+  opacity: 0.78;
 }
 .gem-glints i {
   position: absolute;
@@ -223,18 +231,15 @@
   background: #f2fcff;
   box-shadow: 0 0 4px #efffff;
   border-radius: 50%;
-  opacity: 0.78;
   transform: translate(-50%, -50%);
 }
 @keyframes gem-twinkle {
   0%,
   100% {
     opacity: 0.18;
-    transform: translate(-50%, -50%) scale(0.53);
   }
   45% {
     opacity: 0.94;
-    transform: translate(-50%, -50%) scale(1);
   }
 }
 @keyframes gem-drift {
@@ -413,10 +418,7 @@
   .gem-slider:has(.gem-release) {
     transition: --gem-position 130ms ease-out;
   }
-  .gem-slider:active {
-    transition: --gem-position 90ms cubic-bezier(0.2, 0.65, 0.35, 1);
-  }
-  .gem-glints i {
+  .gem-glints > span {
     animation:
       gem-twinkle var(--gem-twinkle-time) ease-in-out var(--pause) infinite,
       gem-drift calc(var(--gem-twinkle-time) * 3) linear var(--pause) infinite;
@@ -473,7 +475,7 @@
   width: 5px;
   height: 5px;
 }
-.gem-glints i:nth-child(8n + 1),
+.gem-glints i[data-star],
 .gem-release-particle:nth-child(3n + 1) {
   clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 36%);
 }

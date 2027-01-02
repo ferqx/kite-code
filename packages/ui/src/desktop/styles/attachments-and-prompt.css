@@ -427,8 +427,8 @@ html[data-platform="macos"] .image-gallery-toolbar {
 }
 .image-gallery-control:focus-visible,
 .image-gallery-retry:focus-visible,
-:root:not([data-input-modality="pointer"]) .image-gallery-picker:has(:focus-visible),
-:root:not([data-input-modality="pointer"]) .image-gallery-presets:has(:focus-visible),
+.image-gallery-picker:has(:focus-visible:not([data-input-modality="pointer"])),
+.image-gallery-presets:has(:focus-visible:not([data-input-modality="pointer"])),
 .image-gallery-viewport:focus-visible {
   outline: 2px solid #eee;
   outline-offset: 2px;

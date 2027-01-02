@@ -13,26 +13,27 @@
 @import "./native-provider-editor.css";
 @source "../../../packages/ui/src";
 
-@custom-variant focus-visible (&:focus-visible:where(:root:not([data-input-modality="pointer"]) *));
+@custom-variant focus-visible (&:focus-visible:where(:not([data-input-modality="pointer"])));
 
 /* Covers native controls and portalled content without dropping their actual focus. */
-html[data-input-modality="pointer"] :focus {
+[data-input-modality="pointer"]:focus {
   /* biome-ignore lint/complexity/noImportantStyles: Pointer input suppresses outlines from every native and portalled component. */
   outline: none !important;
 }
 
-:where(html:not([data-input-modality="pointer"])) [data-slot="button"]:focus-visible {
+[data-slot="button"]:focus-visible:where(:not([data-input-modality="pointer"])) {
   outline: 2px solid var(--ring, CanvasText);
   outline-offset: 2px;
   box-shadow: none;
 }
-:where(html:not([data-input-modality="pointer"]))
-  [data-slot="button"]:focus-visible:where([data-variant="destructive"]) {
+[data-slot="button"]:focus-visible:where(:not([data-input-modality="pointer"])):where(
+  [data-variant="destructive"]
+) {
   outline-color: var(--error-foreground, CanvasText);
 }
 
 @media (forced-colors: active) {
-  :where(html:not([data-input-modality="pointer"])) [data-slot="button"]:focus-visible {
+  [data-slot="button"]:focus-visible:where(:not([data-input-modality="pointer"])) {
     outline-color: CanvasText;
   }
 }
@@ -844,12 +845,9 @@ html[data-native-window][data-platform="macos"] [data-window-navigation] .native
 }
 
 html[data-native-window][data-platform="macos"]
-  :where(
-    .native-window-frame:not(
-      :has(> .native-window-content .client-main-panel > .new-conversation-page)
-    )
-  )
-  > .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
+  .native-window-titlebar:has(
+    .sidebar-toggle[aria-expanded="false"]:not([data-page="new-conversation-page"])
+  )::after {
   position: absolute;
   left: calc(100% + var(--native-window-action-gap));
   pointer-events: none;
@@ -922,7 +920,7 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  .client-main-panel:has(> :is(.scheduled-tasks-page, .plugins-page))
+  .client-main-panel:is([data-page="scheduled-tasks-page"], [data-page="plugins-page"])
   > .session-header {
   box-shadow: none;
 }
@@ -935,7 +933,7 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  .client-main-panel:has(> .new-conversation-page):not(:has(> .session-header))::before {
+  .client-main-panel[data-page="new-conversation-page"]:not(:has(> .session-header))::before {
   flex: none;
   block-size: var(--native-macos-header-height);
   grid-area: 1 / 1 / 2 / -1;
@@ -1023,15 +1021,7 @@ html[data-native-window][data-platform="windows"] .native-window-titlebar {
 }
 
 html[data-native-window][data-platform="windows"]
-  .native-window-frame:has(
-    > .native-window-content
-      :is(
-        .new-conversation-page,
-        .scheduled-tasks-page,
-        .client-content-frame:not([data-library-preview]) .output-library-page,
-        .plugins-page
-      )
-  ) {
+  .native-window-titlebar:has(.sidebar-toggle[data-page]) {
   --native-titlebar-bottom-border-width: 0px;
 }
 
@@ -1044,8 +1034,10 @@ html[data-native-window][data-platform="windows"]
 }
 
 /* Match the sidebar divider's position and highlight through the titlebar. */
-html[data-native-window][data-platform="windows"]
-.native-window-frame:has(#navigation-resize[data-separator="hover"]) {
+html[data-native-window][data-platform="windows"] .native-window-frame:has(
+    #navigation-resize[data-separator="hover"]
+  )
+  > .native-window-titlebar {
   --native-titlebar-resize-line-transition: background-color 0s var(--resize-handle-hover-delay);
 }
 
@@ -1054,9 +1046,10 @@ html[data-native-window][data-platform="windows"]
     #navigation-resize:is(
         :active,
         [data-separator="active"],
-        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+        :focus-visible:where(:not([data-input-modality="pointer"]))
       )
-  ) {
+  )
+  > .native-window-titlebar {
   --native-titlebar-resize-line-width: var(--resize-handle-highlight-width);
   --native-titlebar-resize-line-transition: none;
 }
@@ -1067,9 +1060,10 @@ html[data-native-window][data-platform="windows"]
         :active,
         [data-separator="hover"],
         [data-separator="active"],
-        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+        :focus-visible:where(:not([data-input-modality="pointer"]))
       )
-  ) {
+  )
+  > .native-window-titlebar {
   --native-titlebar-resize-line-color: var(--resize-handle-highlight);
 }
 
@@ -1112,7 +1106,7 @@ html[data-native-window][data-platform="windows"]
 @supports (left: anchor(--native-workspace-navigation right, 0px)) {
   /* Paint through the top row from the same panels' edge, even during width animation. */
   html[data-native-window][data-platform="windows"]
-  .native-window-frame:where(:has(> .native-window-titlebar > .native-window-session)) {
+  .native-window-frame:where([data-window-session]) {
     position: relative;
     isolation: isolate;
 
@@ -1159,6 +1153,10 @@ html[data-native-window][data-platform="windows"]
       &::before {
         content: none;
       }
+    }
+
+    > .native-window-titlebar:has(.sidebar-toggle[data-page]) + .native-window-content::after {
+      --native-titlebar-bottom-border-width: 0px;
     }
 
     > .native-window-content::after {

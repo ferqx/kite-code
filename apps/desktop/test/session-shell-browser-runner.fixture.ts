@@ -621,17 +621,16 @@ try {
             const box = (await slider.boundingBox())!;
             return box.x + box.width / 2;
           };
-          const waitForDrag = () =>
-            rail.evaluate(async (node) => {
-              const motion = node
-                .getAnimations()
-                .find(
-                  (animation) =>
-                    animation instanceof CSSTransition &&
-                    animation.transitionProperty === '--gem-position',
-                );
-              await motion?.finished;
-            });
+          const nextFrameCenter = () =>
+            slider.evaluate(
+              (node) =>
+                new Promise<number>((resolve) =>
+                  requestAnimationFrame(() => {
+                    const box = node.getBoundingClientRect();
+                    resolve(box.left + box.width / 2);
+                  }),
+                ),
+            );
           const markBox = (await mark.boundingBox())!;
           assert.equal(markBox.width, 15);
           assert.equal(markBox.height, 15);
@@ -647,6 +646,9 @@ try {
           const effort = heading.locator('.effort-value');
           const glints = rail.locator('.gem-glints');
           assert.equal(await glints.locator('i').count(), 42);
+          const starAnimations = () =>
+            glints.evaluate((layer) => layer.getAnimations({ subtree: true }).length);
+          assert.equal(await starAnimations(), 14);
           const durations = () =>
             glints.evaluate((layer) =>
               layer
@@ -737,9 +739,8 @@ try {
           await page.mouse.move((await thumbCenter()) + 6, y);
           await page.mouse.down();
           await page.mouse.move(midpoint + 16, y);
+          assert(Math.abs((await nextFrameCenter()) - midpoint - 10) < 1);
           await checkEffort('高');
-          await waitForDrag();
-          assert(Math.abs((await thumbCenter()) - midpoint - 10) < 1);
           assert.equal(await tickOpacity(), unfilled);
           await page.mouse.up();
           await search.press('Escape');
@@ -830,17 +831,16 @@ try {
           await page.mouse.move(start, y);
           await page.mouse.down();
           // Move within one interval, cross the midpoint, then reverse before releasing.
-          assert.match(
+          assert.doesNotMatch(
             await rail.evaluate((node) => getComputedStyle(node).transitionProperty),
             /--gem-position/,
           );
           for (const dx of [3, 12, 20, 24, halfStep * 2 - 3, halfStep * 2 + 3, 16]) {
             await page.mouse.move(start + dx, y);
-            await checkEffort(dx < halfStep ? '中' : '高');
-            await waitForDrag();
             const tick = dx < halfStep ? 0 : halfStep * 2;
             const expected = Math.abs(dx - tick) <= 4 ? tick : dx;
-            assert(Math.abs((await thumbCenter()) - start - expected) < 1, `drag by ${dx}px`);
+            assert(Math.abs((await nextFrameCenter()) - start - expected) < 1, `drag by ${dx}px`);
+            await checkEffort(dx < halfStep ? '中' : '高');
           }
           await page.mouse.up();
           await rail.locator('.gem-release').waitFor({ state: 'detached' });
@@ -848,6 +848,7 @@ try {
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'reduce' });
           assert.deepEqual(await durations(), []);
+          assert.equal(await starAnimations(), 0);
           await slider.hover();
           await page.mouse.down();
           assert.equal(await movingPieces(), 0);

@@ -175,6 +175,9 @@ test('native builds retain fixed renderer entries while development uses only Vi
       expect(styleFiles.length).toBeGreaterThan(0);
       const css = styleFiles.map((file) => readFileSync(join(output, file), 'utf8')).join('\n');
       expect(css).toContain('.full-permission-dialog');
+      // Electron supports logical edges without duplicating selectors for every RTL language.
+      expect(css).toContain('padding-inline:');
+      expect(css).not.toContain(':-webkit-any(:lang(ae)');
       // Lightning CSS shortens a transparent background reset to its default position.
       expect(css).toMatch(/html,body,#root\{[^}]*background:(?:transparent|0 0)[;}]/);
       expect(readFileSync(join(output, 'index.html'), 'utf8')).toContain('./renderer.js');

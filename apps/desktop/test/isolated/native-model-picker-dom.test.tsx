@@ -6,6 +6,7 @@ import type {
   NativeRequest,
   NativeSelection,
 } from '../../src/native-bridge';
+import { installNativeInputModality } from '../../src/native-input-modality';
 import type { NativeModelChoice } from '../../src/native-model-picker';
 import { registerChoicesTests } from './native-model-picker-dom/choices.cases';
 import {
@@ -455,6 +456,8 @@ test.each([
     selection = { ...selected('s'), runs: [] },
     calls: NativeRequest[] = [],
     changes: NativeModelChoice[] = [];
+  const doc = f.dom.window.document;
+  const uninstall = installNativeInputModality(doc);
   const catalogue: NativeModelSettingsFacts = {
     ...facts,
     models: facts.models.map((model) => ({ ...model, reasoningEffort: undefined })),
@@ -532,6 +535,11 @@ test.each([
         return { cancel: () => cancellations++ };
       },
     });
+    const search = f.element.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => search.focus());
+    expect(search.dataset.inputModality).toBe('pointer');
+    await act(async () => slider.focus());
+    expect(search.hasAttribute('data-input-modality')).toBe(false);
     for (const stop of ['pointercancel', 'lostpointercapture']) {
       const before = rebounds;
       await act(async () => pointer('pointerdown', 24));
@@ -562,7 +570,17 @@ test.each([
     expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'low' });
     expect(label()).toBe('轻度');
     expect(rail.dataset.unselected).toBeUndefined();
+    await act(async () => {
+      slider.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }),
+      );
+    });
+    expect(slider.dataset.inputModality).toBe('keyboard');
+    expect(doc.documentElement.hasAttribute('data-input-modality')).toBe(false);
     await act(async () => pointer('pointerdown', 24));
+    expect(doc.activeElement).toBe(slider);
+    expect(slider.dataset.inputModality).toBe('pointer');
+    expect(doc.documentElement.hasAttribute('data-input-modality')).toBe(false);
     await act(async () => pointer('pointerup', 24));
     expect(changes.at(-1)).toEqual({ modelId: 'a', reasoningEffort: 'medium' });
     expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'medium' });
@@ -590,6 +608,16 @@ test.each([
       modelId: 'a',
       reasoningEffort: 'high',
     });
+    expect(rail.querySelector('.gem-release')).not.toBeNull();
+    await act(async () => {
+      slider.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }),
+      );
+    });
+    expect(rail.querySelector('.gem-release')).toBeNull();
+    expect(slider.getAttribute('aria-valuenow')).toBe('0');
+    expect(label()).toBe('轻度');
+    expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'low' });
     expect(calls).toEqual([
       {
         method: preparing ? 'conversation.models.read' : 'input.models.read',
@@ -597,6 +625,7 @@ test.each([
       },
     ]);
   } finally {
+    uninstall();
     await f.close();
   }
 });

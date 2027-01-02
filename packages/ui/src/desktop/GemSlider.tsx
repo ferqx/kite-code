@@ -21,21 +21,29 @@ function magnetize(fraction: number, tick: number, distance: number) {
   return tick + (fraction - tick) * t * t * (3 - 2 * t);
 }
 
-// Keep the same star positions and animation phases as the Kite design across renders.
+// Interleave the stars so each phase covers the rail. Only the seven layers animate.
 const glints = (
   <span className="gem-glints" aria-hidden="true">
-    {Array.from({ length: 42 }, (_, index) => (
-      <i
-        key={index}
-        style={
-          {
-            left: `${3 + ((index * 37 + 8) % 94)}%`,
-            top: `${13 + ((index * 31 + 9) % 74)}%`,
-            '--size': `${index % 8 === 0 ? 4 : 0.72 + (index % 4) * 0.31}px`,
-            '--pause': `${-((index * 13) % 23) * 300}ms`,
-          } as CSSProperties
-        }
-      />
+    {Array.from({ length: 7 }, (_, phase) => (
+      <span key={phase} style={{ '--pause': `${-((phase * 13) % 23) * 300}ms` } as CSSProperties}>
+        {Array.from({ length: 6 }, (_, row) => {
+          const index = phase + row * 7;
+          const star = index % 8 === 0;
+          return (
+            <i
+              key={index}
+              data-star={star || undefined}
+              style={
+                {
+                  left: `${3 + ((index * 37 + 8) % 94)}%`,
+                  top: `${13 + ((index * 31 + 9) % 74)}%`,
+                  '--size': `${star ? 4 : 0.72 + (index % 4) * 0.31}px`,
+                } as CSSProperties
+              }
+            />
+          );
+        })}
+      </span>
     ))}
   </span>
 );
@@ -142,8 +150,13 @@ export function GemSlider({
       data-unselected={!hasSelection || undefined}
       value={[position]}
       onValueChange={([next]) => {
-        if (next !== undefined && allowedValues[next] !== undefined)
-          onValueChange(allowedValues[next]);
+        if (next === undefined || allowedValues[next] === undefined) return;
+        // A keyboard step supersedes the previous drag's snap and particle animation.
+        if (release) {
+          rebound.current?.cancel();
+          setRelease(0);
+        }
+        onValueChange(allowedValues[next]);
       }}
       onKeyDown={(event) => {
         // Radix omits changes that stay at the first position; an explicit choice

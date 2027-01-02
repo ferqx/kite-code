@@ -501,7 +501,7 @@ Native 自绘的会话、工具、输入、设置及浮层共用 UI 的 [`--font
 
 正式 [NativeDesktop](../src/native.tsx) 已使用原 kite-desktop 的共享 [SessionPage](../../../packages/ui/src/desktop/SessionPage.tsx)、Sidebar、Conversation、Composer 与 RightSidebar。[renderer 入口](../src/native-main.tsx)载入原主题、字体、Tailwind/typeset 和共享 CSS；[构建器](../scripts/build-native.ts)复用原 Vite/React/Tailwind 管线，仅替换 renderer 构建，Main/preload、Service 闭包、递归制品清单与使用锁保持。macOS 沿原 hiddenInset 与 trafficLightPosition 布局；正式 workspace 仍为原八个。
 
-[输入方式监听](../src/native-input-modality.ts)由 renderer 入口在挂载前安装，在 document 捕获鼠标／触摸和键盘事件，通过根元素 `data-input-modality` 统一控制原生控件、共享组件与 Portal 的焦点外观。[Native CSS](../src/native-tailwind.css)在 pointer 状态关闭 outline，并约束 Tailwind `focus-visible` ring／边色及调宽把手光环。普通表单字段通过键盘聚焦底色区分位置，提示词编辑器保留光标和稳定的输入区底色。实际 focus、输入、菜单／弹窗归焦和键盘导航保持，未增加 blur 或阻止默认事件。键盘仍可恢复焦点提示，Web 未安装此 Native 监听。
+[输入方式监听](../src/native-input-modality.ts)由 renderer 入口在挂载前安装，在 document 捕获鼠标／触摸和键盘事件，只在当前焦点控件上设置 `data-input-modality`，焦点转移时移除旧标记并将输入方式带到新控件，包括 Portal 和菜单关闭后的归焦。这样从键盘切换到拖动时，滑块读取尺寸不会触发整页样式重算。[Native CSS](../src/native-tailwind.css)在 pointer 状态关闭 outline，并约束 Tailwind `focus-visible` ring／边色及调宽把手光环。普通表单字段通过键盘聚焦底色区分位置，提示词编辑器保留光标和稳定的输入区底色。实际 focus、输入、菜单／弹窗归焦和键盘导航保持，未增加 blur 或阻止默认事件。键盘仍可恢复焦点提示，Web 未安装此 Native 监听。
 
 2026-10-18 Windows x64／Bun 1.4.3，基于 `f734245a` 的本次焦点样式变更：隔离 Vite 编译的实际共享组件在 Electron 44.3.0 中通过21项点击／键盘检查；包含原工作区既有样式调整的 Chrome 155 无头夹具通过23项，另核亮暗主题添加／编辑按钮的透明悬停和按下背景、相同图标颜色。控件实际保持 focus，菜单／Dialog／Sheet 关闭归焦无残留外框，Tab、键盘菜单退出及按钮／滑块光环恢复，草稿保留，零页面异常。上述[共享页面](../../../packages/ui/test/desktop-page.test.tsx)与[Native 新对话](../test/isolated/native-new-conversation-dom.test.tsx)两个完整文件31项／567断言、Desktop／UI typecheck、定向 Biome 和文档检查通过。隔离编译保留原嵌套 `@keyframes` 提示；未运行全量默认测试、正式安装窗口或其他平台。
 

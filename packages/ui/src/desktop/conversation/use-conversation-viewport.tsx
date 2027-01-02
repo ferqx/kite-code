@@ -875,7 +875,11 @@ export function useConversationViewport(
     for (const [position, item] of virtualRows.entries()) {
       if (item.start > end)
         renderedRows.push(
-          <div key={`gap:${item.index}`} aria-hidden="true" style={{ height: item.start - end }} />,
+          <div
+            key={position === 0 ? 'gap:head' : `gap:${item.index}`}
+            aria-hidden="true"
+            style={{ height: item.start - end }}
+          />,
         );
       renderedRows.push(item.index === forkIndex ? divider : entryContent[position]);
       end = item.end;

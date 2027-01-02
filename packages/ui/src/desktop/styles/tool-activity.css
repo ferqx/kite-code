@@ -210,7 +210,7 @@
 .kite-client .agent-turn-process-messages > * {
   margin-block: 0;
 }
-.kite-client .agent-turn-process-messages > * + * {
+.kite-client .agent-turn-process-messages > :where(:not(:first-child)) {
   margin-top: var(--conversation-block-gap);
 }
 .kite-client .agent-turn-process-messages .message.assistant {
@@ -1098,7 +1098,7 @@
   height: 20px;
   margin-block-start: round(nearest, (1lh - 20px) / 2, 1px);
 }
-.kite-client .alert > svg ~ :not(svg) {
+.kite-client .alert > svg ~ :is(div, p, span) {
   grid-column: 2;
 }
 .kite-client .alert-title {

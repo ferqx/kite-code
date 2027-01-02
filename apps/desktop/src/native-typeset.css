@@ -93,7 +93,27 @@
     }
 
     /* Headings own the space below them. */
-    :scope :where(h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) {
+    :scope
+      :where(h1, h2, h3, h4, h5, h6)
+      + :where(
+        p,
+        ul,
+        ol,
+        pre,
+        blockquote,
+        div,
+        section,
+        table,
+        hr,
+        figure,
+        details,
+        h1,
+        h2,
+        h3,
+        h4,
+        h5,
+        h6
+      ) {
       margin-block-start: 1em;
     }
     :scope :where(:is(h1, h2, h3, h4) :is(code)) {

@@ -410,7 +410,7 @@
 .kite-client .typeset-chat :where(p, ul, ol, li, pre, blockquote, table, hr) {
   margin-block: 0;
 }
-.kite-client .typeset-chat > * + * {
+.kite-client .typeset-chat > :where(:not(:first-child)) {
   margin-block-start: var(--markdown-block-gap);
 }
 .kite-client .typeset-chat :where(h1, h2, h3, h4, h5, h6) {
@@ -438,7 +438,28 @@
   font-size: 1em;
   color: var(--markdown-text-color);
 }
-.kite-client .typeset-chat :where(h1, h2, h3, h4, h5, h6) + * {
+.kite-client
+  .typeset-chat
+  :where(h1, h2, h3, h4, h5, h6)
+  + :where(
+    p,
+    ul,
+    ol,
+    pre,
+    blockquote,
+    div,
+    section,
+    table,
+    hr,
+    figure,
+    details,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6
+  ) {
   margin-block-start: var(--markdown-block-gap);
 }
 .kite-client .typeset-chat :where(strong, b) {
@@ -504,7 +525,7 @@
   background: transparent;
   color: color-mix(in srgb, var(--foreground) 85%, var(--background));
 }
-.kite-client .typeset-chat blockquote > * + * {
+.kite-client .typeset-chat blockquote > :where(:not(:first-child)) {
   margin-block-start: round(nearest, 0.7em, 1px);
 }
 .kite-client .typeset-chat :not(pre) > code {
@@ -689,7 +710,7 @@
   background: color-mix(in srgb, var(--markdown-alert-accent) 9%, transparent);
   color: inherit;
 }
-.kite-client .typeset-chat .markdown-alert > * + * {
+.kite-client .typeset-chat .markdown-alert > :where(:not(:first-child)) {
   margin-block-start: round(nearest, 0.4em, 1px);
 }
 .kite-client .typeset-chat .markdown-alert-title {
@@ -821,13 +842,18 @@
     background: color-mix(in srgb, var(--page-background) 85%, transparent);
     backdrop-filter: blur(12px);
   }
+}
+
+/* Only the header needs to look ahead for notices. Match its reading surface
+   directly so edits in the composer don't invalidate every data-slot in history. */
+.kite-client .client-main-panel[data-header-overlay] > main > .session-body:first-child {
   .conversation-container {
     isolation: auto;
   }
   .conversation {
     z-index: auto;
   }
-  .conversation > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"] {
+  .conversation > .scroll-area-scrollbar[data-orientation="vertical"] {
     margin-top: var(--session-header-height, var(--app-header-height));
     height: calc(100% - var(--session-header-height, var(--app-header-height)));
   }

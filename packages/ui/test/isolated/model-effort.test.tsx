@@ -163,6 +163,40 @@ async function filter(input: HTMLInputElement, text: string) {
   });
 }
 
+test('Home reuses the open model list and the next model selection sees the new effort', async () => {
+  const models = [
+    { id: 'a', provider: 'Lab', name: 'First' },
+    { id: 'b', provider: 'Lab', name: 'Second' },
+  ];
+  let renders = 0;
+  const providerIcon = () => {
+    renders++;
+    return null;
+  };
+  const choices: string[] = [];
+  function Host() {
+    const [effort, setEffort] = useState('high');
+    return (
+      <ModelEffortSelector
+        model={models[0]}
+        models={models}
+        renderProviderIcon={providerIcon}
+        reasoningEffort={effort}
+        onReasoningEffortChange={setEffort}
+        onModelChange={(_, name) => choices.push(`${name}:${effort}`)}
+      />
+    );
+  }
+  await render(<Host />);
+  await openSelector();
+  const before = renders;
+  expect(before).toBeGreaterThan(0);
+  await press(document.querySelector('[role="slider"]')!, 'Home');
+  expect(renders).toBe(before);
+  await click(document.querySelector('[aria-label="选择模型 b"]'));
+  expect(choices).toEqual(['Second:low']);
+});
+
 test('the first click shows all provider groups and the slider, including duplicate display names', async () => {
   const selected: Array<[string, string]> = [];
   const models = [

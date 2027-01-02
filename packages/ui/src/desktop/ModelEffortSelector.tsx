@@ -12,7 +12,9 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
   useRef,
@@ -150,7 +152,7 @@ function groupModels(models: readonly ModelOption[], query: string) {
 
 const modelKey = (model: ModelOption) => JSON.stringify([model.provider, model.id ?? model.name]);
 
-function ModelList({
+const ModelList = memo(function ModelList({
   models,
   renderProviderIcon,
   selected,
@@ -381,7 +383,7 @@ function ModelList({
       </ScrollArea>
     </>
   );
-}
+});
 
 export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const copy = useTranslation('common');
@@ -460,6 +462,20 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
     if (disabled || scope.current !== props.scopeKey) setOpen(false);
     scope.current = props.scopeKey;
   }, [props.scopeKey, disabled]);
+
+  // Changing effort leaves the list intact, but a later selection must use the latest effort.
+  const modelChange = useRef(props.onModelChange);
+  useLayoutEffect(() => {
+    modelChange.current = props.onModelChange;
+  }, [props.onModelChange]);
+  const chooseModel = useCallback(
+    (model: ModelOption, keyboard: boolean) => {
+      if (blocked) return;
+      if (model !== selected) modelChange.current(model.provider, model.name, model.id);
+      if (mode === 'model' || keyboard) setOpen(false);
+    },
+    [blocked, mode, selected],
+  );
 
   function toggle(next: boolean) {
     if (next && blocked) return;
@@ -572,11 +588,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
               },
             }
           }
-          onChoose={(model, keyboard) => {
-            if (blocked) return;
-            if (model !== selected) props.onModelChange(model.provider, model.name, model.id);
-            if (mode === 'model' || keyboard) setOpen(false);
-          }}
+          onChoose={chooseModel}
         />
         <div className="model-effort-reveal">
           {combined && (

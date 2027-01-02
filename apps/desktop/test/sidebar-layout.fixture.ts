@@ -953,7 +953,14 @@ export async function verifyLeftDividerResize(page: Page) {
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + delta, y, { steps: 6 });
+    await expect
+      .poll(async () => (await divider.boundingBox())!.x)
+      .toBeCloseTo(x - box.width / 2 + delta, 0);
+    await expect(divider).toHaveCSS('cursor', 'col-resize');
+    // The separator owns the pointer without changing the cursor over the whole document.
+    await expect(page.locator('.prompt-editor')).not.toHaveCSS('cursor', /^(ew|col)-resize$/);
     await page.mouse.up();
+    await expect(divider).not.toHaveAttribute('data-separator', 'active');
   };
   const initial = (await divider.boundingBox())!;
   await drag(48);

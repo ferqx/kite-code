@@ -219,9 +219,19 @@ export function useSessionPage(
     props.onHeaderMouseDown?.(event.detail);
   };
   const navigation = useNavigationCallbacks(props, focusComposerAfterCommit);
+  const pageClass = preparingConversation
+    ? 'new-conversation-page'
+    : props.scheduledTasks
+      ? 'scheduled-tasks-page'
+      : props.outputLibraryPage
+        ? 'output-library-page'
+        : props.pluginsPage
+          ? 'plugins-page'
+          : undefined;
   const sidebarToggle = (
     <Button
       className="ghost sidebar-toggle"
+      data-page={canOverlayDetails ? undefined : pageClass}
       size="icon"
       aria-controls="navigation"
       aria-expanded={sidebarOpen}
@@ -813,6 +823,11 @@ export function useSessionPage(
         <ResizableHandle
           key={sidebarOpen ? 'navigation-open' : 'navigation-closed'}
           id="navigation-resize"
+          onPointerDown={(event) => {
+            // The inline toggle can make the library hit the panel edge instead of the separator.
+            if (sidebarOpen && event.button === 0)
+              event.currentTarget.setPointerCapture(event.pointerId);
+          }}
           aria-label={uiText('projectSidebarWidth')}
           disabled={!sidebarOpen}
           disableDoubleClick
@@ -888,6 +903,7 @@ export function useSessionPage(
                       ? ({ '--environment-width': `${SESSION_SUMMARY_WIDTH}px` } as CSSProperties)
                       : undefined
                   }
+                  data-page={pageClass}
                   data-header-overlay={headerOverlay || undefined}
                   data-summary-dock-reserved={summaryDockReserved || undefined}
                   data-environment-mode={hasSummary ? environmentMode : undefined}
@@ -898,19 +914,7 @@ export function useSessionPage(
                         !props.covered &&
                         createPortal(sessionHeader, sessionHeaderHost)
                       : sessionHeader)}
-                  <main
-                    className={
-                      preparingConversation
-                        ? 'new-conversation-page'
-                        : props.scheduledTasks
-                          ? 'scheduled-tasks-page'
-                          : props.outputLibraryPage
-                            ? 'output-library-page'
-                            : props.pluginsPage
-                              ? 'plugins-page'
-                              : undefined
-                    }
-                  >
+                  <main className={pageClass}>
                     {props.notices}
                     <div className="session-body">
                       <div

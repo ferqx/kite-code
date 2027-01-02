@@ -303,7 +303,9 @@
   pointer-events: none;
 }
 /* The floating header and composer use this space in the overlay layout. */
-.kite-client .client-main-panel[data-header-overlay]:has(> main > .session-body:first-child)
+.kite-client .client-main-panel[data-header-overlay]
+  > main
+  > .session-body:first-child
   .conversation-container
   > .kv-inspector-area {
   top: calc(8px + var(--session-header-height, var(--app-header-height)));

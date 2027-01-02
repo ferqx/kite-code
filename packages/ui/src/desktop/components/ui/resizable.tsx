@@ -7,7 +7,10 @@ const ResizablePanelGroup = ({
   className,
   ...props
 }: React.ComponentProps<typeof ResizablePrimitive.Group>) => (
+  // The library captures the pointer while dragging. Keep the cursor on the
+  // separator instead of installing a universal cursor rule on each hover.
   <ResizablePrimitive.Group
+    disableCursor
     data-slot="resizable-panel-group"
     className={cn('flex h-full w-full data-[panel-group-direction=vertical]:flex-col', className)}
     {...props}

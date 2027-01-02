@@ -33,6 +33,7 @@ export function NativeWindowFrame({
 
   const windows = document.documentElement.dataset.platform === 'windows';
   const mac = document.documentElement.dataset.platform === 'macos';
+  const windowSession = windows && showHeader && !!navigation?.sessionHeaderHost;
   const bridge = window.kiteNative;
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(false);
@@ -164,6 +165,7 @@ export function NativeWindowFrame({
       ref={windowFrame}
       className="native-window-frame"
       data-window-dialog-host=""
+      data-window-session={windowSession || undefined}
       data-window-navigation={navigation ? 'true' : undefined}
     >
       {showHeader ? (

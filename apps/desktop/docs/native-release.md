@@ -145,6 +145,8 @@ bun run release:native uninstall --prefix /absolute/install/native
 
 从源码生成 macOS 桌面包时，[Rspack 构建](../scripts/build-native-renderer.ts)与 Windows 共用七个页面入口。无论从源码构建还是指定 `--native`，打包器在复制并验证候选后、签署外层应用或生成映像前，[核对各页面](../../../scripts/release/macos-dmg/renderer-pages.ts)的入口脚本、共享脚本、样式与模块预加载引用。引用须使用相对路径并指向候选清单内的非空文件，缺失时停止打包。
 
+桌面渲染包按内置 Chromium 的能力压缩 CSS，保留逻辑方向属性，避免生成按语言匹配的大量方向选择器。[构建回归](../test/isolated/native-global-dialog-build.test.ts)检查产物。
+
 在 Mac 上用 Bun 和 Xcode 工具链执行 `bun run release:macos-dmg`。命令按 Bun 进程架构构建桌面专用 Native 候选，在 `dist/macos-dmg/` 下的时间戳目录生成 `KiteDesktop-arm64.dmg` 或 `KiteDesktop-x64.dmg` 及 SHA-256 文件。两种架构分别安装匹配的依赖、Electron 和 Rust 目标。在 Apple Silicon 上通过 Rosetta 构建 Intel 包时使用独立源码副本和 x64 Bun，先用 `bun -p process.arch` 确认返回 `x64`。Rosetta 首次翻译新副本可能超过 15 秒，macOS x64 构建的 SQLite 探针与 Native 冒烟的首次启动各等待最多 60 秒。用 `--directory <新目录>` 选择输出位置。也可用 `bun run release:build --product native --desktop-only true --directory <候选目录>` 单独构建，再用 `--native <候选目录>` 封装。该入口只接受带 Electron Node 运行时的桌面专用候选。历史 Bun DMG 可作为旧版安装介质供升级或回退验收。从源码构建时可用 `--electron <原始 Electron 分发目录>` 指定固定输入。
 
 当前 Developer ID 签名和公证入口仅支持 arm64。Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。正式构建签署外层应用后，通过临时 ZIP 送交 Apple 公证。按[Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)把票据附加到应用，再用 ditto 保留父目录和资源分叉重建最终 ZIP。重新解压后核对签名、票据、Gatekeeper 和内层清单身份。用同一份应用生成、签署和公证 DMG。分别输出 ZIP 和 DMG 的 SHA-256 文件，返回值的 update 字段记录更新包及应用公证回执。无签名的内部构建仅生成 DMG。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。

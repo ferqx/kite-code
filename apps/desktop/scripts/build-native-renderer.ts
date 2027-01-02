@@ -58,7 +58,17 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
           extensions: ['.tsx', '.ts', '.js', '.mjs', '.json'],
           alias: { 'decode-named-character-reference$': desktopMarkdownDecoderAlias().replacement },
         },
-        optimization: { splitChunks: { chunks: 'initial' } },
+        optimization: {
+          splitChunks: { chunks: 'initial' },
+          // Electron 44 supports logical properties. Legacy CSS lowering expands each
+          // inline edge into multiple direction checks on every style recalculation.
+          minimizer: [
+            new rspack.SwcJsMinimizerRspackPlugin(),
+            new rspack.LightningCssMinimizerRspackPlugin({
+              minimizerOptions: { targets: ['chrome 150'] },
+            }),
+          ],
+        },
         performance: false,
         module: {
           parser: { javascript: { importExportsPresence: 'error' } },

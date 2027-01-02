@@ -67,7 +67,29 @@
   font-size: 1em;
 }
 
-.kite-client .client-main-panel .typeset-chat :where(h1, h2, h3, h4, h5, h6) + * {
+.kite-client
+  .client-main-panel
+  .typeset-chat
+  :where(h1, h2, h3, h4, h5, h6)
+  + :where(
+    p,
+    ul,
+    ol,
+    pre,
+    blockquote,
+    div,
+    section,
+    table,
+    hr,
+    figure,
+    details,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6
+  ) {
   margin-block-start: 0;
 }
 

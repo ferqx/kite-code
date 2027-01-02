@@ -10,7 +10,7 @@ import {
   SessionPage,
 } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-import { createContext, Fragment } from 'react';
+import { type ComponentProps, createContext, Fragment, useReducer } from 'react';
 import { BrowserAnnotationCards } from '../browser-annotation-cards';
 import { DesktopUpdateButton } from '../desktop-update-button';
 import { inputImageCount } from '../input-images-bridge';
@@ -23,7 +23,7 @@ import { NativeFilePreviewStatus } from '../native-file-preview-status';
 import { nativeContinuationTarget } from '../native-input';
 import { NativeToast } from '../native-message';
 import { readNativeReasoning } from '../native-model-output';
-import { NativeModelPicker } from '../native-model-picker';
+import { type NativeModelChoice, NativeModelPicker } from '../native-model-picker';
 import { NativeOutputLibrary } from '../native-output-library';
 import { NativePluginsPage } from '../native-plugins-page';
 import { isProjectlessWorkspace } from '../native-projectless';
@@ -49,6 +49,34 @@ import type { useTranscript } from './use-transcript';
 // A live Run can block edits without invalidating saved message bodies and attachments.
 const hideEdit = Symbol('hideEdit');
 const EditAction = createContext<typeof hideEdit | string | undefined>(undefined);
+
+type PickerProps = ComponentProps<typeof NativeModelPicker>;
+
+// Keep the same picker mounted through preview, preparation and session handoff.
+function ComposerModelPicker(
+  props:
+    | PickerProps
+    | (Omit<PickerProps, 'value' | 'onChange'> & {
+        choices: Map<string, NativeModelChoice>;
+        choiceKey: string;
+      }),
+) {
+  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  if (!('choices' in props)) return <NativeModelPicker {...props} />;
+
+  // Resolve manual changes locally. onReady publishes the result to the session page.
+  const { choices, choiceKey, ...picker } = props;
+  return (
+    <NativeModelPicker
+      {...picker}
+      value={choices.get(choiceKey) ?? {}}
+      onChange={(choice) => {
+        choices.set(choiceKey, choice);
+        refresh();
+      }}
+    />
+  );
+}
 
 export function renderSessionPage(
   copy: Translator<'common'>,
@@ -169,7 +197,6 @@ export function renderSessionPage(
     changeCurrentPermission,
     preparedModels,
     modelChoices,
-    choiceChanged,
     setResolvedChoice,
     readLifecycle,
     draftRevision,
@@ -1296,7 +1323,7 @@ export function renderSessionPage(
               onPermissionChange: cachedComposer?.permission ? () => {} : undefined,
               options: (
                 <Fragment key={newModelRevision}>
-                  <NativeModelPicker
+                  <ComposerModelPicker
                     bridge={bridge}
                     generation={state?.generation ?? 0}
                     preview={cachedComposer ?? pendingModelDisplay}
@@ -1383,7 +1410,7 @@ export function renderSessionPage(
                 permissionDisabled: pending,
                 options: (
                   <Fragment key={newModelRevision}>
-                    <NativeModelPicker
+                    <ComposerModelPicker
                       disabled={!preparing || !preparationReadsReady}
                       snapshots={modelSnapshots.current}
                       bridge={bridge}
@@ -1664,7 +1691,7 @@ export function renderSessionPage(
                       : currentSendLabel,
                   options: (
                     <Fragment key={newModelRevision}>
-                      <NativeModelPicker
+                      <ComposerModelPicker
                         snapshots={modelSnapshots.current}
                         prepared={preparedModels}
                         handoffDisplay={conversationInput.firstModelDisplay}
@@ -1674,11 +1701,8 @@ export function renderSessionPage(
                         selection={selection}
                         disabled={selected.current !== selection.session.id}
                         revision={String(settingsRevision)}
-                        value={modelChoices.current.get(choiceKey) ?? {}}
-                        onChange={(choice) => {
-                          modelChoices.current.set(choiceKey, choice);
-                          choiceChanged((value) => value + 1);
-                        }}
+                        choices={modelChoices.current}
+                        choiceKey={choiceKey}
                         onReady={(ready, choice, presentation) => {
                           const isCurrentChoice = () =>
                             selected.current === selection.session.id &&

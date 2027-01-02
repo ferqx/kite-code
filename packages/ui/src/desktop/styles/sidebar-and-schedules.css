@@ -302,9 +302,7 @@
   }
 }
 .kite-client
-  .session-heading:has(> .session-row:focus-visible):where(
-    :root:not([data-input-modality="pointer"]) *
-  ) {
+  .session-heading:has(> .session-row:focus-visible:where(:not([data-input-modality="pointer"]))) {
   outline: 2px solid var(--foreground, CanvasText);
   outline-offset: -2px;
   box-shadow: none;

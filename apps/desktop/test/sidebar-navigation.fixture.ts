@@ -65,7 +65,9 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {
-    await page.goto(`${url}?page-navigation=windows&worktree-navigation&manage-sessions`);
+    await page.goto(
+      `${url}?page-navigation=windows&worktree-navigation&manage-sessions&workspace-git`,
+    );
     const title = page.locator('.session-header .breadcrumb strong');
     const taskTitle = page.getByRole('heading', { name: '定时任务', exact: true });
     const project = (name: string | RegExp) => page.locator('.space-row').filter({ hasText: name });
@@ -352,6 +354,8 @@ export async function verifyPageNavigation(
     page.on('pageerror', (cause) => errors.push(cause.message));
     try {
       await page.goto(`${url}?page-navigation=${platform}&utility-layout`);
+      // Returning from Tasks can reuse a completed turn while selection is pending.
+      await page.evaluate(() => window.sessionShellFixture.setActive(false));
       const bar = page.locator('.native-window-titlebar');
       const back = bar.getByRole('button', { name: '后退', exact: true });
       const forward = bar.getByRole('button', { name: '前进', exact: true });
@@ -622,7 +626,7 @@ export async function verifyPageNavigation(
         assert.match(macExpanded.outline, /-1px.*inset/);
       }
       await page.setViewportSize({ width: 1100, height: 730 });
-      await openSessionTool(page, '变更');
+      await page.getByRole('button', { name: '浏览面板', exact: true }).click();
       const dockHeader = page.locator('#session-tabs .session-tabs-heading');
       await expect(dockHeader).toBeVisible();
       const dockBounds = (await dockHeader.boundingBox())!;
@@ -1284,6 +1288,8 @@ export async function verifyPageNavigation(
         assert.ok(Math.abs(reopened.title - resized.title) < 1);
         assert.equal(reopened.divider, null);
       }
+      const resizedTitle = (await (expandedAlignment ? titlebarAlignment() : macTitlebarLayout()))
+        .title;
       await page.setViewportSize({ width: 800, height: 730 });
       await page.getByRole('button', { name: '资料空间', exact: true }).click();
       const libraryHeading = page.getByRole('heading', { name: '全部资料', exact: true });
@@ -1442,14 +1448,17 @@ export async function verifyPageNavigation(
         assert.equal(await titlebarBottomBorderWidth(), '0px');
         await expect.poll(titlebarSidebarSeam).toBe(true);
       }
-      assert.deepEqual(await utilityControlSizes(marketplace), scheduledSizes);
+      assert.deepEqual(await utilityControlSizes(marketplace), {
+        ...scheduledSizes,
+        action: [scheduledSizes.action![0], 36],
+      });
       const categories = marketplace.getByRole('tablist', { name: '插件分类' });
       await expect(categories.getByRole('tab')).toHaveText(['应用', '技能', 'MCP']);
       const linear = marketplace.locator('[data-marketplace-entry="kite-apps:linear"]');
       const searchPlugins = marketplace.getByPlaceholder('搜索应用');
       await searchPlugins.fill('Linear');
       await expect(marketplace.locator('.kite-marketplace-card')).toHaveCount(1);
-      await expect(linear.getByRole('button', { name: '安装 Linear' })).toBeVisible();
+      await expect(linear.getByRole('button', { name: '连接 Linear' })).toBeVisible();
       const verifyPluginHeader = async (label: string) => {
         const link = taskHeader.getByRole('link', { name: label, exact: true });
         await expect(link).toBeVisible();
@@ -1457,9 +1466,9 @@ export async function verifyPageNavigation(
         await expect(link).toHaveCSS('-webkit-app-region', 'no-drag');
         await expect(link).toHaveCSS('text-decoration-line', 'none');
         const bounds = (await link.boundingBox())!;
-        assert.equal(bounds.x, returnEdges.left);
+        assert.equal(bounds.x, resizedTitle);
         assert.equal(bounds.y + bounds.height / 2, rowY);
-        assert.equal((await horizontalBounds(link.locator('svg'))).left, returnEdges.left);
+        assert.equal((await horizontalBounds(link.locator('svg'))).left, resizedTitle);
         await expect(page.getByRole('dialog')).toHaveCount(0);
         return link;
       };
@@ -1509,7 +1518,8 @@ export async function verifyPageNavigation(
       await page.mouse.move(600, 350);
       await page.screenshot({ path: path.join(artifact, `plugins-${platform}.png`) });
       await page.setViewportSize({ width: 650, height: 650 });
-      const marketplaceSearch = marketplace.getByRole('searchbox', { name: '搜索' });
+      const marketplaceSearch = marketplace.locator('.plugin-settings-search-actions');
+      await expect(marketplaceSearch).toBeVisible();
       const sources = categories;
       const [marketplaceBox, searchBox, sourceBox] = await Promise.all([
         marketplace.boundingBox(),
@@ -1538,9 +1548,10 @@ export async function verifyPageNavigation(
             await page.locator('main .utility-page-heading').evaluate((heading) => {
               const column = heading.getBoundingClientRect();
               const main = heading.closest('main')!.getBoundingClientRect();
-              const search = heading
-                .parentElement!.querySelector('input[type="search"]')!
-                .getBoundingClientRect();
+              const input = heading.parentElement!.querySelector('input[type="search"]')!;
+              const search = (
+                input.closest('.plugin-settings-search-actions') ?? input
+              ).getBoundingClientRect();
               const firstFilter = heading.parentElement!.querySelector(
                 '.utility-page-toolbar :is([role="tab"], button)',
               )!;
@@ -1576,7 +1587,7 @@ export async function verifyPageNavigation(
         const shortDividerContent = () =>
           bar.evaluate((node) => getComputedStyle(node, '::after').content);
         const dragRegion = () =>
-          newConversation.evaluate((node) => {
+          page.locator('.client-main-panel[data-page="new-conversation-page"]').evaluate((node) => {
             const style = getComputedStyle(node, '::before');
             return [style.content, style.height, style.getPropertyValue('-webkit-app-region')];
           });

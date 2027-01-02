@@ -315,7 +315,7 @@ body {
   outline: none;
   background: var(--field-background);
 
-  &:focus-visible:where(:root:not([data-input-modality="pointer"]) *) {
+  &:focus-visible:where(:not([data-input-modality="pointer"])) {
     background: var(--field-focus-background);
   }
   &[aria-invalid="true"] {
@@ -505,7 +505,7 @@ body {
   @media (min-width: 621px) {
     &.sidebar-visible
       > .client-panels:not([data-animate-width]):not(
-        :has(> #navigation-resize[data-separator="active"])
+        :has(> #navigation-resize:is(:active, [data-separator="active"]))
       )
       > #navigation {
       /* The library sets inline min/max on the outer panel, outside its style prop. */
@@ -558,6 +558,9 @@ body {
     cursor: col-resize;
     outline: none;
   }
+  [data-slot="resizable-handle"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
   [data-slot="resizable-handle"]::before,
   #details-resize::before {
     position: absolute;
@@ -576,7 +579,7 @@ body {
       :active:where(:not(#details-resize)),
       [data-separator="hover"],
       [data-separator="active"],
-      :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+      :focus-visible:where(:not([data-input-modality="pointer"]))
     ) {
     --resize-handle-line-color: var(--resize-handle-highlight);
 
@@ -587,7 +590,7 @@ body {
     &:is(
         :active:where(:not(#details-resize)),
         [data-separator="active"],
-        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+        :focus-visible:where(:not([data-input-modality="pointer"]))
       ) {
       --resize-handle-line-width: var(--resize-handle-highlight-width);
       --resize-handle-line-transition: none;

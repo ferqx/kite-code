@@ -203,20 +203,38 @@ export function useConversationVirtualizer(
       saveVirtualLayout.current = undefined;
     };
   }, [enabled, content, keys, viewport, virtualizer, saveVirtualLayout]);
+  // Manual scroll already calls syncOffset. Reconcile layout changes without
+  // forcing a viewport measurement on unrelated composer updates.
+  const observedHeight = virtualizer.scrollRect?.height;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The virtualizer mutates in place. New rows or viewport dimensions can move the anchor without changing total height.
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (!enabled || !element?.clientHeight || state.showAllHistory) return;
+    if (!enabled || state.showAllHistory || !element) return;
+    const height = element.clientHeight;
+    if (!height) return;
     const anchor = reading.current.anchor;
     const index = anchor ? keys.indexOf(anchor.entryKey) : -1;
     const row = virtualizer.measurementsCache[index];
     syncOffset(
       following
-        ? Math.max(0, total - element.clientHeight)
+        ? Math.max(0, total - height)
         : row && anchor
           ? Math.max(0, row.start - anchor.offset)
           : element.scrollTop,
     );
-  });
+  }, [
+    enabled,
+    state.showAllHistory,
+    viewport,
+    reading,
+    keys,
+    virtualizer,
+    following,
+    total,
+    syncOffset,
+    items,
+    observedHeight,
+  ]);
   const measureEntry = useCallback(
     (node: HTMLDivElement | null) => {
       const cleanup = node && restore(node);

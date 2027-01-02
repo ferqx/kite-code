@@ -268,6 +268,15 @@ function allowedPreference(
     : (value ?? undefined);
 }
 
+function selectableModels(facts: NativeModelSettingsFacts | undefined, protocol?: ModelProtocol) {
+  return (
+    facts?.models.filter(
+      (model) =>
+        model.enabled && model.configured && (!protocol || modelProtocol(model) === protocol),
+    ) ?? []
+  );
+}
+
 export function resolveNativeModelChoice(
   facts: NativeModelSettingsFacts | undefined,
   selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs' | 'forkModel'> | undefined,
@@ -275,13 +284,18 @@ export function resolveNativeModelChoice(
   value: NativeModelChoice,
 ) {
   const protocol = preparing ? { unavailable: false } : sessionProtocol(selection);
-  const models =
-    facts?.models.filter(
-      (model) =>
-        model.enabled &&
-        model.configured &&
-        (!protocol.protocol || modelProtocol(model) === protocol.protocol),
-    ) ?? [];
+  const models = selectableModels(facts, protocol.protocol);
+  return resolveChoice(facts, selection, preparing, value, protocol, models);
+}
+
+function resolveChoice(
+  facts: NativeModelSettingsFacts | undefined,
+  selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs' | 'forkModel'> | undefined,
+  preparing: boolean,
+  value: NativeModelChoice,
+  protocol: ReturnType<typeof sessionProtocol>,
+  models: NativeModelSettingsFacts['models'],
+) {
   const recommendation = preparing ? facts?.recommendedModel : undefined;
   const forkModel = preparing ? undefined : selection?.forkModel;
   const requestedId =
@@ -387,8 +401,31 @@ export function NativeModelPicker({
   const sequence = useRef(0),
     readyCallback = useRef(onReady);
   readyCallback.current = onReady;
-  const { protocol, models, requestedId, selected, supported, effort, allowedEffort, choice } =
-    resolveNativeModelChoice(facts, selection, !!preparing, value);
+  const protocol = preparing ? { unavailable: false } : sessionProtocol(selection);
+  const models = useMemo(
+    () => selectableModels(facts, protocol.protocol),
+    [facts, protocol.protocol],
+  );
+  const options = useMemo(
+    () =>
+      models.map((model) => ({
+        id: model.id,
+        provider: model.provider ?? settingsCopy('other'),
+        name: model.alias ?? model.model ?? model.id,
+        ...(model.alias ? { originalName: model.model ?? model.id } : {}),
+        reasoningEffort: model.reasoningEffort ?? undefined,
+        reasoningEffortChoices: chatEffortChoices(model, facts),
+      })),
+    [models, facts, settingsCopy],
+  );
+  const { requestedId, selected, supported, effort, allowedEffort, choice } = resolveChoice(
+    facts,
+    selection,
+    !!preparing,
+    value,
+    protocol,
+    models,
+  );
   const errorScope = JSON.stringify([
     generation,
     scope.storeId,
@@ -545,20 +582,7 @@ export function NativeModelPicker({
                   }
                 : undefined
           }
-          models={
-            visible
-              ? visible.model
-                ? [visible.model]
-                : []
-              : models.map((model) => ({
-                  id: model.id,
-                  provider: model.provider ?? settingsCopy('other'),
-                  name: model.alias ?? model.model ?? model.id,
-                  ...(model.alias ? { originalName: model.model ?? model.id } : {}),
-                  reasoningEffort: model.reasoningEffort ?? undefined,
-                  reasoningEffortChoices: chatEffortChoices(model, facts),
-                }))
-          }
+          models={visible ? (visible.model ? [visible.model] : []) : options}
           disabled={!preview && protocol.unavailable}
           reasoningEffort={visible ? visible.reasoningEffort : (effort ?? undefined)}
           onModelChange={(_provider, _name, id) => {
