@@ -103,7 +103,7 @@ export function childTaskCapability(
       !capability.commandDigest ||
       capability.executionScope?.filesystem !== 'workspace_write' ||
       capability.executionScope.network !== 'none' ||
-      capability.windowsNativeUserProcess ||
+      'windowsNativeUserProcess' in capability ||
       capability.macosGuiShell ||
       capability.worktreeAuthorization ||
       capability.shellWorktreeTarget ||

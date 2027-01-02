@@ -4,6 +4,8 @@
 
 ## 正在实施
 
+[跨平台 Shell 执行统一](2027-01-02-shell-parity.md)已确认，正在实施。
+
 [内置浏览器与电脑操控 API 对标](2026-12-31-browser-computer-api-parity.md)正在分阶段实施。浏览器沿用 Electron 原页，电脑操控复用随包原生程序。按 76 项常规和 27 项隔离操作说明当前入口、平台差异与待验证范围。
 
 [受管 Shell 执行与通用文件交付](2026-12-31-shell-execution-and-delivery.md)已接入工具环境、通用产物、执行决策与流式恢复，跨平台验收仍缺 Windows 原生运行证据。

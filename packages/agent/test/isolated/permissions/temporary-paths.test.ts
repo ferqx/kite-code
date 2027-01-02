@@ -91,3 +91,9 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+test('workspace targets under TEMP keep normal Shell risk checks', () => {
+  expect(
+    temporaryShellScope([tmpdir()], tmpdir(), [{ path: 'tracked.txt', write: true }], [], tmpdir()),
+  ).toBeUndefined();
+});

@@ -222,7 +222,7 @@ test('explicit confirmation support composes without optional policy snapshots',
   );
 });
 
-test('native Windows process authority excludes a previously offered exact command grant', async () => {
+test('a changed Shell risk excludes a previously offered exact command grant', async () => {
   const cap = { kind: 'job' as const, definitionId: 'shell.command', definitionVersion: '1' };
   const raw = {
     ruleId: 'builtin.shell.command',
@@ -252,7 +252,6 @@ test('native Windows process authority excludes a previously offered exact comma
       executionScope: { filesystem: 'full_access', network: native ? 'internet' : 'none' },
       ...(native
         ? {
-            windowsNativeUserProcess: true as const,
             shellRisk: {
               cwd: 'C:/repo',
               reasons: ['data_loss' as const],
@@ -282,13 +281,12 @@ test('native Windows process authority excludes a previously offered exact comma
   expect(fresh.grantOffers ?? []).toEqual([]);
   expect(fresh.approval?.options).toHaveLength(1);
   expect(fresh.approval?.request).toMatchObject({
-    windowsNativeUserProcess: true,
     executionScope: { filesystem: 'full_access', network: 'internet' },
   });
   expect(await p.reuseRevision!(invocation, cap, candidate, fresh)).toBeNull();
 });
 
-test('native Windows Jobs require exact consent even in Auto and preserve hard limits', async () => {
+test('host Shell Jobs use ordinary Auto review and preserve hard limits', async () => {
   const cap = { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' } as const;
   const scope = { filesystem: 'full_access', network: 'internet' } as const;
   const risk = {
@@ -312,7 +310,6 @@ test('native Windows Jobs require exact consent even in Auto and preserve hard l
       hardAllowed,
       revision: 'host',
       safeRead: false,
-      windowsNativeUserProcess: true,
       effects: ['process', 'network', 'external'],
       executionScope: scope,
       commandDigest: 'a'.repeat(64),
@@ -322,15 +319,14 @@ test('native Windows Jobs require exact consent even in Auto and preserve hard l
     }),
   });
   const ordinary = await policy.authorize({ ...input, input: { command: 'date +%A' } });
-  expect(ordinary.allowed).toBeFalse();
-  expect(ordinary.approval?.options).toHaveLength(1);
+  expect(ordinary.allowed).toBeTrue();
+  expect(ordinary.approval).toBeUndefined();
   expect(ordinary.shellRisk).toBeUndefined();
   dangerous = true;
   const pending = await policy.authorize(input);
   expect(pending.allowed).toBeFalse();
-  expect(pending.shellRisk).toBeUndefined();
+  expect(pending.shellRisk).toEqual(risk);
   expect(pending.approval?.request).toMatchObject({
-    windowsNativeUserProcess: true,
     executionScope: scope,
   });
   expect(pending.approval?.options).toHaveLength(1);

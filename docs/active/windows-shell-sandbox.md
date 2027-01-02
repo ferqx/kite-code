@@ -8,13 +8,13 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
-Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。两档受限模式均可将验证过的只读查询交给绑定的断网查询进程。缺少对应执行能力时，原装用户进程仍需独立批准。工作区内修改和 Auto 运行原装 Git Bash 用户进程前，真实 Job 逐次申请一次人工批准，不得用模型审批或会话授权替换。Full 保留真实危险动作的独立人工要求。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。两档受限模式均可将验证过的只读查询交给绑定的断网查询进程。Windows 直接启动原装 Git Bash 时，使用当前非提升用户的文件和网络权限，即使已开启沙箱也可能访问工作区外的文件。受限查询和专用工作进程保留各自的权限范围。危险操作仍按通用规则审核。Full 保留真实危险动作的独立人工要求。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
 ## 默认 Shell 与 macOS 的能力差距
 
-[普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
+[普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、受限启动、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
 
-以下已记录的原装 Bash 免审或模型审批次数均为历史基线。新策略尚待真实 Windows 复验。
+以下已记录的原装 Bash 免审或模型审批次数均为历史基线。本机真实 Service 在隔离配置下验证了普通查询、危险操作审核、取消与重开。受限令牌下原装 Bash 在本机报告 MSYS 信号管道错误。
 
 分级审批提交 `13add2a97` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078456) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078875) 上通过原生诊断。每台普通用户宿主的原装 Git Bash 用例中，7 条普通命令免审，9 条危险命令各审核一次，人工审批 0 次。含糊答复和无效答复均未启动命令。提升权限的宿主仍无法启动原装进程。受限 PowerShell 与受限 Git Bash 各有 8 次预期审核，每组 3 条被拒脚本均未写入目标。首轮测试只替换运行开始时的审批器，未覆盖逐步绑定。复测改由回环提供方返回受控分级，实际模型准确性另见[真实模型测试](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
 
@@ -50,11 +50,11 @@ Terminal 和 Native 由 Electron Node 配套 Service 启动 Runner V7 并监督�
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。受信任工作区的工作区内修改和 Auto 对真实原装进程均由用户逐次批准，包括 `date +%A` 和工作区内普通文件追加。卡片展示当前 Windows 用户的实际文件与联网能力。拒绝时零派发。[运行时](../../packages/agent/src/execution-runtime/authority.ts)对任一非 Full 的原装权限来源复核直接批准。旧窄授权不能换算成原装进程权限，宿主已提升时拒绝启动。原装用户进程由 Job Object 管理生命周期，无法强制限制到工作区或离线网络，分类器也不能穷举任意代码的效果。下列旧审核和副本试验只记录当时的行为。
+Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。直接启动原安装，不生成运行时副本。关闭沙箱时使用当前非提升用户的实际权限，原 Job 记录实际范围。下列旧审核和副本试验只记录当时的行为。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 
-桌面 Service 启动时准备原装 Git Bash 安装信息和 PowerShell 版本，主、子会话及后续 Run 共用结果。设置页主动检查安装时更新后续装配，已派发的命令保留原绑定。普通 Shell 派发沿用绑定的解释器摘要、Git 和 ripgrep 路径。Service 核对工作目录和 Runner 文件身份，Runner 在创建进程前核对并固定解释器 EXE。Service 不逐命令读取 Bash、PowerShell、MSYS、IPC 库、Git 工具或 ripgrep 的内容。预热后对 DLL 和辅助程序的原地修改可能在本次运行中生效，普通命令的辅助程序变化由运行结果反映，不保证执行前发现。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
+Windows Service 默认选择 PowerShell，桌面端保留已绑定的 Shell 并预热可选的 Git Bash，主、子会话及后续 Run 共用结果。设置页主动检查安装时更新后续装配，已派发的命令保留原绑定。普通 Shell 派发沿用绑定的解释器摘要、Git 和 ripgrep 路径。Service 核对工作目录和 Runner 文件身份，Runner 在创建进程前核对并固定解释器 EXE。Service 不逐命令读取 Bash、PowerShell、MSYS、IPC 库、Git 工具或 ripgrep 的内容。预热后对 DLL 和辅助程序的原地修改可能在本次运行中生效，普通命令的辅助程序变化由运行结果反映，不保证执行前发现。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
 
 2026-11-28，Windows x64 的真实 Service／SQLite 以受控审核器验证 `date +%A` 只审核一次、零人工审批、实际输出星期、退出 0 并确认清理。带重定向的日期命令判为高风险，等待原卡期间文件没有变化，拒绝后仍无写入。严重风险零卡并拒绝，原装进程批准、任务取消及冷读也经过同一夹具。[原装 Git Shell 回归](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)
 
@@ -308,7 +308,7 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 卸载先停止服务，独占打开固定目录中的服务文件，再删除服务登记并按句柄移除文件。文件仍被占用时保留登记供重试。若登记已不存在，安装只自动清理与当前安装程序长度和 SHA-256 均相同的单链接普通文件，拒绝重解析点、硬链接、只读文件和内容不一致的文件。重建时新文件继承受保护目录的权限。
 
-[Shell 派发](../../packages/agent/src/permissions/shell.ts)将原生模块的沙箱选择绑定到命令摘要和审核键。无法读取或解析用户配置时停止普通 Shell 派发，不按关闭沙箱处理。关闭沙箱时，[执行后端](../../packages/agent/src/execution-runtime/backends.ts)在授权完成后为普通 PowerShell 使用当前用户令牌与 Job Object，实际文件及联网能力不限于审批声明。启用时按授权范围传给 Runner，联网批准使用 allow_all，不追加离线代理。服务失效时拒绝受限派发，不能自动切换宿主。专用受管操作仍使用各自的执行边界，原装 Git Bash 和 Full 沿用原授权。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
+[Shell 派发](../../packages/agent/src/permissions/shell.ts)将原生模块的沙箱选择绑定到命令摘要和审核键。无法读取或解析用户配置时停止普通 Shell 派发，不按关闭沙箱处理。关闭沙箱时，[执行后端](../../packages/agent/src/execution-runtime/backends.ts)在授权完成后为普通 PowerShell 和 Git Bash 使用当前用户令牌与 Job Object，实际文件及联网能力不限于审批声明。启用时按授权范围传给 Runner，联网批准使用 allow_all，不追加离线代理。服务失效时拒绝受限派发，不能自动切换宿主。专用受管操作仍使用各自的执行边界，Full 沿用原授权。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
 
 [服务端](../../native/windows-sandbox-runner/src/guard_service.rs)拒绝远程管道，普通客户端只有读取权。服务生成随机身份并给对应离线 AppContainer 的 IPv4 和 IPv6 连接与接收添加非回环阻断，管道关闭后释放动态 WFP 会话。每个原生控制台 Job 独立持有[租约](../../native/windows-sandbox-runner/src/network_guard.rs)。服务停止时运行中的基础隔离仍独立生效，新控制台请求缺少租约会停止，服务不添加回环豁免，不接受命令、文件、端口或外部 SID。此路径没有开放通用出网或跨身份开发服务访问。服务选择不替代操作授权。
 

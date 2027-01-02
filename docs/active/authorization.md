@@ -67,7 +67,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
-受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。固定 Git 和 rg 的受管查询不启动原装进程。工作区内修改和 Auto 在原装 Job 处单次人批，显示实际原生范围。已派发任务保持原授权。
+[Windows Shell](windows-shell-sandbox.md) 的执行环境由沙箱设置和实际执行后端决定。解释器类型不构成人工审批条件。实际 Job 复核命令摘要、已接受的范围和环境选择，保留独立的危险操作确认。
 
 字面文件选择只描述副本可能需要的文件。包含删除的复合命令以及指定目标的 Git 清理、还原仍按[真实效果](execution-boundary.md)审核。清理预演和指向当前目录的 \`git -C .\` 沿用对应的查询或变更判据。跨目录或更换仓库配置时保留目标复核。见[真实模型验证](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
 
@@ -109,7 +109,7 @@ Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外�
 
 正式 Service/Client 经唯一 Agent 的原权限、人工/模型交互和最终 dispatch 事务执行。界面三策略为 `accept_edits` 请求批准、`auto` 自动审核、`full` 完全访问；正式类型、HTTP/IPC、持久控制和调用者均已退役 raw `ask`，旧输入/控制记录失败关闭，不映射为其他模式。正式 Shell 的范围请求与 `web_fetch` network 描述均经该链，固定危险拒绝先于所有模式；Scope 来自可信宿主描述与最终接纳快照，调用输入不能签发 grant。原审核拒绝原因由公共 Execution 的 `authorization.check`与 Tool `result.details.reason` 保存，TUI 结果读取和 Native 原回执可展示，私有适配器错误正文不进入该 reason。实际产品、owner 与验证归[手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)与[Jobs owner](../../packages/agent/src/jobs/README.md)。
 
-新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。原装 Git Bash 保留实际 Job 的当前用户权限确认。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
+新默认 Auto 将 Shell 执行事实、模型风险分类和权限决定分开：Shell owner 提供有限语法事实和受限直接入口快照；审核模型分别输出风险、任务授权、范围匹配及短理由；Shell 工具自身的可信解释器只派生 approve_once 或 reject。通用审核同样只批准或拒绝。授权不足或影响范围无法核实时，拒绝须指出原因和可行建议。新检查的旧式 ask_user 输出按拒绝结算，不创建人工卡，旧的转人工授权不能放行新请求。独立策略的强制确认和业务交互不受影响。已绑定的 Git 和 rg 只读查询不启动 Bash。旧人工决定和历史回执保有原绑定，当前 Auto 的策略修订使其中尚未派发的旧卡失效。审核模型读取 Core 核实的任务、当前执行根与有界会话证据，不能通过风险分类扩张真实范围。Shell 网络仍仅 none／internet、文件仍仅 workspace_write／full_access，不产生按主机或路径的新范围。
 
 [Shell 审核](../../packages/agent/src/storage/sqlite/shell-review-history.ts)保留主会话原有取证与裁决。子会话只沿本地已应用的连续任务取原文，前序运行和交付该轮的执行必须同时匹配。分支、主体、撤销、来源或回执无法核实即停止回溯。历史委派与本轮委派均只约束范围。主子会话 Shell 均按原顺序提交本会话授权记录与完整操作说明。答复按实际交付顺序进入材料，先前已确认的范围只适用于同一任务。当前工作中已有的回答不重复计入历史。任务说明不能替代单次执行批准。[沙箱恢复](../../packages/agent/src/storage/sqlite/shell-review.ts)仍限原有主会话路径，子任务不取得该资格。
 

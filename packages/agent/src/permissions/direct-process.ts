@@ -379,15 +379,6 @@ export function directPlanner(
 export function publicConsole(plan: ReturnType<ReturnType<typeof directPlanner>>) {
   return !!plan && 'original' in plan && !!plan.original?.runner;
 }
-// Called both before consent and with the final Store-bound scope.
-export function confinedConsole(
-  mode: string | undefined,
-  scope: unknown,
-  proxy: boolean,
-  query: boolean,
-) {
-  return (mode === 'auto' || (mode === 'accept_edits' && query)) && consoleScope(scope, proxy);
-}
 export function consoleScope(scope: unknown, proxy: boolean) {
   return proxy
     ? !!scope &&
@@ -421,12 +412,7 @@ export async function startDirectJob(
   const leaves = acceptedScopeLeaves(context, 'shell.command');
   if (
     !leaves.length ||
-    leaves.some(
-      (l) =>
-        l.mode !== 'auto' ||
-        l.nativeUserProcess ||
-        !consoleScope(l.executionScope, publicConsole(plan)),
-    )
+    leaves.some((l) => l.mode !== 'auto' || !consoleScope(l.executionScope, publicConsole(plan)))
   )
     throw new AgentError('shell_dispatch_scope_unavailable');
   const handle: JobHandle = {

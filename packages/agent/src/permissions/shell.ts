@@ -5,7 +5,6 @@ import { createShellExtension } from '@kite-ai/agent/shell';
 import { ExecutionRuntime } from '../execution-runtime';
 import {
   acceptedScopeLeaves,
-  hostExecutionScope,
   verifyShellDigest,
   verifyShellRisk,
   workerExecutionScopes,
@@ -55,13 +54,7 @@ import {
 } from '../tools/git-worktree/protocol';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import {
-  confinedConsole,
-  consoleScope,
-  directPlanner,
-  publicConsole,
-  startDirectJob,
-} from './direct-process';
+import { consoleScope, directPlanner, publicConsole, startDirectJob } from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -281,7 +274,7 @@ export async function createShellConfiguration(input: {
     const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
     const programEnvironment = (scope: { filesystem: string }) => {
       if (!windows) return options.env;
-      const full = !!native || scope.filesystem === 'full_access';
+      const full = scope.filesystem === 'full_access';
       const runtime =
         windows.kind === 'powershell'
           ? { powerShell: windows.powerShell }
@@ -418,7 +411,6 @@ export async function createShellConfiguration(input: {
       if (
         host &&
         input.temporaryRoots?.length &&
-        !native &&
         !managedShell(value) &&
         !classified.hardDenied &&
         !value.gui &&
@@ -569,12 +561,11 @@ export async function createShellConfiguration(input: {
           const parsed = commands;
           // The confined Windows launcher may receive a workspace script
           // instead of a literal program. Bind its file to the scope check.
-          const scripts =
-            windows && !native
-              ? (parsed ?? []).flatMap(([name]) =>
-                  name && /[.](?:ps1|bash|sh|bat|cmd)$/iu.test(name) ? [name] : [],
-                )
-              : [];
+          const scripts = windows
+            ? (parsed ?? []).flatMap(([name]) =>
+                name && /[.](?:ps1|bash|sh|bat|cmd)$/iu.test(name) ? [name] : [],
+              )
+            : [];
           if (scripts.length)
             actions = [
               ...(actions ?? []),
@@ -618,7 +609,7 @@ export async function createShellConfiguration(input: {
           scopeChange =
             outside(directory.path) ||
             !!externalOperand ||
-            (!native && !defaultShellScope(value.executionScope));
+            !defaultShellScope(value.executionScope);
         }
         if (scopeChange)
           actions = [...(actions ?? []), { reason: 'scope_change', program: 'scope', targets: [] }];
@@ -640,9 +631,11 @@ export async function createShellConfiguration(input: {
               cwd,
               queryGit ?? git?.path,
               signal,
-              native && !candidate && !read?.queryWorker && !managed ? nativeScope : undefined,
+              (useWindowsHost() || (native && !read?.queryWorker)) && !candidate && !managed
+                ? nativeScope
+                : undefined,
               !!unattended && value.executionScope.filesystem === 'full_access',
-              inferred && !native
+              inferred
                 ? {
                     filesystem: 'workspace_write',
                     network:
@@ -768,13 +761,7 @@ export async function createShellConfiguration(input: {
           : {}),
         executionScope: host ? value.executionScope : null,
         ...(value.gui ? { gui: value.guiApplicationName } : {}),
-        ...(native
-          ? {
-              windowsNativeUserProcess: true,
-              authority: nativeScope,
-              installation: native.identity,
-            }
-          : {}),
+        ...(native ? { installation: native.identity } : {}),
         cwd: directory,
         env: Object.entries(options.env).sort(([left], [right]) => left.localeCompare(right)),
         assets,
@@ -834,7 +821,7 @@ export async function createShellConfiguration(input: {
     }
     const readOnlyWindowsJobs = new Map<string, BoundReadLaunch>();
     const managedWrites = new Map<string, Awaited<ReturnType<typeof managedWorktreeWrites>>>();
-    const { workerScopes, executionScope } = workerExecutionScopes(!!native);
+    const { workerScopes, executionScope } = workerExecutionScopes();
     const jobOptions = {
       cwd,
       env: options.env,
@@ -899,7 +886,6 @@ export async function createShellConfiguration(input: {
             : {}
         : {}),
       ...(host ? { permissionsSchema } : {}),
-      ...(native ? { windowsNativeGitBash: true as const } : {}),
       ...(outputCollection ? { outputCollection: true } : {}),
       ...(windows ? { windows: true } : {}),
       ...(worktree
@@ -1120,29 +1106,13 @@ export async function createShellConfiguration(input: {
               if (denial) throw new AgentError(denial);
             }
             const proxy = publicConsole(direct);
-            const confined = !!direct || !!verifiedRead?.queryWorker;
-            const scope = executionScope(context, !!native && confined);
+            const scope = executionScope(context);
             if (parsed.gui !== (scope.gui === true))
               throw new AgentError('macos_gui_shell_approval_required');
-            const confinedNative =
-              native &&
-              confined &&
-              consoleScope(scope, proxy) &&
-              acceptedScopeLeaves(context, 'shell.command').some(
-                (leaf) =>
-                  !leaf.nativeUserProcess &&
-                  confinedConsole(
-                    leaf.mode,
-                    leaf.executionScope,
-                    proxy,
-                    !!verifiedRead?.queryWorker,
-                  ),
-              );
-            if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
             const hostExecution = useWindowsHost();
-            const windowsHost = hostExecution && !native;
             const read =
-              windows && !windowsHost && defaultShellScope(scope) ? verifiedRead : undefined;
+              windows && !hostExecution && defaultShellScope(scope) ? verifiedRead : undefined;
+            const windowsHost = hostExecution || (!!native && !read && !direct);
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
               fullShell && scope.filesystem === 'full_access' ? fullShell : shell.path;
@@ -1181,7 +1151,7 @@ export async function createShellConfiguration(input: {
               verifyShellDigest(context, digest);
             }
 
-            if (windows && host && !native && !windowsHost) await requireWindowsSandbox(context);
+            if (windows && host && !windowsHost) await requireWindowsSandbox(context);
             context.signal.throwIfAborted();
             if (
               direct &&
@@ -1474,9 +1444,7 @@ export async function createShellConfiguration(input: {
           options.platform === 'win32'
             ? powerShell
               ? 'windows_unelevated_powershell_job'
-              : native
-                ? 'windows_original_git_bash_current_user_job'
-                : 'windows_unelevated_git_bash_job'
+              : 'windows_unelevated_git_bash_job'
             : host
               ? 'macos_launchd_coalition_seatbelt'
               : 'posix_group_supervision_only',
@@ -1540,9 +1508,9 @@ export async function createShellConfiguration(input: {
                 cwd: directory.path,
                 binding: { ...riskOptions.binding, cwd: directory },
               });
-        if (host && !native && !value.permissions && !value.access)
+        if (host && !value.permissions && !value.access)
           await classifyScope(value, request.signal, directory.path);
-        const reviewScope = native ? nativeScope : value.executionScope;
+        const reviewScope = value.executionScope;
         const delivery = documents.review(
           value,
           directory.path,
@@ -1711,18 +1679,6 @@ export async function createShellConfiguration(input: {
           return { hardAllowed: false, denialReason: 'computer_control_disabled' };
         if (value.gui && !macosGui)
           return { hardAllowed: false, denialReason: 'macos_gui_shell_unavailable' };
-        // A Job's confirmation cannot represent a legacy parent's detached lifetime.
-        // Keep existing explicit Full semantics, but never upgrade a narrow detached request.
-        if (
-          native &&
-          request.kind === 'tool' &&
-          value.cancellation === 'detached' &&
-          policy?.mode !== 'full'
-        )
-          return {
-            hardAllowed: false,
-            denialReason: 'windows_native_detached_authorization_unavailable',
-          };
         let directory: Awaited<ReturnType<typeof executionDirectory>>;
         try {
           directory = await executionDirectory(value.workdir, request.sessionId);
@@ -1832,12 +1788,6 @@ export async function createShellConfiguration(input: {
         const proxy = publicConsole(direct);
         if (!proxy && unsupportedAccess(value))
           return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
-        const nativeConfined =
-          native &&
-          (direct || plan?.queryWorker) &&
-          host &&
-          (proxy || request.kind === 'job' || !!plan?.queryWorker) &&
-          confinedConsole(policy?.mode, value.executionScope, proxy, !!plan?.queryWorker);
         return {
           commandDigest: digestShellCommand(request, value, directory, classified, plan, {
             direct,
@@ -1846,7 +1796,6 @@ export async function createShellConfiguration(input: {
           ...(request.kind === 'job' && requiresHuman ? { requiresApproval: true as const } : {}),
           ...(host &&
           windows &&
-          !native &&
           policy?.mode === 'accept_edits' &&
           request.kind === 'tool' &&
           value.cancellation !== 'detached'
@@ -1902,22 +1851,6 @@ export async function createShellConfiguration(input: {
             executionScope: host ? value.executionScope : null,
             configurationId: options.configurationId,
           }),
-          // Direct operations and pinned native queries do not start the installed user shell.
-          ...(nativeConfined
-            ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
-            : native
-              ? {
-                  windowsNativeUserProcess: true as const,
-                  // Only the dispatching Job asks for this one user-process launch.
-                  ...(policy?.mode !== 'full' && request.kind === 'job'
-                    ? { requiresApproval: true as const }
-                    : {}),
-                  safeRead: false,
-                  effects: ['process', 'external', 'network'] as const,
-                  executionScope: nativeScope,
-                  autoTimeoutScope: 'stop' as const,
-                }
-              : {}),
           hardAllowed: denial === null,
           ...(denial ? { denialReason: ps ? denial : 'shell_command_hard_denied' } : {}),
         };
@@ -1927,7 +1860,6 @@ export async function createShellConfiguration(input: {
         const value = commandRequest(request, !!host);
         if (
           !host ||
-          native ||
           !value ||
           value.gui ||
           managedShell(value) ||

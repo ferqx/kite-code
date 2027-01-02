@@ -52,9 +52,8 @@ async function cancelExplicitWorkdirRecheck(
   const description = await authority.describeRequest(request, settings);
   expect(structuredClone(description)).toMatchObject({
     hardAllowed: true,
-    windowsNativeUserProcess: true,
     commandDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
-    executionScope: { filesystem: 'full_access', network: 'internet' },
+    executionScope: { filesystem: 'workspace_write', network: 'none' },
   });
   const accepted = await createPermissionPolicy({
     readPolicy: () => settings,
@@ -145,7 +144,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     const ordinary = authority.extensions
       .flatMap((extension) => extension.tools ?? [])
       .find((tool) => tool.id === 'shell.execute')!;
-    expect(ordinary.description).toContain('ordinary Windows user file and network access');
+    expect(ordinary.description).toContain('The host manages file and network access');
     expect(ordinary.description).not.toContain('Default local named pipes can deny');
     expect(ordinary.description).toContain('Kite stops remaining child processes');
     for (const mode of ['accept_edits', 'auto', 'full'] as const) {
@@ -166,14 +165,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         },
         { mode, revision: 'fixture', workspaceTrust: true, allowed: [] },
       );
-      expect(decision).toMatchObject(
-        mode === 'full'
-          ? { hardAllowed: true, windowsNativeUserProcess: true }
-          : {
-              hardAllowed: false,
-              denialReason: 'windows_native_detached_authorization_unavailable',
-            },
-      );
+      expect(decision?.hardAllowed).toBe(true);
+      expect(decision).not.toHaveProperty('windowsNativeUserProcess');
     }
     expect(existsSync(join(cwd, 'detached.txt'))).toBe(false);
     await cancelExplicitWorkdirRecheck(authority, cwd, control);
@@ -186,11 +179,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       ...opts,
       executionScope: () => ({ filesystem: 'workspace_write', network: 'none' }),
     });
-    await expect(
-      narrow.start({ command: 'printf forbidden > denied.txt' }, context('narrow')),
-    ).rejects.toThrow('windows_native_shell_authority_missing');
-    expect(existsSync(join(cwd, 'denied.txt'))).toBe(false);
-    expect(readdirSync(control)).toEqual([]);
     const nativeOptions = {
       ...opts,
       executionScope: () => ({ filesystem: 'full_access', network: 'internet' }) as const,
@@ -237,6 +225,35 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       console.log('Verified installed Bash and refusal of elevated launch');
       return;
     }
+    const restricted = await narrow.start(
+      { command: "printf '%s\\n' '--- root ---' && ls -la | sed -n '1,180p'" },
+      context('restricted'),
+    );
+    expect(restricted.reference).toMatchObject({
+      confinement: {
+        backend: 'windows-restricted-token-job',
+        filesystem: 'workspace_write',
+        network: 'none',
+      },
+    });
+    const events: JobEvent[] = [];
+    for await (const event of narrow.observe(restricted)) events.push(event);
+    await narrow.dispose(restricted);
+    expect(events.at(-1)).toMatchObject({
+      type: 'terminal',
+      supervision: 'ended',
+      result: { details: { cleanupConfirmed: true, processTreeStopped: true } },
+    });
+    const output = events
+      .flatMap((event) => (event.type === 'output' ? [event.content] : []))
+      .join('');
+    if (output.includes("couldn't create signal pipe")) {
+      expect(events.at(-1)).toMatchObject({ result: { outcome: 'failed' } });
+      expect(output).not.toContain('--- root ---');
+    } else {
+      expect(events.at(-1), output).toMatchObject({ result: { outcome: 'succeeded' } });
+      expect(output).toContain('--- root ---');
+    }
     const dispatchReads = spyOn(fs, 'open');
     const first = await native
       .start(
@@ -263,7 +280,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     expect(readFileSync(join(root, 'approved.txt'), 'utf8')).toBe('owned');
     expect(first.reference).toMatchObject({
       confinement: {
-        backend: 'windows-native-git-bash-job',
+        backend: 'windows-full-job',
         filesystem: 'full_access',
         network: 'internet',
       },

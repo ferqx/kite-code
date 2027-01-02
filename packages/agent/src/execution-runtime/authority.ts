@@ -8,7 +8,6 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
   const leaves: {
     mode: string;
     executionScope: unknown;
-    nativeUserProcess: boolean;
     macosGui: boolean;
   }[] = [];
   if (!authorization?.revision) throw new AgentError('shell_dispatch_scope_unavailable');
@@ -25,6 +24,7 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
       !capability ||
       typeof capability !== 'object' ||
       Array.isArray(capability) ||
+      'windowsNativeUserProcess' in capability ||
       capability.kind !== 'job' ||
       capability.definitionId !== definitionId ||
       capability.definitionVersion !== '1' ||
@@ -34,7 +34,6 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
     leaves.push({
       mode: data.mode,
       executionScope: capability.executionScope,
-      nativeUserProcess: capability.windowsNativeUserProcess === true,
       macosGui: capability.macosGuiShell === true,
     });
   }
@@ -49,28 +48,11 @@ export function hostFilesystemScope(
     : 'workspace_write';
 }
 /** Read only the final accepted proof, intersecting independent filesystem and network grants. */
-export function hostExecutionScope(
-  context: JobContext,
-  definitionId = 'shell.command',
-  requireNativeUserProcess = false,
-) {
+export function hostExecutionScope(context: JobContext, definitionId = 'shell.command') {
   let filesystem: 'workspace_write' | 'full_access' = 'full_access';
   let network: 'none' | 'internet' = 'internet';
   const leaves = acceptedScopeLeaves(context, definitionId);
   for (const leaf of leaves) {
-    if (
-      requireNativeUserProcess &&
-      (!leaf.nativeUserProcess ||
-        (leaf.mode !== 'full' && context.dispatchAuthorization?.directApproval !== 'human') ||
-        !leaf.executionScope ||
-        typeof leaf.executionScope !== 'object' ||
-        Array.isArray(leaf.executionScope) ||
-        !('filesystem' in leaf.executionScope) ||
-        leaf.executionScope.filesystem !== 'full_access' ||
-        !('network' in leaf.executionScope) ||
-        leaf.executionScope.network !== 'internet')
-    )
-      throw new AgentError('windows_native_shell_authority_missing');
     // Older trusted adapter proofs never contained a per-call escalation. Keep
     // their mode ceiling; a missing field cannot widen an approved call.
     const scope =
@@ -157,18 +139,14 @@ export function verifyShellDigest(context: JobContext, digest: string) {
     throw new AgentError('shell_workdir_changed');
 }
 
-export function workerExecutionScopes(native: boolean) {
+export function workerExecutionScopes() {
   const workerScopes = new Map<
     string,
     { filesystem: 'workspace_write' | 'full_access'; network: 'none' }
   >();
-  const executionScope = (context: JobContext, confinedNative = false) => {
+  const executionScope = (context: JobContext) => {
     const requested = workerScopes.get(context.executionId);
-    const accepted = hostExecutionScope(
-      context,
-      'shell.command',
-      !!native && !requested && !confinedNative,
-    );
+    const accepted = hostExecutionScope(context);
     return requested
       ? {
           filesystem:

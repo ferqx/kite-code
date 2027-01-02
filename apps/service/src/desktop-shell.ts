@@ -69,7 +69,6 @@ export function createDesktopShellEnvironments(
     return result;
   }
   async function automaticBackend(): Promise<DesktopShellBackend> {
-    if (await get('git-bash')) return 'git-bash';
     return (await get('powershell')) ? 'powershell' : 'unavailable';
   }
   async function availability() {
@@ -80,7 +79,7 @@ export function createDesktopShellEnvironments(
     const selected =
       powerShell?.windows?.kind === 'powershell' ? powerShell.windows.powerShell : undefined;
     return {
-      automatic: gitBash ? ('git-bash' as const) : powerShell ? ('powershell' as const) : null,
+      automatic: powerShell ? ('powershell' as const) : null,
       gitBash,
       powerShell,
       gitBashAvailable: !!gitBash,
@@ -90,14 +89,12 @@ export function createDesktopShellEnvironments(
   }
   return {
     warm(initial: ShellConfigurationOptions | undefined) {
-      // Automatic startup already tried Git Bash before falling back to PowerShell.
-      remember('git-bash', initial?.windows?.kind === 'native-git-bash' ? initial : undefined);
-      if (initial?.windows?.kind === 'powershell') ready.set('powershell', initial);
-      return get('powershell');
+      if (initial) remember('powershell', initial);
+      return get('git-bash');
     },
     async forSession(store: Store, rootSessionId: string) {
       const backend = await store.readSessionDesktopShell(rootSessionId);
-      if (backend === null) return (await get('git-bash')) ?? get('powershell');
+      if (backend === null) return get('powershell');
       if (backend === 'unavailable') return undefined;
       return get(backend);
     },
@@ -110,7 +107,7 @@ export function createDesktopShellEnvironments(
         return {
           kind: 'settings.general.shell',
           storeId,
-          preference: preference === 'auto' ? (choices.automatic ?? 'git-bash') : preference,
+          preference: preference === 'auto' ? 'powershell' : preference,
           automatic: choices.automatic,
           gitBashAvailable: choices.gitBashAvailable,
           powerShellAvailable: choices.powerShellAvailable,

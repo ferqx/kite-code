@@ -8,13 +8,13 @@
 
 macOS 的[恢复请求](recovery-approval.ts)先核整条命令可否安全重复，模型明确拒绝、失败或已观察到改动时不弹人工卡。仅在检查通过后，原生启动、原生重跑及可能向局域网开放的 local_ip 监听由用户准确确认一次。回环外连、临时程序和受控公网恢复沿用原限权审核。交互仍绑定原 Job、原权限版本和恢复提案，不改写首次派发，也不产生会话许可。等待中撤权、拒绝、取消或脚本替换均无第二次启动。后台命令的恢复审批卡由宿主独立显示和处理。若卡片在同一 Job 的默认续读开始后出现，[事件等待](../extensions/host/action.ts)继续观察原 Job，不把首次失败输出当作服务就绪。超时、补充输入和取消仍按原条件生效。[恢复验证](../../../../apps/service/test/isolated/shell-recovery.test.ts)覆盖真实进程、终态和输出顺序。
 
-Windows 原装 Git Bash 配置下，[Shell 判定](../permissions/shell.ts)在工作区与自动模式都可选择已绑定的只读查询执行器。派发时重新核对该执行器、命令摘要、只读和断网限制，不能借此启动原装 Shell。实际原生进程仍由执行 Job 取得单次人工许可。[Windows 原装进程回归](../../../../apps/service/test/isolated/windows-original-bash-consent.test.ts)同时断言查询无卡、原生拒绝无启动和重开无重复派发。
+Windows 原装 Git Bash 配置下，[Shell 判定](../permissions/shell.ts)在工作区与自动模式都可选择已绑定的只读查询执行器。派发时重新核对该执行器、命令摘要、只读和断网限制，不能借此启动原装 Shell。Windows 直接启动原装 Git Bash 时，使用当前非提升用户的文件和网络权限，即使已开启沙箱也可能访问工作区外的文件。受限查询和专用工作进程保留各自的权限范围。危险操作仍按通用规则审核。[Windows 原装进程回归](../../../../apps/service/test/isolated/windows-original-bash-consent.test.ts)同时断言宿主查询无卡、危险操作拒绝无启动和重开无重复派发。
 
 ## 平台与生命周期
 
 macOS 工作区 Shell 在派发前按执行身份核验会话有效上下文中的资源。普通进程和隔离项目副本均使用原资源绝对路径。[Seatbelt](../../../../native/process-policy/src/seatbelt.rs) 按本次执行范围提供读写权限。仅对已选附件绑定准确的只读文件，不额外禁止访问所在目录。同一摘要的原件只计一次身份。macOS 逐一核对已选扩展名链接与原件路径，只有已选名称和原件进入精确读取列表。附件与其他启动路径共用 200 项身份和 128 KiB 策略预算，超限时拒绝启动，不截断授权列表或开放父目录。[批量读取回归](../../../../apps/service/test/isolated/shell-resources.test.ts)覆盖一次提交 128 个同名不同内容的附件。附件选择不额外授予父目录访问权。目录枚举和相邻文件的可见性由原 Shell 权限与执行环境决定。显式网络授权和恢复执行不继承这份附件权限。
 
-- [后端工厂](backends.ts)装配 macOS、Windows 和显式 POSIX 适配器。[授权交集](authority.ts)从派发证据取得范围，[沙箱](sandbox.ts)和 [Seatbelt 编译入口](seatbelt.ts)执行范围。原装 Windows Git Bash 使用完整安装及原非提升用户权限，沿用 [Windows 执行边界](../../../../docs/active/windows-shell-sandbox.md)。
+- [后端工厂](backends.ts)装配 macOS、Windows 和显式 POSIX 适配器。[授权交集](authority.ts)从派发证据取得范围，[沙箱](sandbox.ts)和 [Seatbelt 编译入口](seatbelt.ts)执行范围。原装 Windows Git Bash 直接使用完整安装，沿用 [Windows 执行边界](../../../../docs/active/windows-shell-sandbox.md)。
 - [能力检测](capabilities.ts)读取宿主配置和当前进程的 Seatbelt 状态。探针不可用时标记未知，保留原生启动核验。检测不授予权限。宿主通过 SessionGetInfo 确认当前进程拥有图形登录会话后，将登录会话范围写入原生恢复提案。只有该提案独立获批时，监督器才在当前 UID 的 Aqua 域启动这一次原生恢复。没有图形会话或无法确认时保留 Background 域。已知宿主受限时不建议原生恢复。仅 Service 标记的自带资源可以列入单次原生审批，审批材料须说明当前用户可能修改这些文件。无法提前确定测试内部是否使用嵌套隔离时，仍以首次执行事实判断。
 - [进程监督](process-supervisor.ts)将退出与管道关闭分开，并按原进程处理取消。Worktree 和 OfficeCLI 复用 Shell 执行计划。独立 Git 子进程、内置浏览器和 MCP 复用适用的监督原语，保留各自的守护进程、进程树证明和授权。没有增加常驻服务。
 
@@ -32,7 +32,7 @@ macOS 对单条 `git push <remote> HEAD:refs/heads/<branch>` 保留远端变更�
 
 同一固定 HTTPS 仓库的 `git ls-remote` 工作区、会话和任务选项都核已验证的程序、环境和本地 Git 配置身份。出现外部配置引用和重写规则时不提供这些选项。包脚本同时核对项目根下的普通清单、锁文件、可识别的预置、主体和后置入口文件。无法核实入口、脚本超出项目根或使用动态测试发现时仅保留单次批准。脚本间接导入的所有文件尚无完整版本保证。
 
-[网络范围判断](network-scope.ts)与受管 GET 共用目标语法。只接受单个回环 HTTP 目标或受支持的公网 HTTPS 目标，禁止把混合目标退到通用联网。普通进程根据解析出的调用、远端变更和 PowerShell 网络事实选择范围。描述、任意参数中的 URL 和程序输出都不能直接授权。权限摘要、审核材料和实际派发使用同一解析逻辑。原装 Git Bash 保留当前用户权限，Windows 普通进程不承诺按域名或本机地址隔离。
+[网络范围判断](network-scope.ts)与受管 GET 共用目标语法。只接受单个回环 HTTP 目标或受支持的公网 HTTPS 目标，禁止把混合目标退到通用联网。普通进程根据解析出的调用、远端变更和 PowerShell 网络事实选择范围。描述、任意参数中的 URL 和程序输出都不能直接授权。权限摘要、审核材料和实际派发使用同一解析逻辑。Windows 普通进程不承诺按域名或本机地址隔离。
 
 macOS Auto 工作区的公网代理只允许连接本次回环端口。[Seatbelt](../../../../native/process-policy/src/seatbelt.rs) 允许代理进程查询系统证书验证服务，保留 TLS 校验。程序不支持代理或证书不可信时返回错误。
 

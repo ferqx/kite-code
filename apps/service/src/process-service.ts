@@ -281,17 +281,7 @@ export async function assembleProcessService(
     shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
-          packagedShellAssets(
-            selected,
-            windowsDesktop ||
-              startup.runtimeProtection?.kind === 'native.candidate' ||
-              startup.desktopBrowser !== undefined
-              ? 'auto'
-              : 'git-bash',
-            macosTools,
-            account,
-            deadline,
-          ),
+          packagedShellAssets(selected, 'auto', macosTools, account, deadline),
         );
     if (windowsDesktop) {
       const baseline = shell;

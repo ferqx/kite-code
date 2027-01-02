@@ -23,17 +23,19 @@ test('desktop startup shares one discovery across main, child, and sequential Sh
   } as ShellConfigurationOptions;
   const environments = createDesktopShellEnvironments(async (backend) => {
     probes.push(backend);
-    return ps;
+    return git;
   });
   const store = {
-    readSessionDesktopShell: async (id: string) => (id === 'ps' ? 'powershell' : 'git-bash'),
+    readSessionDesktopShell: async (id: string) =>
+      id === 'legacy' ? null : id === 'ps' ? 'powershell' : 'git-bash',
   } as unknown as Parameters<typeof environments.forSession>[0];
-  const warm = environments.warm(git);
+  const warm = environments.warm(ps);
   for (const id of ['main', 'child', 'ps', 'ps', 'main'])
     expect(await environments.forSession(store, id)).toBe(id === 'ps' ? ps : git);
   await warm;
-  expect(await environments.settings(store).selection()).toBe('git-bash');
-  expect(probes).toEqual(['powershell']);
+  expect(await environments.forSession(store, 'legacy')).toBe(ps);
+  expect(await environments.settings(store).selection()).toBe('powershell');
+  expect(probes).toEqual(['git-bash']);
 });
 
 test('desktop Shell preference binds new roots atomically and survives cold reopening', async () => {
@@ -138,11 +140,17 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         rootUri: pathToFileURL(workspace).href,
       });
       const original = await client.createSession(creation(storeId, 'before'));
-      expect(discoveries).toEqual(['git-bash']);
+      expect(discoveries).toEqual(['powershell']);
       expect((await client.createSession(creation(storeId, 'before'))).id).toBe(original.id);
-      expect(discoveries).toEqual(['git-bash']);
-      expect(await store.readSessionDesktopShell(original.id)).toBe('git-bash');
-      expect((await (await request()).json()).preference).toBe('git-bash');
+      expect(discoveries).toEqual(['powershell']);
+      expect(await store.readSessionDesktopShell(original.id)).toBe('powershell');
+      expect((await (await request()).json()).preference).toBe('powershell');
+      await request({
+        method: 'PUT',
+        body: JSON.stringify({ expectedStoreId: storeId, preference: 'git-bash' }),
+      });
+      await client.createSession(creation(storeId, 'explicit-bash'));
+      expect(await store.readSessionDesktopShell('explicit-bash')).toBe('git-bash');
       const badOrigin = await request({ headers: { origin: service.bootstrap.endpoint } });
       expect(badOrigin.status).toBe(403);
       const badValue = await request({
@@ -160,7 +168,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
       const newer = await client.createSession(creation(storeId, 'after'));
       expect(await store.readSessionDesktopShell(newer.id)).toBe('powershell');
       expect((await client.createSession(creation(storeId, 'before'))).id).toBe(original.id);
-      expect(await store.readSessionDesktopShell(original.id)).toBe('git-bash');
+      expect(await store.readSessionDesktopShell(original.id)).toBe('powershell');
       const fork = await client.forkSession(original.id, {
         expectedStoreId: storeId,
         commandId: 'fork-after',
@@ -190,7 +198,8 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         powerShellAvailable: true,
       });
       expect(await cold.store.readDesktopShellPreference(cold.storeId)).toBe('powershell');
-      expect(await cold.store.readSessionDesktopShell('before')).toBe('git-bash');
+      expect(await cold.store.readSessionDesktopShell('explicit-bash')).toBe('git-bash');
+      expect(await cold.store.readSessionDesktopShell('before')).toBe('powershell');
       expect(await cold.store.readSessionDesktopShell('after')).toBe('powershell');
       expect(await cold.store.readSessionDesktopShell('fork-after')).toBe('powershell');
       await cold.client.createSession(creation(cold.storeId, 'after-uninstall'));
@@ -252,7 +261,10 @@ test('Shell settings retry failed preparation without writing a preference or re
     expect(second).toEqual(first);
     expect(gitBashLoads).toBe(2);
     expect(powerShellLoads).toBe(2);
-    expect(await settings.save(storeId, 'auto')).toMatchObject({ preference: 'git-bash' });
+    expect(await settings.save(storeId, 'auto')).toMatchObject({
+      preference: 'powershell',
+      automatic: null,
+    });
     expect(await store.readDesktopShellPreference(storeId)).toBe('auto');
     expect(powerShellLoads).toBe(3);
 

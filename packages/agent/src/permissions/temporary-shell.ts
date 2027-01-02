@@ -78,7 +78,13 @@ export function temporaryShellScope(
       path.startsWith('//')
     )
       return;
-    const target = temporaryPath(isAbsolute(path) ? path : resolve(cwd, path), roots);
+    const absolute = resolve(cwd, path);
+    // A checkout can itself live under TEMP. Its files still belong to the workspace.
+    if (workspace) {
+      const rel = relative(workspace, absolute);
+      if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) return;
+    }
+    const target = temporaryPath(absolute, roots);
     if (!target) return;
     proof.push({ ...target, write });
     if (write) {
@@ -87,8 +93,6 @@ export function temporaryShellScope(
         // Never apply a persistent directory ACL to the whole machine/user temp.
         const parent = dirname(target.first);
         if (workspace) {
-          const rel = relative(workspace, parent);
-          if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) continue;
           const child = relative(parent, workspace);
           if (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep)) return;
         }

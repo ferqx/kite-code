@@ -37,7 +37,6 @@ export interface ShellToolsOptions {
   readonly permissionsSchema?: Json;
   readonly computer?: ToolDefinition;
   readonly windows?: true;
-  readonly windowsNativeGitBash?: true;
   readonly outputCollection?: true;
   readonly classifyPresentation?: (command: string) => Promise<'exploration' | 'standalone'>;
   /** Internal workers consume a machine-readable frame rather than a Shell preview. */
@@ -402,20 +401,16 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   if (job.id !== 'shell.command') throw new AgentError('invalid_shell_job');
   const worktreeGuidance =
     'To create a Git worktree without switching the session, use git worktree add at a durable path. Confirm success and the checkout root before editing. Set workdir to that absolute root on each command and use absolute file paths there. This does not grant access. Never bypass a denial or repeat an uncertain creation.';
-  const scopeGuidance = options.windowsNativeGitBash
-    ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
-    : options.permissionsSchema
-      ? ' The host manages file and network access. Check prior effects before retrying.'
-      : '';
+  const scopeGuidance = options.permissionsSchema
+    ? ' The host manages file and network access. Check prior effects before retrying.'
+    : '';
   const windowsGuidance = options.windows
     ? [
         'On Windows, resolve paths and perform file deletions or moves in the same shell. In PowerShell, use native cmdlets such as Remove-Item or Move-Item with -LiteralPath. Pass paths as arguments instead of building command strings.',
         'Before any recursive delete or move, verify that each resolved absolute target is within the intended workspace or a target directory explicitly authorized by the user.',
         'For a background helper or service started with PowerShell Start-Process, use -WindowStyle Hidden unless the user explicitly requests a visible interactive window.',
         'Kite stops remaining child processes when the command exits. Run helpers, flush changes, and close them within the same command. Reopen saved files in later Jobs.',
-        options.windowsNativeGitBash
-          ? ''
-          : 'Bidirectional local named pipes may be denied under workspace_write. Prefer a supported single-process or standalone batch mode.',
+        'Bidirectional local named pipes may be denied under workspace_write. Prefer a supported single-process or standalone batch mode.',
         'After a sharing violation, verify what was saved and wait for the file to be released before retrying.',
       ]
         .filter(Boolean)

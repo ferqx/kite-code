@@ -386,7 +386,7 @@ for (const background of [false, true])
           expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
             details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
           });
-          expect(f.model.requests).toHaveLength(2);
+          expect(f.model.requests).toHaveLength(answer === 'approve' ? 2 : 1);
         }
       } finally {
         await f.close();
@@ -785,23 +785,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       'Bidirectional local named pipes may be denied under workspace_write',
     );
     expect(description).toContain('Prefer a supported single-process or standalone batch mode');
-    const nativeGitBash = createShellExtension({
-      job: f.job,
-      permissionsSchema,
-      windows: true,
-      windowsNativeGitBash: true,
-    }).tools!.find(({ id }) => id === 'shell.execute')!;
-    expect(nativeGitBash.description).toContain(
-      'ordinary Windows user file and network access follow the authorization policy',
-    );
-    expect(nativeGitBash.description).toContain(fileSafety);
-    expect(nativeGitBash.description).toContain(lifecycle);
-    expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
-    expect(nativeGitBash.inputSchema.properties).toMatchObject({
-      access: {
-        properties: { network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] } },
-      },
-    });
+    expect(description).toContain('The host manages file and network access');
     expect(surface.request.messages[0]!.toolCalls).toEqual([
       {
         id: historical[0]!.id,

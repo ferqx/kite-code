@@ -258,16 +258,10 @@ export function independentRead(
         c.definitionId !== id ||
         c.definitionVersion !== version ||
         c.hardAllowed !== true ||
-        !(
-          (c.safeRead === true &&
-            Array.isArray(c.effects) &&
-            c.effects.length === 1 &&
-            c.effects[0] === 'read') ||
-          (id === 'shell.execute' &&
-            c.windowsNativeUserProcess === true &&
-            c.readOnlyShellHandoff === true &&
-            leaf.data.mode === 'auto')
-        )
+        c.safeRead !== true ||
+        !Array.isArray(c.effects) ||
+        c.effects.length !== 1 ||
+        c.effects[0] !== 'read'
       )
         return false;
       seen = true;

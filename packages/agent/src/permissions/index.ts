@@ -104,8 +104,6 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly shellWorktreeTarget?: { action: 'create' | 'write'; path: string };
   /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
   readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
-  /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
-  readonly windowsNativeUserProcess?: true;
   /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
   readonly macosGuiShell?: true;
   readonly guiRequestedApp?: string;
@@ -139,8 +137,6 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly effects: readonly CapabilityEffect[];
   readonly hardAllowed: boolean;
   readonly safeRead: boolean;
-  /** Scheduling only. The Windows Job still needs its own authorization. */
-  readonly readOnlyShellHandoff?: true;
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
   /** Default exemption for trusted builtins, applied after site and action constraints. */
@@ -287,20 +283,9 @@ function validDescription(description: CapabilityDescription) {
         description.definitionVersion === '1' &&
         ['shell.execute', 'shell.launch'].includes(description.definitionId) &&
         !!description.executionScope &&
-        !description.windowsNativeUserProcess &&
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
-    (description.windowsNativeUserProcess === undefined ||
-      (description.windowsNativeUserProcess === true &&
-        description.definitionVersion === '1' &&
-        ((description.kind === 'job' && description.definitionId === 'shell.command') ||
-          (description.kind === 'tool' &&
-            ['shell.execute', 'shell.launch'].includes(description.definitionId))) &&
-        description.executionScope?.filesystem === 'full_access' &&
-        description.executionScope.network === 'internet' &&
-        description.safeRead === false &&
-        !description.worktreeAuthorization &&
-        !description.approvalExempt)) &&
+    !('windowsNativeUserProcess' in description) &&
     (description.actionTarget === undefined ||
       (description.requiresApproval === true && text(description.actionTarget))) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
@@ -366,7 +351,6 @@ function validDescription(description: CapabilityDescription) {
         description.executionScope?.filesystem === 'full_access' &&
         description.executionScope.network === 'internet' &&
         !description.safeRead &&
-        !description.windowsNativeUserProcess &&
         !description.schedulesWindowsShellJob &&
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
@@ -432,7 +416,6 @@ function autoShell(policy: PermissionPolicySnapshot, description: CapabilityDesc
   return (
     policy.mode === 'auto' &&
     (description?.macosGuiShell === true ||
-      description?.windowsNativeUserProcess === true ||
       description?.grantBehavior?.contractRef === 'builtin.shell.risk-and-command' ||
       description?.reviewBehavior?.contractRef === 'builtin.shell.risk-and-command')
   );
@@ -513,13 +496,6 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.requiresApproval ? ['requires_approval'] : []),
           ...(description.schedulesWindowsShellJob
             ? [`schedules-${description.schedulesWindowsShellJob}-job`]
-            : []),
-          ...(description.windowsNativeUserProcess
-            ? [
-                policy.mode === 'auto'
-                  ? 'windows-native-user-auto-classified'
-                  : 'windows-native-user-process',
-              ]
             : []),
           ...(description.macosGuiShell ? ['macos-gui-shell'] : []),
           ...(autoShell(policy, description)
@@ -617,7 +593,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       !facts.description?.hardAllowed ||
       (facts.description.requiresApproval && !appGrant && !connectionGrant) ||
       (facts.description.macosGuiShell && !appGrant) ||
-      (facts.description.windowsNativeUserProcess && !handoff) ||
+      (facts.description.shellRisk && !handoff) ||
       (!appGrant && autoShell(facts.policy, facts.description) !== handoff) ||
       (handoff &&
         (facts.description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command' ||
@@ -698,8 +674,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ...description,
           executionScope: { filesystem: 'full_access', network: 'internet' },
         };
-      if (description?.windowsNativeUserProcess && request.kind === 'job' && policy.mode !== 'full')
-        description = { ...description, requiresApproval: true };
       if (description?.mcpRegistration && policy.mode !== 'full') {
         const offer =
           policy.mode === 'auto'
@@ -853,7 +827,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description?.grantOffers?.length &&
         !description.actionRisk &&
         !description.shellRisk &&
-        !description.windowsNativeUserProcess &&
         !description.shellWorktreeTarget
       ) {
         const parentSession = policy.controlReads
@@ -903,9 +876,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                   revision: description.revision,
                   effects: [...description.effects],
                   hardAllowed: description.hardAllowed,
-                  ...(description.windowsNativeUserProcess
-                    ? { windowsNativeUserProcess: true }
-                    : {}),
                   ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
                   ...(description.guiTarget ? { guiTarget: { ...description.guiTarget } } : {}),
                   ...(description.desktopApplication
@@ -955,7 +925,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                         ...(description.requiresApproval ? { shellHumanOnly: true } : {}),
                       }
                     : {}),
-                  ...(description.readOnlyShellHandoff ? { readOnlyShellHandoff: true } : {}),
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
                     : {}),
@@ -1128,10 +1097,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       }
       if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };
-      // This Tool can only submit the typed shell.command Job. The dispatching Job
-      // owns approval of the actual user process.
-      if (description.windowsNativeUserProcess && request.kind === 'tool')
-        return { ...controlProof, allowed: true, revision: boundRevision };
       if (
         policy.mode === 'accept_edits' &&
         (description.schedulesWindowsShellJob ||
@@ -1145,8 +1110,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         )
       )
         return { ...controlProof, allowed: true, revision: boundRevision };
-      const nativeUserProcessJob =
-        description.windowsNativeUserProcess === true && request.kind === 'job';
       const hazardous =
         description.shellRisk &&
         request.definitionVersion === '1' &&
@@ -1168,11 +1131,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
               reason: 'approval_required',
               ...(description.mcpEffectProof ? { mcpEffectProof: description.mcpEffectProof } : {}),
               ...(description.actionTarget ? { actionTarget: description.actionTarget } : {}),
-              ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
               effects: [...description.effects],
               ...(description.executionScope ? { executionScope: description.executionScope } : {}),
-              ...(!nativeUserProcessJob &&
-              request.input &&
+              ...(request.input &&
               typeof request.input === 'object' &&
               !Array.isArray(request.input) &&
               request.input.access
@@ -1195,7 +1156,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description.executionScope.network === 'none';
       if (
         !description.requiresApproval &&
-        !nativeUserProcessJob &&
         (safeRead ||
           description.internalRecordOnly === true ||
           (policy.mode === 'accept_edits' &&
@@ -1214,7 +1174,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       const shellAccess =
         description.commandDigest &&
         description.executionScope &&
-        !description.windowsNativeUserProcess &&
         description.definitionVersion === '1' &&
         ['shell.execute', 'shell.launch', 'shell.command'].includes(description.definitionId) &&
         request.input &&
@@ -1235,7 +1194,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             reason,
             ...(description.mcpEffectProof ? { mcpEffectProof: description.mcpEffectProof } : {}),
             ...(description.actionTarget ? { actionTarget: description.actionTarget } : {}),
-            ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
             ...(shellAccess ? { shellAccess } : {}),
             ...(description.shellWorktreeTarget
               ? { shellWorktreeTarget: description.shellWorktreeTarget }

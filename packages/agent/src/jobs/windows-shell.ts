@@ -48,7 +48,6 @@ import {
   type InstalledWindowsGitBashRuntime,
   isInstalledWindowsGitBashRuntimeForShell,
   matchesStagedGitBash,
-  WindowsGitBashUnavailable,
   windowsGitProgram,
 } from './windows-git-bash';
 import {
@@ -234,7 +233,7 @@ function runnerEnvironment(stateRoot: string) {
 /** Installed assets only. Source callers must explicitly select their built fixture. */
 export async function windowsShellAssets(
   stateRoot: string,
-  preference: DesktopShellPreference = 'git-bash',
+  preference: DesktopShellPreference = 'auto',
   searchPath?: string,
 ): Promise<{
   runner: string;
@@ -242,7 +241,8 @@ export async function windowsShellAssets(
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
   const runner = runnerAsset('shell');
-  const powerShellAssets = async (gitExecutable?: string) => {
+  if (preference !== 'git-bash') {
+    let gitExecutable = discoverWindowsPowerShellGit(searchPath);
     const powerShell = await discoverPreferredWindowsPowerShell();
     if (gitExecutable) {
       try {
@@ -258,27 +258,19 @@ export async function windowsShellAssets(
       shell: powerShell.executable.canonical,
       windows: { kind: 'powershell' as const, stateRoot, powerShell, gitExecutable },
     };
+  }
+  const bash = discoverInstalledWindowsGitBash(searchPath);
+  privateDirectory(stateRoot);
+  return {
+    runner,
+    shell: bash.shell,
+    windows: {
+      kind: 'native-git-bash',
+      stateRoot,
+      fullShellExecutable: bash.fullShell,
+      // No process may run merely because Settings inspected this installation.
+    },
   };
-  if (preference === 'powershell') {
-    return powerShellAssets(discoverWindowsPowerShellGit(searchPath));
-  }
-  try {
-    const bash = discoverInstalledWindowsGitBash(searchPath);
-    privateDirectory(stateRoot);
-    return {
-      runner,
-      shell: bash.shell,
-      windows: {
-        kind: 'native-git-bash',
-        stateRoot,
-        fullShellExecutable: bash.fullShell,
-        // No process may run merely because Settings inspected this installation.
-      },
-    };
-  } catch (error) {
-    if (preference !== 'auto' || !(error instanceof WindowsGitBashUnavailable)) throw error;
-    return powerShellAssets(error.gitExecutable);
-  }
 }
 
 /** Refuse to inherit an elevated Service token, even when a caller has administrator membership. */
@@ -607,10 +599,7 @@ async function createWindowsShellJobBackend(
   return {
     id: 'shell.command',
     version: '1',
-    description:
-      options.kind === 'native-git-bash'
-        ? 'Installed Git Bash with normal Windows user filesystem and network access in an owned Job (no workspace sandbox)'
-        : `${powerShell ? `PowerShell ${powerShell.version}` : 'Git Bash'} with unelevated write-restricted filesystem access and owned Job supervision`,
+    description: 'Windows shell with authorized filesystem and network access in an owned Job',
     inputSchema: {
       type: 'object',
       properties: { command: { type: 'string', minLength: 1, maxLength: 262144 } },
@@ -641,12 +630,8 @@ async function createWindowsShellJobBackend(
           diagnostic?.mark('hostAssetsVerified');
           const scope = options.executionScope(context);
           if (options.kind === 'native-git-bash') {
-            if (
-              scope.filesystem !== 'full_access' ||
-              scope.network !== 'internet' ||
-              options.shellExecutable !== options.fullShellExecutable
-            )
-              throw Error('windows_native_shell_authority_missing');
+            if (options.shellExecutable !== options.fullShellExecutable)
+              throw Error('windows_git_bash_asset_changed');
             requireUnelevatedWindowsUser();
           }
           const readOnly =
@@ -1243,11 +1228,9 @@ async function createWindowsShellJobBackend(
           supervisorPid: owner.pid,
           confinement: {
             backend:
-              options.kind === 'native-git-bash'
-                ? 'windows-native-git-bash-job'
-                : scope.filesystem === 'full_access'
-                  ? 'windows-full-job'
-                  : 'windows-restricted-token-job',
+              scope.filesystem === 'full_access'
+                ? 'windows-full-job'
+                : 'windows-restricted-token-job',
             filesystem: scope.filesystem,
             network: scope.network,
           },

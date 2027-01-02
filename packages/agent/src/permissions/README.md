@@ -86,7 +86,7 @@ Git 在已有本地状态查询中采集分支和上游记录，单独解析以�
 
 [运行时权限识别](../execution-runtime/diagnosis.ts)只接收原宿主登记的活动句柄，包括项目测试副本超限时没有启动进程的准备结果。工作目录省略、指定点号或明确指定当前项目根时，采用相同的项目测试判定。按 stdout 和 stderr 分开拼接有限的诊断片段，归一化为嵌套 Seatbelt、本机监听、环回外连、公网 HTTPS 连接或本次私有目录执行受限。请求系统分配空闲端口时，运行库可能把沙箱拒绝报告为端口 0 已占用，按动态监听失败交给独立审批判断。普通权限错误、无权限上下文的退出码和固定端口冲突都不足以产生申请。信号不能授予权限。受信任 Auto 的默认离线调用才可能进入[单次恢复判断](../execution-runtime/policy.ts)。显式权限、只读执行器、受管写回、GUI、委派和 Windows 沿用原路径。
 
-[风险与授权](../execution/shell-assessment.ts)由独立无工具请求分级，宿主按[四级规则测试](../../test/isolated/permissions/shell-assessment.test.ts)决定是否仅放行本次执行。解析命令时区分 DNS 查询与配置写入、普通追加与修改 hosts 或启动配置。受限 Windows 脚本入口、指定外部目录和新增网络能力需核对具体作用范围。[敏感值检查](../execution/shell-assessment.ts)在外发和读取结果时识别密钥前缀，避免把普通文件名的单词结尾视为密钥。原装 Bash 的真实用户进程在两种受限模式均由用户单次确认。普通受限操作不等待人答。手动模式、GUI 和独立权限上限保持原行为。
+[风险与授权](../execution/shell-assessment.ts)由独立无工具请求分级，宿主按[四级规则测试](../../test/isolated/permissions/shell-assessment.test.ts)决定是否仅放行本次执行。解析命令时区分 DNS 查询与配置写入、普通追加与修改 hosts 或启动配置。受限 Windows 脚本入口、指定外部目录和新增网络能力需核对具体作用范围。[敏感值检查](../execution/shell-assessment.ts)在外发和读取结果时识别密钥前缀，避免把普通文件名的单词结尾视为密钥。工作区位于临时目录内时，工作区目标仍按正常风险规则判断。普通受限操作不等待人答。手动模式、GUI 和独立权限上限保持原行为。
 
 [审批请求](../execution/shell-review.ts)按时间核对真实用户输入。原任务内的修正、切换验证方式和重试沿用相同目标、相同效果的授权。后续限制、撤回、恢复授权和任务变更按出现顺序生效。普通续作保留最近的限制。极高风险同意引文只核对实际送审的原文。
 
@@ -102,7 +102,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 [受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容和执行根对象，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
-原装 Git Shell 的只读 Git、rg 及字面输出处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。无重定向的 echo 和 printf 只接受下述已有字面量语法。将核实后的文本作为单一数据参数送往只读进程的 UTF-8 标准输出。任一段需要 Bash 时整条命令按原装权限处理。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
+原装 Git Shell 的只读 Git、rg 及字面输出处理采用[完整的字面参数计划](workspace-shell-read.ts)。只允许已核验的查询，按每段固定可执行文件、参数、操作符和受限工作进程身份。无重定向的 echo 和 printf 只接受下述已有字面量语法。将核实后的文本作为单一数据参数送往只读进程的 UTF-8 标准输出。任一段需要 Bash 时整条命令进入通用 Shell 授权。历史受限 Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
 
 [能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
 
@@ -298,7 +298,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不作为当前默认审核合同的证据；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
 
-Windows Git Shell 的 Auto 优先使用受限操作。需要解释器时，绑定本机完整安装和当前非提升用户的实际文件与联网能力。受信任工作区的普通原装命令直接执行。命中风险时由实际 Job 发起一次危险审核。命令的只读分类无法限制解释器令牌。
+Windows Git Shell 的 Auto 优先使用受限操作。需要解释器时，绑定本机完整安装、沙箱选择和获准的执行范围。受信任工作区的普通原装命令直接执行。命中风险时由实际 Job 发起一次危险审核。命令的只读分类无法限制解释器令牌。
 
 同日当前角色继承差量在上述 macOS／Bun 环境，以 `bun test --parallel=1 --max-concurrency=1` 逐个绝对路径执行 Service Shell、同名模型、指导输入、[默认角色](../../../../apps/service/test/isolated/default-task-roles.test.ts)及[Task 分类](../../test/isolated/permissions/task-request.test.ts)五份整文件，51项／830断言通过；Windows 专属检索整文件在本机保留1项 skip，不据此宣称 Windows 已复验。根 typecheck 的8个 workspace、边界和测试归属检查通过。指导测试中的冷读取只隔离 host Source 恢复分支，现有完整 child 角色封套恢复限制未在本轮修复。
 
@@ -358,7 +358,7 @@ Runtime 拒绝旧宿主审核绑定，权限决策中的独立通用审核请求
 
 [Bash 分类器](shell-command-policy.ts)按实际命令位置检查原装 Bash 中字面量的 cmd /c、cmd //c 和 PowerShell -Command。前者识别命令动词及参数，后者复用宿主绑定的 PowerShell 语法检查，只传回危险效果和硬拒绝。文本示例和 -WhatIf 预演不等同于删除。外层仍以原装 Bash 身份执行整条命令，不从内层继承只读资格。动态脚本的全部行为无法通过这项检查确定。[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)
 
-原装 Git Bash 的进程标记保留在授权快照中。父工具仅提交，原装 Job 在工作区内修改和 Auto 下均逐次人批，显示实际 full_access 与 internet。旧窄授权、只读分类和旧父快照不能换算成原装进程权限。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
+普通 Shell 在 Windows 共用授权范围计算。关闭沙箱或直接启动原装 Bash时，宿主执行能力参与风险事实核对，Runner 使用当前用户令牌。受限启动失败不扩大权限重试。
 
 受管脚本在 Tool 和 Job 中绑定 Rust 路由、根目录、各输入文件身份、输出名称和解释器摘要。service 请求绑定目录和端口。受管路径不可退回原生 Shell。
 

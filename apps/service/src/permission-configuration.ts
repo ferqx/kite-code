@@ -1073,7 +1073,6 @@ export function createDefaultPermissionConfiguration(options: {
         !description.requiresApproval &&
         !description.safeRead &&
         !description.approvalExempt &&
-        !description.readOnlyShellHandoff &&
         !(behavior.autoReview === 'none' && policy?.mode === 'auto' && !worktreeEvidence)
           ? await behavior.grantOffers(
               request,

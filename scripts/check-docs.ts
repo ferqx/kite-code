@@ -17,7 +17,11 @@ function collectMarkdownFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return collectMarkdownFiles(path);
+    // Workspace build caches contain relocated copies with different relative links.
+    if (entry.isDirectory()) {
+      if (entry.name === '.cache' && /^(apps|packages)[\\/]/.test(relative(root, path))) return [];
+      return collectMarkdownFiles(path);
+    }
     return entry.isFile() && entry.name.endsWith('.md') ? [path] : [];
   });
 }

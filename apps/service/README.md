@@ -406,7 +406,7 @@ SSE 通知可以独立限制回补范围：[事件响应](src/event-feed.ts)接�
 
 同一 Service 的 SSE 订阅共享一次 Store 水位读取。本机接入和成功处理变更请求时均唤醒等待的订阅。请求处理中、有本机执行或读到新水位时使用 25 ms 间隔，空闲时逐步延长至 250 ms，其他进程写入也会在下一次探测时被发现。各订阅按自己的游标和范围读取原变更页，输出变更、检查点、重置和心跳。最后一条流关闭后停止探测。2026-12-01 Windows x64、Bun 1.4.4、本地 HTTP 与 SQLite 的两秒空闲观察中，1 条和 4 条流均未重复读取变更页，分别共享 11 次和 8 次水位读取。另一 Service 写入后，全量流收到原变更，范围外流收到相同游标的检查点。[跨 Service 回归](test/isolated/multi-service.test.ts)
 
-Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell 类型；命中原创建收据直接返回。自动选择沿用启动时的 Git Bash 或 PowerShell，原创建事务仍复核当时的偏好。Service 后台预热另一种可用解释器，主会话、子会话及后续 Run 共享探测结果。设置页显式读取或保存时重新检查安装变化。Windows x64 同机连续 7 次命中 Git Bash，实际类型探测中位耗时从 447 ms 降至 45 ms。[Shell 设置和重试回归](test/isolated/desktop-shell-settings.test.ts)
+Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell 类型；命中原创建收据直接返回。自动选择使用 PowerShell，原创建事务仍复核当时的偏好。Service 后台预热另一种可用解释器，主会话、子会话及后续 Run 共享探测结果。设置页显式读取或保存时重新检查安装变化。Windows x64 同机连续 7 次命中 Git Bash，实际类型探测中位耗时从 447 ms 降至 45 ms。[Shell 设置和重试回归](test/isolated/desktop-shell-settings.test.ts)
 
 同机分别用修改前后的 SDK、Service 和 SQLite 连续创建 24 个会话，每个会话提交一轮到 10 ms 本地模型。显式标题关闭自动命名，自动 Shell 使用本机安装发现，计时截止 SDK 读到完成状态。按最近观测分位取 P50／P95（毫秒），创建请求从 853／993 降至 138／202，创建到读到完成从 1377／1800 降至 445／831。首份输出持久化到 Run 完成从 29／48 降至 21／30，随后 SDK 读到完成从 14／23 升至 15／26，包含 20 ms 的命令状态轮询。此测量覆盖本机服务链路，未计入客户端绘制和打包资产验签。
 
@@ -965,7 +965,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 同一 Service 内，主会话和子会话的内置 Shell Job 不使用 Kite 的并发槽。可信宿主显式传入的 `processConcurrency` 仍只限制声明通用进程资源的非 Shell 任务。取消与关闭未知保留原 Job 的持久归属和资源清理。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
-Windows Service 按会话绑定 PowerShell 或 Git Bash。参见 [Windows Shell 边界](../../docs/active/windows-shell-sandbox.md)。Auto 不通过审核模型放行原装进程。
+Windows Service 按会话绑定 PowerShell 或 Git Bash。参见 [Windows Shell 边界](../../docs/active/windows-shell-sandbox.md)。Windows 直接启动原装 Git Bash 时，使用当前非提升用户的文件和网络权限，即使已开启沙箱也可能访问工作区外的文件。受限查询和专用工作进程保留各自的权限范围。危险操作仍按通用规则审核。
 
 [工作树宿主](src/worktree-host.ts)核实创建 Job 已派发且绑定原工具，核对原会话、Store 和命令。macOS 受管默认目标沿已批准的创建步骤使用精确目录权限，显式外部目标不继承。历史执行只用于识别同一轮已知的路径失败。[三模式及父子授权回归](test/isolated/git-worktree-permissions.test.ts)覆盖创建、退出、审批与已退役动作的拒绝。
 
@@ -1002,7 +1002,7 @@ Shell 请求描述按准确 kind／定义／版本限定，合法同名 Model �
 
 macOS [ProcessService](src/process-service.ts)按已选候选的运行时资产、当前 Electron 的 Node 模式、固定 `/bin/sh`、Profile／协调目录与宿主 PATH 装配可信 `shell.host`。Node guardian 复用原 Seatbelt、launchd coalition 和实际原进程终态，受管文档入口的只读依赖按固定资产登记。[Agent Shell 工厂](../../packages/agent/src/permissions/shell.ts)为每个 Run 读取真实 Store Workspace，选择对应平台后端。JSONC 只选择现有工具，不能指定解释器或执行边界。
 
-Windows x64 桌面在 Service 启动时校验 Runner V7 与包内资产，默认优先完整 Git Bash，未发现时使用已核验的 PowerShell。Main 通过已准入的配套 Service [私有设置入口](src/desktop-shell.ts)读取两类选项 Git Shell／PowerShell，并保存当前 Store 的类型偏好。PowerShell 每次新装配重新发现本机最高可用版本；并发调用只共享同一在途发现，结果不作为永久版本缓存。新建和 Fork 在创建事务中读取偏好并封存类型，重试原创建返回原会话。子任务与后续轮次读取所属根会话的类型绑定，旧 `auto` 与 `powershell-7` 记录拒绝读取并保留原始数据。准备失败沿原错误返回。普通 Terminal Service 使用 Git Bash。
+Windows x64 桌面在 Service 启动时校验 Runner V7 与包内资产，默认使用已核验的 PowerShell，Git Bash 由用户选择。Main 通过已准入的配套 Service [私有设置入口](src/desktop-shell.ts)读取两类选项 Git Shell／PowerShell，并保存当前 Store 的类型偏好。PowerShell 每次新装配重新发现本机最高可用版本；并发调用只共享同一在途发现，结果不作为永久版本缓存。新建和 Fork 在创建事务中读取偏好并封存类型，重试原创建返回原会话。子任务与后续轮次读取所属根会话的类型绑定，旧 `auto` 与 `powershell-7` 记录拒绝读取并保留原始数据。准备失败沿原错误返回。普通 Terminal Service 使用 Git Bash。
 
 可信 Shell 装配将当前平台、所选解释器及其可用版本交给既有 `agentContractSource`。工作树切换后，下一次模型请求从新执行根的装配取得工作环境。工具注册、规划只读证明、权限与 Git 工作树装配使用实际会话类型和本次核验资产。PowerShell 使用统一 `default.windows-powershell` 配置标识，实际版本、edition、解析器和资产摘要仍封存到准确 Run。已派发 Job 和冻结 Run 保留原解释器，冷恢复核原配置与资产，不能以新版本替换未知执行。两类共享原 Job 和监督，不按固定版本分叉审批。显式类型不可用时，其会话不会换用另一类型。Windows 当前执行范围见 [Windows active](../../docs/active/windows-shell-sandbox.md)，偏好、会话创建重试、Fork、版本变化与冷读的验证见[设置回归](test/isolated/desktop-shell-settings.test.ts)。
 

@@ -274,7 +274,7 @@ Windows x64／Chrome 157 运行 `bun apps/desktop/test/markdown-content-browser-
 
 ### Windows 集成终端 Shell
 
-Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下拉组件，只显示 Git Shell 和 PowerShell，默认优先 Git Shell。PowerShell 标签显示本机已核验的最高可用版本，只有系统版本时显示该版本，不再拆分版本选项。Main 从根窗口和当前调用者代次接收封闭枚举，由原配套 Service 保存至当前 Store。界面在已确认后更新选中值，读取或保存异常在同一行提示；不可用的类型禁用。重开可读取实际保存状态，旧枚举只保留兼容。类型改变仅影响新会话，后续 PowerShell 装配重新核验最高版本；已派发执行继续沿原资产。具体绑定见 [Service owner](../../service/README.md#默认-shell-装配)。
+Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下拉组件，只显示 Git Shell 和 PowerShell，默认使用 PowerShell。PowerShell 标签显示本机已核验的最高可用版本，只有系统版本时显示该版本，不再拆分版本选项。Main 从根窗口和当前调用者代次接收封闭枚举，由原配套 Service 保存至当前 Store。界面在已确认后更新选中值，读取或保存异常在同一行提示；不可用的类型禁用。重开可读取实际保存状态，旧枚举只保留兼容。类型改变仅影响新会话，后续 PowerShell 装配重新核验最高版本；已派发执行继续沿原资产。具体绑定见 [Service owner](../../service/README.md#默认-shell-装配)。
 
 2026-11-18，Windows x64／Bun 1.4.4／Electron 44.3.0 的隔离 Native 开发制品使用真实 Service、SQLite、原 Shell Job 与本地受控 Provider，观察了两类选项、默认 Git Shell、选择 PowerShell 后的新会话执行、原 Git 会话继续及冷重开。设置标签、模型描述与 Job 输出均为 7.6.9；移除夹具启动环境的独立运行时路径后，同一 PowerShell 类型使用 5.1.26100.10066。设置读取→保存→确认与冷读的过程记录中未见重复消息或回复，已观察阶段草稿为空、阅读位置保持。四个 Run 均完成，四个 Job 返回 0 并确认清理／进程树停止，未生成工具审批。早期读取过快的夹具失败已改为等待原控件就绪；随后发现旧 `agent/dist` 导致版本与源码不一致，按原构建入口重建后通过，未增加发现特例。该证据不代替真实远程模型、安装发行或其他机器版本资格。
 

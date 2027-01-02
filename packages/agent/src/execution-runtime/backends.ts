@@ -153,10 +153,10 @@ export function createBackendFactory(binding: BackendBinding) {
             readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
             executionScope: (context) => {
               const read = readOnlyWindowsJobs.get(context.executionId);
-              const scope = executionScope(context, !!read?.queryWorker);
+              const scope = executionScope(context);
               // Keep the accepted policy scope intact. Only the native runner needs the actual token scope.
               if (windowsHost) {
-                if (windowsSandboxEnabled())
+                if (!native && windowsSandboxEnabled())
                   throw new AgentError('shell_dispatch_scope_unavailable');
                 return { filesystem: 'full_access', network: 'internet' };
               }

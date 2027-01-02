@@ -29,9 +29,24 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'original Git Bash requires exact consent outside Full except for pinned isolated queries',
+  'installed Git Bash uses shared Shell approvals and never replays completed Jobs',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
+    if (process.env.KITE_BASH_TEST_HOME !== process.env.USERPROFILE) {
+      privateDirectory(join(root, '.kite-code'));
+      createPrivateText(
+        join(root, '.kite-code', 'kite-code.jsonc'),
+        '{"sandbox":{"enabled":true}}',
+      );
+      const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
+        env: { ...process.env, HOME: root, USERPROFILE: root, KITE_BASH_TEST_HOME: root },
+        stdout: 'inherit',
+        stderr: 'inherit',
+        windowsHide: true,
+      });
+      expect(await child.exited).toBe(0);
+      return;
+    }
     const cwd = join(root, 'workspace'),
       stateRoot = join(root, 'state');
     for (const path of [cwd, stateRoot, join(root, 'temp')]) privateDirectory(path);
@@ -272,13 +287,13 @@ server.stop(true);
         const actual = () => (existsSync(path) ? readFileSync(path, 'utf8') : '');
         const standard = {
           approved: `printf x >> ${file}`,
-          denied: `date +%A >> ${file}`,
+          denied: 'curl http://127.0.0.1:1/denied',
           cancel: elevated ? 'date +%A' : serviceCommand,
           query: 'git status --short && rg owned-query-input query.txt',
           dry: 'git -C . clean -nd -- query.txt',
           clean: 'git -C . clean -fd -- query.txt',
           discard: 'rg owned-query-input query.txt >/dev/null',
-          read: 'date +%A',
+          read: "printf '%s\\n' '--- root ---' && ls -la && rg --files -g '!node_modules' | sed -n '1,180p' && git status --short --branch && git rev-parse --is-inside-work-tree && git rev-parse --verify HEAD 2>&1 || true",
           native:
             'test -s /etc/profile && /usr/bin/printf OWNED | /usr/bin/tr A-Z a-z >> native.txt',
           preview:
@@ -353,27 +368,9 @@ server.stop(true);
               expect(mode, id).not.toBe('full');
               expect(item.definitionId).toBe('shell.command');
 
-              const [choiceView, sessionOption] = readApprovalOptions(item.request);
-              expect(sessionOption).toBeUndefined();
-
-              expect(choiceView?.kind).toBe('once');
-
-              expect(structuredClone(item.request)).toMatchObject({
-                input: { command },
-                policy: {
-                  windowsNativeUserProcess: true,
-                  executionScope: { filesystem: 'full_access', network: 'internet' },
-                },
-                options: [
-                  {
-                    kind: 'once',
-                    presentation: {
-                      label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
-                      details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
-                    },
-                  },
-                ],
-              });
+              expect(['denied', 'clean'], choice).toContain(choice);
+              expect(readApprovalOptions(item.request)[0]?.kind).toBe('once');
+              expect(JSON.stringify(item.request)).not.toContain('windowsNativeUserProcess');
               expect(actual()).toBe(before);
               await runtime.answerInteraction({
                 ...identity,
@@ -440,7 +437,9 @@ server.stop(true);
               (e) => e.definitionId === 'authorization.check',
             ),
           ).toBeFalse();
-          expect(reviews.length, id).toBe(previousReviews);
+          expect(reviews.length, id + choice).toBe(
+            previousReviews + Number(review && choice !== 'clean'),
+          );
           if (mode === 'auto') {
             manual += answered;
             if (!review) ordinary++;
@@ -472,7 +471,7 @@ server.stop(true);
             } else expect(text).toBe('');
             continue;
           }
-          expect(answered, id).toBe(Number(mode !== 'full'));
+          expect(answered, id).toBe(Number(choice === 'denied' || choice === 'clean'));
           const job = (await store.listExecutions(sessionId)).find(
             (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
           );
@@ -504,7 +503,7 @@ server.stop(true);
               authorization: { dispatched: true },
               reference: {
                 confinement: {
-                  backend: 'windows-native-git-bash-job',
+                  backend: 'windows-full-job',
                   filesystem: 'full_access',
                   network: 'internet',
                 },
@@ -543,7 +542,7 @@ server.stop(true);
                 .map(({ content }) => content)
                 .join('')
                 .trim(),
-            ).not.toBe('');
+            ).toContain('--- root ---');
           }
           if (choice === 'cancel') {
             expect(cancelled).toBe(true);
@@ -586,7 +585,7 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'accept_edits' ? 2 : sessionId === 'auto' ? 13 : 0);
+        ).toHaveLength(sessionId === 'full' ? 0 : 1);
         if (elevated) {
           expect(existsSync(join(cwd, `${sessionId}.txt`))).toBeFalse();
           continue;
@@ -599,8 +598,8 @@ server.stop(true);
       for (const name of ['cmd', 'powershell'])
         expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
       expect(existsSync(join(cwd, 'query.txt'))).toBe(elevated);
-      expect(reviews).toHaveLength(0);
-      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 13 });
+      expect(reviews).toHaveLength(8);
+      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 1 });
       console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();

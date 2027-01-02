@@ -483,7 +483,6 @@ export async function assessShellProposal(
             input.access ??
             input.permissions ??
             'workspace offline',
-          ...(risk.nativeScope ? { windowsNativeUserProcess: true } : {}),
           reasons: risk.reasons,
           observations: risk.evidence,
         };
